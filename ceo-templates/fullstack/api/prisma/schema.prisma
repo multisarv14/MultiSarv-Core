@@ -1,0 +1,20 @@
+// Navin table = navin model + `npm run db:migrate -- --name <kay>` (migration file commit karaychi).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Udaharan model — agent navin models yach padhatine lihito. Garaj nasel tar kadhun taka.
+model Note {
+  id        String   @id @default(uuid())
+  title     String
+  body      String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
