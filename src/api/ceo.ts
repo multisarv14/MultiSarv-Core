@@ -156,3 +156,34 @@ export const sendCeoCommand = (command: string, projectId: string | null) =>
 
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra });
+
+/** CEO agent cha Claude account (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
+export type ClaudeMode = "login" | "apiKey";
+
+export interface CeoClaude {
+  mode: ClaudeMode;
+  hasKey: boolean;
+  last4: string | null;
+  setByName: string | null;
+  setAt: Date | null;
+}
+
+export const useCeoClaude = () =>
+  useLive<CeoClaude>(
+    (set) =>
+      onSnapshot(doc(core().db, "ceoSettings", "claude"), (snap) => {
+        const d = snap.data() ?? {};
+        set({
+          mode: d.mode === "apiKey" && d.hasKey === true ? "apiKey" : "login",
+          hasKey: d.hasKey === true,
+          last4: str(d.last4),
+          setByName: str(d.setByName),
+          setAt: toDate(d.setAt),
+        });
+      }, showError),
+    [],
+  );
+
+export const setCeoClaudeKey = (key: string) => callCore<{ last4: string }>("ceoSetClaudeKey", { key });
+export const setCeoClaudeMode = (mode: ClaudeMode) => callCore("ceoClaudeMode", { mode });
+export const removeCeoClaudeKey = () => callCore("ceoRemoveClaudeKey", {});

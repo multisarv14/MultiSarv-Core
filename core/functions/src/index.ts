@@ -37,6 +37,7 @@ export * from "./push.js";
 export * from "./calls.js";
 export * from "./garageguru.js";
 export * from "./ceo.js";
+export * from "./ceoKey.js";
 export * from "./corporate.js";
 
 /** Admin / project callables — project keys (custom token, revoke) lagtat. */

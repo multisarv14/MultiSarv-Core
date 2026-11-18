@@ -12,7 +12,8 @@ import os from "node:os";
 
 import type { DocumentReference } from "firebase-admin/firestore";
 
-import { claudeAccount, runAgent, type AgentResult } from "./claude.ts";
+import { claudeLabel } from "./auth.ts";
+import { claudeLogin, runAgent, type AgentResult } from "./claude.ts";
 import { db, now } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, taskWorktree } from "./git.ts";
 import { loadProjects, publishProjects, type Project } from "./projects.ts";
@@ -31,7 +32,8 @@ interface Task {
   cost?: number;
 }
 
-console.log(`🤖 Claude: ${claudeAccount()}`);
+console.log(`🤖 Claude: ${await claudeLabel()}`);
+if (!claudeLogin().loggedIn) console.warn("⚠ Ya Mac var Claude login nahi — panel var API key mode asel tarach kaam hoil.");
 const projects = loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
 await publishProjects(projects);
@@ -218,6 +220,7 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
 
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
   const system = systemPrompt(p, await recent(ctx.id));
+  ctx.log(`🤖 ${await claudeLabel()}`);
   const resume = !!ctx.task.sessionId;
   const sessionId = ctx.task.sessionId ?? randomUUID();
   if (!resume) {

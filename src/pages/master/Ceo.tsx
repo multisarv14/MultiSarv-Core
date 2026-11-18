@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Download, ExternalLink, Rocket, Send, Smartphone, Trash2, Globe } from "lucide-react";
+import { ArrowLeft, Bot, Download, ExternalLink, Globe, KeyRound, Rocket, Send, Smartphone, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -6,7 +6,11 @@ import { toast } from "sonner";
 import {
   CEO_BUSY,
   ceoAction,
+  removeCeoClaudeKey,
   sendCeoCommand,
+  setCeoClaudeKey,
+  setCeoClaudeMode,
+  useCeoClaude,
   useCeoEvents,
   useCeoProjects,
   useCeoRunner,
@@ -16,11 +20,12 @@ import {
   type CeoProject,
   type CeoStatus,
   type CeoTask,
+  type ClaudeMode,
 } from "@/api/ceo";
 import { PageHeader } from "@/components/ui/data";
 import { rise } from "@/components/ui/motion";
-import { ConfirmDialog } from "@/components/ui/overlay";
-import { Badge, Button, Card, EmptyState, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
+import { ConfirmDialog, Modal } from "@/components/ui/overlay";
+import { Badge, Button, Card, EmptyState, Input, Segmented, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -45,6 +50,8 @@ const StatusBadge = ({ status }: { status: CeoStatus }) => (
 );
 
 const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status);
+
+const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 
 /** Super Admin → CEO agent: command dya, preview bagha, deploy / web live / APK. Phone var pan. */
 export function Ceo() {
@@ -76,6 +83,7 @@ export function Ceo() {
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         <div className={cn("space-y-4", selected && "hidden lg:block")}>
+          <ClaudeCard tasks={tasks} />
           <Composer projects={projects ?? []} onSent={select} />
           <TaskList tasks={tasks} projects={projects ?? []} selectedId={selectedId} onSelect={select} />
         </div>
@@ -90,6 +98,145 @@ export function Ceo() {
         </div>
       </div>
     </>
+  );
+}
+
+/** Agent konta Claude account vaparto — Mac login kinva API key. Key fakt lihita yete, parat disat nahi. */
+function ClaudeCard({ tasks }: { tasks: CeoTask[] | null }) {
+  const claude = useCeoClaude();
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState<"key" | "mode" | "remove" | null>(null);
+  const spent = (tasks ?? []).reduce((sum, x) => sum + x.cost, 0);
+
+  const run = async (kind: "key" | "mode" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
+    setBusy(kind);
+    try {
+      await fn();
+      done?.();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const closeKey = () => {
+    setKeyOpen(false);
+    setKey("");
+  };
+  const saveKey = () =>
+    run("key", () => setCeoClaudeKey(key.trim()), () => {
+      closeKey();
+      toast.success(t("ceo.claude.saved"));
+    });
+  const changeMode = (mode: ClaudeMode) => {
+    if (!claude || mode === claude.mode) return;
+    if (mode === "apiKey" && !claude.hasKey) return setKeyOpen(true);
+    run("mode", () => setCeoClaudeMode(mode));
+  };
+
+  return (
+    <Card className="animate-rise space-y-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
+        </p>
+        {claude && (
+          <Segmented<ClaudeMode>
+            value={claude.mode}
+            onChange={changeMode}
+            options={[
+              { value: "login", label: t("ceo.claude.login") },
+              { value: "apiKey", label: t("ceo.claude.apiKey") },
+            ]}
+          />
+        )}
+      </div>
+      {!claude ? (
+        <Skeleton className="h-10" />
+      ) : (
+        <>
+          <p className="text-xs text-muted">{claude.mode === "apiKey" ? t("ceo.claude.apiKeyHint") : t("ceo.claude.loginHint")}</p>
+          {claude.hasKey ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone={claude.mode === "apiKey" ? "green" : "neutral"} dot>
+                <span className="font-mono">sk-ant-…{claude.last4}</span>
+              </Badge>
+              <span className="text-muted" title={dateTime(claude.setAt)}>
+                {t("ceo.claude.setBy", { name: claude.setByName ?? "—", when: ago(claude.setAt) })}
+              </span>
+              <span className="ml-auto flex gap-1">
+                <Button size="sm" variant="ghost" onClick={() => setKeyOpen(true)}>
+                  {t("ceo.claude.replace")}
+                </Button>
+                <Button size="sm" variant="ghost" aria-label={t("ceo.claude.remove")} title={t("ceo.claude.remove")} onClick={() => setRemoveOpen(true)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </span>
+            </div>
+          ) : (
+            <Button size="sm" icon={<KeyRound className="size-4" />} onClick={() => setKeyOpen(true)}>
+              {t("ceo.claude.add")}
+            </Button>
+          )}
+          {spent > 0 && <p className="text-xs text-muted">{t("ceo.claude.spent", { amount: usd(spent), n: tasks?.length ?? 0 })}</p>}
+        </>
+      )}
+
+      <Modal
+        open={keyOpen}
+        onClose={closeKey}
+        title={t("ceo.claude.addTitle")}
+        description={t("ceo.claude.addBody")}
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeKey}>
+              {t("act.cancel")}
+            </Button>
+            <Button variant="primary" loading={busy === "key"} disabled={!key.trim().startsWith("sk-ant-")} onClick={saveKey}>
+              {t("ceo.claude.save")}
+            </Button>
+          </>
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (key.trim().startsWith("sk-ant-")) saveKey();
+          }}
+          className="space-y-2"
+        >
+          <Input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="sk-ant-…"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            aria-label={t("ceo.claude.apiKey")}
+            autoFocus
+          />
+          <p className="text-xs text-muted">
+            {t("ceo.claude.where")}{" "}
+            <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer" className="text-accent">
+              console.anthropic.com
+            </a>
+          </p>
+        </form>
+      </Modal>
+      <ConfirmDialog
+        open={removeOpen}
+        onClose={() => setRemoveOpen(false)}
+        onConfirm={() => run("remove", removeCeoClaudeKey, () => setRemoveOpen(false))}
+        title={t("ceo.claude.remove")}
+        description={t("ceo.claude.removeBody")}
+        confirmLabel={t("ceo.claude.remove")}
+        tone="danger"
+        loading={busy === "remove"}
+      />
+    </Card>
   );
 }
 
@@ -294,6 +441,11 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusBadge status={task.status} />
             {project && <Badge tone="accent">{project.name}</Badge>}
+            {task.cost > 0 && (
+              <span title={t("ceo.claude.taskCost")}>
+                <Badge>{usd(task.cost)}</Badge>
+              </span>
+            )}
           </div>
           <p className="mt-1.5 line-clamp-3 text-sm font-medium">{task.command}</p>
         </div>

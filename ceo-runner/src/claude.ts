@@ -1,30 +1,37 @@
 /**
- * Claude Code headless (`claude -p`) — tumcha Claude login vaparto, vegli API key nako.
- * API key / Vertex vaparaycha asel tar fakt env badla (ANTHROPIC_API_KEY, CLAUDE_CODE_USE_VERTEX).
+ * Claude Code headless (`claude -p`). Account panel tharavto (`auth.ts`): ya Mac cha `claude` login
+ * kinva panel madhe takleli API key. Vertex sathi env (CLAUDE_CODE_USE_VERTEX).
  */
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 
+import { claudeEnv } from "./auth.ts";
+
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.CEO_MODEL; // nasel tar Claude Code cha default
 
+let login: { loggedIn: boolean; label: string; at: number } | null = null;
+
 /**
- * Konta Claude account — `CLAUDE_CONFIG_DIR` (`.env`) asel tar to, nahitar `~/.claude`.
- * Login nasel tar runner suruch nako (nahitar pratyek command fail).
+ * Ya Mac cha Claude login — `CLAUDE_CONFIG_DIR` (`.env`) asel tar to, nahitar `~/.claude`.
+ * 5 minute cache (pratyek task la `claude auth status` nako). Panel var API key mode asel tar login lagat nahi.
  */
-export function claudeAccount(): string {
+export function claudeLogin(): { loggedIn: boolean; label: string } {
+  if (login && Date.now() - login.at < 5 * 60_000) return login;
   let status: { loggedIn?: boolean; email?: string; subscriptionType?: string; authMethod?: string };
   try {
-    status = JSON.parse(execFileSync(CLAUDE, ["auth", "status"], { env: process.env, encoding: "utf8" }));
+    const { ANTHROPIC_API_KEY: _drop, ...env } = process.env;
+    status = JSON.parse(execFileSync(CLAUDE, ["auth", "status"], { env, encoding: "utf8" }));
   } catch {
     status = {};
   }
   const dir = process.env.CLAUDE_CONFIG_DIR ?? "~/.claude";
-  if (!status.loggedIn) {
-    console.error(`✘ Claude login nahi (${dir}). Ekda: CLAUDE_CONFIG_DIR=${dir} claude → /login`);
-    process.exit(1);
-  }
-  return `${status.email ?? status.authMethod} (${status.subscriptionType ?? status.authMethod}, ${dir})`;
+  login = {
+    loggedIn: status.loggedIn === true,
+    label: status.loggedIn ? `${status.email ?? status.authMethod}, ${status.subscriptionType ?? status.authMethod}, ${dir}` : `login nahi, ${dir}`,
+    at: Date.now(),
+  };
+  return login;
 }
 
 /** Agent la fakt edit + checks; commit / push / deploy runner swatah karto (approve nantar). */
@@ -49,9 +56,10 @@ const ALLOWED = [
 ];
 const DENIED = ["Bash(git push:*)", "Bash(git commit:*)", "Bash(git merge:*)", "Bash(firebase:*)", "Bash(rm -rf:*)"];
 
-function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void) {
+async function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void) {
+  const env = await claudeEnv();
   return new Promise<number>((resolve) => {
-    const p = spawn(CLAUDE, args, { cwd, env: process.env });
+    const p = spawn(CLAUDE, args, { cwd, env });
     let buf = "";
     let err = "";
     p.stdout.on("data", (chunk: Buffer) => {

@@ -60,16 +60,23 @@ Test (kaam nahi, fakt olkh): `npm run route -- "garage app madhe job card la sea
 
 `npm start` punha kela ki panel cha dropdown taja hoto.
 
-## Model / auth badlaycha
+## Claude account (panel tharavto)
 
-Vegla Claude account: `ceo-runner/.env` madhe `CLAUDE_CONFIG_DIR=/Users/<you>/.claude-account-b`
-(git madhe jat nahi). Ekda login: `CLAUDE_CONFIG_DIR=~/.claude-account-b claude` → `/login`.
-Runner suru hotana konta account te dakhavto; login nasel tar suruch hot nahi.
+CEO page var **Claude account** card:
+
+| Mode | Kay vaparto |
+|---|---|
+| Mac login | ya Mac cha `claude` login (subscription). `ceo-runner/.env` madhe `CLAUDE_CONFIG_DIR=/Users/<you>/.claude-account-b` dila tar to account. |
+| API key | panel madhe takleli key. Core ti Anthropic kade tapasun Google Secret Manager (`CEO_CLAUDE_API_KEY`, multisarv-core) madhe thevto; runner pratyek task la tithun vachto. |
+
+- Mode / key badalli ki pudhchya command pasun lagu — runner restart nako.
+- API key mode madhe Mac var Claude login nasla tari chalto. Runner chya Google account la (`firebase login`)
+  Secret Manager vachaycha access lagto — project owner la to asto.
+- Pratyek command cha Claude kharcha panel var disto.
 
 ```bash
 CEO_MODEL=opus npm start                      # agent model
 CEO_ROUTER_MODEL=haiku                        # project olkhayla (default)
-ANTHROPIC_API_KEY=… npm start                 # login aivaji API key
 CLAUDE_CODE_USE_VERTEX=1 … npm start          # Google Vertex AI
 GOOGLE_APPLICATION_CREDENTIALS=key.json       # firebase login aivaji service account (server var)
 ```
