@@ -12,6 +12,13 @@ import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
 export const PROJECT_ID = process.env.CORE_PROJECT_ID || "multisarv-core";
+
+/**
+ * Cloud job (GitHub Actions, `.github/workflows/ceo-task.yml`) — ekach task (`CEO_TASK_ID`) karun band.
+ * Repos GitHub varun clone, git baherchi files Secret Manager madhun. Mac var he `false`.
+ */
+export const TASK_ID = process.env.CEO_TASK_ID || null;
+export const CLOUD = !!TASK_ID;
 export const BUCKET = process.env.CORE_BUCKET || `${PROJECT_ID}.firebasestorage.app`;
 
 if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {

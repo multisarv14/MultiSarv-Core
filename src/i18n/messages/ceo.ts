@@ -76,6 +76,22 @@ export const ceoMsgs = defineMessages({
   "ceo.status.rejected": { en: "Discarded", hi: "रद्द", mr: "रद्द", gu: "રદ" },
   "ceo.status.failed": { en: "Needs attention", hi: "ध्यान दें", mr: "लक्ष द्या", gu: "ધ્યાન આપો" },
 
+  "ceo.cloudOn": { en: "Cloud · no Mac needed", hi: "क्लाउड · Mac की ज़रूरत नहीं", mr: "क्लाउड · Mac ची गरज नाही", gu: "ક્લાઉડ · Mac ની જરૂર નથી" },
+  "ceo.waitingCloud": {
+    en: "Starting the cloud job (about a minute)…",
+    hi: "क्लाउड जॉब शुरू हो रहा है (लगभग एक मिनट)…",
+    mr: "क्लाउड जॉब सुरू होतोय (साधारण एक मिनिट)…",
+    gu: "ક્લાઉડ જૉબ શરૂ થાય છે (આશરે એક મિનિટ)…",
+  },
+  "ceo.runner.mac": { en: "Mac", hi: "Mac", mr: "Mac", gu: "Mac" },
+  "ceo.runner.cloud": { en: "Cloud", hi: "क्लाउड", mr: "क्लाउड", gu: "ક્લાઉડ" },
+  "ceo.runner.cloudHint": {
+    en: "Each command runs in its own GitHub Actions job with this API key — the Mac can stay off.",
+    hi: "हर कमांड इस API key के साथ अलग GitHub Actions जॉब में चलता है — Mac बंद रह सकता है।",
+    mr: "प्रत्येक कमांड या API key सोबत वेगळ्या GitHub Actions जॉबमध्ये चालतो — Mac बंद असला तरी चालेल.",
+    gu: "દરેક કમાન્ડ આ API key સાથે અલગ GitHub Actions જૉબમાં ચાલે છે — Mac બંધ રહી શકે.",
+  },
+  "ceo.claude.account": { en: "Claude account", hi: "Claude अकाउंट", mr: "Claude अकाउंट", gu: "Claude એકાઉન્ટ" },
   "ceo.claude.title": { en: "Claude account", hi: "Claude अकाउंट", mr: "Claude अकाउंट", gu: "Claude એકાઉન્ટ" },
   "ceo.claude.login": { en: "Mac login", hi: "Mac लॉगिन", mr: "Mac लॉगिन", gu: "Mac લૉગિન" },
   "ceo.claude.apiKey": { en: "API key", hi: "API key", mr: "API key", gu: "API key" },
@@ -147,6 +163,18 @@ export const ceoMsgs = defineMessages({
     hi: "Key सही है पर रखी नहीं जा सकी (Secret Manager)। सर्वर लॉग देखें।",
     mr: "Key बरोबर आहे पण ठेवता आली नाही (Secret Manager). सर्व्हर लॉग पहा.",
     gu: "Key સાચી છે પણ રાખી ન શકાઈ (Secret Manager). સર્વર લૉગ જુઓ.",
+  },
+  "core.err.ceoCloudNeedsKey": {
+    en: "The cloud runs only with an API key — switch to Mac first to use the Mac login.",
+    hi: "क्लाउड सिर्फ़ API key से चलता है — Mac लॉगिन के लिए पहले Mac चुनें।",
+    mr: "क्लाउड फक्त API key ने चालतो — Mac लॉगिन वापरायचा तर आधी Mac निवडा.",
+    gu: "ક્લાઉડ ફક્ત API key થી ચાલે છે — Mac લૉગિન માટે પહેલા Mac પસંદ કરો.",
+  },
+  "core.err.ceoCloudDispatch": {
+    en: "The cloud job couldn't be started (GitHub). Check CEO_GITHUB_TOKEN and the ceo-task workflow.",
+    hi: "क्लाउड जॉब शुरू नहीं हो सका (GitHub)। CEO_GITHUB_TOKEN और ceo-task workflow जाँचें।",
+    mr: "क्लाउड जॉब सुरू झाला नाही (GitHub). CEO_GITHUB_TOKEN आणि ceo-task workflow तपासा.",
+    gu: "ક્લાઉડ જૉબ શરૂ ન થયો (GitHub). CEO_GITHUB_TOKEN અને ceo-task workflow તપાસો.",
   },
   "core.err.ceoKeyMissing": { en: "Add an API key first.", hi: "पहले API key जोड़ें।", mr: "आधी API key टाका.", gu: "પહેલા API key ઉમેરો." },
 

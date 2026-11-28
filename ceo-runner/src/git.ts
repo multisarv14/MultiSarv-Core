@@ -7,7 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { Project } from "./projects.ts";
+import { CLOUD } from "./firebase.ts";
+import { ensureRepo, fetchCopyFiles, type Project } from "./projects.ts";
 import { q, run, sh } from "./sh.ts";
 
 export const HOME = process.env.CEO_HOME || path.join(os.homedir(), ".ceo-runner");
@@ -35,7 +36,15 @@ function prepare(p: Project, dir: string) {
 }
 
 async function setup(p: Project, dir: string, log: (l: string) => void) {
-  prepare(p, dir);
+  if (CLOUD) {
+    // Mool checkout nahi: node_modules symlink aivaji `npm ci`, files Secret Manager madhun.
+    await fetchCopyFiles(p, dir, log);
+    for (const rel of (p.link ?? []).filter((r) => path.basename(r) === "node_modules")) {
+      const pkg = path.dirname(rel);
+      log(`$ npm ci (${pkg})`);
+      await run(`npm ci --no-audit --no-fund --prefix ${q(pkg)}`, dir);
+    }
+  } else prepare(p, dir);
   for (const cmd of p.setup ?? []) {
     log(`$ ${cmd}`);
     await run(cmd, dir);
@@ -46,9 +55,13 @@ async function setup(p: Project, dir: string, log: (l: string) => void) {
 export async function taskWorktree(p: Project, taskId: string, log: (l: string) => void): Promise<string> {
   const dir = path.join(HOME, "worktrees", p.id, taskId);
   if (fs.existsSync(dir)) return dir;
+  await ensureRepo(p, log);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, p.root);
-  await run(`git worktree add -B ${q(branchOf(taskId))} ${q(dir)} ${q(base(p))}`, p.root);
+  // Cloud: pratyek job navin machine — adhichya job ne push keleli `ceo/<task>` branch asel tar tithun pudhe.
+  const saved = CLOUD && (await sh(`git fetch ${q(p.remotes[0])} ${q(branchOf(taskId))}`, p.root)).code === 0;
+  const from = saved ? `${p.remotes[0]}/${branchOf(taskId)}` : base(p);
+  await run(`git worktree add -B ${q(branchOf(taskId))} ${q(dir)} ${q(from)}`, p.root);
   await setup(p, dir, log);
   return dir;
 }
@@ -59,6 +72,7 @@ export async function taskWorktree(p: Project, taskId: string, log: (l: string) 
  */
 export async function releaseWorktree(p: Project, log: (l: string) => void): Promise<string> {
   const dir = path.join(HOME, "worktrees", p.id, "_release");
+  await ensureRepo(p, log);
   await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, p.root);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -105,8 +119,21 @@ export async function pushAll(p: Project, dir: string) {
   for (const remote of p.remotes) await run(`git push ${q(remote)} HEAD:${q(p.branch)}`, dir);
 }
 
+/**
+ * Cloud: task branch GitHub var thevne — pudhcha job ("ajun badal" / approve) navin machine var
+ * tithunach suru hoto. Production branch la hat nahi.
+ */
+export async function saveTaskBranch(p: Project, dir: string, taskId: string) {
+  if (CLOUD) await run(`git push ${q(p.remotes[0])} HEAD:refs/heads/${q(branchOf(taskId))}`, dir);
+}
+
 /** Reject — worktree ani branch kadha. */
 export async function dropTask(p: Project, taskId: string) {
+  if (CLOUD) {
+    await ensureRepo(p, () => {});
+    await sh(`git push ${q(p.remotes[0])} --delete ${q(branchOf(taskId))}`, p.root);
+    return;
+  }
   const dir = path.join(HOME, "worktrees", p.id, taskId);
   if (fs.existsSync(dir)) await sh(`git worktree remove --force ${q(dir)}`, p.root);
   await sh(`git branch -D ${q(branchOf(taskId))}`, p.root);

@@ -7,15 +7,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { db, now } from "./firebase.ts";
+import { GoogleAuth } from "google-auth-library";
+
+import { CLOUD, db, now, PROJECT_ID } from "./firebase.ts";
+import { q, run } from "./sh.ts";
 
 export type ProjectType = "web" | "mobile" | "webMobile" | "backend";
 
 export interface ProjectConfig {
   id: string;
   name: string;
-  /** Multisarv repo root pasun relative kinva absolute. */
+  /** Multisarv repo root pasun relative kinva absolute (Mac var). */
   repo: string;
+  /** GitHub `owner/name` — cloud job ithun clone karto. */
+  github?: string;
   /** Approve nantar ya sagalya remotes var push (pahila = fetch / merge cha base). */
   remotes: string[];
   /** Production branch — `ceo/<task>` ithun nighto ani ithech merge hoto. */
@@ -45,8 +50,14 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MULTISARV = path.resolve(HERE, "../..");
 const FILE = path.resolve(HERE, "../projects.json");
 
+const CLOUD_HOME = process.env.CEO_HOME || path.join(process.env.HOME ?? "/tmp", ".ceo-runner");
+
 export function loadProjects(): Project[] {
   const list = JSON.parse(fs.readFileSync(FILE, "utf8")) as ProjectConfig[];
+  if (CLOUD) {
+    // Cloud madhe mool checkout nahi — `ensureRepo` lagel tevha clone karto; push fakt GitHub (`origin`) var.
+    return list.filter((p) => p.github).map((p) => ({ ...p, remotes: ["origin"], root: path.join(CLOUD_HOME, "repos", p.id) }));
+  }
   return list
     .map((p) => ({ ...p, root: path.resolve(MULTISARV, p.repo) }))
     .filter((p) => {
@@ -54,6 +65,39 @@ export function loadProjects(): Project[] {
       if (!ok) console.warn(`⚠ ${p.id}: ${p.root} git repo nahi — sodla`);
       return ok;
     });
+}
+
+/**
+ * Cloud: repo clone (ekda). GitHub auth workflow madhla `git config url.insteadOf` (token) karto.
+ * Mac var kahich nahi — mool checkout adhich ahe.
+ */
+export async function ensureRepo(p: Project, log: (l: string) => void) {
+  if (!CLOUD || fs.existsSync(path.join(p.root, ".git"))) return;
+  if (!p.github) throw new Error(`${p.id}: projects.json madhe "github" nahi — cloud madhe clone karta yet nahi`);
+  log(`⤵ clone ${p.github}`);
+  fs.mkdirSync(path.dirname(p.root), { recursive: true });
+  await run(`git clone --no-tags --branch ${q(p.branch)} ${q(`https://github.com/${p.github}.git`)} ${q(p.root)}`, path.dirname(p.root));
+}
+
+const gauth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
+
+/** Git baherchi file (`copy`) cha Secret Manager naav — `npm run upload-file` hech vaparto. */
+export const fileSecret = (projectId: string, rel: string) => `ceo-file-${projectId}-${rel.replace(/[^A-Za-z0-9]+/g, "-")}`.slice(0, 255);
+
+/** Cloud: `copy` files Secret Manager madhun worktree madhe. Nasel tar sodun deto (Mac sarkhe). */
+export async function fetchCopyFiles(p: Project, dir: string, log: (l: string) => void) {
+  if (!p.copy?.length) return;
+  const client = await gauth.getClient();
+  for (const rel of p.copy ?? []) {
+    const url = `https://secretmanager.googleapis.com/v1/projects/${PROJECT_ID}/secrets/${fileSecret(p.id, rel)}/versions/latest:access`;
+    const res = await client.request<{ payload: { data: string } }>({ url, validateStatus: () => true });
+    if (res.status !== 200) {
+      log(`⚠ ${rel} Secret Manager madhe nahi (${res.status}) — sodli`);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), Buffer.from(res.data.payload.data, "base64"), { mode: 0o600 });
+  }
 }
 
 /** README / CLAUDE.md chi survat — project olkhayla madat. */

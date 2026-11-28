@@ -1,7 +1,7 @@
 {
   "name": "multisarv-ceo-runner",
   "private": true,
-  "description": "CEO agent runner — Mac var chalto, core `ceoTasks` uchalto ani Claude Code ne kaam karto",
+  "description": "CEO agent runner \u2014 Mac var chalto, core `ceoTasks` uchalto ani Claude Code ne kaam karto",
   "type": "module",
   "engines": {
     "node": ">=23.6"
@@ -9,7 +9,9 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/index.ts",
     "route": "node --env-file-if-exists=.env src/route-test.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "upload-file": "node --env-file-if-exists=.env src/upload-file.ts",
+    "cloud-fail": "node src/cloud-fail.ts"
   },
   "dependencies": {
     "firebase-admin": "^14.5.0",

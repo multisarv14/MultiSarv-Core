@@ -14,11 +14,12 @@ import type { DocumentReference } from "firebase-admin/firestore";
 
 import { claudeLabel } from "./auth.ts";
 import { claudeLogin, runAgent, type AgentResult } from "./claude.ts";
-import { db, now } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, taskWorktree } from "./git.ts";
+import { CLOUD, db, now, TASK_ID } from "./firebase.ts";
+import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
 import { loadProjects, publishProjects, type Project } from "./projects.ts";
 import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
+import { restoreSession, saveSession } from "./sessions.ts";
 import { run, sh } from "./sh.ts";
 
 type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
@@ -32,25 +33,30 @@ interface Task {
   cost?: number;
 }
 
-console.log(`🤖 Claude: ${await claudeLabel()}`);
-if (!claudeLogin().loggedIn) console.warn("⚠ Ya Mac var Claude login nahi — panel var API key mode asel tarach kaam hoil.");
+console.log(`🤖 Claude: ${await claudeLabel()}${CLOUD ? ` · cloud task ${TASK_ID}` : ""}`);
+if (!CLOUD && !claudeLogin().loggedIn) console.warn("⚠ Ya Mac var Claude login nahi — panel var API key mode asel tarach kaam hoil.");
 const projects = loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
-await publishProjects(projects);
-console.log(`✔ ${projects.length} projects: ${projects.map((p) => p.id).join(", ")}`);
+if (!CLOUD) {
+  await publishProjects(projects);
+  console.log(`✔ ${projects.length} projects: ${projects.map((p) => p.id).join(", ")}`);
+}
 
-// ── Heartbeat — panel "runner offline" dakhavto ───────────────────────
+// ── Heartbeat — panel "runner offline" dakhavto (fakt Mac) ────────────
 
 const runnerRef = db.collection("ceoRunner").doc("main");
 let busy: string | null = null;
-const beat = () => runnerRef.set({ host: os.hostname(), at: now(), busy }, { merge: true }).catch(console.error);
-beat();
-setInterval(beat, 30_000);
+const beat = () => (CLOUD ? Promise.resolve() : runnerRef.set({ host: os.hostname(), at: now(), busy }, { merge: true }).catch(console.error));
+if (!CLOUD) {
+  beat();
+  setInterval(beat, 30_000);
+}
 
 // Runner madhech band padla tar atakleli tasks — punha chalu karta yetil ("changes" / reject).
-for (const s of ["working", "deploying", "releasing"]) {
+// Cloud tasks GitHub Actions madhe chalu astil — tyanna hat nahi.
+for (const s of CLOUD ? [] : ["working", "deploying", "releasing"]) {
   const stuck = await db.collection("ceoTasks").where("status", "==", s).get();
-  for (const d of stuck.docs) {
+  for (const d of stuck.docs.filter((x) => x.get("runner") !== "cloud")) {
     await d.ref.update({ status: s === "releasing" ? "deployed" : "failed", progress: null, needsRunner: false, updatedAt: now() });
     await d.ref.collection("events").add({ role: "system", text: "Runner restart zala — he kaam adhurach rahila.", at: now() });
   }
@@ -60,22 +66,25 @@ for (const s of ["working", "deploying", "releasing"]) {
 
 let chain: Promise<void> = Promise.resolve();
 const queued = new Set<string>();
-db.collection("ceoTasks")
-  .where("needsRunner", "==", true)
-  .onSnapshot(
-    (snap) => {
-      for (const d of snap.docs) {
-        if (queued.has(d.id)) continue;
-        queued.add(d.id);
-        chain = chain.then(() => handle(d.ref)).finally(() => queued.delete(d.id));
-      }
-    },
-    (err) => {
-      console.error("✘ listener", err);
-      process.exit(1);
-    },
-  );
-console.log("👂 ceoTasks aikat ahe…");
+if (!CLOUD) {
+  db.collection("ceoTasks")
+    .where("needsRunner", "==", true)
+    .onSnapshot(
+      (snap) => {
+        for (const d of snap.docs) {
+          // Cloud tasks core function GitHub Actions kade pathavto — Mac ne uchalayche nahit.
+          if (queued.has(d.id) || d.get("runner") === "cloud") continue;
+          queued.add(d.id);
+          chain = chain.then(() => handle(d.ref)).finally(() => queued.delete(d.id));
+        }
+      },
+      (err) => {
+        console.error("✘ listener", err);
+        process.exit(1);
+      },
+    );
+  console.log("👂 ceoTasks aikat ahe…");
+}
 
 class Ctx {
   private lines: string[] = [];
@@ -221,13 +230,16 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
   const system = systemPrompt(p, await recent(ctx.id));
   ctx.log(`🤖 ${await claudeLabel()}`);
-  const resume = !!ctx.task.sessionId;
-  const sessionId = ctx.task.sessionId ?? randomUUID();
+  const had = ctx.task.sessionId;
+  // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
+  const resume = !!had && (await restoreSession(ctx.id, had));
+  const sessionId = resume ? had! : randomUUID();
+  const input = had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt;
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
   }
-  let res = await runAgent({ cwd: dir, prompt, system, sessionId, resume, onProgress: ctx.log });
+  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log });
   if (!res.ok && resume && !res.text) {
     // Juna session ya Mac var nahi — navin session, mool command sobat.
     const fresh = randomUUID();
@@ -242,6 +254,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       onProgress: ctx.log,
     });
   }
+  await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
   await ctx.set({ cost: (ctx.task.cost = (ctx.task.cost ?? 0) + res.cost) });
   if (!res.ok) throw new Error(`Agent atakla: ${res.text || "uttar nahi"}`);
   return res;
@@ -262,6 +275,7 @@ async function work(ctx: Ctx, instruction: string) {
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
 
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);
+  await saveTaskBranch(p, dir, ctx.id);
   const stat = (await diffStat(p, dir)).trim();
   if (!stat) {
     await ctx.set({ status: "failed", progress: null });
@@ -301,6 +315,7 @@ async function approve(ctx: Ctx) {
     const left = await sh(`git grep -l -e '^<<<<<<< ' -e '^>>>>>>> ' -- ${conflicts.map((f) => `'${f}'`).join(" ")}`, dir);
     if (left.code === 0) throw new Error(`Conflict sutle nahit: ${left.out.trim()}`);
     await commitAll(dir, `ceo: merge ${p.branch}`);
+    await saveTaskBranch(p, dir, ctx.id);
   }
 
   const failed = await runChecks(p, dir, ctx.log);
@@ -355,4 +370,11 @@ async function live(ctx: Ctx) {
   ctx.stopLog();
   await ctx.set({ status: "deployed", progress: null, liveAt: now() });
   await ctx.say("ceo", `🌍 ${p.name} live zala (${p.branch}).`);
+}
+
+// ── Cloud job — ekach task, mag band ──────────────────────────────────
+
+if (CLOUD) {
+  await handle(db.collection("ceoTasks").doc(TASK_ID!));
+  process.exit(0);
 }

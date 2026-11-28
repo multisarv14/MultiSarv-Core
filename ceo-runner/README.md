@@ -60,6 +60,31 @@ Test (kaam nahi, fakt olkh): `npm run route -- "garage app madhe job card la sea
 
 `npm start` punha kela ki panel cha dropdown taja hoto.
 
+## Cloud — Mac shivay (GitHub Actions)
+
+Panel → **Claude account** → **Cloud**. Pratyek command / action la core function `.github/workflows/ceo-task.yml`
+suru karto; job ha runner `CEO_TASK_ID` sobat chalavto (ekach task, mag band). Repo GitHub varun clone hoto,
+`ceo/<task>` branch GitHub var rahte (pudhcha job — "ajun badal" / approve — tithunach), Claude session core
+Storage (`ceo-sessions/`) madhe. Cloud madhe fakt API key (Claude login nahi).
+
+Ekda setup:
+
+1. **GitHub token** (fine-grained): Resource owner `MultiSarv-Main`, repos = MultiSarv-Core + projects che repos;
+   permissions **Contents: read/write**, **Actions: read/write**, Metadata: read.
+   Fine-grained token fakt *ekach* owner che repos ughdu shakto — `multisarv14/GarageGuru`, `sumit7617/*` sathi
+   te repos `MultiSarv-Main` madhe transfer kara (kinva tyanchya owner kadun vegla access).
+2. **Service account** (multisarv-core): roles Cloud Datastore User, Storage Object Admin,
+   Secret Manager Secret Accessor; ani jya Firebase projects var deploy / preview hoto (noai-17bdc,
+   multisarv-core, multisarv-mobileapps…) tithe Firebase Admin + Service Account User. JSON key banva.
+3. **GitHub secrets** (MultiSarv-Core → Settings → Secrets → Actions): `CEO_GITHUB_TOKEN`, `GCP_SA_KEY` (JSON).
+4. **Firebase secret** (core function ne job suru karayla): `firebase functions:secrets:set CEO_GITHUB_TOKEN --project multisarv-core`
+   — core deploy chya adhi.
+5. **Git baherchi files** (`copy`: .env.local, key.properties, keystore) Mac varun Secret Manager madhe:
+   `npm run upload-file -- --all` (file badalli ki punha).
+6. Workflow `main` var asava lagto (GitHub `workflow_dispatch` default branch varchech workflow chalavto), mag `./deploy.sh core hosting`.
+
+Job fail / timeout zala tar task "failed" hoto ani GitHub run cha link panel var disto.
+
 ## Claude account (panel tharavto)
 
 CEO page var **Claude account** card:

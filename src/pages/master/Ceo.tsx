@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Download, ExternalLink, Globe, KeyRound, Rocket, Send, Smartphone, Trash2 } from "lucide-react";
+import { ArrowLeft, Bot, Cloud, Download, ExternalLink, Globe, KeyRound, Rocket, Send, Smartphone, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import {
   sendCeoCommand,
   setCeoClaudeKey,
   setCeoClaudeMode,
+  setCeoRunner,
   useCeoClaude,
   useCeoEvents,
   useCeoProjects,
@@ -19,6 +20,7 @@ import {
   type CeoEvent,
   type CeoProject,
   type CeoStatus,
+  type CeoRunner,
   type CeoTask,
   type ClaudeMode,
 } from "@/api/ceo";
@@ -58,6 +60,8 @@ export function Ceo() {
   const projects = useCeoProjects();
   const tasks = useCeoTasks();
   const runner = useCeoRunner();
+  const claude = useCeoClaude();
+  const cloud = claude?.runner === "cloud";
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
   const selected = tasks?.find((x) => x.id === selectedId) ?? null;
@@ -73,9 +77,17 @@ export function Ceo() {
           </span>
         }
         description={t("ceo.subtitle")}
-        actions={runner?.online && <Badge tone="green" dot>{t("ceo.runnerOnline", { host: runner.host })}</Badge>}
+        actions={
+          cloud ? (
+            <Badge tone="green" dot>
+              {t("ceo.cloudOn")}
+            </Badge>
+          ) : (
+            runner?.online && <Badge tone="green" dot>{t("ceo.runnerOnline", { host: runner.host })}</Badge>
+          )
+        }
       />
-      {runner && !runner.online && (
+      {claude && !cloud && runner && !runner.online && (
         <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           {t("ceo.runnerOffline")}
         </div>
@@ -83,7 +95,7 @@ export function Ceo() {
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         <div className={cn("space-y-4", selected && "hidden lg:block")}>
-          <ClaudeCard tasks={tasks} />
+          <ClaudeCard tasks={tasks} claude={claude} />
           <Composer projects={projects ?? []} onSent={select} />
           <TaskList tasks={tasks} projects={projects ?? []} selectedId={selectedId} onSelect={select} />
         </div>
@@ -102,15 +114,14 @@ export function Ceo() {
 }
 
 /** Agent konta Claude account vaparto — Mac login kinva API key. Key fakt lihita yete, parat disat nahi. */
-function ClaudeCard({ tasks }: { tasks: CeoTask[] | null }) {
-  const claude = useCeoClaude();
+function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: ReturnType<typeof useCeoClaude> }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [key, setKey] = useState("");
-  const [busy, setBusy] = useState<"key" | "mode" | "remove" | null>(null);
+  const [busy, setBusy] = useState<"key" | "mode" | "runner" | "remove" | null>(null);
   const spent = (tasks ?? []).reduce((sum, x) => sum + x.cost, 0);
 
-  const run = async (kind: "key" | "mode" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
+  const run = async (kind: "key" | "mode" | "runner" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
     setBusy(kind);
     try {
       await fn();
@@ -136,6 +147,11 @@ function ClaudeCard({ tasks }: { tasks: CeoTask[] | null }) {
     if (mode === "apiKey" && !claude.hasKey) return setKeyOpen(true);
     run("mode", () => setCeoClaudeMode(mode));
   };
+  const changeRunner = (where: CeoRunner) => {
+    if (!claude || where === claude.runner) return;
+    if (where === "cloud" && !claude.hasKey) return setKeyOpen(true);
+    run("runner", () => setCeoRunner(where));
+  };
 
   return (
     <Card className="animate-rise space-y-3 p-4">
@@ -144,6 +160,19 @@ function ClaudeCard({ tasks }: { tasks: CeoTask[] | null }) {
           <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
         </p>
         {claude && (
+          <Segmented<CeoRunner>
+            value={claude.runner}
+            onChange={changeRunner}
+            options={[
+              { value: "mac", label: t("ceo.runner.mac") },
+              { value: "cloud", label: <span className="inline-flex items-center gap-1"><Cloud className="size-3.5" /> {t("ceo.runner.cloud")}</span> },
+            ]}
+          />
+        )}
+      </div>
+      {claude && claude.runner === "mac" && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-muted">{t("ceo.claude.account")}</span>
           <Segmented<ClaudeMode>
             value={claude.mode}
             onChange={changeMode}
@@ -152,13 +181,15 @@ function ClaudeCard({ tasks }: { tasks: CeoTask[] | null }) {
               { value: "apiKey", label: t("ceo.claude.apiKey") },
             ]}
           />
-        )}
-      </div>
+        </div>
+      )}
       {!claude ? (
         <Skeleton className="h-10" />
       ) : (
         <>
-          <p className="text-xs text-muted">{claude.mode === "apiKey" ? t("ceo.claude.apiKeyHint") : t("ceo.claude.loginHint")}</p>
+          <p className="text-xs text-muted">
+            {claude.runner === "cloud" ? t("ceo.runner.cloudHint") : claude.mode === "apiKey" ? t("ceo.claude.apiKeyHint") : t("ceo.claude.loginHint")}
+          </p>
           {claude.hasKey ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <Badge tone={claude.mode === "apiKey" ? "green" : "neutral"} dot>
@@ -457,7 +488,7 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
           <li className="flex gap-2 rounded-xl border border-dashed border-border p-3">
             <Spinner className="size-4 shrink-0" />
             <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
-              {task.progress ?? (task.waiting ? t("ceo.waiting") : t(`ceo.status.${task.status}` as MsgKey))}
+              {task.progress ?? (task.waiting ? t(task.runner === "cloud" ? "ceo.waitingCloud" : "ceo.waiting") : t(`ceo.status.${task.status}` as MsgKey))}
             </pre>
           </li>
         )}

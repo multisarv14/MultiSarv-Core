@@ -1,10 +1,12 @@
 /**
- * CEO agent — super admin command deto, Mac varcha runner (`ceo-runner/`) kaam karto.
+ * CEO agent — super admin command deto, runner (`ceo-runner/`) kaam karto: Mac var kinva cloud madhe
+ * (GitHub Actions `.github/workflows/ceo-task.yml`, panel → Claude account → "Cloud").
  *
  * `ceoTasks/{id}` = ek command; `events` subcollection = sambhashan (tumhi / CEO / system).
  * Panel fakt he callables vaparto; runner Admin SDK ne `needsRunner == true` tasks uchalto.
  * Merge / push / deploy nehmi `approve` nantarch — runner swatahun karat nahi.
  */
+import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 
 import { pushTo } from "./push.js";
@@ -33,6 +35,50 @@ const ALLOWED: Record<Action, CeoStatus[]> = {
   live: ["deployed"],
 };
 
+/** Cloud job suru karayla — fine-grained token (Actions: read/write ya repo var). */
+const GITHUB_TOKEN = defineSecret("CEO_GITHUB_TOKEN");
+const WORKFLOW_REPO = process.env.CEO_WORKFLOW_REPO ?? "MultiSarv-Main/MultiSarv-Core";
+const WORKFLOW_REF = process.env.CEO_WORKFLOW_REF ?? "main";
+
+type Runner = "mac" | "cloud";
+
+/** Panel cha nivad (`ceoSettings/claude.runner`). Cloud la API key lagte — nasel tar Mac. */
+async function currentRunner(): Promise<Runner> {
+  const d = (await db.collection("ceoSettings").doc("claude").get()).data();
+  return d?.runner === "cloud" && d?.hasKey === true ? "cloud" : "mac";
+}
+
+/**
+ * GitHub Actions job suru. Jamla nahi tar task "failed" + karan — command ranget atkun rahat nahi.
+ * Job swatah task `needsRunner` tapasun uchalto (Mac runner `runner: "cloud"` tasks sodto).
+ */
+async function dispatchCloud(taskId: string, fresh: boolean) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-task.yml/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${GITHUB_TOKEN.value()}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    body: JSON.stringify({ ref: WORKFLOW_REF, inputs: { task_id: taskId } }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch((err) => {
+    console.error("ceo dispatch", err);
+    return null;
+  });
+  if (res?.ok) {
+    await ref.update({ cloudAt: now() });
+    return;
+  }
+  const detail = res ? `${res.status} ${(await res.text()).slice(0, 300)}` : "network";
+  console.error("ceo dispatch", detail);
+  // Navin command → failed; action (approve / apk…) → adhicha status tasach, punha prayatna karta yeto.
+  await ref.update({ ...(fresh && { status: "failed" }), needsRunner: false, pending: null, progress: null, updatedAt: now() });
+  await ref.collection("events").add({ role: "system", text: `✘ Cloud job suru zala nahi (GitHub: ${detail.slice(0, 200)})`, error: true, at: now() });
+  fail("unavailable", "ceoCloudDispatch");
+}
+
 const projectId = (v: unknown) =>
   typeof v === "string" && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail("invalid-argument", "ceoBadProject");
 
@@ -43,11 +89,13 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid && !(await db.collection("ceoProjects").doc(pid).get()).exists) fail("not-found", "ceoBadProject");
 
+  const runner = await currentRunner();
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
   batch.set(task, {
     command,
     projectId: pid,
+    runner,
     status: "routing" satisfies CeoStatus,
     pending: null,
     needsRunner: true,
@@ -61,8 +109,9 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   });
   batch.set(task.collection("events").doc(), { role: "you", text: command, at: now() });
   await batch.commit();
+  if (runner === "cloud") await dispatchCloud(task.id, true);
   return { id: task.id };
-});
+}, [GITHUB_TOKEN]);
 
 export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string }>(async (req) => {
   await requireSuper(req);
@@ -73,6 +122,7 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
 
   const ref = db.collection("ceoTasks").doc(taskId);
+  const runner = await currentRunner();
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail("not-found", "ceoBadTask");
@@ -83,13 +133,15 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     tx.update(ref, {
       pending: { action, text, projectId: pid },
       needsRunner: true,
+      runner,
       ...(pid && { projectId: pid }),
       updatedAt: now(),
     });
     tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, at: now() });
   });
+  if (runner === "cloud") await dispatchCloud(taskId, false);
   return { ok: true };
-});
+}, [GITHUB_TOKEN]);
 
 /** Tumchi vaat pahanare status — phone var push (preview tayar, project vicharla, deploy zala, fail). */
 const NOTIFY: Partial<Record<CeoStatus, string>> = {

@@ -90,16 +90,30 @@ export const ceoClaudeMode = callable<{ mode?: string }>(async (req) => {
   const by = await requireSuper(req);
   const mode = req.data.mode as ClaudeMode;
   if (mode !== "login" && mode !== "apiKey") fail("invalid-argument", "ceoBadAction");
-  if (mode === "apiKey" && (await settings().get()).get("hasKey") !== true) fail("failed-precondition", "ceoKeyMissing");
+  const cur = (await settings().get()).data();
+  if (mode === "apiKey" && cur?.hasKey !== true) fail("failed-precondition", "ceoKeyMissing");
+  // Cloud madhe Claude login nahi — tithe fakt API key.
+  if (mode === "login" && cur?.runner === "cloud") fail("failed-precondition", "ceoCloudNeedsKey");
   await settings().set({ mode, updatedAt: now() }, { merge: true });
   await audit(by, "ceo.claudeMode", { uid: by.uid, email: by.me.email }, { mode });
+  return { ok: true };
+});
+
+/** Kaam kuthe — Mac runner kinva cloud (GitHub Actions). Cloud = API key mode. */
+export const ceoRunnerWhere = callable<{ runner?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const runner = req.data.runner;
+  if (runner !== "mac" && runner !== "cloud") fail("invalid-argument", "ceoBadAction");
+  if (runner === "cloud" && (await settings().get()).get("hasKey") !== true) fail("failed-precondition", "ceoKeyMissing");
+  await settings().set({ runner, ...(runner === "cloud" && { mode: "apiKey" satisfies ClaudeMode }), updatedAt: now() }, { merge: true });
+  await audit(by, "ceo.runner", { uid: by.uid, email: by.me.email }, { runner });
   return { ok: true };
 });
 
 export const ceoRemoveClaudeKey = callable(async (req) => {
   const by = await requireSuper(req);
   await destroyOld(null);
-  await settings().set({ mode: "login" satisfies ClaudeMode, hasKey: false, last4: null, version: null, updatedAt: now() }, { merge: true });
+  await settings().set({ mode: "login" satisfies ClaudeMode, runner: "mac", hasKey: false, last4: null, version: null, updatedAt: now() }, { merge: true });
   await audit(by, "ceo.claudeKey.remove", { uid: by.uid, email: by.me.email });
   return { ok: true };
 });

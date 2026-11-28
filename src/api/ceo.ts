@@ -39,6 +39,8 @@ export interface CeoTask {
   status: CeoStatus;
   /** Runner ne ajun uchalli nahi. */
   waiting: boolean;
+  /** Kuthe chalte — Mac runner kinva cloud (GitHub Actions). */
+  runner: CeoRunner;
   match: { confidence: number; reason: string; candidates: string[] } | null;
   previewUrl: string | null;
   apkUrl: string | null;
@@ -67,6 +69,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   projectId: str(d.projectId),
   status: (d.status as CeoStatus) ?? "routing",
   waiting: d.needsRunner === true,
+  runner: d.runner === "cloud" ? "cloud" : "mac",
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),
   apkUrl: str(d.apkUrl),
@@ -159,9 +162,12 @@ export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: str
 
 /** CEO agent cha Claude account (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export type ClaudeMode = "login" | "apiKey";
+export type CeoRunner = "mac" | "cloud";
 
 export interface CeoClaude {
   mode: ClaudeMode;
+  /** Cloud fakt API key sobat. */
+  runner: CeoRunner;
   hasKey: boolean;
   last4: string | null;
   setByName: string | null;
@@ -175,6 +181,7 @@ export const useCeoClaude = () =>
         const d = snap.data() ?? {};
         set({
           mode: d.mode === "apiKey" && d.hasKey === true ? "apiKey" : "login",
+          runner: d.runner === "cloud" && d.hasKey === true ? "cloud" : "mac",
           hasKey: d.hasKey === true,
           last4: str(d.last4),
           setByName: str(d.setByName),
@@ -187,3 +194,4 @@ export const useCeoClaude = () =>
 export const setCeoClaudeKey = (key: string) => callCore<{ last4: string }>("ceoSetClaudeKey", { key });
 export const setCeoClaudeMode = (mode: ClaudeMode) => callCore("ceoClaudeMode", { mode });
 export const removeCeoClaudeKey = () => callCore("ceoRemoveClaudeKey", {});
+export const setCeoRunner = (runner: CeoRunner) => callCore("ceoRunnerWhere", { runner });
