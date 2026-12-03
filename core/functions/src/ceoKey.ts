@@ -59,15 +59,22 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
   if (!KEY.test(key)) fail("invalid-argument", "ceoKeyFormat");
   await checkKey(key);
 
-  // Pahilyanda secret nasel tar banva (409 = adhich ahe).
-  await sm(`https://secretmanager.googleapis.com/v1/projects/${project()}/secrets?secretId=${SECRET}`, {
-    method: "POST",
-    body: { replication: { automatic: {} }, labels: { owner: "ceo-agent" } },
-  }, [409]);
-  const version = await sm<{ name: string }>(secretUrl(":addVersion"), {
-    method: "POST",
-    body: { payload: { data: Buffer.from(key, "utf8").toString("base64") } },
-  });
+  // Adhi version add kara; secret nasel (404) tarach banva. Function la fakt ya secret var
+  // "Secret Version Manager" role ahe — secret adhich asla tari Google create la 403 deto, 409 nahi.
+  const addVersion = () =>
+    sm<{ name: string }>(secretUrl(":addVersion"), {
+      method: "POST",
+      body: { payload: { data: Buffer.from(key, "utf8").toString("base64") } },
+    }, [404]);
+  let version = await addVersion();
+  if (!version) {
+    await sm(`https://secretmanager.googleapis.com/v1/projects/${project()}/secrets?secretId=${SECRET}`, {
+      method: "POST",
+      body: { replication: { automatic: {} }, labels: { owner: "ceo-agent" } },
+    }, [409]);
+    version = await addVersion();
+    if (!version) fail("internal", "ceoKeySaveFailed");
+  }
   await destroyOld(version!.name);
 
   await settings().set({
