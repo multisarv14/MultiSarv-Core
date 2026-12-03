@@ -1,77 +1,37 @@
 /**
- * Claude kasa chalvaycha — panel cha `ceoSettings/claude` tharavto:
- *  - `login`  → ya Mac cha `claude` login (subscription);
- *  - `apiKey` → Secret Manager `CEO_CLAUDE_API_KEY` (panel madhe takleli key), `ANTHROPIC_API_KEY` mhanun.
- * Pratyek `claude` chalvnyapurvi `claudeEnv()` — mode / key badalli tar pudhchya call la lagu.
+ * Claude fakt API key ne — panel madhe takleli key Google Secret Manager (`CEO_CLAUDE_API_KEY`, core project)
+ * madhe; `ceoSettings/claude.version` kontya version ne te sangto. Pratyek `claude` chalvnyapurvi `claudeEnv()`.
+ * (Mac / subscription login aata vaparat nahi — sagla kaam cloud job madhe.)
  */
 import { GoogleAuth } from "google-auth-library";
 
-import { claudeLogin } from "./claude.ts";
 import { db, PROJECT_ID } from "./firebase.ts";
 
-type Mode = "login" | "apiKey";
-interface Settings {
-  mode: Mode;
-  version: string | null;
-  last4: string | null;
-}
-
-let settings: Settings = { mode: "login", version: null, last4: null };
-let ready: Promise<void>;
-{
-  let resolve!: () => void;
-  ready = new Promise<void>((r) => (resolve = r));
-  db.collection("ceoSettings")
-    .doc("claude")
-    .onSnapshot(
-      (snap) => {
-        const d = snap.data() ?? {};
-        settings = {
-          mode: d.mode === "apiKey" && d.hasKey === true ? "apiKey" : "login",
-          version: typeof d.version === "string" ? d.version : null,
-          last4: typeof d.last4 === "string" ? d.last4 : null,
-        };
-        resolve();
-      },
-      (err) => {
-        console.error("✘ ceoSettings", err);
-        resolve();
-      },
-    );
-}
-
 const gauth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
-let cached: { version: string; key: string } | null = null;
+let cached: { version: string; key: string; last4: string } | null = null;
 
-async function readKey(version: string): Promise<string> {
-  if (cached?.version === version) return cached.key;
+async function current(): Promise<{ version: string; key: string; last4: string }> {
+  const d = (await db.collection("ceoSettings").doc("claude").get()).data() ?? {};
+  const version = d.hasKey === true && typeof d.version === "string" ? d.version : null;
+  if (!version) throw new Error("Claude API key nahi — CEO screen var Claude account → API key taka.");
+  if (cached?.version === version) return cached;
   const client = await gauth.getClient();
   const url = `https://secretmanager.googleapis.com/v1/projects/${PROJECT_ID}/secrets/CEO_CLAUDE_API_KEY/versions/${version}:access`;
   const res = await client.request<{ payload: { data: string } }>({ url, validateStatus: () => true });
-  if (res.status !== 200) {
-    throw new Error(`Claude API key Secret Manager madhun milali nahi (${res.status}). Ya Mac chya Google account la "Secret Manager Secret Accessor" lagto.`);
-  }
+  if (res.status !== 200) throw new Error(`Claude API key Secret Manager madhun milali nahi (${res.status}).`);
   const key = Buffer.from(res.data.payload.data, "base64").toString("utf8");
-  cached = { version, key };
-  return key;
+  cached = { version, key, last4: String(d.last4 ?? key.slice(-4)) };
+  return cached;
 }
 
-/** Sadhya kontya account ne — panel var / log madhe dakhavayla. */
+/** Log madhe — kontya key ne. */
 export async function claudeLabel(): Promise<string> {
-  await ready;
-  return settings.mode === "apiKey" ? `API key …${settings.last4 ?? ""}` : `Claude login (${claudeLogin().label})`;
+  return current()
+    .then((c) => `API key …${c.last4}`)
+    .catch((e: Error) => e.message);
 }
 
-/** `claude` process la env — mode nusar key ghalto kinva kadhto. */
+/** `claude` process la env — key `ANTHROPIC_API_KEY` mhanun. */
 export async function claudeEnv(): Promise<NodeJS.ProcessEnv> {
-  await ready;
-  if (settings.mode === "apiKey" && settings.version) {
-    return { ...process.env, ANTHROPIC_API_KEY: await readKey(settings.version) };
-  }
-  if (!claudeLogin().loggedIn) {
-    throw new Error("Ya Mac var Claude login nahi. Panel var API key taka kinva Mac var `claude` → /login kara.");
-  }
-  // Login mode madhe `.env` madhli juni key chukun vaparli jau naye.
-  const { ANTHROPIC_API_KEY: _drop, ...env } = process.env;
-  return env;
+  return { ...process.env, ANTHROPIC_API_KEY: (await current()).key };
 }

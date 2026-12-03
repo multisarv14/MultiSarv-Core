@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { toDate } from "@/context/session";
 import { callCore, core, errorMessage } from "@/lib/firebase";
 
-/** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani Mac varcha runner. */
+/** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
   | "routing"
   | "needsProject"
@@ -15,7 +15,8 @@ export type CeoStatus =
   | "deployed"
   | "releasing"
   | "rejected"
-  | "failed";
+  | "failed"
+  | "done";
 
 export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
 
@@ -28,6 +29,7 @@ export interface CeoProject {
   type: "web" | "mobile" | "webMobile" | "backend";
   context: string;
   branch: string;
+  github: string | null;
   web: boolean;
   mobile: boolean;
 }
@@ -36,11 +38,11 @@ export interface CeoTask {
   id: string;
   command: string;
   projectId: string | null;
+  /** `command` · `addProject` (juna repo) · `newProject`. */
+  kind: "command" | "addProject" | "newProject";
   status: CeoStatus;
-  /** Runner ne ajun uchalli nahi. */
+  /** Cloud job ne ajun uchalli nahi. */
   waiting: boolean;
-  /** Kuthe chalte — Mac runner kinva cloud (GitHub Actions). */
-  runner: CeoRunner;
   match: { confidence: number; reason: string; candidates: string[] } | null;
   previewUrl: string | null;
   apkUrl: string | null;
@@ -68,8 +70,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
   status: (d.status as CeoStatus) ?? "routing",
+  kind: d.kind === "addProject" || d.kind === "newProject" ? d.kind : "command",
   waiting: d.needsRunner === true,
-  runner: d.runner === "cloud" ? "cloud" : "mac",
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),
   apkUrl: str(d.apkUrl),
@@ -96,7 +98,14 @@ export const useCeoProjects = () =>
   useLive<CeoProject[]>(
     (set) =>
       onSnapshot(collection(core().db, "ceoProjects"), (snap) =>
-        set(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CeoProject, "id">) })).sort((a, b) => a.name.localeCompare(b.name))),
+        set(
+          snap.docs
+            .map((d) => {
+              const x = d.data();
+              return { id: d.id, name: String(x.name ?? d.id), type: x.type, context: String(x.context ?? ""), branch: String(x.branch ?? "main"), github: str(x.github), web: x.web === true, mobile: x.mobile === true };
+            })
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        ),
         showError,
       ),
     [],
@@ -136,38 +145,14 @@ export const useCeoEvents = (taskId: string) =>
     [taskId],
   );
 
-/** Runner cha heartbeat (30s) — 90s peksha juna = offline. */
-export function useCeoRunner() {
-  const runner = useLive<{ at: Date | null; host: string; busy: string | null }>(
-    (set) =>
-      onSnapshot(doc(core().db, "ceoRunner", "main"), (snap) => {
-        const d = snap.data() ?? {};
-        set({ at: toDate(d.at), host: String(d.host ?? ""), busy: str(d.busy) });
-      }, showError),
-    [],
-  );
-  const [nowMs, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  return runner && { ...runner, online: !!runner.at && nowMs - runner.at.getTime() < 90_000 };
-}
-
 export const sendCeoCommand = (command: string, projectId: string | null) =>
   callCore<{ id: string }>("ceoCommand", { command, projectId });
 
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra });
 
-/** CEO agent cha Claude account (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
-export type ClaudeMode = "login" | "apiKey";
-export type CeoRunner = "mac" | "cloud";
-
+/** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {
-  mode: ClaudeMode;
-  /** Cloud fakt API key sobat. */
-  runner: CeoRunner;
   hasKey: boolean;
   last4: string | null;
   setByName: string | null;
@@ -179,19 +164,55 @@ export const useCeoClaude = () =>
     (set) =>
       onSnapshot(doc(core().db, "ceoSettings", "claude"), (snap) => {
         const d = snap.data() ?? {};
-        set({
-          mode: d.mode === "apiKey" && d.hasKey === true ? "apiKey" : "login",
-          runner: d.runner === "cloud" && d.hasKey === true ? "cloud" : "mac",
-          hasKey: d.hasKey === true,
-          last4: str(d.last4),
-          setByName: str(d.setByName),
-          setAt: toDate(d.setAt),
-        });
+        set({ hasKey: d.hasKey === true, last4: str(d.last4), setByName: str(d.setByName), setAt: toDate(d.setAt) });
       }, showError),
     [],
   );
 
 export const setCeoClaudeKey = (key: string) => callCore<{ last4: string }>("ceoSetClaudeKey", { key });
-export const setCeoClaudeMode = (mode: ClaudeMode) => callCore("ceoClaudeMode", { mode });
 export const removeCeoClaudeKey = () => callCore("ceoRemoveClaudeKey", {});
-export const setCeoRunner = (runner: CeoRunner) => callCore("ceoRunnerWhere", { runner });
+
+// ── Projects jodne / banvne ──────────────────────────────────────────
+
+export interface CeoRepo {
+  github: string;
+  branch: string;
+  empty: boolean;
+  private: boolean;
+  pushedAt: string;
+  description: string | null;
+}
+
+/** GitHub var asle pan CEO madhe nasleli repos. */
+export const listCeoRepos = () => callCore<{ repos: CeoRepo[] }>("ceoRepos", {}).then((r) => r.repos);
+
+export const addCeoProject = (github: string, branch: string | null) => callCore<{ id: string }>("ceoAddProject", { github, branch });
+
+export type CeoNewKind = "website" | "webapp" | "mobile" | "webMobile";
+
+export const newCeoProject = (name: string, kind: CeoNewKind, idea: string) => callCore<{ id: string }>("ceoNewProject", { name, kind, idea });
+
+// ── Shiklele niyam ───────────────────────────────────────────────────
+
+export interface CeoLesson {
+  id: string;
+  text: string;
+  /** `manual` = tumhi lihilela; nahitar konta task. */
+  source: string | null;
+  createdAt: Date | null;
+}
+
+/** `projectId` null = sagalya projects che (`ceoLessons`). */
+export const useCeoLessons = (projectId: string | null) =>
+  useLive<CeoLesson[]>(
+    (set) =>
+      onSnapshot(
+        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(100)),
+        (snap) => set(snap.docs.map((d) => ({ id: d.id, text: String(d.get("text") ?? ""), source: str(d.get("source")), createdAt: toDate(d.get("createdAt")) }))),
+        showError,
+      ),
+    [projectId],
+  );
+
+export const addCeoLesson = (projectId: string | null, text: string) => callCore("ceoLesson", { action: "add", projectId, text });
+export const deleteCeoLesson = (projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });

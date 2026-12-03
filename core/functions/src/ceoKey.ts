@@ -1,15 +1,13 @@
 /**
- * CEO agent cha Claude account — Mac varcha `claude` login kinva Anthropic API key.
+ * CEO agent cha Claude account — Anthropic API key (fakt hich; cloud job Mac login vapru shakat nahi).
  *
  * Key Firestore madhe kadhich nahi: Google Secret Manager (`CEO_CLAUDE_API_KEY`, core project) madhe navin
- * version. Runner (ani pudhe cloud job) tithun vachto. `ceoSettings/claude` madhe fakt mode, shevatche 4 akshar ani
+ * version. Cloud job tithun vachto. `ceoSettings/claude` madhe fakt shevatche 4 akshar, version ani
  * kon / kadhi — panel hech dakhavto. Function la key fakt lihita yete (vachaychi garaj nahi).
  */
 import { GoogleAuth } from "google-auth-library";
 
 import { audit, callable, db, fail, now, requireSuper } from "./shared.js";
-
-export type ClaudeMode = "login" | "apiKey";
 
 const SECRET = "CEO_CLAUDE_API_KEY";
 const settings = () => db.collection("ceoSettings").doc("claude");
@@ -73,7 +71,8 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
   await destroyOld(version!.name);
 
   await settings().set({
-    mode: "apiKey" satisfies ClaudeMode,
+    mode: "apiKey",
+    runner: "cloud",
     hasKey: true,
     last4: key.slice(-4),
     version: version!.name.split("/").pop(),
@@ -86,34 +85,10 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
   return { last4: key.slice(-4) };
 });
 
-export const ceoClaudeMode = callable<{ mode?: string }>(async (req) => {
-  const by = await requireSuper(req);
-  const mode = req.data.mode as ClaudeMode;
-  if (mode !== "login" && mode !== "apiKey") fail("invalid-argument", "ceoBadAction");
-  const cur = (await settings().get()).data();
-  if (mode === "apiKey" && cur?.hasKey !== true) fail("failed-precondition", "ceoKeyMissing");
-  // Cloud madhe Claude login nahi — tithe fakt API key.
-  if (mode === "login" && cur?.runner === "cloud") fail("failed-precondition", "ceoCloudNeedsKey");
-  await settings().set({ mode, updatedAt: now() }, { merge: true });
-  await audit(by, "ceo.claudeMode", { uid: by.uid, email: by.me.email }, { mode });
-  return { ok: true };
-});
-
-/** Kaam kuthe — Mac runner kinva cloud (GitHub Actions). Cloud = API key mode. */
-export const ceoRunnerWhere = callable<{ runner?: string }>(async (req) => {
-  const by = await requireSuper(req);
-  const runner = req.data.runner;
-  if (runner !== "mac" && runner !== "cloud") fail("invalid-argument", "ceoBadAction");
-  if (runner === "cloud" && (await settings().get()).get("hasKey") !== true) fail("failed-precondition", "ceoKeyMissing");
-  await settings().set({ runner, ...(runner === "cloud" && { mode: "apiKey" satisfies ClaudeMode }), updatedAt: now() }, { merge: true });
-  await audit(by, "ceo.runner", { uid: by.uid, email: by.me.email }, { runner });
-  return { ok: true };
-});
-
 export const ceoRemoveClaudeKey = callable(async (req) => {
   const by = await requireSuper(req);
   await destroyOld(null);
-  await settings().set({ mode: "login" satisfies ClaudeMode, runner: "mac", hasKey: false, last4: null, version: null, updatedAt: now() }, { merge: true });
+  await settings().set({ hasKey: false, last4: null, version: null, updatedAt: now() }, { merge: true });
   await audit(by, "ceo.claudeKey.remove", { uid: by.uid, email: by.me.email });
   return { ok: true };
 });

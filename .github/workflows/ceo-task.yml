@@ -2,8 +2,9 @@
 # ha workflow pratyek command / action sathi suru karto; job ekach task karun band hoto.
 #
 # Lagnare repo secrets (Settings → Secrets and variables → Actions):
-#   CEO_GITHUB_TOKEN — fine-grained token: projects che repos clone + push (Contents: read/write)
-#   GCP_SA_KEY       — multisarv-core service account JSON (Firestore, Storage, Secret Manager, deploy)
+#   CEO_GITHUB_TOKEN — multisarv14 cha fine-grained token (All repositories): clone, push, navin repo banvne
+#   GCP_SA_KEY       — ceo-agent@multisarv-core service account JSON (Firestore, Storage, Secret Manager,
+#                      Organization var navin Firebase project, deploy)
 name: CEO task
 run-name: "CEO · ${{ inputs.task_id }}"
 
@@ -65,6 +66,8 @@ jobs:
 
       - name: Runner
         working-directory: ceo-runner
+        env:
+          CEO_GITHUB_TOKEN: ${{ secrets.CEO_GITHUB_TOKEN }}
         run: |
           npm ci --no-audit --no-fund
           npm start

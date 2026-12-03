@@ -4,6 +4,7 @@
  *  - Mobile preview: release APK (arm64) → core Storage → download link.
  */
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 
 import { bucket, BUCKET } from "./firebase.ts";
@@ -22,12 +23,28 @@ export async function runChecks(p: Project, dir: string, log: Log): Promise<stri
   return null;
 }
 
+/**
+ * Repo madhe `firebase.json` nasel ani `web.public` dila tar SPA cha tatpurta config — deploy purta,
+ * nantar kadhto (git madhe jau naye).
+ */
+async function withHosting<T>(p: Project, dir: string, fn: () => Promise<T>): Promise<T> {
+  const file = path.join(dir, "firebase.json");
+  if (fs.existsSync(file) || !p.web?.public) return fn();
+  const hosting = { public: p.web.public, ignore: ["firebase.json", "**/.*", "**/node_modules/**"], rewrites: [{ source: "**", destination: "/index.html" }] };
+  fs.writeFileSync(file, `${JSON.stringify({ hosting }, null, 2)}\n`);
+  try {
+    return await fn();
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
 export async function webPreview(p: Project, dir: string, taskId: string, log: Log): Promise<string> {
   const web = p.web!;
   const channel = `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
-  const out = await run(`firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir);
+  const out = await withHosting(p, dir, () => run(`firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir));
   const url = out.match(new RegExp(`https://[^\\s"]+--${channel}-[^\\s"]+\\.web\\.app`))?.[0];
   if (!url) throw new Error(`Preview URL milala nahi:\n${tail(out, 1000)}`);
   return url;
@@ -37,7 +54,7 @@ export async function webPreview(p: Project, dir: string, taskId: string, log: L
 export async function webLive(p: Project, dir: string, log: Log) {
   const web = p.web!;
   log("🚀 hosting deploy");
-  await run(`firebase deploy --only ${q(web.only ? `hosting:${web.only}` : "hosting")} --project ${q(web.firebaseProject)}`, dir);
+  await withHosting(p, dir, () => run(`firebase deploy --only ${q(web.only ? `hosting:${web.only}` : "hosting")} --project ${q(web.firebaseProject)}`, dir));
 }
 
 /**

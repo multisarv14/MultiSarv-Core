@@ -1,33 +1,36 @@
-import { ArrowLeft, Bot, Cloud, Download, ExternalLink, Globe, KeyRound, Rocket, Send, Smartphone, Trash2 } from "lucide-react";
+import { ArrowLeft, Bot, Brain, Cloud, Download, ExternalLink, FolderGit2, Globe, KeyRound, Layers, Monitor, Plus, Rocket, Send, Smartphone, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
+  addCeoLesson,
+  addCeoProject,
   CEO_BUSY,
   ceoAction,
+  deleteCeoLesson,
+  listCeoRepos,
+  newCeoProject,
   removeCeoClaudeKey,
   sendCeoCommand,
   setCeoClaudeKey,
-  setCeoClaudeMode,
-  setCeoRunner,
   useCeoClaude,
   useCeoEvents,
+  useCeoLessons,
   useCeoProjects,
-  useCeoRunner,
   useCeoTasks,
   type CeoAction,
   type CeoEvent,
+  type CeoNewKind,
   type CeoProject,
+  type CeoRepo,
   type CeoStatus,
-  type CeoRunner,
   type CeoTask,
-  type ClaudeMode,
 } from "@/api/ceo";
 import { PageHeader } from "@/components/ui/data";
 import { rise } from "@/components/ui/motion";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
-import { Badge, Button, Card, EmptyState, Input, Segmented, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
+import { Badge, Button, Card, EmptyState, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -43,6 +46,7 @@ const STATUS_TONE: Record<CeoStatus, Tone> = {
   releasing: "blue",
   rejected: "neutral",
   failed: "red",
+  done: "green",
 };
 
 const StatusBadge = ({ status }: { status: CeoStatus }) => (
@@ -55,13 +59,11 @@ const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status)
 
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 
-/** Super Admin → CEO agent: command dya, preview bagha, deploy / web live / APK. Phone var pan. */
+/** Super Admin → CEO agent: command dya, preview bagha, deploy / web live / APK; projects joda / banva. Phone var pan. */
 export function Ceo() {
   const projects = useCeoProjects();
   const tasks = useCeoTasks();
-  const runner = useCeoRunner();
   const claude = useCeoClaude();
-  const cloud = claude?.runner === "cloud";
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
   const selected = tasks?.find((x) => x.id === selectedId) ?? null;
@@ -78,24 +80,23 @@ export function Ceo() {
         }
         description={t("ceo.subtitle")}
         actions={
-          cloud ? (
+          claude?.hasKey && (
             <Badge tone="green" dot>
-              {t("ceo.cloudOn")}
+              <Cloud className="size-3.5" /> {t("ceo.cloudOn")}
             </Badge>
-          ) : (
-            runner?.online && <Badge tone="green" dot>{t("ceo.runnerOnline", { host: runner.host })}</Badge>
           )
         }
       />
-      {claude && !cloud && runner && !runner.online && (
+      {claude && !claude.hasKey && (
         <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
-          {t("ceo.runnerOffline")}
+          {t("ceo.needKey")}
         </div>
       )}
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         <div className={cn("space-y-4", selected && "hidden lg:block")}>
           <ClaudeCard tasks={tasks} claude={claude} />
+          <ProjectsCard projects={projects} onSent={select} />
           <Composer projects={projects ?? []} onSent={select} />
           <TaskList tasks={tasks} projects={projects ?? []} selectedId={selectedId} onSelect={select} />
         </div>
@@ -113,15 +114,15 @@ export function Ceo() {
   );
 }
 
-/** Agent konta Claude account vaparto — Mac login kinva API key. Key fakt lihita yete, parat disat nahi. */
+/** Agent cha Claude API key. Key fakt lihita yete, parat disat nahi. */
 function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: ReturnType<typeof useCeoClaude> }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [key, setKey] = useState("");
-  const [busy, setBusy] = useState<"key" | "mode" | "runner" | "remove" | null>(null);
+  const [busy, setBusy] = useState<"key" | "remove" | null>(null);
   const spent = (tasks ?? []).reduce((sum, x) => sum + x.cost, 0);
 
-  const run = async (kind: "key" | "mode" | "runner" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
+  const run = async (kind: "key" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
     setBusy(kind);
     try {
       await fn();
@@ -142,57 +143,20 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
       closeKey();
       toast.success(t("ceo.claude.saved"));
     });
-  const changeMode = (mode: ClaudeMode) => {
-    if (!claude || mode === claude.mode) return;
-    if (mode === "apiKey" && !claude.hasKey) return setKeyOpen(true);
-    run("mode", () => setCeoClaudeMode(mode));
-  };
-  const changeRunner = (where: CeoRunner) => {
-    if (!claude || where === claude.runner) return;
-    if (where === "cloud" && !claude.hasKey) return setKeyOpen(true);
-    run("runner", () => setCeoRunner(where));
-  };
 
   return (
     <Card className="animate-rise space-y-3 p-4">
-      <div className="flex items-center justify-between gap-2">
-        <p className="flex items-center gap-2 text-sm font-semibold">
-          <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
-        </p>
-        {claude && (
-          <Segmented<CeoRunner>
-            value={claude.runner}
-            onChange={changeRunner}
-            options={[
-              { value: "mac", label: t("ceo.runner.mac") },
-              { value: "cloud", label: <span className="inline-flex items-center gap-1"><Cloud className="size-3.5" /> {t("ceo.runner.cloud")}</span> },
-            ]}
-          />
-        )}
-      </div>
-      {claude && claude.runner === "mac" && (
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="text-muted">{t("ceo.claude.account")}</span>
-          <Segmented<ClaudeMode>
-            value={claude.mode}
-            onChange={changeMode}
-            options={[
-              { value: "login", label: t("ceo.claude.login") },
-              { value: "apiKey", label: t("ceo.claude.apiKey") },
-            ]}
-          />
-        </div>
-      )}
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
+      </p>
       {!claude ? (
         <Skeleton className="h-10" />
       ) : (
         <>
-          <p className="text-xs text-muted">
-            {claude.runner === "cloud" ? t("ceo.runner.cloudHint") : claude.mode === "apiKey" ? t("ceo.claude.apiKeyHint") : t("ceo.claude.loginHint")}
-          </p>
+          <p className="text-xs text-muted">{t("ceo.claude.apiKeyHint")}</p>
           {claude.hasKey ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge tone={claude.mode === "apiKey" ? "green" : "neutral"} dot>
+              <Badge tone="green" dot>
                 <span className="font-mono">sk-ant-…{claude.last4}</span>
               </Badge>
               <span className="text-muted" title={dateTime(claude.setAt)}>
@@ -268,6 +232,263 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
         loading={busy === "remove"}
       />
     </Card>
+  );
+}
+
+const KIND_ICON: Record<CeoNewKind, ReactNode> = {
+  website: <Globe className="size-5" />,
+  webapp: <Monitor className="size-5" />,
+  mobile: <Smartphone className="size-5" />,
+  webMobile: <Layers className="size-5" />,
+};
+
+/** Projects — juna GitHub repo joda, navin project banva, agent ne shiklele niyam. */
+function ProjectsCard({ projects, onSent }: { projects: CeoProject[] | null; onSent: (id: string) => void }) {
+  const [open, setOpen] = useState<"add" | "new" | "lessons" | null>(null);
+  const close = () => setOpen(null);
+  const sent = (id: string) => {
+    close();
+    onSent(id);
+  };
+  return (
+    <Card className="animate-rise space-y-3 p-4">
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <FolderGit2 className="size-4 text-muted" /> {t("ceo.projects.title")}
+        {projects && <Badge>{projects.length}</Badge>}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" icon={<Sparkles className="size-4" />} variant="primary" onClick={() => setOpen("new")}>
+          {t("ceo.projects.new")}
+        </Button>
+        <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
+          {t("ceo.projects.add")}
+        </Button>
+        <Button size="sm" variant="ghost" icon={<Brain className="size-4" />} onClick={() => setOpen("lessons")}>
+          {t("ceo.lessons.title")}
+        </Button>
+      </div>
+      {open === "add" && <AddProjectModal onClose={close} onSent={sent} />}
+      {open === "new" && <NewProjectModal onClose={close} onSent={sent} />}
+      {open === "lessons" && <LessonsModal projects={projects ?? []} onClose={close} />}
+    </Card>
+  );
+}
+
+function AddProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id: string) => void }) {
+  const [repos, setRepos] = useState<CeoRepo[] | null>(null);
+  const [github, setGithub] = useState("");
+  const [branch, setBranch] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    listCeoRepos()
+      .then(setRepos)
+      .catch((err) => {
+        toast.error(errorMessage(err));
+        setRepos([]);
+      });
+  }, []);
+
+  const choose = (name: string) => {
+    setGithub(name);
+    setBranch(repos?.find((r) => r.github === name)?.branch ?? "");
+  };
+  const submit = async () => {
+    setBusy(true);
+    try {
+      onSent((await addCeoProject(github, branch.trim() || null)).id);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("ceo.projects.add")}
+      description={t("ceo.projects.addBody")}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t("act.cancel")}
+          </Button>
+          <Button variant="primary" loading={busy} disabled={!github} onClick={submit}>
+            {t("ceo.projects.addGo")}
+          </Button>
+        </>
+      }
+    >
+      {!repos ? (
+        <Skeleton className="h-10" />
+      ) : !repos.length ? (
+        <p className="text-sm text-muted">{t("ceo.projects.noRepos")}</p>
+      ) : (
+        <div className="space-y-3">
+          <Select value={github} onChange={(e) => choose(e.target.value)} aria-label={t("ceo.projects.repo")}>
+            <option value="">{t("ceo.projects.repo")}</option>
+            {repos.map((r) => (
+              <option key={r.github} value={r.github} disabled={r.empty}>
+                {r.github}
+                {r.empty ? ` — ${t("ceo.projects.empty")}` : ""}
+              </option>
+            ))}
+          </Select>
+          {github && (
+            <label className="block space-y-1 text-xs text-muted">
+              {t("ceo.projects.branch")}
+              <Input value={branch} onChange={(e) => setBranch(e.target.value)} spellCheck={false} />
+            </label>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function NewProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id: string) => void }) {
+  const [kind, setKind] = useState<CeoNewKind | null>(null);
+  const [name, setName] = useState("");
+  const [idea, setIdea] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ok = !!kind && name.replace(/[^A-Za-z0-9]/g, "").length >= 3 && idea.trim().length >= 10;
+
+  const submit = async () => {
+    if (!kind) return;
+    setBusy(true);
+    try {
+      onSent((await newCeoProject(name.trim(), kind, idea.trim())).id);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("ceo.projects.new")}
+      description={t("ceo.projects.newBody")}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t("act.cancel")}
+          </Button>
+          <Button variant="primary" icon={<Sparkles className="size-4" />} loading={busy} disabled={!ok} onClick={submit}>
+            {t("ceo.projects.newGo")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <p className="mb-2 text-sm font-medium">{t("ceo.projects.kindQ")}</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(["website", "webapp", "mobile", "webMobile"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setKind(k)}
+                className={cn(
+                  "flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition hover:bg-surface-2",
+                  kind === k ? "border-accent bg-accent/5 text-accent" : "border-border",
+                )}
+              >
+                {KIND_ICON[k]}
+                <span className="text-sm font-medium">{t(`ceo.kind.${k}` as MsgKey)}</span>
+                <span className="text-xs text-muted">{t(`ceo.kind.${k}.hint` as MsgKey)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="block space-y-1 text-sm font-medium">
+          {t("ceo.projects.name")}
+          <Input value={name} maxLength={40} placeholder="Garage Pro" onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="block space-y-1 text-sm font-medium">
+          {t("ceo.projects.idea")}
+          <Textarea rows={5} value={idea} maxLength={4000} placeholder={t("ceo.projects.ideaPlaceholder")} onChange={(e) => setIdea(e.target.value)} />
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
+function LessonsModal({ projects, onClose }: { projects: CeoProject[]; onClose: () => void }) {
+  const [scope, setScope] = useState("");
+  const pid = scope || null;
+  const lessons = useCeoLessons(pid);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const act = async (id: string, fn: () => Promise<unknown>) => {
+    setBusy(id);
+    try {
+      await fn();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title={t("ceo.lessons.title")} description={t("ceo.lessons.body")}>
+      <div className="space-y-3">
+        <Select value={scope} onChange={(e) => setScope(e.target.value)}>
+          <option value="">{t("ceo.lessons.all")}</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
+        {!lessons ? (
+          <Skeleton className="h-16" />
+        ) : !lessons.length ? (
+          <p className="text-sm text-muted">{t("ceo.lessons.empty")}</p>
+        ) : (
+          <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+            {lessons.map((l) => (
+              <li key={l.id} className="flex items-start gap-2 px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1">
+                  {l.text}
+                  <span className="block text-xs text-muted">
+                    {l.source === "manual" ? t("ceo.lessons.manual") : t("ceo.lessons.learned")} · {ago(l.createdAt)}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("ceo.lessons.delete")}
+                  title={t("ceo.lessons.delete")}
+                  loading={busy === l.id}
+                  onClick={() => act(l.id, () => deleteCeoLesson(pid, l.id))}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (text.trim().length >= 3) act("add", () => addCeoLesson(pid, text.trim()).then(() => setText("")));
+          }}
+        >
+          <Input value={text} maxLength={300} placeholder={t("ceo.lessons.addPlaceholder")} onChange={(e) => setText(e.target.value)} />
+          <Button type="submit" variant="secondary" loading={busy === "add"} disabled={text.trim().length < 3} aria-label={t("ceo.lessons.add")}>
+            <Plus className="size-4" />
+          </Button>
+        </form>
+      </div>
+    </Modal>
   );
 }
 
@@ -488,7 +709,7 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
           <li className="flex gap-2 rounded-xl border border-dashed border-border p-3">
             <Spinner className="size-4 shrink-0" />
             <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
-              {task.progress ?? (task.waiting ? t(task.runner === "cloud" ? "ceo.waitingCloud" : "ceo.waiting") : t(`ceo.status.${task.status}` as MsgKey))}
+              {task.progress ?? (task.waiting ? t("ceo.waitingCloud") : t(`ceo.status.${task.status}` as MsgKey))}
             </pre>
           </li>
         )}

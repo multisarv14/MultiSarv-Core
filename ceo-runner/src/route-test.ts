@@ -7,5 +7,5 @@ if (!command) {
   console.error('Vapar: npm run route -- "<command>"');
   process.exit(1);
 }
-console.log(await matchProject(command, loadProjects(), []));
+console.log(await matchProject(command, await loadProjects(), []));
 process.exit(0);

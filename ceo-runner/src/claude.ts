@@ -1,38 +1,11 @@
-/**
- * Claude Code headless (`claude -p`). Account panel tharavto (`auth.ts`): ya Mac cha `claude` login
- * kinva panel madhe takleli API key. Vertex sathi env (CLAUDE_CODE_USE_VERTEX).
- */
-import { execFileSync, spawn } from "node:child_process";
+/** Claude Code headless (`claude -p`) — panel madhe takleli API key ne (`auth.ts`). */
+import { spawn } from "node:child_process";
 import path from "node:path";
 
 import { claudeEnv } from "./auth.ts";
 
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.CEO_MODEL; // nasel tar Claude Code cha default
-
-let login: { loggedIn: boolean; label: string; at: number } | null = null;
-
-/**
- * Ya Mac cha Claude login — `CLAUDE_CONFIG_DIR` (`.env`) asel tar to, nahitar `~/.claude`.
- * 5 minute cache (pratyek task la `claude auth status` nako). Panel var API key mode asel tar login lagat nahi.
- */
-export function claudeLogin(): { loggedIn: boolean; label: string } {
-  if (login && Date.now() - login.at < 5 * 60_000) return login;
-  let status: { loggedIn?: boolean; email?: string; subscriptionType?: string; authMethod?: string };
-  try {
-    const { ANTHROPIC_API_KEY: _drop, ...env } = process.env;
-    status = JSON.parse(execFileSync(CLAUDE, ["auth", "status"], { env, encoding: "utf8" }));
-  } catch {
-    status = {};
-  }
-  const dir = process.env.CLAUDE_CONFIG_DIR ?? "~/.claude";
-  login = {
-    loggedIn: status.loggedIn === true,
-    label: status.loggedIn ? `${status.email ?? status.authMethod}, ${status.subscriptionType ?? status.authMethod}, ${dir}` : `login nahi, ${dir}`,
-    at: Date.now(),
-  };
-  return login;
-}
 
 /** Agent la fakt edit + checks; commit / push / deploy runner swatah karto (approve nantar). */
 const ALLOWED = [
@@ -154,9 +127,14 @@ export async function runAgent(opts: {
   return result;
 }
 
-/** Ek prashna, JSON uttar (tools nahit, swast model) — project olkhayla. */
-export async function askJson<T>(prompt: string, schema: object, cwd: string): Promise<T | null> {
-  const args = ["-p", "--output-format", "json", "--model", process.env.CEO_ROUTER_MODEL || "haiku", "--tools", "", "--json-schema", JSON.stringify(schema)];
+/**
+ * Ek prashna, JSON uttar. Default: tools nahit, swast model (project olkhne, shikne).
+ * `read: true` — repo vachayla Read / Glob / Grep ani agent cha model (juna repo jodtana config).
+ */
+export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean } = {}): Promise<T | null> {
+  const model = opts.read ? MODEL : process.env.CEO_ROUTER_MODEL || "haiku";
+  const tools = opts.read ? ["--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write"] : ["--tools", ""];
+  const args = ["-p", "--output-format", "json", ...(model ? ["--model", model] : []), ...tools, "--json-schema", JSON.stringify(schema)];
   let out = "";
   const code = await spawnClaude(args, cwd, prompt, (l) => (out += l));
   if (code !== 0) return null;

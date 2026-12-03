@@ -1,22 +1,25 @@
 /**
- * CEO runner — `npm start` (ceo-runner/ madhun). Mac chalu asel toparyant panel (phone pan) varun:
+ * CEO runner — ekach task chalavto ani band hoto. GitHub Actions (`.github/workflows/ceo-task.yml`) core function
+ * kadun pratyek command / action la suru hoto: `CEO_TASK_ID=<id> npm start` (Mac var debug sathi pan hech).
  *
  *   command → project olkha → `ceo/<task>` branch → agent badal → checks → preview (link / APK)
  *   "Deploy" → production branch pull + merge → checks → push → backend deploy
  *   "Web live" / "APK" → production code varun hosting deploy / release APK
+ *   "Project joda" → GitHub repo vachun setting · "Navin project" → repo + Firebase + code → pahila preview
  *
- * Ek veli ekach task (Flutter build / deploy ekmekanvar padat nahit).
+ * Pratyek kaamanantar agent tumchya feedback madhun niyam shikto (`lessons.ts`).
  */
 import { randomUUID } from "node:crypto";
-import os from "node:os";
 
 import type { DocumentReference } from "firebase-admin/firestore";
 
 import { claudeLabel } from "./auth.ts";
-import { claudeLogin, runAgent, type AgentResult } from "./claude.ts";
-import { CLOUD, db, now, TASK_ID } from "./firebase.ts";
+import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
+import { runAgent, type AgentResult } from "./claude.ts";
+import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
-import { loadProjects, publishProjects, type Project } from "./projects.ts";
+import { learn, lessonsFor, lessonsPrompt } from "./lessons.ts";
+import { loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -26,6 +29,10 @@ type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
 
 interface Task {
   command: string;
+  /** `command` (default) · `addProject` (juna GitHub repo) · `newProject`. */
+  kind?: "command" | "addProject" | "newProject";
+  /** addProject: `{ github, branch }` · newProject: `NewSpec`. */
+  spec?: Record<string, unknown>;
   projectId: string | null;
   status: string;
   pending: { action: Action; text: string | null; projectId: string | null } | null;
@@ -33,58 +40,13 @@ interface Task {
   cost?: number;
 }
 
-console.log(`🤖 Claude: ${await claudeLabel()}${CLOUD ? ` · cloud task ${TASK_ID}` : ""}`);
-if (!CLOUD && !claudeLogin().loggedIn) console.warn("⚠ Ya Mac var Claude login nahi — panel var API key mode asel tarach kaam hoil.");
-const projects = loadProjects();
+if (!TASK_ID) {
+  console.error("✘ CEO_TASK_ID nahi — runner ekach task chalavto: CEO_TASK_ID=<ceoTasks id> npm start");
+  process.exit(1);
+}
+console.log(`🤖 Claude: ${await claudeLabel()} · task ${TASK_ID}`);
+const projects = await loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
-if (!CLOUD) {
-  await publishProjects(projects);
-  console.log(`✔ ${projects.length} projects: ${projects.map((p) => p.id).join(", ")}`);
-}
-
-// ── Heartbeat — panel "runner offline" dakhavto (fakt Mac) ────────────
-
-const runnerRef = db.collection("ceoRunner").doc("main");
-let busy: string | null = null;
-const beat = () => (CLOUD ? Promise.resolve() : runnerRef.set({ host: os.hostname(), at: now(), busy }, { merge: true }).catch(console.error));
-if (!CLOUD) {
-  beat();
-  setInterval(beat, 30_000);
-}
-
-// Runner madhech band padla tar atakleli tasks — punha chalu karta yetil ("changes" / reject).
-// Cloud tasks GitHub Actions madhe chalu astil — tyanna hat nahi.
-for (const s of CLOUD ? [] : ["working", "deploying", "releasing"]) {
-  const stuck = await db.collection("ceoTasks").where("status", "==", s).get();
-  for (const d of stuck.docs.filter((x) => x.get("runner") !== "cloud")) {
-    await d.ref.update({ status: s === "releasing" ? "deployed" : "failed", progress: null, needsRunner: false, updatedAt: now() });
-    await d.ref.collection("events").add({ role: "system", text: "Runner restart zala — he kaam adhurach rahila.", at: now() });
-  }
-}
-
-// ── Queue ─────────────────────────────────────────────────────────────
-
-let chain: Promise<void> = Promise.resolve();
-const queued = new Set<string>();
-if (!CLOUD) {
-  db.collection("ceoTasks")
-    .where("needsRunner", "==", true)
-    .onSnapshot(
-      (snap) => {
-        for (const d of snap.docs) {
-          // Cloud tasks core function GitHub Actions kade pathavto — Mac ne uchalayche nahit.
-          if (queued.has(d.id) || d.get("runner") === "cloud") continue;
-          queued.add(d.id);
-          chain = chain.then(() => handle(d.ref)).finally(() => queued.delete(d.id));
-        }
-      },
-      (err) => {
-        console.error("✘ listener", err);
-        process.exit(1);
-      },
-    );
-  console.log("👂 ceoTasks aikat ahe…");
-}
 
 class Ctx {
   private lines: string[] = [];
@@ -126,7 +88,7 @@ class Ctx {
 
   project(): Project {
     const p = this.task.projectId ? byId.get(this.task.projectId) : undefined;
-    if (!p) throw new Error(`Project "${this.task.projectId}" ya runner chya projects.json madhe nahi`);
+    if (!p) throw new Error(`Project "${this.task.projectId}" sapadla nahi (ceoProjects)`);
     return p;
   }
 }
@@ -140,9 +102,7 @@ async function handle(ref: DocumentReference) {
   });
   if (!task) return;
   const ctx = new Ctx(ref, task);
-  busy = ref.id;
-  beat();
-  console.log(`▶ ${ref.id} ${task.pending?.action ?? "command"} (${task.projectId ?? "?"})`);
+  console.log(`▶ ${ref.id} ${task.pending?.action ?? task.kind ?? "command"} (${task.projectId ?? "?"})`);
   try {
     await dispatch(ctx);
   } catch (err) {
@@ -153,8 +113,6 @@ async function handle(ref: DocumentReference) {
     await ctx.say("system", `✘ ${err instanceof Error ? err.message : String(err)}`.slice(0, 4000), { error: true });
   } finally {
     ctx.stopLog();
-    busy = null;
-    beat();
   }
 }
 
@@ -162,6 +120,8 @@ async function dispatch(ctx: Ctx) {
   const { task } = ctx;
   const action = task.pending?.action;
   if (!action) {
+    if (task.kind === "addProject") return addProject(ctx);
+    if (task.kind === "newProject") return newProject(ctx);
     if (!task.projectId && !(await route(ctx))) return;
     return work(ctx, task.command);
   }
@@ -169,6 +129,8 @@ async function dispatch(ctx: Ctx) {
     case "pick":
       return work(ctx, task.command);
     case "changes":
+      // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam.
+      await study(ctx, "changes");
       return work(ctx, task.pending!.text ?? "");
     case "approve":
       return approve(ctx);
@@ -207,8 +169,14 @@ async function route(ctx: Ctx): Promise<boolean> {
 
 // ── Kaam (agent) → checks → commit → preview ─────────────────────────
 
-/** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela. */
-function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[]) {
+/** Shikne kadhich kaam thambvat nahi. */
+async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
+  ctx.log("🧠 feedback madhun shikat ahe");
+  await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e) => console.error("learn", e));
+}
+
+/** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela, shiklele niyam. */
+function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string) {
   const mine = history.filter((h) => h.projectId === p.id).slice(0, 8);
   return [
     `You are the Multisarv "CEO" coding agent. This task belongs ONLY to this project:`,
@@ -222,13 +190,14 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
     p.checks?.length ? `- When done, run these checks and fix failures: ${p.checks.join(" ; ")}` : "",
     "- If the command is ambiguous, choose the safest reasonable interpretation and say so.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
+    lessons,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
-  const system = systemPrompt(p, await recent(ctx.id));
+  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonsFor(p.id)));
   ctx.log(`🤖 ${await claudeLabel()}`);
   const had = ctx.task.sessionId;
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
@@ -339,6 +308,7 @@ async function approve(ctx: Ctx) {
       .filter(Boolean)
       .join("\n\n"),
   );
+  await study(ctx, "approved");
 }
 
 async function reject(ctx: Ctx) {
@@ -346,6 +316,52 @@ async function reject(ctx: Ctx) {
   if (p) await dropTask(p, ctx.id);
   await ctx.set({ status: "rejected", pending: null, progress: null });
   await ctx.say("system", "Radd kela — branch ani badal kadhle.");
+  await study(ctx, "rejected");
+}
+
+// ── Projects jodne / banvne ──────────────────────────────────────────
+
+async function addProject(ctx: Ctx) {
+  const spec = ctx.task.spec ?? {};
+  await ctx.set({ status: "working", progress: null });
+  const c = await addExisting(String(spec.github ?? ""), typeof spec.branch === "string" && spec.branch ? spec.branch : null, new Set(byId.keys()), ctx.log);
+  await saveProject(c);
+  const missing = await missingFiles(c);
+  ctx.stopLog();
+  await ctx.set({ status: "done", progress: null, projectId: c.id });
+  await ctx.say(
+    "ceo",
+    [
+      `✔ ${c.name} jodla (${c.github}, branch ${c.branch}).`,
+      c.context,
+      "```\n" +
+        [
+          `prakar: ${c.type}`,
+          c.web && `web preview: Firebase ${c.web.firebaseProject}${c.web.only ? ` (${c.web.only})` : ""}`,
+          c.mobile && `mobile: ${c.mobile.dir} (APK)`,
+          c.checks?.length && `checks: ${c.checks.join(" ; ")}`,
+          c.deploy?.length && `deploy: ${c.deploy.map((d) => `${d.when} → ${d.run}`).join(" ; ")}`,
+        ]
+          .filter(Boolean)
+          .join("\n") +
+        "\n```",
+      missing.length ? `⚠ Ya files Secret Manager madhe nahit (build la lagtil): ${missing.join(", ")} — \`npm run upload-file\` ne taka.` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
+}
+
+async function newProject(ctx: Ctx) {
+  const spec = ctx.task.spec as unknown as NewSpec;
+  await ctx.set({ status: "working", progress: null });
+  const c = await createNew(spec, ctx.log);
+  await saveProject(c);
+  byId.set(c.id, (await loadProject(c.id))!);
+  ctx.task.projectId = c.id;
+  await ctx.set({ projectId: c.id });
+  await ctx.say("system", `✔ Tayar: GitHub ${c.github} · Firebase ${c.web?.firebaseProject ?? c.deploy?.[0]?.run.split("--project ")[1] ?? ""}${c.mobile ? " · Android keystore Secret Manager madhe" : ""}. Aata pahila version banvtoy…`);
+  await work(ctx, firstCommand(spec));
 }
 
 // ── Release (production branch varun) ────────────────────────────────
@@ -374,7 +390,5 @@ async function live(ctx: Ctx) {
 
 // ── Cloud job — ekach task, mag band ──────────────────────────────────
 
-if (CLOUD) {
-  await handle(db.collection("ceoTasks").doc(TASK_ID!));
-  process.exit(0);
-}
+await handle(db.collection("ceoTasks").doc(TASK_ID));
+process.exit(0);

@@ -1,10 +1,10 @@
 /**
- * CEO agent — super admin command deto, runner (`ceo-runner/`) kaam karto: Mac var kinva cloud madhe
- * (GitHub Actions `.github/workflows/ceo-task.yml`, panel → Claude account → "Cloud").
+ * CEO agent — super admin command deto, runner (`ceo-runner/`) GitHub Actions madhe kaam karto
+ * (`.github/workflows/ceo-task.yml`, pratyek command / action la ek job). Claude fakt API key ne.
  *
- * `ceoTasks/{id}` = ek command; `events` subcollection = sambhashan (tumhi / CEO / system).
- * Panel fakt he callables vaparto; runner Admin SDK ne `needsRunner == true` tasks uchalto.
+ * `ceoTasks/{id}` = ek command (kinva "project joda" / "navin project"); `events` = sambhashan (tumhi / CEO / system).
  * Merge / push / deploy nehmi `approve` nantarch — runner swatahun karat nahi.
+ * `ceoProjects/{id}/lessons` ani `ceoLessons` = agent ne feedback madhun shiklele niyam.
  */
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
@@ -21,7 +21,9 @@ export type CeoStatus =
   | "deployed"
   | "releasing"
   | "rejected"
-  | "failed";
+  | "failed"
+  /** Project jodla (kaam nahi). */
+  | "done";
 
 type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
 
@@ -35,23 +37,23 @@ const ALLOWED: Record<Action, CeoStatus[]> = {
   live: ["deployed"],
 };
 
-/** Cloud job suru karayla — fine-grained token (Actions: read/write ya repo var). */
+/** multisarv14 cha fine-grained token — job suru karne (Actions) ani repos chi yadi. */
 const GITHUB_TOKEN = defineSecret("CEO_GITHUB_TOKEN");
-const WORKFLOW_REPO = process.env.CEO_WORKFLOW_REPO ?? "MultiSarv-Main/MultiSarv-Core";
+const WORKFLOW_REPO = process.env.CEO_WORKFLOW_REPO ?? "multisarv14/MultiSarv-Core";
 const WORKFLOW_REF = process.env.CEO_WORKFLOW_REF ?? "main";
 
-type Runner = "mac" | "cloud";
-
-/** Panel cha nivad (`ceoSettings/claude.runner`). Cloud la API key lagte — nasel tar Mac. */
-async function currentRunner(): Promise<Runner> {
-  const d = (await db.collection("ceoSettings").doc("claude").get()).data();
-  return d?.runner === "cloud" && d?.hasKey === true ? "cloud" : "mac";
+/** Claude API key nasel tar job suru karun upyog nahi. */
+async function requireKey() {
+  if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) fail("failed-precondition", "ceoKeyMissing");
 }
 
-/**
- * GitHub Actions job suru. Jamla nahi tar task "failed" + karan — command ranget atkun rahat nahi.
- * Job swatah task `needsRunner` tapasun uchalto (Mac runner `runner: "cloud"` tasks sodto).
- */
+const github = (path: string) =>
+  fetch(`https://api.github.com${path}`, {
+    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+    signal: AbortSignal.timeout(15_000),
+  });
+
+/** GitHub Actions job suru. Jamla nahi tar task "failed" + karan — command ranget atkun rahat nahi. */
 async function dispatchCloud(taskId: string, fresh: boolean) {
   const ref = db.collection("ceoTasks").doc(taskId);
   const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-task.yml/dispatches`, {
@@ -88,15 +90,25 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   // Project nivadla nasel tar runner command cha context baghun olkhto.
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid && !(await db.collection("ceoProjects").doc(pid).get()).exists) fail("not-found", "ceoBadProject");
+  await requireKey();
+  return { id: await newTask(by, command, { projectId: pid }) };
+}, [GITHUB_TOKEN]);
 
-  const runner = await currentRunner();
+/** Navin task + pahila event + cloud job. */
+async function newTask(
+  by: Awaited<ReturnType<typeof requireSuper>>,
+  command: string,
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject"; spec?: object },
+) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
   batch.set(task, {
     command,
-    projectId: pid,
-    runner,
-    status: "routing" satisfies CeoStatus,
+    kind: extra.kind ?? "command",
+    spec: extra.spec ?? null,
+    projectId: extra.projectId ?? null,
+    runner: "cloud",
+    status: (extra.kind && extra.kind !== "command" ? "working" : "routing") satisfies CeoStatus,
     pending: null,
     needsRunner: true,
     previewUrl: null,
@@ -109,9 +121,62 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   });
   batch.set(task.collection("events").doc(), { role: "you", text: command, at: now() });
   await batch.commit();
-  if (runner === "cloud") await dispatchCloud(task.id, true);
-  return { id: task.id };
+  await dispatchCloud(task.id, true);
+  return task.id;
+}
+
+/** Juna GitHub repo CEO madhe — agent repo vachun setting (checks, preview, deploy) lihito. */
+export const ceoAddProject = callable<{ github?: string; branch?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const repo = str(req.data.github, "ceoBadRepo", 3, 140);
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) fail("invalid-argument", "ceoBadRepo");
+  const branch = req.data.branch ? str(req.data.branch, "ceoBadRepo", 1, 100) : null;
+  await requireKey();
+  return { id: await newTask(by, `Project joda: ${repo}${branch ? ` (${branch})` : ""}`, { kind: "addProject", spec: { github: repo, branch } }) };
 }, [GITHUB_TOKEN]);
+
+const KINDS = ["website", "webapp", "mobile", "webMobile"] as const;
+
+/** Navin project — GitHub repo + Firebase project + code; mag pahila version preview la. */
+export const ceoNewProject = callable<{ name?: string; kind?: string; idea?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const name = str(req.data.name, "ceoBadName", 3, 40);
+  if (!/^[\p{L}\p{N} ._-]+$/u.test(name) || name.replace(/[^A-Za-z0-9]/g, "").length < 3) fail("invalid-argument", "ceoBadName");
+  const kind = req.data.kind as (typeof KINDS)[number];
+  if (!KINDS.includes(kind)) fail("invalid-argument", "ceoBadAction");
+  const idea = str(req.data.idea, "ceoBadCommand", 10, 4000);
+  await requireKey();
+  return { id: await newTask(by, `Navin project: ${name} (${kind})\n\n${idea}`, { kind: "newProject", spec: { name, kind, idea } }) };
+}, [GITHUB_TOKEN]);
+
+/** Token la distat te repos, je ajun CEO madhe nahit — "Project joda" chi yadi. */
+export const ceoRepos = callable(async (req) => {
+  await requireSuper(req);
+  const res = await github("/user/repos?per_page=100&sort=pushed&affiliation=owner").catch(() => null);
+  if (!res?.ok) fail("unavailable", "ceoCloudDispatch");
+  const repos = (await res!.json()) as { full_name: string; default_branch: string; size: number; private: boolean; pushed_at: string; description: string | null }[];
+  const have = new Set((await db.collection("ceoProjects").get()).docs.map((d) => String(d.get("github") ?? "").toLowerCase()));
+  return {
+    repos: repos
+      .filter((r) => !have.has(r.full_name.toLowerCase()))
+      .map((r) => ({ github: r.full_name, branch: r.default_branch, empty: r.size === 0, private: r.private, pushedAt: r.pushed_at, description: r.description })),
+  };
+}, [GITHUB_TOKEN]);
+
+/** Agent ne shiklela niyam kadha kinva swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
+export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const pid = req.data.projectId ? projectId(req.data.projectId) : null;
+  const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
+  if (req.data.action === "delete") {
+    await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
+    return { ok: true };
+  }
+  if (req.data.action !== "add") fail("invalid-argument", "ceoBadAction");
+  const text = str(req.data.text, "ceoBadCommand", 3, 300);
+  const ref = await col.add({ text, source: "manual", byName: by.me.name, createdAt: now() });
+  return { id: ref.id };
+});
 
 export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string }>(async (req) => {
   await requireSuper(req);
@@ -122,7 +187,7 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
 
   const ref = db.collection("ceoTasks").doc(taskId);
-  const runner = await currentRunner();
+  await requireKey();
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail("not-found", "ceoBadTask");
@@ -133,13 +198,13 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     tx.update(ref, {
       pending: { action, text, projectId: pid },
       needsRunner: true,
-      runner,
+      runner: "cloud",
       ...(pid && { projectId: pid }),
       updatedAt: now(),
     });
     tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, at: now() });
   });
-  if (runner === "cloud") await dispatchCloud(taskId, false);
+  await dispatchCloud(taskId, false);
   return { ok: true };
 }, [GITHUB_TOKEN]);
 
@@ -149,6 +214,7 @@ const NOTIFY: Partial<Record<CeoStatus, string>> = {
   preview: "Changes tayar — preview bagha",
   deployed: "Deploy purna",
   failed: "Kaam atakla",
+  done: "Project jodla",
 };
 
 export const onCeoTaskUpdated = onDocumentUpdated("ceoTasks/{id}", async (event) => {

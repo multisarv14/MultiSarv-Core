@@ -164,8 +164,15 @@ service cloud.firestore {
     match /ceoProjects/{projectId} {
       allow read: if isSuper();
       allow write: if false;
+
+      // Agent ne ya project sathi shiklele niyam (lihine runner / `ceoLesson`).
+      match /lessons/{lessonId} {
+        allow read: if isSuper();
+        allow write: if false;
+      }
     }
-    match /ceoRunner/{id} {
+    // Sagalya projects la lagu niyam.
+    match /ceoLessons/{lessonId} {
       allow read: if isSuper();
       allow write: if false;
     }
