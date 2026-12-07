@@ -45,15 +45,18 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
 
   return (
     <li className="animate-rise" style={{ ["--accent" as string]: project.accent, ...rise(index + 4) }}>
-      <div className="group flex flex-wrap items-center gap-4 rounded-xl px-3 py-3 transition hover:bg-surface-2/60">
-        <Link to={`${projectBase(project)}`} className="flex min-w-48 flex-1 items-center gap-3">
+      {/* Grid: badge nehami tyach column madhe — queues aslya / naslya projects chi oli sarkhich. */}
+      <div className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-xl px-3 py-3 transition hover:bg-surface-2/60 sm:grid-cols-[minmax(0,1fr)_auto_9.5rem]">
+        <Link to={`${projectBase(project)}`} className="flex min-w-0 items-center gap-3">
           <ProjectMark project={project} />
           <span className="min-w-0">
             <span className="block truncate text-sm font-semibold group-hover:text-accent">{project.name}</span>
-            <span className="block truncate text-[11px] text-muted">{project.tagline}</span>
+            <span className="block truncate text-[11px] text-muted" title={project.tagline}>
+              {project.tagline}
+            </span>
           </span>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="order-last col-span-2 flex flex-wrap items-center gap-2 empty:hidden sm:order-none sm:empty:flex sm:col-span-1 sm:justify-end">
           {queues.map((q) => {
             const open = isAdmin && allows(menus, q.menu);
             return (
@@ -69,7 +72,7 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
             );
           })}
         </div>
-        <div className="flex w-28 items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-2 whitespace-nowrap">
           {auth.status === "admin" ? (
             <Badge tone="green" dot>
               {t("home.connected")}
