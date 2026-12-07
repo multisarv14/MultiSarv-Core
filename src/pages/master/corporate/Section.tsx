@@ -42,10 +42,13 @@ function useDebounced<T>(value: T, ms = 300) {
   return v;
 }
 
+/** Filter dropdown: purna text disto (fix 44 nahi), mobile var purna rundi. */
+const FILTER_W = "w-full sm:w-auto sm:min-w-40 sm:max-w-72";
+
 function RefFilter({ field, value, onChange }: { field: CorpField; value: string; onChange: (v: string) => void }) {
   const { data } = useCorpOptions(field.ref);
   return (
-    <Select className="w-44" value={value} onChange={(e) => onChange(e.target.value)} title={fieldLabel(field)}>
+    <Select className={FILTER_W} value={value} onChange={(e) => onChange(e.target.value)} title={fieldLabel(field)}>
       <option value="">{t("corp.filter.any", { field: fieldLabel(field) })}</option>
       {(data ?? []).map((o) => (
         <option key={o.id} value={o.id}>
@@ -59,7 +62,7 @@ function RefFilter({ field, value, onChange }: { field: CorpField; value: string
 function Filter({ field, value, onChange }: { field: CorpField; value: string; onChange: (v: string) => void }) {
   if (field.type === "ref") return <RefFilter field={field} value={value} onChange={onChange} />;
   return (
-    <Select className="w-44" value={value} onChange={(e) => onChange(e.target.value)} title={fieldLabel(field)}>
+    <Select className={FILTER_W} value={value} onChange={(e) => onChange(e.target.value)} title={fieldLabel(field)}>
       <option value="">{t("corp.filter.any", { field: fieldLabel(field) })}</option>
       {field.type === "bool" ? (
         <>
@@ -220,20 +223,20 @@ function KindList({ kind, schema, onOpen }: { kind: CorpKind; schema: CorpSchema
           <Filter key={f.key} field={f} value={filters[f.key] ?? ""} onChange={(v) => setFilters((x) => ({ ...x, [f.key]: v }))} />
         ))}
         {boolComputed.map((c) => (
-          <label key={c.key} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium">
+          <label key={c.key} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium whitespace-nowrap">
             <Toggle size="sm" checked={filters[c.key] === "true"} onChange={(v) => setFilters((x) => ({ ...x, [c.key]: v ? "true" : "" }))} />
             {t("corp.filter.only", { field: fieldLabel(c) })}
           </label>
         ))}
         {kind.dateField && (
-          <div className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <span>{label(kind.dateField)}</span>
-            <Input type="date" className="w-38" value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t("corp.filter.from")} />
+          <div className="flex w-full items-center gap-1.5 text-xs text-muted sm:inline-flex sm:w-auto">
+            <span className="shrink-0 whitespace-nowrap">{label(kind.dateField)}</span>
+            <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t("corp.filter.from")} />
             <span>–</span>
-            <Input type="date" className="w-38" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t("corp.filter.to")} />
+            <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t("corp.filter.to")} />
           </div>
         )}
-        <label className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium">
+        <label className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium whitespace-nowrap">
           <Toggle size="sm" checked={archived} onChange={setArchived} />
           {t("corp.filter.archived")}
         </label>
