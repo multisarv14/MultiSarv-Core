@@ -73,8 +73,8 @@ export function core(): CoreServices {
 }
 
 /** Core callable (createAdmin, getProjectToken …). */
-export async function callCore<T = unknown>(name: string, data: Record<string, unknown>): Promise<T> {
-  const fn = httpsCallable<Record<string, unknown>, T>(core().functions, name);
+export async function callCore<T = unknown>(name: string, data: Record<string, unknown>, opts?: { timeout?: number }): Promise<T> {
+  const fn = httpsCallable<Record<string, unknown>, T>(core().functions, name, opts);
   return (await fn(data)).data;
 }
 

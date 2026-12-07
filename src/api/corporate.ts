@@ -4,11 +4,24 @@ import { getBlob, ref, uploadBytes } from "firebase/storage";
 import { getLang, t, tMaybe } from "@/i18n";
 import { callCore, core, errorMessage } from "@/lib/firebase";
 
+import { KINDS, PATTERNS, SECTIONS } from "../../core/functions/src/corporateSchema";
+
 /**
  * Corporate Affairs — fakt super admin. Sagle reads / writes core `corp*` callables madhun
- * (Firestore rules client la `corp_*` detch nahit). Schema server deto (`corporateSchema.ts`) —
- * forms, tables ani phone app ekach definition vachtat.
+ * (Firestore rules client la `corp_*` detch nahit). Schema `corporateSchema.ts` — server ani web
+ * ekach file vachtat; web la te network var magavave lagat nahi (phone app `corpSchema` callable vaparto).
  */
+
+/** Schema code madhech: page la ek function (cold start) kami vat pahavi lagte. */
+const LOCAL_SCHEMA = { sections: SECTIONS, kinds: KINDS, patterns: PATTERNS } as unknown as CorpSchema;
+
+/**
+ * Corporate reads: 20 s nantar error (Firebase cha default 70 s), ani ekach retry — page kayam
+ * skeleton var adkun rahat nahi, Retry button lavkar disto.
+ */
+const READ = { timeout: 20_000 };
+const RETRY = { retry: 1 } as const;
+const read = <T>(name: string, data: Record<string, unknown>) => callCore<T>(name, data, READ);
 
 export type CorpFieldType =
   | "text"
@@ -172,7 +185,8 @@ const KEY = "corp";
 export function useCorpSchema() {
   return useQuery({
     queryKey: [KEY, "schema"],
-    queryFn: () => callCore<CorpSchema>("corpSchema", {}),
+    queryFn: () => LOCAL_SCHEMA,
+    initialData: LOCAL_SCHEMA,
     staleTime: Infinity,
   });
 }
@@ -180,7 +194,8 @@ export function useCorpSchema() {
 export function useCorpList(params: CorpListParams) {
   return useQuery({
     queryKey: [KEY, "list", params],
-    queryFn: () => callCore<CorpListResult>("corpList", { ...params }),
+    queryFn: () => read<CorpListResult>("corpList", { ...params }),
+    ...RETRY,
     placeholderData: keepPreviousData,
   });
 }
@@ -191,7 +206,8 @@ export const fetchCorpAll = (params: CorpListParams) => callCore<CorpListResult>
 export function useCorpRecord(kind: string | undefined, id: string | undefined) {
   return useQuery({
     queryKey: [KEY, "record", kind, id],
-    queryFn: () => callCore<CorpRecordResult>("corpGet", { kind, id }),
+    queryFn: () => read<CorpRecordResult>("corpGet", { kind, id }),
+    ...RETRY,
     enabled: !!kind && (!!id || id === ""),
   });
 }
@@ -199,7 +215,8 @@ export function useCorpRecord(kind: string | undefined, id: string | undefined) 
 export function useCorpOptions(kind: string | undefined) {
   return useQuery({
     queryKey: [KEY, "options", kind],
-    queryFn: () => callCore<{ id: string; title: string }[]>("corpOptions", { kind }),
+    queryFn: () => read<{ id: string; title: string }[]>("corpOptions", { kind }),
+    ...RETRY,
     enabled: !!kind,
   });
 }
@@ -231,7 +248,7 @@ export interface CorpReport {
 }
 
 export function useCorpReport() {
-  return useQuery({ queryKey: [KEY, "report"], queryFn: () => callCore<CorpReport>("corpReport", {}) });
+  return useQuery({ queryKey: [KEY, "report"], queryFn: () => read<CorpReport>("corpReport", {}), ...RETRY });
 }
 
 export interface CorpHistoryParams {
@@ -247,7 +264,8 @@ export interface CorpHistoryParams {
 export function useCorpHistory(params: CorpHistoryParams) {
   return useQuery({
     queryKey: [KEY, "history", params],
-    queryFn: () => callCore<{ rows: CorpHistoryItem[]; total: number; offset: number }>("corpHistory", { ...params }),
+    queryFn: () => read<{ rows: CorpHistoryItem[]; total: number; offset: number }>("corpHistory", { ...params }),
+    ...RETRY,
     placeholderData: keepPreviousData,
   });
 }
