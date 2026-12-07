@@ -1,4 +1,4 @@
-import { lazy } from "react";
+import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
 
 import { MasterShell } from "./components/layout/MasterShell";
@@ -46,10 +46,12 @@ const Subscription = page(() => import("./pages/society/Subscription"), "Subscri
 // Master panel
 const Projects = page(() => import("./pages/master/Projects"), "Projects");
 const ProjectOverview = page(() => import("./pages/master/projects/ProjectOverview"), "ProjectOverview");
-const Billing = page(() => import("./pages/master/ComingSoon"), "Billing");
-const Invoicing = page(() => import("./pages/master/ComingSoon"), "Invoicing");
-const Receipts = page(() => import("./pages/master/ComingSoon"), "Receipts");
-const Accounts = page(() => import("./pages/master/ComingSoon"), "Accounts");
+const Billing = page(() => import("./pages/master/finance/Billing"), "Billing");
+const Invoicing = page(() => import("./pages/master/finance/Invoicing"), "Invoicing");
+const Receipts = page(() => import("./pages/master/finance/Receipts"), "Receipts");
+const Accounts = page(() => import("./pages/master/finance/Accounts"), "Accounts");
+const InvoicePrint = page(() => import("./pages/master/finance/Print"), "InvoicePrint");
+const ReceiptPrint = page(() => import("./pages/master/finance/Print"), "ReceiptPrint");
 const CompanyProfile = page(() => import("./pages/master/CompanyProfile"), "CompanyProfile");
 const AdminUsers = page(() => import("./pages/master/Users"), "Users");
 const Chat = page(() => import("./pages/master/Chat"), "Chat");
@@ -69,6 +71,9 @@ const router = createBrowserRouter([
   {
     element: <RequireSession />,
     children: [
+      // Print / PDF — shell nako (fakt kagad).
+      { path: "/invoicing/:id/print", element: <Suspense fallback={null}><InvoicePrint /></Suspense> },
+      { path: "/receipts/:id/print", element: <Suspense fallback={null}><ReceiptPrint /></Suspense> },
       {
         element: <MasterShell />,
         children: [

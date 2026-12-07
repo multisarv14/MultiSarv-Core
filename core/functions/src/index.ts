@@ -263,3 +263,4 @@ export const deleteAdmin = callable<{ uid?: string }>(async (req) => {
   await audit(by, "delete", { uid, email: before!.email });
   return { ok: true };
 });
+export * from "./finance.js";

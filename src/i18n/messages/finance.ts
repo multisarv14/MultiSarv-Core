@@ -99,4 +99,16 @@ export const finance = defineMessages({
   "finance.catalog.empty": { en: "No categories", hi: "कोई कैटेगरी नहीं", mr: "कॅटेगरी नाहीत", gu: "કોઈ કૅટેગરી નથી" },
   "finance.catalog.emptyHint": { en: "Run {cmd}.", hi: "{cmd} चलाएँ।", mr: "{cmd} चालवा.", gu: "{cmd} ચલાવો." },
   "finance.catalog.from": { en: "from", hi: "शुरुआत", mr: "पासून", gu: "થી શરૂ" },
+
+  // ── Billing / Invoicing / Receipts / Accounts (core `fin*` errors) ──
+  "core.err.finBadField": { en: "Please check this field: {field}", hi: "कृपया यह फ़ील्ड जाँचें: {field}", mr: "कृपया हे फील्ड तपासा: {field}", gu: "કૃપા કરીને આ ફીલ્ડ તપાસો: {field}" },
+  "core.err.finNotFound": { en: "Record not found — it may have been deleted", hi: "रिकॉर्ड नहीं मिला — शायद हटा दिया गया", mr: "रेकॉर्ड सापडला नाही — कदाचित हटवला गेला", gu: "રેકોર્ડ મળ્યો નથી — કદાચ કાઢી નાખ્યો છે" },
+  "core.err.finNotDraft": { en: "Only a draft invoice can be edited or deleted. Cancel it and create a new one.", hi: "सिर्फ़ ड्राफ़्ट इनवॉइस बदल या हटा सकते हैं। इसे रद्द करके नया बनाएँ।", mr: "फक्त ड्राफ्ट इनव्हॉइस बदलता / हटवता येतो. तो रद्द करून नवीन बनवा.", gu: "ફક્ત ડ્રાફ્ટ ઇન્વૉઇસ બદલી / કાઢી શકાય. તેને રદ કરીને નવું બનાવો." },
+  "core.err.finHasReceipts": { en: "This invoice has payments. Cancel its receipts first.", hi: "इस इनवॉइस पर भुगतान है। पहले उसकी रसीदें रद्द करें।", mr: "या इनव्हॉइसवर पेमेंट आहे. आधी त्याच्या पावत्या रद्द करा.", gu: "આ ઇન્વૉઇસ પર ચુકવણી છે. પહેલા તેની રસીદો રદ કરો." },
+  "core.err.finCancelled": { en: "This invoice is cancelled", hi: "यह इनवॉइस रद्द है", mr: "हा इनव्हॉइस रद्द आहे", gu: "આ ઇન્વૉઇસ રદ છે" },
+  "core.err.finNoEmail": { en: "No valid email for this client. Add one to the client or type it.", hi: "इस क्लाइंट का सही ईमेल नहीं है। क्लाइंट में जोड़ें या लिखें।", mr: "या क्लायंटचा योग्य ईमेल नाही. क्लायंटमध्ये जोडा किंवा लिहा.", gu: "આ ક્લાયન્ટનો સાચો ઇમેઇલ નથી. ક્લાયન્ટમાં ઉમેરો અથવા લખો." },
+  "core.err.finNotOpen": { en: "Payments can be recorded only on an issued, unpaid invoice", hi: "भुगतान सिर्फ़ जारी, बकाया इनवॉइस पर दर्ज हो सकता है", mr: "पेमेंट फक्त जारी केलेल्या, बाकी इनव्हॉइसवर नोंदवता येते", gu: "ચુકવણી ફક્ત જારી, બાકી ઇન્વૉઇસ પર નોંધી શકાય" },
+  "core.err.finOverpay": { en: "Amount is more than the invoice balance", hi: "रकम इनवॉइस की बकाया राशि से ज़्यादा है", mr: "रक्कम इनव्हॉइसच्या बाकीपेक्षा जास्त आहे", gu: "રકમ ઇન્વૉઇસની બાકી કરતાં વધુ છે" },
+  "core.err.finPlanInactive": { en: "This plan is paused or cancelled", hi: "यह प्लान रुका या रद्द है", mr: "हा प्लॅन थांबवलेला किंवा रद्द आहे", gu: "આ પ્લાન અટકાવેલ અથવા રદ છે" },
+  "core.err.finFromReceipt": { en: "This entry comes from a receipt. Cancel the receipt instead.", hi: "यह एंट्री रसीद से है। रसीद रद्द करें।", mr: "ही एंट्री पावतीतून आली आहे. पावती रद्द करा.", gu: "આ એન્ટ્રી રસીદમાંથી છે. રસીદ રદ કરો." },
 });
