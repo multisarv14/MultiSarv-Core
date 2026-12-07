@@ -123,7 +123,14 @@ export interface Column<T> {
   className?: string;
   /** Mobile var lapva. */
   hideSm?: boolean;
+  /** Laptop paryant (xl khali) lapva — rundi kami asel tar kami mahatvache columns. */
+  hideMd?: boolean;
+  /** Aadvya scroll madhe davikade chiktun rahto (udaharanartha ID). */
+  sticky?: boolean;
 }
+
+const colClass = <T,>(c: Column<T>) =>
+  cn(c.hideSm && "hidden md:table-cell", c.hideMd && "hidden xl:table-cell", c.sticky && "sticky left-0 z-[1] bg-surface");
 
 export function DataTable<T>({
   columns,
@@ -133,6 +140,7 @@ export function DataTable<T>({
   loading,
   empty,
   footer,
+  card,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -141,10 +149,32 @@ export function DataTable<T>({
   loading?: boolean;
   empty?: ReactNode;
   footer?: ReactNode;
+  /** Dila tar mobile (md khali) var table aivaji pratyek row ek card. */
+  card?: (row: T) => ReactNode;
 }) {
   return (
     <Card className="overflow-hidden">
-      <div className="overflow-x-auto">
+      {card && (
+        <ul className="divide-y divide-border md:hidden">
+          {loading && rows.length === 0
+            ? Array.from({ length: 5 }).map((_, i) => (
+                <li key={i} className="space-y-2 p-4">
+                  <Skeleton className="h-4 w-1/3" />
+                  <Skeleton className="h-4 w-full" />
+                </li>
+              ))
+            : rows.map((row) => (
+                <li
+                  key={rowKey(row)}
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  className={cn("p-4", onRowClick && "cursor-pointer active:bg-surface-2/70")}
+                >
+                  {card(row)}
+                </li>
+              ))}
+        </ul>
+      )}
+      <div className={cn("table-scroll overflow-x-auto", card && "hidden md:block")}>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-surface-2/60 text-left">
@@ -153,7 +183,8 @@ export function DataTable<T>({
                   key={c.key}
                   className={cn(
                     "px-3 py-2.5 text-[11px] font-semibold sm:px-4 tracking-wide whitespace-nowrap text-muted uppercase",
-                    c.hideSm && "hidden md:table-cell",
+                    colClass(c),
+                    c.sticky && "bg-surface-2",
                     c.className,
                   )}
                 >
@@ -167,7 +198,7 @@ export function DataTable<T>({
               ? Array.from({ length: 8 }).map((_, i) => (
                   <tr key={i}>
                     {columns.map((c) => (
-                      <td key={c.key} className={cn("px-3 py-3.5 sm:px-4", c.hideSm && "hidden md:table-cell")}>
+                      <td key={c.key} className={cn("px-3 py-3.5 sm:px-4", colClass(c))}>
                         <Skeleton className="h-4 w-full max-w-36" />
                       </td>
                     ))}
@@ -177,12 +208,12 @@ export function DataTable<T>({
                   <tr
                     key={rowKey(row)}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    className={cn("transition-colors", onRowClick && "cursor-pointer hover:bg-surface-2/70")}
+                    className={cn("group transition-colors", onRowClick && "cursor-pointer hover:bg-surface-2/70")}
                   >
                     {columns.map((c) => (
                       <td
                         key={c.key}
-                        className={cn("px-3 py-3 align-middle sm:px-4", c.hideSm && "hidden md:table-cell", c.className)}
+                        className={cn("px-3 py-3 align-middle sm:px-4", colClass(c), c.sticky && onRowClick && "group-hover:bg-surface-2", c.className)}
                       >
                         {c.cell(row)}
                       </td>

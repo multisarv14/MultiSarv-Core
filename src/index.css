@@ -93,6 +93,24 @@ body {
   scrollbar-color: var(--border) transparent;
 }
 
+/* Rund table: aadva scrollbar nehami disto (macOS overlay scrollbar lapvat nahi).
+   Chrome madhe scrollbar-width / color auto aslyashivay ::-webkit-scrollbar lagu hot nahi. */
+.table-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.table-scroll::-webkit-scrollbar {
+  height: 10px;
+}
+.table-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+  border: 2px solid var(--surface);
+}
+.table-scroll::-webkit-scrollbar-track {
+  background: var(--surface);
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

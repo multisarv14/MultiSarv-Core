@@ -79,6 +79,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
     {
       key: "id",
       header: t("tickets.col.id"),
+      sticky: true,
       cell: (tk) => (
         <Link to={`${base}/${tk.id}`} className="font-mono text-xs font-semibold whitespace-nowrap text-accent hover:underline" onClick={(e) => e.stopPropagation()}>
           {tk.id}
@@ -88,12 +89,12 @@ function TicketList({ kind }: { kind: TicketKind }) {
     {
       key: "title",
       header: t("tickets.col.title"),
-      cell: (tk) => <span className="line-clamp-2 max-w-72 font-medium">{tk.title}</span>,
+      cell: (tk) => <span className="line-clamp-2 min-w-48 max-w-72 font-medium">{tk.title}</span>,
     },
     { key: "project", header: t("tickets.col.project"), cell: (tk) => <ProjectName id={tk.projectId} />, hideSm: true },
-    { key: "module", header: t("tickets.col.module"), cell: (tk) => <ModuleName module={tk.module} />, hideSm: true },
+    { key: "module", header: t("tickets.col.module"), cell: (tk) => <ModuleName module={tk.module} />, hideSm: true, hideMd: true },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
-    { key: "raisedBy", header: t("tickets.col.raisedBy"), cell: (tk) => <PersonCell person={tk.raisedBy} />, hideSm: true },
+    { key: "raisedBy", header: t("tickets.col.raisedBy"), cell: (tk) => <PersonCell person={tk.raisedBy} />, hideSm: true, hideMd: true },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} /> },
     { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} /> },
     {
@@ -210,6 +211,20 @@ function TicketList({ kind }: { kind: TicketKind }) {
           rowKey={(tk) => tk.id}
           loading={!data}
           onRowClick={(tk) => navigate(`${base}/${tk.id}`)}
+          card={(tk) => (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
+                <StatusBadge status={tk.status} />
+              </div>
+              <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
+                <PriorityBadge priority={tk.priority} />
+                <PersonCell person={tk.assignedTo} />
+                <span>{date(tk.createdAt)}</span>
+              </div>
+            </div>
+          )}
           empty={
             <EmptyState
               title={data?.length ? t("tickets.noMatch") : t("tickets.empty")}
