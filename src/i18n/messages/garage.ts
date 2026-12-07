@@ -38,6 +38,7 @@ export const garage = defineMessages({
   "gg.filter.active": { en: "Active", hi: "सक्रिय", mr: "सक्रिय", gu: "સક્રિય" },
   "gg.filter.inactive": { en: "Inactive", hi: "निष्क्रिय", mr: "निष्क्रिय", gu: "નિષ્ક્રિય" },
   "gg.filter.setupPending": { en: "Setup pending", hi: "सेटअप बाकी", mr: "सेटअप बाकी", gu: "સેટઅપ બાકી" },
+  "gg.filter.allCities": { en: "All cities", hi: "सभी शहर", mr: "सर्व शहरे", gu: "બધા શહેરો" },
   "gg.filter.owners": { en: "Owners", hi: "मालिक", mr: "मालक", gu: "માલિકો" },
   "gg.filter.team": { en: "Team users", hi: "टीम यूज़र्स", mr: "टीम युजर्स", gu: "ટીમ યુઝર્સ" },
 

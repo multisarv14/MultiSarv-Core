@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { getGarage, listGarages, loginLabel, sendReset, setContactEmail, setGarageActive, type Garage, type GgUser } from "@/api/garage";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
-import { Button, Card, EmptyState, Input, KV, Label, Segmented, Spinner } from "@/components/ui/primitives";
+import { Button, Card, EmptyState, Input, KV, Label, Segmented, Select, Spinner } from "@/components/ui/primitives";
 import { allows, useProject } from "@/context/project";
 import { t } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
@@ -25,10 +25,13 @@ export function Garages() {
   const list = useGgQuery(["garages"], listGarages);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [city, setCity] = useState("");
 
   const all = list.data ?? [];
+  const cityOf = (g: Garage) => (g.city ?? "").trim();
+  const cities = [...new Set(all.map(cityOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const pass = (g: Garage, f: Filter) => f === "all" || (f === "active" ? g.active : f === "inactive" ? !g.active : !g.setupCompleted);
-  const rows = all.filter((g) => pass(g, filter) && matches(q, g.name, g.clientId, g.phone, g.ownerName, g.city, g.gstNumber));
+  const rows = all.filter((g) => pass(g, filter) && (!city || cityOf(g).toLowerCase() === city.toLowerCase()) && matches(q, g.name, g.clientId, g.phone, g.ownerName, g.city, g.gstNumber));
   const open = (g: Garage) => navigate(`/g/${project.id}/garages/${encodeURIComponent(g.id)}`);
 
   const columns: Column<Garage>[] = [
@@ -102,16 +105,27 @@ export function Garages() {
           </>
         }
       />
-      <Segmented
-        className="mb-3"
-        value={filter}
-        onChange={setFilter}
-        options={(["all", "active", "inactive", "setupPending"] as const).map((f) => ({
-          value: f,
-          label: f === "all" ? t("word.all") : t(`gg.filter.${f}`),
-          count: all.filter((g) => pass(g, f)).length,
-        }))}
-      />
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Segmented
+          value={filter}
+          onChange={setFilter}
+          options={(["all", "active", "inactive", "setupPending"] as const).map((f) => ({
+            value: f,
+            label: f === "all" ? t("word.all") : t(`gg.filter.${f}`),
+            count: all.filter((g) => pass(g, f)).length,
+          }))}
+        />
+        {cities.length > 1 && (
+          <Select className="w-auto" value={city} aria-label={t("gg.col.city")} onChange={(e) => setCity(e.target.value)}>
+            <option value="">{t("gg.filter.allCities")}</option>
+            {cities.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
       {list.error ? (
         <ErrorState error={list.error} onRetry={list.refetch} />
       ) : (
