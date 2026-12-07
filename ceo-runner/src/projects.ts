@@ -22,6 +22,8 @@ export interface ProjectConfig {
   /** Production branch — `ceo/<task>` ithun nighto ani ithech merge hoto. */
   branch: string;
   type: ProjectType;
+  /** Dev Tickets madhla project id vegla asel tar (udaharan garage-guru) — ticket CEO la dila ki ha project. */
+  ticketProject?: string;
   /** Project kashasathi — command konta project ahe he olkhayla ani agent la samjayla. */
   context: string;
   keywords?: string[];
@@ -126,6 +128,7 @@ export async function saveProject(c: ProjectConfig) {
       github: c.github,
       web: hasWeb(c),
       mobile: hasMobile(c),
+      ticketProjectId: c.ticketProject ?? c.id,
       config: c,
       updatedAt: now(),
     },

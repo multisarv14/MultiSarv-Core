@@ -46,6 +46,23 @@ Pratyek "ajun badal", Deploy ani Radd nantar agent sambhashanatun 0–3 niyam ka
 `ceoProjects/{id}/lessons` (tya project che) ani `ceoLessons` (sagalyanna). Pudhchya pratyek command la te system
 prompt madhe jatat. Panel → Projects → **CEO kay shikla** — chukicha niyam kadha kinva swatah lihaa.
 
+## Dev Tickets
+
+Dev ticket **CEO Agent** la assign kela ki tyacha title + description ha command (`core/functions/src/tickets.ts`).
+Fakt super admin kinva Dev Tickets "assign" permission asnara he karu shakto.
+
+| Ticket var | CEO |
+|---|---|
+| CEO Agent la assign (kinva raise kartana) | navin task; ticket In Process |
+| — | preview tayar → ticket UAT + preview link cha comment |
+| Comment `@CEO <badal>` (kinva CEO Agent la mention) | "ajun badal"; ticket parat In Process |
+| UAT → Closed | approve: merge + deploy; zala ki "Deployed" comment. Fail → ticket parat In Process |
+| Hold | radd (branch kadhto) |
+| Hold → In Process | navin task |
+| Dusryala assign | preview / adaklela kaam radd |
+
+Ticket cha project id CEO project id peksha vegla asel tar config madhe `ticketProject` (udaharan `garage-guru`).
+
 ## Ekda setup (zala ahe — 3 Dec 2026)
 
 1. GitHub: `multisarv14` cha fine-grained token (All repositories; Administration, Contents, Pull requests,

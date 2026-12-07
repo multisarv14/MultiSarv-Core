@@ -218,6 +218,24 @@ export const ticketsMsgs = defineMessages({
     mr: "हा युजर असाइन होऊ शकत नाही — त्याला या मॉड्यूलचा View ॲक्सेस हवा.",
     gu: "આ યુઝર અસાઇન ન થઈ શકે — તેને આ મૉડ્યુલનો View ઍક્સેસ જોઈએ.",
   },
+  "core.err.ceoTicketDenied": {
+    en: "Only a super admin or someone who can assign Dev tickets can run the CEO Agent on a ticket.",
+    hi: "टिकट पर CEO Agent सिर्फ़ सुपर एडमिन या Dev टिकट असाइन करने वाला चला सकता है।",
+    mr: "तिकिटावर CEO Agent फक्त सुपर ॲडमिन किंवा Dev तिकिटं असाइन करणारा चालवू शकतो.",
+    gu: "ટિકિટ પર CEO Agent ફક્ત સુપર એડમિન અથવા Dev ટિકિટ અસાઇન કરનાર ચલાવી શકે.",
+  },
+  "core.err.ceoTicketNoProject": {
+    en: "This ticket's project isn't set up in the CEO Agent yet.",
+    hi: "इस टिकट का प्रोजेक्ट अभी CEO Agent में नहीं जुड़ा है।",
+    mr: "या तिकिटाचा प्रोजेक्ट अजून CEO Agent मध्ये जोडलेला नाही.",
+    gu: "આ ટિકિટનો પ્રોજેક્ટ હજી CEO Agent માં ઉમેરાયો નથી.",
+  },
+  "core.err.ceoTicketBusy": {
+    en: "The CEO Agent is working on this ticket — assign it to someone else before changing the project.",
+    hi: "CEO Agent इस टिकट पर काम कर रहा है — प्रोजेक्ट बदलने से पहले किसी और को असाइन करें।",
+    mr: "CEO Agent या तिकिटावर काम करतोय — प्रोजेक्ट बदलण्याआधी दुसऱ्याला असाइन करा.",
+    gu: "CEO Agent આ ટિકિટ પર કામ કરે છે — પ્રોજેક્ટ બદલતા પહેલાં બીજાને અસાઇન કરો.",
+  },
   "core.err.badStatusMove": {
     en: "This status change isn't allowed (Open → In Process → Closed, In Process ⇄ Hold).",
     hi: "यह स्टेटस बदलाव मान्य नहीं (Open → In Process → Closed, In Process ⇄ Hold)।",

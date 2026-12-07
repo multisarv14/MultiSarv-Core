@@ -6,8 +6,10 @@
  * Panel fakt vachto (core Firestore rules).
  */
 import { logger } from "firebase-functions";
+import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
+import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { pushTo } from "./push.js";
 import { callable, db, fail, hasModule, loadAdmin, now, str, type AdminDoc } from "./shared.js";
@@ -61,6 +63,13 @@ interface Person {
 
 const person = (uid: string, a: AdminDoc): Person => ({ uid, name: a.name, email: a.email });
 
+/** Dev ticket "CEO Agent" la assign — agent kaam karto, UAT la preview deto, Closed kela ki deploy. */
+export const CEO_UID = "ceo-agent";
+const CEO_PERSON: Person = { uid: CEO_UID, name: "CEO Agent", email: "" };
+
+/** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Closed (deploy) / Hold (radd) karu shakto. */
+const canRunCeo = (a: AdminDoc) => a.role === "superAdmin" || hasModule(a, "devTickets", "assign");
+
 function kindOf(v: unknown): Kind {
   if (v !== "client" && v !== "dev") fail("invalid-argument", "badTicketKind");
   return v as Kind;
@@ -92,10 +101,19 @@ export function devVisible(uid: string, me: AdminDoc, t: TicketData): boolean {
   return hasModule(me, "devTickets", "assign") || t.assignedTo?.uid === uid || t.raisedBy?.uid === uid;
 }
 
-/** Assign fakt tya module cha "view" asnarya active admin la (Dev: tya project cha access pan). */
-async function assignee(kind: Kind, uid: unknown, projectId: string): Promise<Person | null> {
+/**
+ * Assign fakt tya module cha "view" asnarya active admin la (Dev: tya project cha access pan).
+ * "CEO Agent" — fakt Dev ticket, CEO chalavnara (`canRunCeo`) ani project CEO madhe asel tar.
+ */
+async function assignee(kind: Kind, uid: unknown, projectId: string, me?: AdminDoc): Promise<Person | null> {
   if (uid === null || uid === undefined || uid === "") return null;
   const id = str(uid, "badAssignee", 1, 128);
+  if (id === CEO_UID) {
+    if (kind !== "dev") fail("failed-precondition", "badAssignee");
+    if (!me || !canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+    if (!(await ceoProjectFor(projectId))) fail("failed-precondition", "ceoTicketNoProject");
+    return CEO_PERSON;
+  }
   const a = await loadAdmin(id);
   if (!hasModule(a, KINDS[kind].module, "view")) fail("failed-precondition", "badAssignee");
   if (kind === "dev" && a!.role !== "superAdmin" && !projectOk(a!, projectId)) fail("failed-precondition", "badAssignee");
@@ -268,6 +286,181 @@ async function notifyTicket(opts: {
 
 const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (await ref.get()).data() as FullTicket;
 
+// ── CEO Agent ────────────────────────────────────────────────────────
+//
+// Ticket → CEO: assign = kaam suru; `@CEO …` comment = badal; Closed = approve (merge + deploy);
+// Hold = radd; Hold → In Process = punha suru. CEO → ticket (`onCeoTaskTicket`): preview = UAT +
+// link; deploy = Closed; fail = comment (deploy fail tar ticket parat In Process).
+
+type CeoTicket = FullTicket & { description?: string; ceoTaskId?: string | null };
+interface CeoTask {
+  id: string;
+  status?: string;
+  pending?: unknown;
+  needsRunner?: boolean;
+}
+
+async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise<CeoTask | null> {
+  const id = typeof t?.ceoTaskId === "string" ? t.ceoTaskId : null;
+  if (!id) return null;
+  const snap = await db.collection("ceoTasks").doc(id).get();
+  return snap.exists ? { id, ...(snap.data() as Omit<CeoTask, "id">) } : null;
+}
+
+/** Runner ajun kaam karat ahe — navin action nako. */
+const ceoBusy = (t: CeoTask) => !!t.pending || !!t.needsRunner || ["routing", "working", "deploying", "releasing"].includes(String(t.status));
+/** Ya status nantar navin task lagto. */
+const ceoEnded = (t: CeoTask | null) => !t || ["rejected", "failed", "deployed", "done"].includes(String(t.status));
+
+const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
+  ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by: CEO_PERSON, at: now() });
+
+/** Ticket varun CEO task (title + description = command). Adhicha task chalu / preview asel tar toch. */
+async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person) {
+  const t = (await readTicket(ref)) as CeoTicket;
+  if (!ceoEnded(await ceoTaskOf(t))) return;
+  const pid = await ceoProjectFor(String(t.projectId ?? ""));
+  if (!pid) return fail("failed-precondition", "ceoTicketNoProject");
+  const command = [
+    `Dev ticket ${ref.id}: ${t.title ?? ""}`,
+    `Priority: ${priorityName(t.priority)} · Module: ${moduleName(t.module)}`,
+    "",
+    String(t.description ?? "").slice(0, 12000),
+  ].join("\n");
+  const taskId = await createTask({ uid: by.uid, name: by.name }, command, { projectId: pid, ticketId: ref.id });
+  const from = await db.runTransaction(async (tx) => {
+    const st = (await tx.get(ref)).get("status") as Status;
+    const move = st === "open" || st === "hold";
+    tx.update(ref, { ceoTaskId: taskId, ...(move && { status: "inProcess" satisfies Status }), updatedAt: now() });
+    return move ? st : null;
+  });
+  if (from) await log(ref, CEO_PERSON, { type: "status", from, to: "inProcess" });
+  await ceoSay(ref, "🤖 Started working on this ticket. A preview will be posted here when it is ready for UAT.");
+  await dispatchCloud(taskId, true);
+}
+
+/** Hold / dusryala assign — preview kinva adaklela kaam radd (branch kadhto). Kaam chalu asel tar thamba. */
+async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "hold" | "reassign") {
+  const task = await ceoTaskOf(t);
+  if (!task) return;
+  if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
+  if (!ALLOWED.reject.includes(task.status as never)) return;
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  await taskAction(task.id, "reject", null, null, `${me.name} (ticket ${why})`);
+}
+
+/** UAT → Closed = approve (merge + deploy). Preview nasel (fail / radd) tar sadha close. */
+async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
+  const task = await ceoTaskOf(t);
+  if (!task) return;
+  if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
+  if (task.status !== "preview") return;
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  await taskAction(task.id, "approve", null, null, me.name);
+}
+
+/** Hold → In Process — task radd / fail zala asel tar navin task (status badlalyavar `startCeo`). */
+async function needsNewCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
+  if (!ceoEnded(await ceoTaskOf(t))) return false;
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  await requireKey();
+  return true;
+}
+
+/** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
+async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
+  const ask = text.replace(/^\s*@ceo(\s+agent)?\b[\s:,-]*/i, "").trim();
+  if (!(mentioned || ask !== text.trim()) || ask.length < 3 || !canRunCeo(me)) return false;
+  const t = (await readTicket(ref)) as CeoTicket;
+  if (t.assignedTo?.uid !== CEO_UID || t.status === "closed" || t.status === "hold") return false;
+  const task = await ceoTaskOf(t);
+  if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
+    await ceoSay(ref, task && ceoBusy(task) ? "⏳ Still working on the previous request — send this again when the preview is posted." : "This ticket has no CEO work to change.");
+    return false;
+  }
+  await taskAction(task.id, "changes", ask.slice(0, 4000), null, by.name);
+  if (t.status === "uat") {
+    await ref.update({ status: "inProcess" satisfies Status, updatedAt: now() });
+    await log(ref, CEO_PERSON, { type: "status", from: "uat", to: "inProcess" });
+  }
+  await ceoSay(ref, "🤖 Working on these changes. A new preview will be posted here.");
+  return true;
+}
+
+/** CEO task cha status badalla → tyachya ticket var status + comment + notification. */
+export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) => {
+  const before = event.data?.before.data();
+  const after = event.data?.after.data();
+  if (!before || !after?.ticketId || before.status === after.status) return;
+  const ref = db.collection("tickets").doc(String(after.ticketId));
+  const t = (await readTicket(ref)) as CeoTicket | undefined;
+  // Ticket dusryala gela / navin task — juna task ticket la haat lavat nahi.
+  if (!t || t.assignedTo?.uid !== CEO_UID || t.ceoTaskId !== event.params.id) return;
+
+  const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
+  const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
+  const link = `CEO task: /ceo?task=${event.params.id}`;
+  let to: Status | null = null;
+  let headline: string;
+  let text: string;
+  switch (after.status) {
+    case "preview":
+      to = t.status === "inProcess" ? "uat" : null;
+      headline = "Ticket Ready for UAT";
+      text = [
+        "🤖 Ready for UAT.",
+        after.previewUrl && `Web preview: ${after.previewUrl}`,
+        after.apkUrl && `Preview APK: ${after.apkUrl}`,
+        last("ceo").slice(0, 3000),
+        'Test it, then: comment "@CEO <what to change>" for changes · move to Closed to deploy · Hold to discard.',
+        link,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      break;
+    case "deployed":
+      if (before.status !== "deploying") return;
+      to = t.status !== "closed" ? "closed" : null;
+      headline = "Ticket Deployed";
+      text = ["🚀 Deployed.", last("ceo").slice(0, 2000), link].filter(Boolean).join("\n\n");
+      break;
+    case "failed": {
+      const deploy = before.status === "deploying";
+      to = deploy && t.status === "closed" ? "inProcess" : null;
+      headline = deploy ? "Deploy Failed" : "CEO Agent Stuck";
+      text = [
+        deploy ? "✘ Deploy failed — the ticket is back In Process." : "✘ The CEO agent got stuck.",
+        last("system").slice(0, 2000),
+        'Retry with an "@CEO <instructions>" comment, or assign the ticket to a developer.',
+        link,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      break;
+    }
+    case "rejected":
+      headline = "CEO Work Discarded";
+      text = "🗑 CEO work discarded (its branch was deleted).";
+      break;
+    default:
+      return;
+  }
+  if (to) {
+    await ref.update({ status: to, updatedAt: now() });
+    await log(ref, CEO_PERSON, { type: "status", from: t.status, to });
+  }
+  await ceoSay(ref, text);
+  await notifyTicket({
+    kind: "dev",
+    id: ref.id,
+    ticket: await readTicket(ref),
+    by: CEO_PERSON,
+    headline,
+    line: `CEO Agent: ${text.split("\n")[0]}`,
+    extra: typeof after.createdBy === "string" ? [after.createdBy] : [],
+  });
+});
+
 // ── Callables ────────────────────────────────────────────────────────
 
 export const raiseTicket = callable<{
@@ -289,7 +482,8 @@ export const raiseTicket = callable<{
   const module = await moduleOf(projectId, req.data.module);
   // Raise kartana assign — fakt assign permission asel tar.
   const assigned =
-    req.data.assignee && hasModule(me, KINDS[kind].module, "assign") ? await assignee(kind, req.data.assignee, projectId) : null;
+    req.data.assignee && hasModule(me, KINDS[kind].module, "assign") ? await assignee(kind, req.data.assignee, projectId, me) : null;
+  if (assigned?.uid === CEO_UID) await requireKey();
 
   const { prefix } = KINDS[kind];
   const counter = db.collection("counters").doc(`${kind}Tickets`);
@@ -328,8 +522,9 @@ export const raiseTicket = callable<{
     triage: true,
     personal: assigned && assigned.uid !== by.uid ? { [assigned.uid]: `${by.name} created a new ticket and assigned it to you` } : {},
   });
+  if (assigned?.uid === CEO_UID) await startCeo(ref, by);
   return { id };
-});
+}, [GITHUB_TOKEN]);
 
 export const updateTicket = callable<{
   id?: string;
@@ -346,6 +541,8 @@ export const updateTicket = callable<{
       // Navin project: editor la allowed, ani assignee la pan tyacha access.
       if (me.role !== "superAdmin" && !projectOk(me, projectId)) fail("permission-denied", "badProject");
       const a = (data.assignedTo as Person | null)?.uid;
+      // CEO cha kaam juna project chya repo var — adhi dusryala assign kara.
+      if (a === CEO_UID) fail("failed-precondition", "ceoTicketBusy");
       if (a) await assignee(kind, a, projectId);
     }
     const patch = {
@@ -378,10 +575,16 @@ export const updateTicket = callable<{
 );
 
 export const assignTicket = callable<{ id?: string; assignee?: string | null }>(async (req) => {
-  const { ref, data, kind, by } = await ticketFor(req, req.data.id, "assign");
-  const next = await assignee(kind, req.data.assignee, String(data.projectId));
+  const { ref, data, kind, by, me } = await ticketFor(req, req.data.id, "assign");
+  const next = await assignee(kind, req.data.assignee, String(data.projectId), me);
   const prev = (data.assignedTo as Person | null)?.uid ?? null;
   if ((next?.uid ?? null) === prev) return { ok: true };
+  if (next?.uid === CEO_UID) {
+    if (data.status === "closed") fail("failed-precondition", "badStatusMove");
+    await requireKey();
+  }
+  // CEO kadun kadhla — tyacha preview / adaklela kaam radd (kaam chalu asel tar adhi sampu dya).
+  if (prev === CEO_UID) await stopCeo(data, me, "reassign");
   await ref.update({ assignedTo: next, updatedAt: now() });
   const before = data.assignedTo as Person | null;
   await log(ref, by, { type: "assign", from: before?.name, to: next?.name });
@@ -404,12 +607,20 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
       ...(before && before.uid !== by.uid && next && { [before.uid]: `${by.name} reassigned this ticket from you to ${next.name}` }),
     },
   });
+  if (next?.uid === CEO_UID) await startCeo(ref, by);
   return { ok: true };
-});
+}, [GITHUB_TOKEN]);
 
 export const setTicketStatus = callable<{ id?: string; status?: string }>(async (req) => {
-  const { ref, by } = await ticketFor(req, req.data.id, "status");
+  const { ref, by, me, data } = await ticketFor(req, req.data.id, "status");
   const to = req.data.status as Status;
+  // CEO cha ticket: Closed = deploy, Hold = radd, Hold → In Process = punha suru.
+  let restart = false;
+  if ((data.assignedTo as Person | null)?.uid === CEO_UID && NEXT[data.status as Status]?.includes(to)) {
+    if (to === "closed") await approveCeo(data, me);
+    else if (to === "hold") await stopCeo(data, me, "hold");
+    else if (data.status === "hold") restart = await needsNewCeo(data, me);
+  }
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
     if (!NEXT[cur]?.includes(to)) fail("failed-precondition", "badStatusMove");
@@ -427,15 +638,16 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
     headline,
     line: `${by.name} changed the status from ${statusName(from)} → ${statusName(to)}`,
   });
+  if (restart) await startCeo(ref, by);
   return { ok: true };
-});
+}, [GITHUB_TOKEN]);
 
 /**
  * Comment save zalyavar: assignee ne comment kela ani ticket ajun Open asel tar
  * apoaap In Process (kaam suru). UAT / Closed / Hold / In Process la haat lavat nahi.
  */
 export const addTicketComment = callable<{ id?: string; text?: string; mentions?: string[] }>(async (req) => {
-  const { ref, uid, by, kind, data } = await ticketFor(req, req.data.id, "view");
+  const { ref, uid, by, kind, data, me } = await ticketFor(req, req.data.id, "view");
   const text = str(req.data.text, "badComment", 1, 2000);
   // Mention — fakt ha ticket pahu shaknare (itar gal).
   const wanted = Array.isArray(req.data.mentions)
@@ -465,26 +677,36 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
     line: `${by.name} commented: ${quote}${started ? " (status → In Process)" : ""}`,
     personal: Object.fromEntries(mentions.map((m) => [m.uid, `${by.name} mentioned you: ${quote}`])),
   });
-  return { ok: true, status: started ? "inProcess" : null };
-});
+  // `@CEO …` — badal CEO la. Comment save zala ahe; CEO la pathavta ala nahi tar fakt log.
+  const ceo = await ceoChanges(ref, me, by, text, wanted.includes(CEO_UID)).catch((err) => {
+    logger.warn("ceo changes failed", { id: ref.id, err });
+    return false;
+  });
+  return { ok: true, status: ceo || started ? "inProcess" : null, ceo };
+}, [GITHUB_TOKEN]);
 
 /** Comment madhe `@mention` sathi — fakt ha ticket pahu shaknare active users (mi sodun). */
 export const listTicketPeople = callable<{ id?: string }>(async (req) => {
-  const { uid, kind, data } = await ticketFor(req, req.data.id, "view");
+  const { uid, kind, data, me } = await ticketFor(req, req.data.id, "view");
   const snap = await db.collection("admins").where("active", "==", true).get();
-  return snap.docs
+  // CEO Agent la mention = badal sanga (`@CEO …`).
+  const ceo = (data.assignedTo as Person | null)?.uid === CEO_UID && canRunCeo(me) ? [CEO_PERSON] : [];
+  const people = snap.docs
     .filter((d) => d.id !== uid && canSee(d.id, d.data() as AdminDoc, kind, data))
     .map((d) => person(d.id, d.data() as AdminDoc))
     .sort((a, b) => a.name.localeCompare(b.name));
+  return [...ceo, ...people];
 });
 
 /** Assign karta yenare users — tya module cha "view" asnare active admins (Dev: `projectId` cha access asnare). */
 export const listTicketAssignees = callable<{ kind?: string; projectId?: string }>(async (req) => {
   const kind = kindOf(req.data.kind);
-  await requirePerm(req, kind, "view");
+  const { me } = await requirePerm(req, kind, "view");
   const projectId = typeof req.data.projectId === "string" ? req.data.projectId : "";
   const snap = await db.collection("admins").where("active", "==", true).get();
-  return snap.docs
+  // CEO Agent — yadit sagalyat var (fakt CEO chalavnaryala ani project CEO madhe asel tar).
+  const ceo = kind === "dev" && canRunCeo(me) && (!projectId || !!(await ceoProjectFor(projectId))) ? [CEO_PERSON] : [];
+  const people = snap.docs
     .filter((d) => {
       const a = d.data() as AdminDoc;
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
@@ -492,6 +714,7 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
     })
     .map((d) => person(d.id, d.data() as AdminDoc))
     .sort((a, b) => a.name.localeCompare(b.name));
+  return [...ceo, ...people];
 });
 
 /**

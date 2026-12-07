@@ -19,6 +19,7 @@
   },
   {
     "id": "garageguru",
+    "ticketProject": "garage-guru",
     "name": "Garage Guru",
     "github": "multisarv14/GarageGuru",
     "branch": "flutter-migration",
@@ -133,6 +134,7 @@
   },
   {
     "id": "website",
+    "ticketProject": "multisarv-website",
     "name": "MultiSarv Website",
     "github": "multisarv14/MultiSarv-Website",
     "branch": "main",
