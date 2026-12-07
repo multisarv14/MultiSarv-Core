@@ -264,3 +264,4 @@ export const deleteAdmin = callable<{ uid?: string }>(async (req) => {
   return { ok: true };
 });
 export * from "./finance.js";
+export * from "./registry.js";

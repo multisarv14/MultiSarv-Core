@@ -1,12 +1,12 @@
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { Check, Ticket, Wrench } from "lucide-react";
+import { Check, Network, Ticket, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { navFor, type MenuKey } from "@/components/layout/nav";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
-import { MODULE_KEYS, MODULE_PERMS, toDate, toProfile, type AdminProfile, type ModuleKey, type ModulePerm } from "@/context/session";
+import { MODULE_KEYS, PERMS_OF, toDate, toProfile, type AdminProfile, type ModuleKey, type ModulePerm } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { core, errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
@@ -157,6 +157,7 @@ export type Modules = Partial<Record<ModuleKey, ModulePerm[]>>;
 const MODULE_META: Record<ModuleKey, { label: MsgKey; icon: typeof Ticket }> = {
   clientTickets: { label: "master.nav.clientTickets", icon: Ticket },
   devTickets: { label: "master.nav.devTickets", icon: Wrench },
+  projectRegistry: { label: "master.nav.registry", icon: Network },
 };
 
 /** Master modules (Client / Dev Tickets) × permissions. Dusri permission dili ki View apoaap. */
@@ -172,7 +173,7 @@ export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m
   };
   const setAll = (m: ModuleKey, all: boolean) => {
     const out = { ...value };
-    if (all) out[m] = [...MODULE_PERMS];
+    if (all) out[m] = [...PERMS_OF[m]];
     else delete out[m];
     onChange(out);
   };
@@ -181,6 +182,7 @@ export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m
     <div className="space-y-3">
       {MODULE_KEYS.map((m) => {
         const perms = value[m] ?? [];
+        const MODULE_PERMS = PERMS_OF[m];
         const Icon = MODULE_META[m].icon;
         return (
           <div key={m} className={cn("overflow-hidden rounded-xl border transition", perms.length ? "border-accent/40 bg-surface" : "border-border bg-surface/50")}>
@@ -198,7 +200,7 @@ export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m
                 {perms.length === MODULE_PERMS.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 border-t border-border bg-surface-2/40 p-3 sm:grid-cols-5">
+            <div className={cn("grid grid-cols-2 gap-2 border-t border-border bg-surface-2/40 p-3", MODULE_PERMS.length > 1 && "sm:grid-cols-5")}>
               {MODULE_PERMS.map((p) => {
                 const checked = perms.includes(p);
                 return (

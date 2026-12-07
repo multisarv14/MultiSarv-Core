@@ -24,6 +24,8 @@ export type Access = Record<string, string[]>;
 export const MODULES: Record<string, readonly string[]> = {
   clientTickets: ["view", "raise", "edit", "assign", "status"],
   devTickets: ["view", "raise", "edit", "assign", "status"],
+  // Pahne fakt; integrations / mappings badal fakt super admin (server `requireSuper`).
+  projectRegistry: ["view"],
 };
 export type Modules = Record<string, string[]>;
 

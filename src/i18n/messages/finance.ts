@@ -111,4 +111,13 @@ export const finance = defineMessages({
   "core.err.finOverpay": { en: "Amount is more than the invoice balance", hi: "रकम इनवॉइस की बकाया राशि से ज़्यादा है", mr: "रक्कम इनव्हॉइसच्या बाकीपेक्षा जास्त आहे", gu: "રકમ ઇન્વૉઇસની બાકી કરતાં વધુ છે" },
   "core.err.finPlanInactive": { en: "This plan is paused or cancelled", hi: "यह प्लान रुका या रद्द है", mr: "हा प्लॅन थांबवलेला किंवा रद्द आहे", gu: "આ પ્લાન અટકાવેલ અથવા રદ છે" },
   "core.err.finFromReceipt": { en: "This entry comes from a receipt. Cancel the receipt instead.", hi: "यह एंट्री रसीद से है। रसीद रद्द करें।", mr: "ही एंट्री पावतीतून आली आहे. पावती रद्द करा.", gu: "આ એન્ટ્રી રસીદમાંથી છે. રસીદ રદ કરો." },
+
+  // ── Project Registry (core `reg*` errors) ──
+  "core.err.regNoAccess": { en: "You don't have access to Project Registry", hi: "आपके पास Project Registry की अनुमति नहीं है", mr: "तुम्हाला Project Registry ची परवानगी नाही", gu: "તમારી પાસે Project Registry ની પરવાનગી નથી" },
+  "core.err.regBadProvider": { en: "Unknown integration", hi: "अज्ञात इंटीग्रेशन", mr: "अज्ञात इंटिग्रेशन", gu: "અજાણ્યું ઇન્ટિગ્રેશન" },
+  "core.err.regNotConnected": { en: "Connect this integration first", hi: "पहले यह इंटीग्रेशन जोड़ें", mr: "आधी हे इंटिग्रेशन जोडा", gu: "પહેલા આ ઇન્ટિગ્રેશન જોડો" },
+  "core.err.regBadResource": { en: "Resource not found — run a sync", hi: "रिसोर्स नहीं मिला — सिंक चलाएँ", mr: "रिसोर्स सापडला नाही — सिंक चालवा", gu: "રિસોર્સ મળ્યો નથી — સિંક ચલાવો" },
+  "core.err.regBadAction": { en: "Unknown action", hi: "अज्ञात क्रिया", mr: "अज्ञात कृती", gu: "અજાણી ક્રિયા" },
+  "core.err.regBadProject": { en: "Pick an existing Core project", hi: "मौजूदा Core प्रोजेक्ट चुनें", mr: "अस्तित्वातील Core प्रोजेक्ट निवडा", gu: "હાલનો Core પ્રોજેક્ટ પસંદ કરો" },
+  "core.err.regNoSuggestion": { en: "There is no suggestion to accept", hi: "स्वीकार करने को कोई सुझाव नहीं", mr: "स्वीकारायला सूचना नाही", gu: "સ્વીકારવા કોઈ સૂચન નથી" },
 });

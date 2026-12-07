@@ -17,6 +17,10 @@ import {
   CreditCard,
   FileText,
   FolderKanban,
+  GitPullRequestArrow,
+  History,
+  PlugZap,
+  Radar,
   KeyRound,
   LayoutDashboard,
   MessagesSquare,
@@ -55,6 +59,20 @@ export const MASTER_NAV: MasterNavItem[] = [
   { to: "/accounts", label: "master.nav.accounts", icon: Wallet, superOnly: true },
   { to: "/client-tickets", label: "master.nav.clientTickets", icon: Ticket, module: "clientTickets" },
   { to: "/dev-tickets", label: "master.nav.devTickets", icon: Wrench, module: "devTickets" },
+  // Technical chitra (GCP / Firebase / GitHub / Stores) — Module Access "projectRegistry".
+  {
+    to: "/registry",
+    label: "master.nav.registry",
+    icon: Radar,
+    module: "projectRegistry",
+    children: [
+      { to: "/registry", label: "reg.nav.dashboard", icon: LayoutDashboard, end: true },
+      { to: "/registry/projects", label: "reg.nav.projects", icon: FolderKanban },
+      { to: "/registry/pending", label: "reg.nav.pending", icon: GitPullRequestArrow },
+      { to: "/registry/integrations", label: "reg.nav.integrations", icon: PlugZap },
+      { to: "/registry/history", label: "reg.nav.history", icon: History },
+    ],
+  },
   // Sagle Core Users (project users core madhe nastat).
   { to: "/chat", label: "master.nav.chat", icon: MessagesSquare },
   { to: "/notifications", label: "master.nav.notifications", icon: BellRing, superOnly: true },

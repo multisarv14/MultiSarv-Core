@@ -5,6 +5,12 @@ export const ticketsMsgs = defineMessages({
   // ── Menu / modules (naave nehmi "Client Tickets" ani "Dev Tickets") ──
   "master.nav.clientTickets": { en: "Client Tickets", hi: "Client Tickets", mr: "Client Tickets", gu: "Client Tickets" },
   "master.nav.devTickets": { en: "Dev Tickets", hi: "Dev Tickets", mr: "Dev Tickets", gu: "Dev Tickets" },
+  "master.nav.registry": { en: "Project Registry", hi: "Project Registry", mr: "Project Registry", gu: "Project Registry" },
+  "reg.nav.dashboard": { en: "Dashboard", hi: "डैशबोर्ड", mr: "डॅशबोर्ड", gu: "ડેશબોર્ડ" },
+  "reg.nav.projects": { en: "All Projects", hi: "सभी प्रोजेक्ट", mr: "सर्व प्रोजेक्ट", gu: "બધા પ્રોજેક્ટ" },
+  "reg.nav.pending": { en: "Pending Mappings", hi: "बाकी मैपिंग", mr: "बाकी मॅपिंग", gu: "બાકી મેપિંગ" },
+  "reg.nav.integrations": { en: "Integrations", hi: "इंटीग्रेशन", mr: "इंटिग्रेशन", gu: "ઇન્ટિગ્રેશન" },
+  "reg.nav.history": { en: "History", hi: "इतिहास", mr: "इतिहास", gu: "ઇતિહાસ" },
   "master.access.modules": { en: "Panel modules", hi: "पैनल मॉड्यूल", mr: "पॅनल मॉड्यूल", gu: "પૅનલ મૉડ્યુલ" },
   "master.access.modulesHint": {
     en: "Any permission includes View",

@@ -50,6 +50,12 @@ const Billing = page(() => import("./pages/master/finance/Billing"), "Billing");
 const Invoicing = page(() => import("./pages/master/finance/Invoicing"), "Invoicing");
 const Receipts = page(() => import("./pages/master/finance/Receipts"), "Receipts");
 const Accounts = page(() => import("./pages/master/finance/Accounts"), "Accounts");
+const RegistryDashboard = page(() => import("./pages/master/registry/Dashboard"), "RegistryDashboard");
+const RegistryProjects = page(() => import("./pages/master/registry/Projects"), "RegistryProjects");
+const RegistryProject = page(() => import("./pages/master/registry/Project360"), "RegistryProject");
+const RegistryPending = page(() => import("./pages/master/registry/Pending"), "RegistryPending");
+const RegistryIntegrations = page(() => import("./pages/master/registry/Integrations"), "RegistryIntegrations");
+const RegistryHistory = page(() => import("./pages/master/registry/History"), "RegistryHistory");
 const InvoicePrint = page(() => import("./pages/master/finance/Print"), "InvoicePrint");
 const ReceiptPrint = page(() => import("./pages/master/finance/Print"), "ReceiptPrint");
 const CompanyProfile = page(() => import("./pages/master/CompanyProfile"), "CompanyProfile");
@@ -93,6 +99,17 @@ const router = createBrowserRouter([
             children: [
               { path: "/dev-tickets", element: <DevTickets /> },
               { path: "/dev-tickets/:ticketId", element: <DevTicketDetail /> },
+            ],
+          },
+          {
+            element: <RequireModule module="projectRegistry" />,
+            children: [
+              { path: "/registry", element: <RegistryDashboard /> },
+              { path: "/registry/projects", element: <RegistryProjects /> },
+              { path: "/registry/projects/:id", element: <RegistryProject /> },
+              { path: "/registry/pending", element: <RegistryPending /> },
+              { path: "/registry/integrations", element: <RegistryIntegrations /> },
+              { path: "/registry/history", element: <RegistryHistory /> },
             ],
           },
           {

@@ -18,10 +18,16 @@ import { getProjects, resetProjects, startProjects, useProjects } from "./projec
 export type AdminRole = "superAdmin" | "admin";
 
 /** Master modules (projects chya baher) — core `shared.ts` MODULES sobat same. */
-export type ModuleKey = "clientTickets" | "devTickets";
+export type ModuleKey = "clientTickets" | "devTickets" | "projectRegistry";
 export type ModulePerm = "view" | "raise" | "edit" | "assign" | "status";
 export const MODULE_PERMS: ModulePerm[] = ["view", "raise", "edit", "assign", "status"];
-export const MODULE_KEYS: ModuleKey[] = ["clientTickets", "devTickets"];
+export const MODULE_KEYS: ModuleKey[] = ["clientTickets", "devTickets", "projectRegistry"];
+/** Pratyek module chya permissions (server `MODULES` sobat same). */
+export const PERMS_OF: Record<ModuleKey, ModulePerm[]> = {
+  clientTickets: MODULE_PERMS,
+  devTickets: MODULE_PERMS,
+  projectRegistry: ["view"],
+};
 
 /** Core `admins/{uid}` — kontya project madhe konte menus. */
 export interface AdminProfile {
