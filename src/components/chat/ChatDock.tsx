@@ -28,13 +28,22 @@ const MAX_POPUPS = 2;
  * Mobile: floating button → bottom sheet (list → conversation).
  * Navin message: toast + sound (tab ughda asel tar); band asel tar push (service worker).
  */
+/** Messaging list ughadi ki band — reload nantar pan tasach (default band). */
+const DOCK_OPEN_KEY = "chatDock.open";
+
 export function ChatDock() {
   const me = useAdmin();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const onChatPage = pathname.startsWith("/chat");
   const { users, chats, rows, unread } = useChatDirectory(me.uid);
-  const [listOpen, setListOpen] = useState(false);
+  const [listOpen, setListOpenState] = useState(() => localStorage.getItem(DOCK_OPEN_KEY) === "1");
+  const setListOpen = (f: (o: boolean) => boolean) =>
+    setListOpenState((o) => {
+      const n = f(o);
+      localStorage.setItem(DOCK_OPEN_KEY, n ? "1" : "0");
+      return n;
+    });
   const [popups, setPopups] = useState<{ peer: ChatPeer; min: boolean }[]>([]);
   const [sheet, setSheet] = useState<ChatPeer | "list" | null>(null);
   const desktop = useDesktop();
@@ -129,6 +138,15 @@ export function ChatDock() {
       });
     }
   }, [chats, users, me.uid]);
+
+  // Dock khali content zakat nahi: shell cha <main> ha `--dock-space` evdhi khali jaga sodto.
+  useEffect(() => {
+    if (onChatPage) return;
+    document.documentElement.style.setProperty("--dock-space", desktop ? "3.5rem" : "4.5rem");
+    return () => {
+      document.documentElement.style.removeProperty("--dock-space");
+    };
+  }, [onChatPage, desktop]);
 
   if (onChatPage) return null;
 
