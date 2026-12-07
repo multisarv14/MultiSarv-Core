@@ -13,6 +13,7 @@ import { ProjectContext } from "@/context/project";
 import { t } from "@/i18n";
 
 import { EverMindShell } from "./evermind/EverMindShell";
+import { GarageShell } from "./garage/GarageShell";
 import { SocietyShell } from "./society/SocietyShell";
 
 
@@ -31,7 +32,8 @@ const back = (
 );
 
 /**
- * `/p/:projectId/*` (NOAI sarkhe), `/s/:projectId/*` (SocietySarv sarkhe) ani `/e/:projectId/*` (EverMind sarkhe) — core access
+ * `/p/:projectId/*` (NOAI sarkhe), `/s/:projectId/*` (SocietySarv sarkhe), `/e/:projectId/*` (EverMind sarkhe) ani
+ * `/g/:projectId/*` (Garage Guru sarkhe) — core access
  * tapasun project madhe silent login, mag tya template cha shell.
  */
 export function ProjectGate({ template = "marketplace" }: { template?: ProjectTemplate }) {
@@ -96,6 +98,8 @@ export function ProjectGate({ template = "marketplace" }: { template?: ProjectTe
             <SocietyShell key={project.id} />
           ) : template === "evermind" ? (
             <EverMindShell key={project.id} />
+          ) : template === "garage" ? (
+            <GarageShell key={project.id} />
           ) : (
             <AppShell />
           )}

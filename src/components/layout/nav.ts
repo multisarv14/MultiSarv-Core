@@ -2,6 +2,7 @@ import {
   BadgeCheck,
   Banknote,
   Building2,
+  Store,
   CircleArrowUp,
   BadgeIndianRupee,
   IdCard,
@@ -54,7 +55,10 @@ export type SocietyMenuKey =
 /** EverMind menus — core `EVERMIND_MENUS` ani EverMind `PanelMenu` sobat same. */
 export type EverMindMenuKey = "dashboard" | "companies" | "users" | "upgrades";
 
-export type MenuKey = MarketplaceMenuKey | SocietyMenuKey | EverMindMenuKey;
+/** Garage Guru menus — core `GARAGE_MENUS` sobat same. */
+export type GarageMenuKey = "dashboard" | "garages" | "users";
+
+export type MenuKey = MarketplaceMenuKey | SocietyMenuKey | EverMindMenuKey | GarageMenuKey;
 
 export interface NavItem {
   to: string;
@@ -103,10 +107,23 @@ export const EVERMIND_NAV: NavItem[] = [
   { to: "upgrades", menu: "upgrades", label: "em.nav.upgrades", icon: CircleArrowUp, group: "nav.group.finance" },
 ];
 
+/** Garage Guru sarkhe projects (`/g/:projectId/...`). */
+export const GARAGE_NAV: NavItem[] = [
+  { to: "", menu: "dashboard", label: "nav.dashboard", icon: LayoutDashboard, group: "nav.group.overview" },
+  { to: "garages", menu: "garages", label: "gg.nav.garages", icon: Store, group: "nav.group.operations" },
+  { to: "users", menu: "users", label: "nav.users", icon: Users, group: "nav.group.operations" },
+];
+
 /** Project cha template pramane menus (access matrix, tickets, counts). */
 export const navFor = (p: Pick<ProjectDef, "template"> | null | undefined): NavItem[] => {
   const tpl = templateOf(p);
-  return tpl === "society" ? SOCIETY_NAV : tpl === "evermind" ? EVERMIND_NAV : NAV;
+  return tpl === "society" ? SOCIETY_NAV : tpl === "evermind" ? EVERMIND_NAV : tpl === "garage" ? GARAGE_NAV : NAV;
+};
+
+/** URL (`/g/garage-guru/garages`) → menu. */
+export const garageMenuForPath = (pathname: string): MenuKey => {
+  const seg = pathname.split("/")[3] ?? "";
+  return GARAGE_NAV.find((n) => n.to === seg)?.menu ?? "dashboard";
 };
 
 /** URL (`/e/evermind/companies`) → menu. */

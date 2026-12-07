@@ -9,6 +9,7 @@ import { coreAdmin } from "./messages/coreAdmin";
 import { corporateMsgs } from "./messages/corporate";
 import { dashboard } from "./messages/dashboard";
 import { evermind } from "./messages/evermind";
+import { garage } from "./messages/garage";
 import { finance } from "./messages/finance";
 import { master } from "./messages/master";
 import { notifications } from "./messages/notifications";
@@ -22,7 +23,7 @@ import { users } from "./messages/users";
 
 export type { Lang } from "./define";
 
-const messages = { ...common, ...access, ...master, ...ticketsMsgs, ...projectsMsgs, ...shell, ...dashboard, ...users, ...tasks, ...finance, ...notifications, ...coreAdmin, ...society, ...societyAdmin, ...evermind, ...chatGroups, ...ceoMsgs, ...corporateMsgs };
+const messages = { ...common, ...access, ...master, ...ticketsMsgs, ...projectsMsgs, ...shell, ...dashboard, ...users, ...tasks, ...finance, ...notifications, ...coreAdmin, ...society, ...societyAdmin, ...evermind, ...garage, ...chatGroups, ...ceoMsgs, ...corporateMsgs };
 export type MsgKey = keyof typeof messages;
 export type Params = Record<string, string | number>;
 

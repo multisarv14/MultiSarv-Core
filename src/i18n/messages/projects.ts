@@ -27,6 +27,7 @@ export const projectsMsgs = defineMessages({
   "projects.typeMarketplace": { en: "NOAI type", hi: "NOAI प्रकार", mr: "NOAI प्रकार", gu: "NOAI પ્રકાર" },
   "projects.typeSociety": { en: "SocietySarv type", hi: "SocietySarv प्रकार", mr: "SocietySarv प्रकार", gu: "SocietySarv પ્રકાર" },
   "projects.typeEvermind": { en: "EverMind type", hi: "EverMind प्रकार", mr: "EverMind प्रकार", gu: "EverMind પ્રકાર" },
+  "projects.typeGarage": { en: "Garage Guru type", hi: "Garage Guru प्रकार", mr: "Garage Guru प्रकार", gu: "Garage Guru પ્રકાર" },
   "projects.editTitle": { en: "Project · {name}", hi: "प्रोजेक्ट · {name}", mr: "प्रोजेक्ट · {name}", gu: "પ્રોજેક્ટ · {name}" },
   "projects.notConnected": { en: "Not connected", hi: "कनेक्ट नहीं", mr: "कनेक्ट नाही", gu: "કનેક્ટ નથી" },
   "projects.remove": { en: "Remove project", hi: "प्रोजेक्ट हटाएँ", mr: "प्रोजेक्ट काढा", gu: "પ્રોજેક્ટ દૂર કરો" },
@@ -67,6 +68,12 @@ export const projectsMsgs = defineMessages({
     hi: "सोसायटी प्रबंधन (SocietySarv जैसा) — निवासी, बिल, शिकायतें",
     mr: "सोसायटी व्यवस्थापन (SocietySarv सारखे) — सभासद, बिले, तक्रारी",
     gu: "સોસાયટી વ્યવસ્થાપન (SocietySarv જેવું) — રહેવાસીઓ, બિલ, ફરિયાદો",
+  },
+  "projects.template.garage": {
+    en: "Garage app (like Garage Guru) — garages, users, login help",
+    hi: "गैराज ऐप (Garage Guru जैसा) — गैराज, यूज़र्स, लॉगिन मदद",
+    mr: "गॅरेज ॲप (Garage Guru सारखे) — गॅरेज, युजर्स, लॉगिन मदत",
+    gu: "ગૅરેજ ઍપ (Garage Guru જેવું) — ગૅરેજ, યુઝર્સ, લૉગિન મદદ",
   },
   "projects.template.evermind": {
     en: "AI app (like EverMind) — companies, users, plans",

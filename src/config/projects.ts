@@ -67,11 +67,12 @@ export interface ProjectDef {
  *  - marketplace: NOAI (users, tasks, escrows, payouts …)
  *  - society: SocietySarv (`societies/{code}/residents, maintenance_bills …`)
  *  - evermind: EverMind (companies, users, plans — app chya `/api/admin/*` madhun, Firestore nahi)
+ *  - garage: Garage Guru (garages, users — core `garageAdmin.ts` callables madhun)
  */
-export type ProjectTemplate = "marketplace" | "society" | "evermind";
-export const PROJECT_TEMPLATES: ProjectTemplate[] = ["marketplace", "society", "evermind"];
+export type ProjectTemplate = "marketplace" | "society" | "evermind" | "garage";
+export const PROJECT_TEMPLATES: ProjectTemplate[] = ["marketplace", "society", "evermind", "garage"];
 export const templateOf = (p: Pick<ProjectDef, "template"> | null | undefined): ProjectTemplate => p?.template ?? "marketplace";
-const SHELL_PREFIX: Record<ProjectTemplate, string> = { marketplace: "p", society: "s", evermind: "e" };
+const SHELL_PREFIX: Record<ProjectTemplate, string> = { marketplace: "p", society: "s", evermind: "e", garage: "g" };
 /** Project shell cha URL — `/p/noai`, `/s/societysarv`, `/e/evermind`. */
 export const projectBase = (p: Pick<ProjectDef, "id" | "template">) => `/${SHELL_PREFIX[templateOf(p)]}/${p.id}`;
 

@@ -8,6 +8,7 @@
  *
  * Secret: `SMTP_URL` (e.g. `smtps://no-reply%40multisarv.com:<app-password>@smtp.gmail.com:465`).
  */
+import type { App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { defineSecret, defineString } from "firebase-functions/params";
@@ -16,7 +17,7 @@ import nodemailer from "nodemailer";
 import { appForFirebaseProject, KEYS_SECRET } from "./projects.js";
 import { callable, db, fail, now } from "./shared.js";
 
-const SMTP_URL = defineSecret("SMTP_URL");
+export const SMTP_URL = defineSecret("SMTP_URL");
 const MAIL_FROM = defineString("GARAGEGURU_MAIL_FROM", { default: "Garage Guru <no-reply@multisarv.com>" });
 
 const FIREBASE_PROJECT = "multisarv-mobileapps";
@@ -41,21 +42,32 @@ export const garageguruResetLink = callable<{ phone?: unknown }>(async (req) => 
   const app = await appForFirebaseProject(FIREBASE_PROJECT);
   if (!app) fail("failed-precondition", "projectNotConnected");
 
-  const loginEmail = `user_${digits}@garageguru.local`;
-  const user = await getAuth(app!).getUserByEmail(loginEmail).catch(() => null);
+  const sent = await mailResetLink(app!, `user_${digits}@garageguru.local`, `mobile number ${digits}`);
+  await throttle.set({ at: now(), uid: sent.uid }, { merge: true });
+  return { email: sent.email };
+}, [SMTP_URL, KEYS_SECRET]);
+
+/**
+ * Login email cha account shodhun reset link garage chya email var (app cha "Forgot password" ani
+ * core panel → Garage Guru → Users donhi). `@garageguru.local` nasleli (console ne banavleli) login
+ * swatah khari email aahe — mag tithech.
+ */
+export async function mailResetLink(app: App, loginEmail: string, label: string): Promise<{ uid: string; email: string }> {
+  const user = await getAuth(app).getUserByEmail(loginEmail).catch(() => null);
   if (!user) fail("not-found", "notRegistered");
   if (user!.disabled) fail("failed-precondition", "disabled");
 
-  const store = getFirestore(app!);
+  const store = getFirestore(app);
   const admin = (await store.collection("admin").doc(user!.uid).get()).data() ?? {};
   let to = String(admin.contactEmail ?? "").trim();
+  if (!to && !loginEmail.endsWith("@garageguru.local")) to = loginEmail;
   if (!to) {
     const garageId = String(admin.garageId || `garage_${user!.uid}`);
     to = String((await store.collection("garages").doc(garageId).get()).get("contactEmail") ?? "").trim();
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) fail("failed-precondition", "noEmail");
 
-  const link = await getAuth(app!).generatePasswordResetLink(loginEmail);
+  const link = await getAuth(app).generatePasswordResetLink(loginEmail);
   const name = String(admin.name || "there");
 
   await nodemailer.createTransport(SMTP_URL.value()).sendMail({
@@ -63,21 +75,20 @@ export const garageguruResetLink = callable<{ phone?: unknown }>(async (req) => 
     to,
     subject: "Reset your Garage Guru password",
     text:
-      `Hi ${name},\n\nWe received a request to reset the Garage Guru password for mobile number ${digits}.\n\n` +
+      `Hi ${name},\n\nWe received a request to reset the Garage Guru password for ${label}.\n\n` +
       `Open this link to choose a new password:\n${link}\n\n` +
-      `After that, log in to the app with your mobile number and the new password.\n` +
+      `After that, log in to the app with the new password.\n` +
       `If you did not ask for this, you can ignore this email.\n\n— Garage Guru`,
     html:
       `<p>Hi ${escapeHtml(name)},</p>` +
-      `<p>We received a request to reset the Garage Guru password for mobile number <b>${digits}</b>.</p>` +
+      `<p>We received a request to reset the Garage Guru password for <b>${escapeHtml(label)}</b>.</p>` +
       `<p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none">Reset password</a></p>` +
-      `<p>After that, log in to the app with your mobile number and the new password.</p>` +
+      `<p>After that, log in to the app with the new password.</p>` +
       `<p style="color:#666">If you did not ask for this, you can ignore this email.</p>`,
   });
 
-  await throttle.set({ at: now(), uid: user!.uid }, { merge: true });
-  return { email: mask(to) };
-}, [SMTP_URL, KEYS_SECRET]);
+  return { uid: user!.uid, email: mask(to) };
+}
 
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

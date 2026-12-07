@@ -26,10 +26,13 @@ export function fetchProjectQueues(p: ProjectDef): Promise<Record<string, number
   if (tpl === "society") return getSocietyOverview(p).then((o) => ({ ...o }));
   // App address nasel tar EverMind shell setup sangto — ithe error / retry nako.
   if (tpl === "evermind") return p.apiUrl ? getOverview(p).then((o) => ({ upgrades: o.upgradeRequests })) : Promise.resolve({});
+  // Garage Guru la pending queue nahi.
+  if (tpl === "garage") return Promise.resolve({});
   return getQueueCounts(p);
 }
 
 export function projectQueueItems(p: ProjectDef, data: Record<string, number> | undefined): QueueItem[] {
+  if (templateOf(p) === "garage") return [];
   if (templateOf(p) === "evermind") {
     return [{ label: t("em.nav.upgrades"), icon: CircleArrowUp, value: data?.upgrades, to: "upgrades", menu: "upgrades" }];
   }

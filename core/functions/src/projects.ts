@@ -62,15 +62,24 @@ export const SOCIETY_MENUS = [
  */
 export const EVERMIND_MENUS = ["dashboard", "companies", "users", "upgrades"] as const;
 
-export type ProjectTemplate = "marketplace" | "society" | "evermind";
-export const TEMPLATES: readonly ProjectTemplate[] = ["marketplace", "society", "evermind"];
+/** Garage Guru structure che menus — panel cha `GARAGE_NAV`. Data core `garageAdmin.ts` madhun. */
+export const GARAGE_MENUS = ["dashboard", "garages", "users"] as const;
+
+export type ProjectTemplate = "marketplace" | "society" | "evermind" | "garage";
+export const TEMPLATES: readonly ProjectTemplate[] = ["marketplace", "society", "evermind", "garage"];
 
 /** Project doc `type` → template. Juna / rikama = marketplace (NOAI sarkha). */
 export const templateOf = (v: unknown): ProjectTemplate =>
   TEMPLATES.includes(v as ProjectTemplate) ? (v as ProjectTemplate) : "marketplace";
 
 export const menusFor = (template: ProjectTemplate): readonly string[] =>
-  template === "society" ? SOCIETY_MENUS : template === "evermind" ? EVERMIND_MENUS : MARKETPLACE_MENUS;
+  template === "society"
+    ? SOCIETY_MENUS
+    : template === "evermind"
+      ? EVERMIND_MENUS
+      : template === "garage"
+        ? GARAGE_MENUS
+        : MARKETPLACE_MENUS;
 
 const BUILT_IN: CoreProject[] = [
   { id: "noai", name: "NOAI", builtIn: true, connected: true, template: "marketplace", key: defineSecret("PROJECT_KEY_NOAI"), menus: MARKETPLACE_MENUS },

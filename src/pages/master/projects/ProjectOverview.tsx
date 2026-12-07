@@ -38,6 +38,7 @@ const STRUCTURE_LABEL: Record<ProjectTemplate, MsgKey> = {
   marketplace: "projects.typeMarketplace",
   society: "projects.typeSociety",
   evermind: "projects.typeEvermind",
+  garage: "projects.typeGarage",
 };
 
 const DAY = 86_400_000;

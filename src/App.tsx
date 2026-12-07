@@ -36,6 +36,10 @@ const EverMindDashboard = page(() => import("./pages/evermind/EverMindDashboard"
 const EmCompanies = page(() => import("./pages/evermind/Companies"), "Companies");
 const EmUsers = page(() => import("./pages/evermind/EmUsers"), "EmUsers");
 const EmUpgrades = page(() => import("./pages/evermind/Upgrades"), "Upgrades");
+// Garage Guru sarkhe projects (`/g/:projectId`)
+const GarageDashboard = page(() => import("./pages/garage/GarageDashboard"), "GarageDashboard");
+const Garages = page(() => import("./pages/garage/Garages"), "Garages");
+const GgUsers = page(() => import("./pages/garage/GgUsers"), "GgUsers");
 const SocietyRoles = page(() => import("./pages/society/Roles"), "SocietyRoles");
 const Subscription = page(() => import("./pages/society/Subscription"), "Subscription");
 
@@ -149,6 +153,17 @@ const router = createBrowserRouter([
           { path: "companies", element: <EmCompanies /> },
           { path: "users", element: <EmUsers /> },
           { path: "upgrades", element: <EmUpgrades /> },
+          { path: "*", element: <Navigate to="." replace /> },
+        ],
+      },
+      {
+        path: "/g/:projectId",
+        element: <ProjectGate template="garage" />,
+        children: [
+          { index: true, element: <GarageDashboard /> },
+          { path: "garages", element: <Garages /> },
+          { path: "garages/:garageId", element: <Garages /> },
+          { path: "users", element: <GgUsers /> },
           { path: "*", element: <Navigate to="." replace /> },
         ],
       },

@@ -180,6 +180,7 @@ const MENU_LABEL: Record<string, string> = {
   notices: "Notices",
   complaints: "Complaints",
   contacts: "Emergency contacts",
+  garages: "Garages",
 };
 const statusName = (s: unknown) => STATUS_LABEL[s as Status] ?? String(s ?? "");
 const priorityName = (p: unknown) => PRIORITY_LABEL[p as Priority] ?? "Medium";

@@ -36,6 +36,7 @@ export * from "./chat.js";
 export * from "./push.js";
 export * from "./calls.js";
 export * from "./garageguru.js";
+export * from "./garageAdmin.js";
 export * from "./ceo.js";
 export * from "./ceoKey.js";
 export * from "./corporate.js";
