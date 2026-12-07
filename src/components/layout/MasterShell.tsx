@@ -77,7 +77,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {company?.logo ? (
           <img src={company.logo} alt="" className="size-9 rounded-lg bg-surface object-contain" />
         ) : (
-          <img src="/favicon.svg" alt="" className="size-9" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-9" />
         )}
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>

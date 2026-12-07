@@ -102,7 +102,7 @@ function Orbit() {
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
         <span className="animate-pulse-ring absolute inset-0 rounded-2xl bg-accent/30" />
         <span className="relative flex size-16 items-center justify-center rounded-2xl bg-surface shadow-pop">
-          <img src="/favicon.svg" alt="" className="size-9" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-9" />
         </span>
       </div>
     </div>
@@ -319,7 +319,7 @@ export function Login() {
       <div className="relative mx-auto flex min-h-full max-w-6xl flex-col px-4 py-6 sm:px-6">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <img src="/favicon.svg" alt="" className="size-8" />
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-8" />
             <span className="text-sm font-semibold tracking-tight">Multisarv</span>
           </div>
           <div className="flex items-center gap-2">

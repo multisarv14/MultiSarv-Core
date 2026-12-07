@@ -12,7 +12,7 @@ export function ProjectMark({ project, size = "md" }: { project: ProjectDef; siz
   if (project.id === "multisarv") {
     return (
       <img
-        src="/favicon.svg"
+        src={`${import.meta.env.BASE_URL}favicon.svg`}
         alt=""
         className={cn("shrink-0 rounded-lg shadow-sm", size === "sm" && "size-6", size === "md" && "size-8", size === "lg" && "size-11", size === "xl" && "size-20 rounded-2xl")}
       />

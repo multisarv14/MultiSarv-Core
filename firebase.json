@@ -3,8 +3,12 @@
     "site": "multisarv-admin",
     "public": "dist",
     "ignore": ["firebase.json", "**/.*"],
-    "predeploy": ["npm run build"],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }],
+    "predeploy": ["bash scripts/build-hosting.sh"],
+    "rewrites": [
+      { "source": "/test", "destination": "/test/index.html" },
+      { "source": "/test/**", "destination": "/test/index.html" },
+      { "source": "**", "destination": "/index.html" }
+    ],
     "headers": [
       {
         "source": "**",
@@ -28,7 +32,11 @@
         ]
       },
       {
-        "source": "/index.html",
+        "source": "/test/assets/**",
+        "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      },
+      {
+        "source": "**/index.html",
         "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
       }
     ]

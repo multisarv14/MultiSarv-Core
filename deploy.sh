@@ -4,6 +4,8 @@
 #   ./deploy.sh                 sagla
 #   ./deploy.sh hosting core    fakt nivadlele
 #   ./deploy.sh noai            fakt eka project cha backend
+#   ./deploy.sh test            chalu code /test/ var (prod origin/main varunach rahto)
+#   ./deploy.sh release         test barobar → origin/main la push + prod deploy
 #
 # Navin project ala ki khali PROJECTS madhe ek line add kara: "<naav>:<folder>:<firebase-project-id>".
 set -euo pipefail
@@ -22,7 +24,16 @@ PROJECT_ONLY="functions,firestore,storage"
 deploy_hosting() {
   echo "▶ hosting (multisarv-admin)"
   (cd "$ROOT" && firebase deploy --only hosting --project noai-17bdc)
-  echo "  App: https://core.multisarv.com (web.app URL tithe redirect hoto)"
+  echo "  Prod: https://core.multisarv.com (origin/main)   Test: https://core.multisarv.com/test/ (ha folder)"
+}
+
+# Test madhe barobar ala ki: ha commit origin/main la push karun prod (core.multisarv.com) deploy.
+deploy_release() {
+  cd "$ROOT"
+  git diff --quiet HEAD && git diff --cached --quiet || { echo "✘ commit na kelele badal ahet; adhi commit kara" >&2; exit 1; }
+  echo "▶ release: $(git rev-parse --short HEAD) → origin/main"
+  git push origin HEAD:main
+  deploy_hosting
 }
 
 deploy_core() {
@@ -42,7 +53,8 @@ targets=("$@")
 
 for target in "${targets[@]}"; do
   case "$target" in
-    hosting) deploy_hosting ;;
+    hosting | test) deploy_hosting ;;
+    release) deploy_release ;;
     core) deploy_core ;;
     *)
       found=""

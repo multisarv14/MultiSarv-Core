@@ -170,12 +170,22 @@ const router = createBrowserRouter([
     ],
   },
   { path: "*", element: <Navigate to="/" replace /> },
-]);
+], { basename: import.meta.env.BASE_URL.replace(/\/$/, "") || "/" });
 
 export function App() {
   return (
     <SessionProvider>
+      {import.meta.env.BASE_URL !== "/" && <TestBanner />}
       <RouterProvider router={router} />
     </SessionProvider>
+  );
+}
+
+/** /test build: prod nahi, he spasht disave. Data ani functions matra live ch ahet. */
+function TestBanner() {
+  return (
+    <div className="pointer-events-none fixed top-0 left-1/2 z-[100] -translate-x-1/2 rounded-b-md bg-amber-500 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-white shadow">
+      TEST · live data
+    </div>
   );
 }

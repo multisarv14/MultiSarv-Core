@@ -318,7 +318,7 @@ function ResetPasswordDialog({ target, onClose }: { target: AdminProfile | null;
       if (mode === "email") {
         const { auth } = core();
         auth.languageCode = getLang();
-        await sendPasswordResetEmail(auth, email, { url: `${location.origin}/login` }).catch(() => sendPasswordResetEmail(auth, email));
+        await sendPasswordResetEmail(auth, email, { url: `${location.origin}${import.meta.env.BASE_URL}login` }).catch(() => sendPasswordResetEmail(auth, email));
         toast.success(t("reset.sent", { email }));
       }
       setResult({ link, emailed: mode === "email" });
@@ -582,7 +582,7 @@ function AdminEditor({
             <Button
               icon={<Copy className="size-3.5" />}
               onClick={async () => {
-                if (created && (await copyText(`${location.origin}\n${created.email}\n${created.password}`))) {
+                if (created && (await copyText(`${location.origin}${import.meta.env.BASE_URL}\n${created.email}\n${created.password}`))) {
                   toast.success(t("act.copied"));
                 }
               }}
@@ -599,7 +599,7 @@ function AdminEditor({
       >
         {created && (
           <div className="animate-pop space-y-2 rounded-xl border border-border bg-surface-2/60 p-4 font-mono text-sm">
-            <p className="truncate">{location.origin}</p>
+            <p className="truncate">{location.origin + import.meta.env.BASE_URL}</p>
             <p className="truncate">{created.email}</p>
             <p className="truncate">{created.password}</p>
           </div>
