@@ -1,5 +1,5 @@
 import { ChevronDown, LogOut, Menu, Moon, Sun, X } from "lucide-react";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useCompany } from "@/context/company";
@@ -36,24 +36,20 @@ function Item({ item, onNavigate }: { item: MasterNavItem; onNavigate?: () => vo
   );
 }
 
-/** Settings sarkha submenu — tya page var asla ki ughda. */
-function Group({ item, onNavigate }: { item: MasterNavItem; onNavigate?: () => void }) {
+/** Submenu (Corporate Affairs, Settings) — ekaveli ekach ughda; konta te Sidebar tharavto. */
+function Group({ item, open, onToggle, onNavigate }: { item: MasterNavItem; open: boolean; onToggle: () => void; onNavigate?: () => void }) {
   const { pathname } = useLocation();
   const inside = pathname.startsWith(item.to);
-  const [open, setOpen] = useState(inside);
-  useEffect(() => {
-    if (inside) setOpen(true);
-  }, [inside]);
 
   return (
     <div>
-      <button type="button" onClick={() => setOpen((o) => !o)} className={cn(linkCls(false), "w-full", inside && "text-text")}>
+      <button type="button" onClick={onToggle} aria-expanded={open} className={cn(linkCls(false), "w-full", inside && "text-text")}>
         <item.icon className="size-4 transition-transform group-hover:scale-110" />
         <span className="flex-1 text-left">{t(item.label)}</span>
         <ChevronDown className={cn("size-4 transition-transform duration-200", open && "rotate-180")} />
       </button>
       <div className={cn("grid transition-all duration-200", open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
-        <div className="overflow-hidden">
+        <div className="overflow-hidden" inert={!open}>
           <div className="mt-0.5 ml-5 space-y-0.5 border-l border-border pl-2">
             {item.children!.map((c) => (
               <Item key={c.to} item={c} onNavigate={onNavigate} />
@@ -70,6 +66,20 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const company = useCompany();
   const nav = MASTER_NAV.filter((n) => (n.module ? canModule(me, n.module, "view") : !n.superOnly || isSuper(me)));
   const brand = company?.name || "Multisarv";
+  const { pathname } = useLocation();
+  const activeGroup = nav.find((n) => n.children && pathname.startsWith(n.to))?.to ?? null;
+  const [openGroup, setOpenGroup] = useState<string | null>(activeGroup);
+  // Dusrya group chya page var gela ki toch ughda (baki band).
+  useEffect(() => {
+    if (activeGroup) setOpenGroup(activeGroup);
+  }, [activeGroup]);
+
+  // Active link disat nasel tar tyaparyant scroll (scroll position itar veli tasach rahto).
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const id = setTimeout(() => navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" }), 220);
+    return () => clearTimeout(id);
+  }, [pathname]);
 
   return (
     <div className="flex h-full flex-col gap-4 p-3">
@@ -85,11 +95,23 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       </div>
 
-      <nav className="flex-1 overscroll-contain space-y-0.5 overflow-y-auto">
-        {nav.map((n) => (n.children ? <Group key={n.to} item={n} onNavigate={onNavigate} /> : <Item key={n.to} item={n} onNavigate={onNavigate} />))}
+      <nav ref={navRef} className="min-h-0 flex-1 overscroll-contain space-y-0.5 overflow-y-auto scroll-smooth">
+        {nav.map((n) =>
+          n.children ? (
+            <Group
+              key={n.to}
+              item={n}
+              open={openGroup === n.to}
+              onToggle={() => setOpenGroup((g) => (g === n.to ? null : n.to))}
+              onNavigate={onNavigate}
+            />
+          ) : (
+            <Item key={n.to} item={n} onNavigate={onNavigate} />
+          ),
+        )}
       </nav>
 
-      <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface p-2.5">
+      <div className="flex shrink-0 items-center gap-2.5 rounded-xl border border-border bg-surface p-2.5">
         <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-semibold">{me.name || t("shell.admin")}</p>
