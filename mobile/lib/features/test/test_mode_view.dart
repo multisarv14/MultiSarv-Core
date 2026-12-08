@@ -126,9 +126,11 @@ class TestModeFrame extends StatelessWidget {
 
 Future<Map<Object?, Object?>> _status() => callCore<Map<Object?, Object?>>('testStatus');
 
-Future<String> _sync() async {
-  final r = await callCore<Map<Object?, Object?>>('testSyncFromLive');
-  return 'Copied ${r['docs']} records from live in ${r['seconds']}s';
+/// Test database punha: live cha paya (admins, roles, projects, settings) + dummy data.
+Future<String> _seed() async {
+  final r = await callCore<Map<Object?, Object?>>('testSeed');
+  final skipped = (r['errors'] as List?)?.length ?? 0;
+  return 'Added ${r['records']} dummy records in ${r['seconds']}s${skipped > 0 ? ' · $skipped skipped' : ''}';
 }
 
 String _when(Object? iso) {
@@ -139,7 +141,7 @@ String _when(Object? iso) {
   return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
 }
 
-/// Status, Sync from live, Clear, ani na pathavlele (held) email / push.
+/// Status, Reset dummy data, Clear, ani na pathavlele (held) email / push.
 class TestDataView extends StatefulWidget {
   const TestDataView({super.key});
 
@@ -184,14 +186,14 @@ class _TestDataViewState extends State<TestDataView> {
       true;
 
   Future<void> _run(String what) async {
-    final ok = what == 'sync'
-        ? await _ask('Copy live data into test?', 'Current test data is replaced. Live data is only read, never changed.', 'Sync from live')
+    final ok = what == 'seed'
+        ? await _ask('Reset test data to dummy data?', 'Everything in the test database is replaced with fresh dummy data. Live data is not touched.', 'Reset')
         : await _ask('Clear test data?', 'Removes test records. Admins, roles, projects and settings are kept. Live is not touched.', 'Clear');
     if (!ok) return;
     setState(() => _busy = what);
     try {
-      if (what == 'sync') {
-        _toast(await _sync());
+      if (what == 'seed') {
+        _toast(await _seed());
       } else {
         await callCore<Object?>('testClear');
         _toast('Test data cleared');
@@ -207,7 +209,7 @@ class _TestDataViewState extends State<TestDataView> {
   @override
   Widget build(BuildContext context) {
     final s = _s;
-    final last = s?['lastSync'] as Map?;
+    final last = s?['lastSeed'] as Map?;
     final outbox = (s?['outbox'] as List?) ?? const [];
     return Scaffold(
       appBar: AppBar(title: const Text('Test data')),
@@ -222,17 +224,17 @@ class _TestDataViewState extends State<TestDataView> {
             if (s == null && _error == null) const Center(child: CircularProgressIndicator()),
             if (s != null) ...[
               Text('Status: ${s['status']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text('Last copy from live: ${_when(s['lastSyncAt'])}${last != null ? ' · ${last['docs']} records' : ''}'),
+              Text('Dummy data loaded: ${_when(s['lastSeedAt'])}${last != null ? ' · ${last['records']} records' : ''}'),
               if (s['error'] != null) Text('${s['error']}', style: const TextStyle(color: Colors.red)),
             ],
             const SizedBox(height: 16),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: _orange),
-              onPressed: _busy != null ? null : () => _run('sync'),
-              icon: _busy == 'sync'
+              onPressed: _busy != null ? null : () => _run('seed'),
+              icon: _busy == 'seed'
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.sync),
-              label: const Text('Sync from live'),
+                  : const Icon(Icons.restart_alt),
+              label: const Text('Reset dummy data'),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -288,7 +290,7 @@ class _TestEmptyViewState extends State<TestEmptyView> {
               const SizedBox(height: 12),
               const Text('Test database is empty', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              const Text('Copy live data into the test database to start. Live data is only read — nothing in live changes.', textAlign: TextAlign.center),
+              const Text('Load dummy tickets, chats, finance and corporate records to start testing. Nothing in live changes.', textAlign: TextAlign.center),
               if (_msg != null) ...[const SizedBox(height: 10), Text(_msg!, textAlign: TextAlign.center)],
               const SizedBox(height: 20),
               FilledButton.icon(
@@ -298,7 +300,7 @@ class _TestEmptyViewState extends State<TestEmptyView> {
                     : () async {
                         setState(() => (_busy = true, _msg = null));
                         try {
-                          final m = await _sync();
+                          final m = await _seed();
                           setState(() => _msg = m);
                           await Future<void>.delayed(const Duration(milliseconds: 800));
                           await switchTestMode(true);
@@ -308,8 +310,8 @@ class _TestEmptyViewState extends State<TestEmptyView> {
                       },
                 icon: _busy
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.sync),
-                label: const Text('Sync from live'),
+                    : const Icon(Icons.auto_awesome),
+                label: const Text('Load dummy data'),
               ),
               TextButton(onPressed: () => switchTestMode(false), child: const Text('Back to live')),
             ],

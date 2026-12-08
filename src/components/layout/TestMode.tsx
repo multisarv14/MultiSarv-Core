@@ -10,9 +10,9 @@ import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface TestStatus {
-  status: "empty" | "syncing" | "ready" | "failed" | "cleared";
-  lastSyncAt: string | null;
-  lastSync: { docs: number; collections: string[]; seconds: number } | null;
+  status: "empty" | "seeding" | "ready" | "failed" | "cleared";
+  lastSeedAt: string | null;
+  lastSeed: { records: number; counts: Record<string, number>; errors: string[]; seconds: number } | null;
   error: string | null;
   hasProfile: boolean;
   outbox: { id: string; kind: string; payload: Record<string, unknown>; at: string | null }[];
@@ -25,14 +25,15 @@ function useTestStatus(enabled: boolean) {
     queryKey: ["testStatus"],
     queryFn: () => callCore<TestStatus>("testStatus", {}, { timeout: 30_000 }),
     enabled: enabled && TEST_MODE,
-    refetchInterval: (q) => (q.state.data?.status === "syncing" ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.status === "seeding" ? 3000 : false),
   });
 }
 
-/** Live → test copy. Live fakt vachla jato; test cha juna data badalto. */
-async function runSync() {
-  const r = await callCore<{ docs: number; seconds: number }>("testSyncFromLive", {}, { timeout: 540_000 });
-  toast.success(`Copied ${r.docs} records from live in ${r.seconds}s`);
+/** Test database punha: live cha paya (admins, roles, projects, settings) + dummy data. Live la haat nahi. */
+async function runSeed() {
+  const r = await callCore<{ records: number; errors: string[]; seconds: number }>("testSeed", {}, { timeout: 540_000 });
+  if (r.errors.length) toast.warning(`Added ${r.records} dummy records in ${r.seconds}s · ${r.errors.length} skipped`);
+  else toast.success(`Added ${r.records} dummy records in ${r.seconds}s`);
   // Navin profile / projects — reload sopa ani khatrina.
   setTimeout(() => location.reload(), 800);
 }
@@ -68,13 +69,13 @@ export function EnvBanner() {
 export function TestDataModal({ onClose }: { onClose: () => void }) {
   const { data, isLoading, refetch } = useTestStatus(true);
   const qc = useQueryClient();
-  const [busy, setBusy] = useState<"sync" | "clear" | null>(null);
-  const [confirm, setConfirm] = useState<"sync" | "clear" | null>(null);
-  const go = async (what: "sync" | "clear") => {
+  const [busy, setBusy] = useState<"seed" | "clear" | null>(null);
+  const [confirm, setConfirm] = useState<"seed" | "clear" | null>(null);
+  const go = async (what: "seed" | "clear") => {
     setConfirm(null);
     setBusy(what);
     try {
-      if (what === "sync") await runSync();
+      if (what === "seed") await runSeed();
       else {
         await callCore("testClear", {});
         toast.success("Test data cleared");
@@ -97,25 +98,35 @@ export function TestDataModal({ onClose }: { onClose: () => void }) {
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
             <span className="text-muted">Status</span>
             <span>
-              <Badge tone={data.status === "ready" ? "green" : data.status === "failed" ? "red" : data.status === "syncing" ? "blue" : "neutral"}>{data.status}</Badge>
+              <Badge tone={data.status === "ready" ? "green" : data.status === "failed" ? "red" : data.status === "seeding" ? "blue" : "neutral"}>{data.status}</Badge>
             </span>
-            <span className="text-muted">Last copy from live</span>
+            <span className="text-muted">Dummy data loaded</span>
             <span>
-              {when(data.lastSyncAt)}
-              {data.lastSync ? ` · ${data.lastSync.docs} records` : ""}
+              {when(data.lastSeedAt)}
+              {data.lastSeed ? ` · ${data.lastSeed.records} records` : ""}
             </span>
           </div>
           {data.error && <p className="rounded-lg bg-rose-500/10 p-2.5 text-xs text-rose-700">{data.error}</p>}
+          {!!data.lastSeed?.errors.length && (
+            <details className="text-xs">
+              <summary className="cursor-pointer text-muted">Skipped items ({data.lastSeed.errors.length})</summary>
+              <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-border p-2 font-mono text-[11px]">
+                {data.lastSeed.errors.map((e, i) => (
+                  <li key={i}>{e}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={busy === "sync" || data.status === "syncing"} onClick={() => setConfirm("sync")}>
-              Sync from live
+            <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={busy === "seed" || data.status === "seeding"} onClick={() => setConfirm("seed")}>
+              Reset dummy data
             </Button>
             <Button icon={<Trash2 className="size-4" />} loading={busy === "clear"} onClick={() => setConfirm("clear")}>
               Clear test data
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Sync copies live data into test (live is only read). Push tokens are removed from the copy. Logins, other project panels, CEO agent and integration keys work only in Live mode.
+            Dummy data: tickets, chats, finance and corporate records made up for testing. Only users, roles, projects and company settings are read from live, so you can log in as usual. Logins, other project panels, CEO agent and integration keys work only in Live mode.
           </p>
           <div>
             <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
@@ -138,12 +149,12 @@ export function TestDataModal({ onClose }: { onClose: () => void }) {
         </div>
       )}
       <ConfirmDialog
-        open={confirm === "sync"}
+        open={confirm === "seed"}
         onClose={() => setConfirm(null)}
-        onConfirm={() => go("sync")}
-        title="Copy live data into test?"
-        description="Current test data in the copied collections is replaced. Live data is only read, never changed."
-        confirmLabel="Sync from live"
+        onConfirm={() => go("seed")}
+        title="Reset test data to dummy data?"
+        description="Everything in the test database is replaced with fresh dummy data. Live data is not touched."
+        confirmLabel="Reset dummy data"
       />
       <ConfirmDialog
         open={confirm === "clear"}
@@ -158,7 +169,7 @@ export function TestDataModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Test database madhe ajun profile nahi — pahila sync. */
+/** Test database madhe ajun profile nahi — pahila dummy data. */
 export function TestEmpty() {
   const [busy, setBusy] = useState(false);
   return (
@@ -168,7 +179,7 @@ export function TestEmpty() {
           <DatabaseZap className="size-6" />
         </div>
         <h1 className="text-lg font-semibold">Test database is empty</h1>
-        <p className="mt-1 text-sm text-muted">Copy live data into the test database to start. Live data is only read — nothing in live changes.</p>
+        <p className="mt-1 text-sm text-muted">Load dummy tickets, chats, finance and corporate records to start testing. Nothing in live changes.</p>
         <div className="mt-5 flex justify-center gap-2">
           <Button icon={<Undo2 className="size-4" />} onClick={(e) => setTestMode(false, e)}>
             Back to live
@@ -180,14 +191,14 @@ export function TestEmpty() {
             onClick={async () => {
               setBusy(true);
               try {
-                await runSync();
+                await runSeed();
               } catch (e) {
                 toast.error(errorMessage(e));
                 setBusy(false);
               }
             }}
           >
-            Sync from live
+            Load dummy data
           </Button>
         </div>
       </Card>

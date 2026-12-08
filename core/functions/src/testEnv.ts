@@ -5,17 +5,19 @@
  *   madhun chalavto (`{ fn, data }`), mhanun 100+ functions punha deploy karayla nakot.
  * - Fakt super admin (token claim). Live / dusrya projects la badal karnare functions (`LIVE_ONLY`)
  *   test madhe band; push / email `test_outbox` madhe jatat.
- * - Sync: live `(default)` fakt VACHTO → `test` madhe lihito. Ulti disha kuthech nahi.
+ * - Dummy data (`testSeed`): live madhun fakt paya (admins, roles, projects, settings) VACHTO,
+ *   baki data banavat. Live madhe kahich lihit nahi.
  */
 import "./testFlag.js";
 
-import { getFirestore, type DocumentReference, type Firestore } from "firebase-admin/firestore";
+import { type Firestore } from "firebase-admin/firestore";
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 // `testFlag.js` aadhi load zala — mhanun ithe `db` = test database.
 import * as coreModule from "./index.js";
 import { db, FieldValue, TEST } from "./shared.js";
+import { seedDummy, type RunAs } from "./testSeed.js";
 
 const core = coreModule as unknown as Record<string, unknown>;
 
@@ -60,62 +62,27 @@ type Callable = { run: (req: CallableRequest<unknown>) => Promise<unknown>; __en
 
 const isSuper = (req: CallableRequest<unknown>) => req.auth?.token.superAdmin === true;
 
-// ── Live → test copy ─────────────────────────────────────────────────
-
-/** Fakt vachnyasathi — ya handle var kadhich write / delete nahi. */
-const live = (): Firestore => getFirestore();
 const test = db as Firestore;
-/** Copy karat nahi: test che swatahche. */
-const SKIP = new Set(["test_outbox", "_test"]);
-
-function clean(path: string, data: Record<string, unknown>) {
-  const out = { ...data };
-  // Push tokens: test madhun kharya phones la kahich jau naye.
-  if (path.startsWith("admins/")) {
-    delete out.pushDevices;
-    delete out.pushTokens;
-  }
-  // Chalu sync / call test madhe punha suru hou naye.
-  if (path.startsWith("reg_syncRuns/") && (out.status === "queued" || out.status === "running")) out.status = "cancelled";
-  if (path.startsWith("calls/") && ["ringing", "connected", "calling"].includes(String(out.status))) out.status = "ended";
-  return out;
-}
 
 async function wipeTest(keep: Set<string> = new Set()) {
   if (test.databaseId !== "test") throw new Error("refusing to wipe a non-test database");
   for (const c of await test.listCollections()) if (!keep.has(c.id) && c.id !== "_test") await test.recursiveDelete(c);
 }
 
-/** Ek collection (ani tyachya subcollections) copy — query ekda, subcollections 20-20 parallel. */
-async function copyCollection(col: FirebaseFirestore.CollectionReference, writer: ReturnType<Firestore["bulkWriter"]>, stats: { docs: number }): Promise<void> {
-  const snap = await col.get();
-  for (const d of snap.docs) {
-    writer.set(test.doc(d.ref.path), clean(d.ref.path, d.data()));
-    stats.docs++;
-  }
-  // listDocuments → parent doc nasla tari tyachya subcollections milatat.
-  const refs: DocumentReference[] = await col.listDocuments();
-  for (let i = 0; i < refs.length; i += 20) {
-    const subs = await Promise.all(refs.slice(i, i + 20).map((r) => r.listCollections()));
-    for (const list of subs) for (const sub of list) await copyCollection(sub, writer, stats);
-  }
-}
+/** Dummy data banavtana: callable `uid` mhanun (tyacha profile test database madhun). */
+const runAs: RunAs = async (fn, uid, data) => {
+  const target = core[fn] as Callable | undefined;
+  if (!target?.__endpoint?.callableTrigger || typeof target.run !== "function") throw new Error(`no callable ${fn}`);
+  const me = (await test.doc(`admins/${uid}`).get()).data();
+  const req = { auth: { uid, token: { uid, superAdmin: me?.role === "superAdmin" } }, data, rawRequest: {}, acceptsStreaming: false };
+  return target.run(req as unknown as CallableRequest<unknown>);
+};
 
-async function syncFromLive(uid: string, collections: string[] | null) {
+async function seed(uid: string) {
   const meta = test.doc("_test/meta");
-  await meta.set({ status: "syncing", startedAt: FieldValue.serverTimestamp(), by: uid }, { merge: true });
-  const started = Date.now();
+  await meta.set({ status: "seeding", startedAt: FieldValue.serverTimestamp(), by: uid }, { merge: true });
   try {
-    const src = (await live().listCollections()).filter((c) => !SKIP.has(c.id) && (!collections || collections.includes(c.id)));
-    // Junya test data var ch lihaycha nahi — aadhi tya collections rikamya.
-    for (const c of src) await test.recursiveDelete(test.collection(c.id));
-    const writer = test.bulkWriter();
-    const stats = { docs: 0 };
-    for (const c of src) await copyCollection(c, writer, stats);
-    await writer.close();
-    const res = { docs: stats.docs, collections: src.map((c) => c.id), seconds: Math.round((Date.now() - started) / 1000) };
-    await meta.set({ status: "ready", lastSyncAt: FieldValue.serverTimestamp(), lastSync: res, error: null }, { merge: true });
-    return res;
+    return await seedDummy(uid, runAs);
   } catch (err) {
     await meta.set({ status: "failed", error: String((err as Error).message ?? err).slice(0, 500) }, { merge: true });
     throw err;
@@ -127,8 +94,8 @@ async function status(uid: string) {
   const iso = (v: unknown) => (v && typeof v === "object" && "toDate" in v ? (v as { toDate(): Date }).toDate().toISOString() : null);
   return {
     status: (m.get("status") as string) ?? "empty",
-    lastSyncAt: iso(m.get("lastSyncAt")),
-    lastSync: m.get("lastSync") ?? null,
+    lastSeedAt: iso(m.get("lastSeedAt")),
+    lastSeed: m.get("lastSeed") ?? null,
     error: m.get("error") ?? null,
     hasProfile: me.exists,
     outbox: outbox.docs.map((d) => ({ id: d.id, kind: d.get("kind"), payload: d.get("payload"), at: iso(d.get("at")) })),
@@ -137,10 +104,8 @@ async function status(uid: string) {
 
 const OWN: Record<string, (req: CallableRequest<{ fn: string; data?: Record<string, unknown> }>) => Promise<unknown>> = {
   testStatus: (req) => status(req.auth!.uid),
-  testSyncFromLive: (req) => {
-    const cols = req.data.data?.collections;
-    return syncFromLive(req.auth!.uid, Array.isArray(cols) && cols.length ? cols.map(String) : null);
-  },
+  /** Test database punha: live cha paya (admins, roles, projects, settings) + dummy data. */
+  testSeed: (req) => seed(req.auth!.uid),
   /** Test data saaf — admins / roles / projects / settings thevto (panel chalu rahava). */
   testClear: async (req) => {
     await wipeTest(new Set(["admins", "roles", "projects", "settings", "company"]));

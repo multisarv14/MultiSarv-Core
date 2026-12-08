@@ -11,9 +11,9 @@ final _functions = FirebaseFunctions.instanceFor(region: coreRegion);
 /// Default 70s — tevdha vel button var spinner nako; cold start pan yat basto.
 final _callOptions = HttpsCallableOptions(timeout: const Duration(seconds: 30));
 
-/// Sync from live 9 min paryant chalto.
+/// Dummy data (testSeed) 9 min paryant chalu shakto.
 HttpsCallableOptions _testOptions(String fn) =>
-    fn == 'testSyncFromLive' ? HttpsCallableOptions(timeout: const Duration(minutes: 9)) : _callOptions;
+    fn == 'testSeed' ? HttpsCallableOptions(timeout: const Duration(minutes: 9)) : _callOptions;
 
 const _unreachable = "Couldn't reach the server. Check your connection and try again.";
 
