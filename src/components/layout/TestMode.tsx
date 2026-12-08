@@ -1,4 +1,4 @@
-import { DatabaseZap, FlaskConical, Mail, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { DatabaseZap, FlaskConical, Mail, Radio, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -6,6 +6,7 @@ import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, Spinner } from "@/components/ui/primitives";
 import { setTestMode, TEST_MODE } from "@/lib/env";
 import { callCore, errorMessage } from "@/lib/firebase";
+import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface TestStatus {
@@ -55,7 +56,7 @@ export function EnvBanner() {
         <button className="rounded bg-white/20 px-2 py-0.5 hover:bg-white/30" onClick={() => setOpen(true)}>
           Test data
         </button>
-        <button className="rounded bg-white px-2 py-0.5 text-orange-700 hover:bg-orange-50" onClick={() => setTestMode(false)}>
+        <button className="rounded bg-white px-2 py-0.5 text-orange-700 hover:bg-orange-50" onClick={(e) => setTestMode(false, e)}>
           Go live
         </button>
       </div>
@@ -169,7 +170,7 @@ export function TestEmpty() {
         <h1 className="text-lg font-semibold">Test database is empty</h1>
         <p className="mt-1 text-sm text-muted">Copy live data into the test database to start. Live data is only read — nothing in live changes.</p>
         <div className="mt-5 flex justify-center gap-2">
-          <Button icon={<Undo2 className="size-4" />} onClick={() => setTestMode(false)}>
+          <Button icon={<Undo2 className="size-4" />} onClick={(e) => setTestMode(false, e)}>
             Back to live
           </Button>
           <Button
@@ -196,30 +197,47 @@ export function TestEmpty() {
 
 /** Sidebar madhe (fakt super admin): Live ⇄ Test. */
 export function TestModeSwitch() {
-  const [ask, setAsk] = useState(false);
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => (TEST_MODE ? setTestMode(false) : setAsk(true))}
-        className={
-          TEST_MODE
-            ? "flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-orange-500"
-            : "flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border px-2 py-1.5 text-xs font-medium text-muted hover:border-orange-400 hover:text-orange-600"
-        }
-        title={TEST_MODE ? "Switch back to live data" : "Work on a separate test database"}
-      >
-        <FlaskConical className="size-3.5" />
-        {TEST_MODE ? "Test mode ON · go live" : "Switch to Test mode"}
-      </button>
-      <ConfirmDialog
-        open={ask}
-        onClose={() => setAsk(false)}
-        onConfirm={() => setTestMode(true)}
-        title="Switch to Test mode?"
-        description="The panel will use the separate test database. Nothing you do there changes live data, and no e-mail or push is sent. You can copy live data into test from the orange bar."
-        confirmLabel="Switch to Test"
+    <button
+      type="button"
+      onClick={(e) => setTestMode(!TEST_MODE, e)}
+      className={
+        TEST_MODE
+          ? "flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-orange-500"
+          : "flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border px-2 py-1.5 text-xs font-medium text-muted hover:border-orange-400 hover:text-orange-600"
+      }
+      title={TEST_MODE ? "Switch back to live data" : "Work on a separate test database"}
+    >
+      <FlaskConical className="size-3.5" />
+      {TEST_MODE ? "Test mode ON · go live" : "Switch to Test mode"}
+    </button>
+  );
+}
+
+/** Dashboard var (fakt super admin): Live | Test toggle — sarakta thumb sadhya mode var. */
+export function TestModeToggle({ className }: { className?: string }) {
+  const side = (test: boolean) =>
+    cn(
+      "relative z-10 flex items-center justify-center gap-1.5 rounded-full px-4 py-1.5 transition-colors duration-300",
+      test === TEST_MODE ? "text-white" : test ? "text-muted hover:text-orange-600" : "text-muted hover:text-emerald-600",
+    );
+  return (
+    <div role="group" aria-label="Data mode" className={cn("relative grid shrink-0 grid-cols-2 rounded-full border border-border bg-surface p-1 text-sm font-medium shadow-sm", className)}>
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full shadow transition-all duration-300",
+          TEST_MODE ? "translate-x-full bg-orange-600" : "bg-emerald-600",
+        )}
       />
-    </>
+      <button type="button" aria-pressed={!TEST_MODE} className={side(false)} onClick={(e) => TEST_MODE && setTestMode(false, e)} title="Live data">
+        <Radio className="size-4" />
+        Live
+      </button>
+      <button type="button" aria-pressed={TEST_MODE} className={side(true)} onClick={(e) => !TEST_MODE && setTestMode(true, e)} title="Separate test database — live data is not touched">
+        <FlaskConical className="size-4" />
+        Test
+      </button>
+    </div>
   );
 }

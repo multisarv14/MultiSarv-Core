@@ -7,28 +7,80 @@ import '../../core/env.dart';
 
 const _orange = Color(0xFFEA580C);
 
-/// Switch karnyapurvi vicharto; app band hote (punha ughadla ki navin database).
-Future<void> confirmTestSwitch(BuildContext context, bool on) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: Text(on ? 'Switch to Test mode?' : 'Go back to Live?'),
-      content: Text(
-        on
-            ? 'The app will use the separate test database. Nothing you do there changes live data, and no e-mail or push is sent.\n\nThe app closes now — open it again to continue in Test mode.'
-            : 'The app closes now — open it again to continue with live data.',
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: on ? _orange : null),
-          onPressed: () => Navigator.pop(c, true),
-          child: Text(on ? 'Switch to Test' : 'Go live'),
+/// Live ⇄ Test — animation sobat app aatach restart (`EnvTransitionHost`). `from` = tap chi jaga.
+Future<void> switchTestMode(bool on, {Offset? from}) => AppEnv.switchTo(on, from: from);
+
+/// Dashboard var (fakt super admin): Live | Test toggle — sarakta thumb sadhya mode var.
+class TestModeToggle extends StatelessWidget {
+  const TestModeToggle({super.key});
+
+  static const _green = Color(0xFF059669);
+
+  @override
+  Widget build(BuildContext context) {
+    final test = AppEnv.test;
+    final scheme = Theme.of(context).colorScheme;
+    Widget side(bool isTest) {
+      final active = isTest == test;
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: active ? null : (d) => switchTestMode(isTest, from: d.globalPosition),
+          child: Semantics(
+            button: true,
+            selected: active,
+            label: isTest ? 'Test mode' : 'Live mode',
+            child: AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 300),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: active ? Colors.white : scheme.onSurfaceVariant),
+              child: Builder(
+                builder: (context) => Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(isTest ? Icons.science_rounded : Icons.sensors_rounded, size: 16, color: DefaultTextStyle.of(context).style.color),
+                    const SizedBox(width: 5),
+                    Text(isTest ? 'Test' : 'Live'),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-      ],
-    ),
-  );
-  if (ok == true) await AppEnv.switchTo(on);
+      );
+    }
+
+    return Container(
+      width: 168,
+      height: 38,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: .5),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+            alignment: test ? Alignment.centerRight : Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: .5,
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: test ? _orange : _green,
+                  borderRadius: BorderRadius.circular(99),
+                  boxShadow: [BoxShadow(color: (test ? _orange : _green).withValues(alpha: .35), blurRadius: 8, offset: const Offset(0, 2))],
+                ),
+              ),
+            ),
+          ),
+          Row(children: [side(false), side(true)]),
+        ],
+      ),
+    );
+  }
 }
 
 /// Sagle screens var varti "TEST MODE" patti.
@@ -189,7 +241,7 @@ class _TestDataViewState extends State<TestDataView> {
               label: const Text('Clear test data'),
             ),
             const SizedBox(height: 8),
-            TextButton.icon(onPressed: () => confirmTestSwitch(context, false), icon: const Icon(Icons.undo), label: const Text('Go back to Live')),
+            TextButton.icon(onPressed: () => switchTestMode(false), icon: const Icon(Icons.undo), label: const Text('Go back to Live')),
             const SizedBox(height: 16),
             const Text('Held messages (not sent)', style: TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
@@ -247,9 +299,9 @@ class _TestEmptyViewState extends State<TestEmptyView> {
                         setState(() => (_busy = true, _msg = null));
                         try {
                           final m = await _sync();
-                          setState(() => _msg = '$m. Open the app again to continue.');
-                          await Future<void>.delayed(const Duration(seconds: 2));
-                          await AppEnv.switchTo(true);
+                          setState(() => _msg = m);
+                          await Future<void>.delayed(const Duration(milliseconds: 800));
+                          await switchTestMode(true);
                         } catch (e) {
                           setState(() => (_busy = false, _msg = '$e'));
                         }
@@ -259,7 +311,7 @@ class _TestEmptyViewState extends State<TestEmptyView> {
                     : const Icon(Icons.sync),
                 label: const Text('Sync from live'),
               ),
-              TextButton(onPressed: () => AppEnv.switchTo(false), child: const Text('Back to live')),
+              TextButton(onPressed: () => switchTestMode(false), child: const Text('Back to live')),
             ],
           ),
         ),

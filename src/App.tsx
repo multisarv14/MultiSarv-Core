@@ -7,6 +7,7 @@ import { Login } from "./pages/Login";
 import { Dashboard as MasterDashboard } from "./pages/master/Dashboard";
 import { ProjectGate } from "./pages/ProjectGate";
 import { EnvBanner } from "./components/layout/TestMode";
+import { EnvTransition } from "./components/layout/EnvTransition";
 import { RequireModule, RequireSession, RequireSuper } from "./pages/RequireSession";
 
 // Pages vegle chunks — pahila load halka, page ughadlyavar ch download.
@@ -200,6 +201,7 @@ export function App() {
     <SessionProvider>
       <EnvBanner />
       <RouterProvider router={router} />
+      <EnvTransition />
     </SessionProvider>
   );
 }

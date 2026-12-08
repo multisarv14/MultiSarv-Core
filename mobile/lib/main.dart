@@ -3,6 +3,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:stacked/stacked.dart';
 
+import 'app/env_switch.dart';
 import 'app/locator.dart';
 import 'app/motion.dart';
 import 'app/theme.dart';
@@ -40,9 +41,12 @@ class MultisarvApp extends StatelessWidget {
         themeMode: mode,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
-        home: const _Gate(),
-        // Test mode: varti nehami naranji patti.
-        builder: (context, child) => AppEnv.test ? TestModeFrame(child: child!) : child!,
+        // Live ⇄ Test switch nantar navin gate (juna session / state nako).
+        home: ValueListenableBuilder(valueListenable: envGeneration, builder: (_, g, _) => _Gate(key: ValueKey(g))),
+        // Test mode: varti nehami naranji patti. Switch cha animation sagalyanvar.
+        builder: (context, child) => EnvTransitionHost(
+          child: ValueListenableBuilder(valueListenable: envGeneration, builder: (_, _, _) => AppEnv.test ? TestModeFrame(child: child!) : child!),
+        ),
       ),
     );
   }
@@ -50,7 +54,7 @@ class MultisarvApp extends StatelessWidget {
 
 /// Login asel tar home (chats / tickets), nahi tar login.
 class _Gate extends StatelessWidget {
-  const _Gate();
+  const _Gate({super.key});
 
   @override
   Widget build(BuildContext context) {

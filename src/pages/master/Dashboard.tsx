@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import { fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
+import { TestModeToggle } from "@/components/layout/TestMode";
 import { CountUp, rise } from "@/components/ui/motion";
 import { StatCard } from "@/components/ui/data";
 import { Badge, Card, CardHeader, Skeleton } from "@/components/ui/primitives";
@@ -108,13 +109,17 @@ export function Dashboard() {
 
   return (
     <>
-      <div className="mb-6">
-        <p className="text-sm text-muted">
-          {t("access.home.greeting", { name: first })} <span className="animate-wave">👋</span>
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-          <span className="text-shine">{company?.name || t("home.title")}</span>
-        </h1>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-muted">
+            {t("access.home.greeting", { name: first })} <span className="animate-wave">👋</span>
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+            <span className="text-shine">{company?.name || t("home.title")}</span>
+          </h1>
+        </div>
+        {/* Test mode fakt super admin sathi. */}
+        {sup && <TestModeToggle />}
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">

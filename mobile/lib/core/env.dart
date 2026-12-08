@@ -18,16 +18,28 @@ class AppEnv {
     test = (await SharedPreferences.getInstance()).getString(_key) == 'test';
   }
 
-  /// Nivad save karun app band (repositories juna database dharun thevtat — punha ughadla ki navin).
-  static Future<void> switchTo(bool on) async {
+  /// Live ⇄ Test animation + app aatach restart (`EnvTransitionHost` main madhe lavto).
+  /// `from` = tap chi jaga (screen var) — animation tithun pasarto.
+  static Future<void> Function(bool on, Offset? from)? onSwitch;
+
+  /// Switch. Host asel tar animation ani restart; nahi tar nivad save karun app band.
+  static Future<void> switchTo(bool on, {Offset? from}) async {
+    final host = onSwitch;
+    if (host != null) return host(on, from);
+    await save(on);
+    if (Platform.isIOS) exit(0);
+    await SystemNavigator.pop();
+  }
+
+  /// Nivad save — `db` / `callCore` lagech navin database vapartat.
+  static Future<void> save(bool on) async {
     final p = await SharedPreferences.getInstance();
     if (on) {
       await p.setString(_key, 'test');
     } else {
       await p.remove(_key);
     }
-    if (Platform.isIOS) exit(0);
-    await SystemNavigator.pop();
+    test = on;
   }
 
   static FirebaseFirestore get db => test ? FirebaseFirestore.instanceFor(app: Firebase.app(), databaseId: 'test') : FirebaseFirestore.instance;

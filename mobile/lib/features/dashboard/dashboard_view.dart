@@ -15,6 +15,7 @@ import '../tickets/ticket_detail_view.dart';
 import '../tickets/tickets_view.dart';
 import '../notifications/notifications_view.dart';
 import '../../core/env.dart';
+import '../test/test_mode_view.dart';
 
 /// Dashboard — swagat, majhe tickets / chats / projects chi sankhya, ani mala assign zalele khule tickets.
 class DashboardView extends StatefulWidget {
@@ -131,6 +132,8 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                   _company.isNotEmpty ? _company : 'MultiSarv',
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.6, color: Wa.text(context)),
                 ),
+                // Test mode fakt super admin sathi.
+                if (_me.superAdmin) ...[const SizedBox(height: 12), const TestModeToggle()],
               ],
             ),
           ),
