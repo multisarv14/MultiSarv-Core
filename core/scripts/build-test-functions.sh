@@ -8,6 +8,8 @@ rm -rf functions-test
 mkdir -p functions-test
 cp -R functions/lib functions-test/lib
 cp functions/package-lock.json functions-test/
+# Deploy adhi Firebase code local chalvun tapasto, tyasathi packages lagtat. node_modules upload hot nahi.
+ln -s ../functions/node_modules functions-test/node_modules
 [ -f functions/.env ] && cp functions/.env functions-test/.env
 node -e '
 const fs = require("fs");
