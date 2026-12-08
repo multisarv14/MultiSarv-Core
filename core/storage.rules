@@ -50,6 +50,16 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
+    // Test mode (fakt super admin claim) — test/{chat|corporate}/… . Live paths la yacha sambandh nahi.
+    match /test/{allPaths=**} {
+      allow read: if request.auth != null && request.auth.token.get('superAdmin', false) == true;
+      allow create: if request.auth != null
+        && request.auth.token.get('superAdmin', false) == true
+        && request.resource.size > 0
+        && request.resource.size <= 100 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

@@ -6,6 +6,7 @@ import { SessionProvider } from "./context/session";
 import { Login } from "./pages/Login";
 import { Dashboard as MasterDashboard } from "./pages/master/Dashboard";
 import { ProjectGate } from "./pages/ProjectGate";
+import { EnvBanner } from "./components/layout/TestMode";
 import { RequireModule, RequireSession, RequireSuper } from "./pages/RequireSession";
 
 // Pages vegle chunks — pahila load halka, page ughadlyavar ch download.
@@ -197,17 +198,10 @@ const router = createBrowserRouter([
 export function App() {
   return (
     <SessionProvider>
-      {import.meta.env.BASE_URL !== "/" && <TestBanner />}
+      <EnvBanner />
       <RouterProvider router={router} />
     </SessionProvider>
   );
 }
 
-/** /test build: prod nahi, he spasht disave. Data ani functions matra live ch ahet. */
-function TestBanner() {
-  return (
-    <div className="pointer-events-none fixed top-0 left-1/2 z-[100] -translate-x-1/2 rounded-b-md bg-amber-500 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-white shadow">
-      TEST · live data
-    </div>
-  );
-}
+

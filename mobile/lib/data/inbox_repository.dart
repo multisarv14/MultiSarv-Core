@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import '../core/env.dart';
 
 /// Bell madhli ek notification — Super Admin notice kinva ticket badal (`core/functions/src/tickets.ts`).
 class InboxItem {
@@ -43,7 +44,7 @@ class InboxItem {
 /// Core User cha inbox (`admins/{uid}/inbox`) — web `CoreNotificationBell` sarkhach (shevatche 30).
 /// Login asepparyant ekach live listener; bell ani list [items] vachtat.
 class InboxRepository {
-  final _db = FirebaseFirestore.instance;
+  final _db = AppEnv.db;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
   String? _uid;
 

@@ -8,8 +8,21 @@ import type { SecretParam } from "firebase-functions/params";
 initializeApp();
 setGlobalOptions({ region: "asia-south1", maxInstances: 10 });
 
-export const db = getFirestore();
+/**
+ * Test mode (`core-test` codebase, `testApi`): CORE_ENV=test → sagle reads / writes `test`
+ * database madhe. Live codebase madhe he nehami false — live vartan badalat nahi.
+ */
+export const TEST = process.env.CORE_ENV === "test";
+export const db = TEST ? getFirestore("test") : getFirestore();
 export const auth = getAuth();
+/** Test madhe Storage uploads `test/` khali — live files la haat nahi. */
+export const STORAGE_PREFIX = TEST ? "test/" : "";
+/** Test madhe live file (prefix nasleli) kadhich delete nahi. */
+export const canDeleteFile = (path: string) => !TEST || path.startsWith("test/");
+/** Test madhe baher janari goshta (email / push) — pathavnyaaivaji `test_outbox` madhe nond. */
+export async function testOutbox(kind: string, payload: Record<string, unknown>) {
+  await db.collection("test_outbox").add({ kind, payload, at: FieldValue.serverTimestamp() });
+}
 export const now = () => FieldValue.serverTimestamp();
 export { FieldValue };
 

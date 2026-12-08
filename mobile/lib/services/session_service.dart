@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:stacked/stacked.dart';
 
 import '../core/backend.dart';
+import '../core/env.dart';
 
 /// Logged-in Core User (`admins/{uid}`) — web panel sarkha email + password.
 class Me {
@@ -25,7 +26,8 @@ class Me {
 }
 
 /// `offline` — login ahe pan profile server / cache madhun milala nahi (net nahi): Retry.
-enum SessionState { loading, signedOut, signedIn, offline }
+/// `testEmpty` — test mode madhe test database la ajun profile nahi (pahila sync).
+enum SessionState { loading, signedOut, signedIn, offline, testEmpty }
 
 class SessionService with ListenableServiceMixin {
   SessionService() {
@@ -57,6 +59,15 @@ class SessionService with ListenableServiceMixin {
         // Net nahi ani cache pan nahi — logout nako (login tikun ahe), Retry dakhva.
         _state.value = SessionState.offline;
         return;
+      }
+      if (AppEnv.test) {
+        // Test mode fakt super admin — itaranna live la parat.
+        final claims = (await user.getIdTokenResult()).claims;
+        if (claims?['superAdmin'] != true) return AppEnv.switchTo(false);
+        if (!doc.exists) {
+          _state.value = SessionState.testEmpty;
+          return;
+        }
       }
       final x = doc.data();
       if (x == null || x['active'] != true) {
@@ -94,7 +105,7 @@ class SessionService with ListenableServiceMixin {
   /// timeout; mag cache (aadhi login kelele phone offline pan ughadtat). Donhi nahi → null.
   /// `permission-denied` sarkhe khare errors pudhe jatat (tithe logout yogya).
   Future<DocumentSnapshot<Map<String, dynamic>>?> _profile(String uid) async {
-    final ref = FirebaseFirestore.instance.collection('admins').doc(uid);
+    final ref = AppEnv.db.collection('admins').doc(uid);
     try {
       return await ref.get().timeout(const Duration(seconds: 12));
     } on FirebaseException catch (e) {

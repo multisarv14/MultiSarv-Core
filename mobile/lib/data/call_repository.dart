@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/backend.dart';
+import '../core/env.dart';
 
 /// 1:1 calls signalling — web `src/api/calls.ts` sarkhech: core Firestore (`calls/{id}` +
 /// `candidates`) ani core functions (`core/functions/src/calls.ts`). Media WebRTC (`CallService`).
@@ -67,7 +68,7 @@ class CallConfig {
 }
 
 class CallRepository {
-  final _db = FirebaseFirestore.instance;
+  final _db = AppEnv.db;
 
   Future<CallConfig>? _config;
   DateTime? _configAt;

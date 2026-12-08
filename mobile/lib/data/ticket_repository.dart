@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../core/backend.dart';
+import '../core/env.dart';
 
 /// Core `tickets` — Client (CLT-…) ani Dev (DEV-…). Web `src/api/tickets.ts` sobat same shape.
 /// Vachne Firestore (rules), lihne core functions (`core/functions/src/tickets.ts`).
@@ -157,7 +158,7 @@ class ProjectOption {
 }
 
 class TicketRepository {
-  final _db = FirebaseFirestore.instance;
+  final _db = AppEnv.db;
 
   /// Client Tickets ani super admin: live query. Dev Tickets (non-super): `listDevTickets`
   /// (server scope lavto — rules thet list deny kartat), [refresh] ne / 20s la taje.

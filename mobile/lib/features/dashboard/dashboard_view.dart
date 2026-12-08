@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -15,6 +14,7 @@ import '../../services/session_service.dart';
 import '../tickets/ticket_detail_view.dart';
 import '../tickets/tickets_view.dart';
 import '../notifications/notifications_view.dart';
+import '../../core/env.dart';
 
 /// Dashboard — swagat, majhe tickets / chats / projects chi sankhya, ani mala assign zalele khule tickets.
 class DashboardView extends StatefulWidget {
@@ -63,7 +63,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
         onError: (Object _) {},
       ),
     );
-    FirebaseFirestore.instance.collection('settings').doc('company').get().then((d) {
+    AppEnv.db.collection('settings').doc('company').get().then((d) {
       _set(() => _company = '${d.data()?['name'] ?? ''}');
     }, onError: (Object _) {});
   }

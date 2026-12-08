@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../core/env.dart';
 
 import 'ticket_repository.dart' show Person;
 
@@ -100,7 +100,7 @@ Uint8List? _bytes(String dataUrl) {
 const _builtIn = [Project(id: 'noai', name: 'NOAI', tagline: 'Workforce marketplace')];
 
 class ProjectRepository {
-  final _db = FirebaseFirestore.instance;
+  final _db = AppEnv.db;
 
   /// Sagle projects live (built-in pahile, mag naav kramane).
   Stream<List<Project>> all() => _db.collection('projects').snapshots().map((s) {

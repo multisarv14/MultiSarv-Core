@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:mime/mime.dart';
 
 import '../core/backend.dart';
 import 'models.dart';
+import '../core/env.dart';
 
 /// Core storage.rules / functions `chat.ts` sobat same.
 const chatMaxBytes = 10 * 1024 * 1024;
@@ -39,7 +39,7 @@ String? chatContentType(String fileName) {
 
 /// Internal Chat — fakt Core Users. Vachne Firestore madhun (rules), lihne core functions.
 class ChatRepository {
-  final _db = FirebaseFirestore.instance;
+  final _db = AppEnv.db;
   final _storage = FirebaseStorage.instance;
 
   Future<List<ChatUser>>? _users;
@@ -126,7 +126,7 @@ class ChatRepository {
 
   /// Group photo — chhoti JPEG upload, mag group la (fakt admin; server tapasto).
   Future<void> setGroupPhoto(String me, String chatId, File file) async {
-    final path = 'chat/$chatId/$me/group-photo-${DateTime.now().millisecondsSinceEpoch}.jpg';
+    final path = '${AppEnv.storagePrefix}chat/$chatId/$me/group-photo-${DateTime.now().millisecondsSinceEpoch}.jpg';
     await _storage.ref(path).putFile(file, SettableMetadata(contentType: 'image/jpeg'));
     await updateGroup(chatId, photo: path);
   }
@@ -161,7 +161,7 @@ class ChatRepository {
       if (size > chatMaxFor(type)) throw AppError('File is too large (max ${chatMaxFor(type) ~/ (1024 * 1024)} MB).');
       var safe = name.replaceAll(RegExp(r'[^\w.\- ]+'), '_');
       if (safe.length > 120) safe = safe.substring(safe.length - 120);
-      final path = 'chat/${groupId ?? chatIdOf(me, to!)}/$me/${DateTime.now().millisecondsSinceEpoch}-$safe';
+      final path = '${AppEnv.storagePrefix}chat/${groupId ?? chatIdOf(me, to!)}/$me/${DateTime.now().millisecondsSinceEpoch}-$safe';
       await _storage.ref(path).putFile(file, SettableMetadata(contentType: type));
       attachment = {'path': path, 'name': name, 'duration': ?duration};
     }

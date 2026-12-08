@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
@@ -11,6 +10,8 @@ import '../../services/push_service.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
 import '../corporate/corporate_home_view.dart';
+import '../test/test_mode_view.dart';
+import '../../core/env.dart';
 
 /// Profile — majhi mahiti, access, theme, test notification, password, log out.
 class ProfileView extends StatefulWidget {
@@ -37,7 +38,7 @@ class _ProfileViewState extends State<ProfileView> {
   /// Settings → Roles madhla role (designation) naav.
   Future<void> _loadRole() async {
     try {
-      final db = FirebaseFirestore.instance;
+      final db = AppEnv.db;
       final roleId = (await db.collection('admins').doc(_me.uid).get()).data()?['roleId'];
       if (roleId is! String || roleId.isEmpty) return;
       final name = (await db.collection('roles').doc(roleId).get()).data()?['name'];
@@ -182,6 +183,14 @@ class _ProfileViewState extends State<ProfileView> {
                   title: 'Corporate Affairs',
                   subtitle: 'Company, directors, shareholders, investors, compliance',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CorporateHomeView())),
+                ),
+                // Vegla test database — live data la haat nahi.
+                _Tile(
+                  icon: Icons.science_outlined,
+                  title: AppEnv.test ? 'Test mode is ON' : 'Test mode',
+                  subtitle: AppEnv.test ? 'Using the test database · tap for test data' : 'Work on a separate test database',
+                  trailing: Switch(value: AppEnv.test, activeThumbColor: Colors.deepOrange, onChanged: (on) => confirmTestSwitch(context, on)),
+                  onTap: AppEnv.test ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TestDataView())) : () => confirmTestSwitch(context, true),
                 ),
               ],
             ),

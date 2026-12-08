@@ -11,6 +11,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { MenuKey } from "@/components/layout/nav";
 import { CORE } from "@/config/projects";
 import { getLang } from "@/i18n";
+import { setTestMode, TEST_MODE } from "@/lib/env";
 import { core, services } from "@/lib/firebase";
 
 import { getProjects, resetProjects, startProjects, useProjects } from "./projects";
@@ -50,6 +51,8 @@ export type Session =
   | { status: "signedOut" }
   | { status: "noProfile"; user: FbUser }
   | { status: "disabled"; user: FbUser }
+  /** Test mode: test database madhe ajun profile nahi (sync kela nahi). */
+  | { status: "testEmpty"; user: FbUser }
   | { status: "ready"; user: FbUser; profile: AdminProfile };
 
 const SessionContext = createContext<Session>({ status: "loading" });
@@ -89,10 +92,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       stopProfile?.();
       stopProfile = undefined;
       if (!user) return setSession({ status: "signedOut" });
+      // Test mode fakt super admin sathi — itaranna live la parat.
+      if (TEST_MODE)
+        user
+          .getIdTokenResult()
+          .then((r) => r.claims.superAdmin !== true && setTestMode(false))
+          .catch(() => {});
       stopProfile = onSnapshot(
         doc(db, "admins", user.uid),
         (snap) => {
-          if (!snap.exists()) return setSession({ status: "noProfile", user });
+          if (!snap.exists()) return setSession({ status: TEST_MODE ? "testEmpty" : "noProfile", user });
           const profile = toProfile(user.uid, snap.data());
           setSession(profile.active ? { status: "ready", user, profile } : { status: "disabled", user });
           // Role badalla (super admin kela / kadhla) — `superAdmin` claim sathi token taja.
@@ -106,7 +115,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             })
             .catch(() => {});
         },
-        () => setSession({ status: "noProfile", user }),
+        () => setSession({ status: TEST_MODE ? "testEmpty" : "noProfile", user }),
       );
     });
     return () => {

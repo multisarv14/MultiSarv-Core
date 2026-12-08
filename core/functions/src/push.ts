@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { getMessaging } from "firebase-admin/messaging";
 import { logger } from "firebase-functions";
 
-import { callable, db, FieldValue, fail, loadAdmin, str, type AdminDoc } from "./shared.js";
+import { callable, db, FieldValue, fail, loadAdmin, str, type AdminDoc, TEST, testOutbox } from "./shared.js";
 
 /** Ekach user che kamal devices. */
 const MAX_PUSH_DEVICES = 10;
@@ -163,6 +163,10 @@ export async function pushTo(uid: string, n: PushMessage, only?: string[]): Prom
     const a = (await loadAdmin(uid)) as PushAdmin | null;
     const tokens = !a?.active ? [] : only ?? targets(a).map((d) => d.token);
     if (!tokens.length) return 0;
+    if (TEST) {
+      await testOutbox("push", { to: uid, title: n.title, body: n.body, link: n.link });
+      return 0;
+    }
     const kind = n.kind ?? "chat";
     const res = await getMessaging().sendEachForMulticast({
       tokens,

@@ -120,4 +120,9 @@ export const finance = defineMessages({
   "core.err.regBadAction": { en: "Unknown action", hi: "अज्ञात क्रिया", mr: "अज्ञात कृती", gu: "અજાણી ક્રિયા" },
   "core.err.regBadProject": { en: "Pick an existing Core project", hi: "मौजूदा Core प्रोजेक्ट चुनें", mr: "अस्तित्वातील Core प्रोजेक्ट निवडा", gu: "હાલનો Core પ્રોજેક્ટ પસંદ કરો" },
   "core.err.regNoSuggestion": { en: "There is no suggestion to accept", hi: "स्वीकार करने को कोई सुझाव नहीं", mr: "स्वीकारायला सूचना नाही", gu: "સ્વીકારવા કોઈ સૂચન નથી" },
+
+  // ── Test mode ──
+  "core.err.liveOnly": { en: "This works only in Live mode (it changes live logins, other projects or keys)", hi: "यह सिर्फ़ Live mode में चलता है (live login, दूसरे प्रोजेक्ट या keys बदलता है)", mr: "हे फक्त Live mode मध्ये चालते (live login, इतर प्रोजेक्ट किंवा keys बदलते)", gu: "આ ફક્ત Live mode માં ચાલે છે (live login, બીજા પ્રોજેક્ટ અથવા keys બદલે છે)" },
+  "core.err.testSuperOnly": { en: "Test mode is only for super admins", hi: "Test mode सिर्फ़ super admin के लिए है", mr: "Test mode फक्त super admin साठी आहे", gu: "Test mode ફક્ત super admin માટે છે" },
+  "core.err.testNoFn": { en: "This action is not available in Test mode", hi: "यह क्रिया Test mode में उपलब्ध नहीं है", mr: "ही कृती Test mode मध्ये उपलब्ध नाही", gu: "આ ક્રિયા Test mode માં ઉપલબ્ધ નથી" },
 });

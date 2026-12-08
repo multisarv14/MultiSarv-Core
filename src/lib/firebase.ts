@@ -5,6 +5,7 @@ import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions }
 import { connectStorageEmulator, getStorage, type FirebaseStorage } from "firebase/storage";
 
 import { CORE, type ProjectDef } from "@/config/projects";
+import { TEST_MODE } from "@/lib/env";
 import { getLang, t, tMaybe } from "@/i18n";
 
 export interface ProjectServices {
@@ -68,12 +69,17 @@ export function core(): CoreServices {
   if (coreCache) return coreCache;
   if (!CORE.firebase) throw new Error("Core Firebase config missing");
   const app = getApps().find((a) => a.name === "core") ?? initializeApp(CORE.firebase, "core");
-  coreCache = { app, auth: getAuth(app), db: getFirestore(app), functions: getFunctions(app, CORE.region), storage: getStorage(app) };
+  coreCache = { app, auth: getAuth(app), db: TEST_MODE ? getFirestore(app, "test") : getFirestore(app), functions: getFunctions(app, CORE.region), storage: getStorage(app) };
   return coreCache;
 }
 
 /** Core callable (createAdmin, getProjectToken …). */
 export async function callCore<T = unknown>(name: string, data: Record<string, unknown>, opts?: { timeout?: number }): Promise<T> {
+  // Test mode: ekach `testApi` (server var test database) — live functions la call nahi.
+  if (TEST_MODE) {
+    const fn = httpsCallable<{ fn: string; data: Record<string, unknown> }, T>(core().functions, "testApi", opts);
+    return (await fn({ fn: name, data })).data;
+  }
   const fn = httpsCallable<Record<string, unknown>, T>(core().functions, name, opts);
   return (await fn(data)).data;
 }

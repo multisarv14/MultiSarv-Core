@@ -5,3 +5,6 @@ functions/service-account.json
 functions/.secret.local
 *.log
 *-debug.log
+
+# Test mode backend — scripts/build-test-functions.sh banavto
+functions-test/

@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useCompany } from "@/context/company";
 import { canModule, isSuper, signOutAll, useAdmin } from "@/context/session";
+import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -111,6 +112,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </nav>
 
+      {isSuper(me) && (
+        <div className="shrink-0">
+          <TestModeSwitch />
+        </div>
+      )}
       <div className="flex shrink-0 items-center gap-2.5 rounded-xl border border-border bg-surface p-2.5">
         <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
         <div className="min-w-0 flex-1">

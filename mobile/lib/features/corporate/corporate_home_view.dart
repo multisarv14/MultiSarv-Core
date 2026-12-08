@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
@@ -11,6 +10,7 @@ import '../../services/session_service.dart';
 import 'corporate_list_view.dart';
 import 'corporate_record_view.dart';
 import 'corporate_widgets.dart';
+import '../../core/env.dart';
 
 /// Corporate Affairs (web `/corporate`) — fakt super admin. Reports + 10 sections + audit log.
 /// Server pan pratyek call la super admin tapasto; ithe fakt UI.
@@ -58,7 +58,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
       // Navin profile — Settings → Company (branding) madhun adhi bharun.
       Map<String, Object?>? preset;
       try {
-        final c = (await FirebaseFirestore.instance.collection('settings').doc('company').get()).data();
+        final c = (await AppEnv.db.collection('settings').doc('company').get()).data();
         if (c != null) {
           preset = {
             'name': c['name'],

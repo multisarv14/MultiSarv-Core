@@ -7,10 +7,12 @@ import 'app/locator.dart';
 import 'app/motion.dart';
 import 'app/theme.dart';
 import 'features/home/home_view.dart';
+import 'features/test/test_mode_view.dart';
 import 'features/login/login_view.dart';
 import 'firebase_options.dart';
 import 'services/push_service.dart';
 import 'services/session_service.dart';
+import 'core/env.dart';
 
 /// MultiSarv Core — Internal Chat ani Tickets (web panel chi phone app).
 Future<void> main() async {
@@ -18,6 +20,7 @@ Future<void> main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   // App band astana chat push → ✓✓ delivered.
   FirebaseMessaging.onBackgroundMessage(firebaseBackgroundPush);
+  await AppEnv.load();
   setupLocator();
   await themeController.load();
   runApp(const MultisarvApp());
@@ -38,6 +41,8 @@ class MultisarvApp extends StatelessWidget {
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
         home: const _Gate(),
+        // Test mode: varti nehami naranji patti.
+        builder: (context, child) => AppEnv.test ? TestModeFrame(child: child!) : child!,
       ),
     );
   }
@@ -60,6 +65,7 @@ class _Gate extends StatelessWidget {
           SessionState.offline => _Offline(onRetry: vm.retry),
           // Navin user = navin home (juna state nako).
           SessionState.signedIn => HomeView(key: ValueKey(vm.uid)),
+          SessionState.testEmpty => const TestEmptyView(),
         },
       ),
     );

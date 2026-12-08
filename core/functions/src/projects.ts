@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
+import { db as sharedDb } from "./shared.js";
 import { getAuth, type Auth } from "firebase-admin/auth";
-import { getFirestore } from "firebase-admin/firestore";
 import { defineSecret } from "firebase-functions/params";
 
 /**
@@ -93,7 +93,7 @@ export const PROJECT_SECRETS = [...BUILT_IN.map((p) => p.key!), KEYS_SECRET];
 /** Tickets sathi "Multisarv" (master panel swatah) — Firebase project nahi. */
 export const MULTISARV_ID = "multisarv";
 
-const db = () => getFirestore();
+const db = () => sharedDb;
 
 export const isBuiltIn = (id: unknown) => BUILT_IN.some((p) => p.id === id);
 

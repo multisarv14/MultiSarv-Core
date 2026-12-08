@@ -1,5 +1,6 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'env.dart';
 
 /// Multisarv core backend — web panel (`src/lib/firebase.ts`) sarkhech:
 /// sagle writes Cloud Functions (`core/functions`) madhun, region asia-south1.
@@ -10,13 +11,20 @@ final _functions = FirebaseFunctions.instanceFor(region: coreRegion);
 /// Default 70s — tevdha vel button var spinner nako; cold start pan yat basto.
 final _callOptions = HttpsCallableOptions(timeout: const Duration(seconds: 30));
 
+/// Sync from live 9 min paryant chalto.
+HttpsCallableOptions _testOptions(String fn) =>
+    fn == 'testSyncFromLive' ? HttpsCallableOptions(timeout: const Duration(minutes: 9)) : _callOptions;
+
 const _unreachable = "Couldn't reach the server. Check your connection and try again.";
 
 /// Callable → `Map` / `List`. Server `core.err.*` key pathavto — tyacha message [AppError] madhe.
 /// Net nahi / timeout — raw "UNAVAILABLE" aivaji samjel asa message.
 Future<T> callCore<T>(String name, [Map<String, dynamic> data = const {}]) async {
   try {
-    final res = await _functions.httpsCallable(name, options: _callOptions).call<dynamic>(data);
+    // Test mode: ekach `testApi` (server var test database) — live functions la call nahi.
+    final res = AppEnv.test
+        ? await _functions.httpsCallable('testApi', options: _testOptions(name)).call<dynamic>({'fn': name, 'data': data})
+        : await _functions.httpsCallable(name, options: _callOptions).call<dynamic>(data);
     return res.data as T;
   } on FirebaseFunctionsException catch (e) {
     if (e.code == 'unavailable' || e.code == 'deadline-exceeded') throw AppError(_unreachable);

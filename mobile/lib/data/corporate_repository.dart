@@ -7,6 +7,7 @@ import 'package:mime/mime.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/backend.dart';
+import '../core/env.dart';
 
 /// Corporate Affairs — fakt super admin. Web `src/api/corporate.ts` sarkhech: sagle reads / writes
 /// core `corp*` callables (Firestore rules client la `corp_*` detch nahit). Schema server deto
@@ -382,7 +383,7 @@ class CorporateRepository {
   Future<void> upload(String kind, String id, File file, String name) async {
     if (await file.length() > maxFile) throw AppError('File is larger than 25 MB.');
     final safe = name.replaceAll(RegExp(r'[^\w.\-() ]+'), '_');
-    final path = 'corporate/$kind/$id/${DateTime.now().millisecondsSinceEpoch}-${safe.length > 120 ? safe.substring(safe.length - 120) : safe}';
+    final path = '${AppEnv.storagePrefix}corporate/$kind/$id/${DateTime.now().millisecondsSinceEpoch}-${safe.length > 120 ? safe.substring(safe.length - 120) : safe}';
     final type = lookupMimeType(name) ?? 'application/octet-stream';
     await _storage.ref(path).putFile(file, SettableMetadata(contentType: type));
     await callCore<Object?>('corpAttach', {'kind': kind, 'id': id, 'path': path, 'name': name});

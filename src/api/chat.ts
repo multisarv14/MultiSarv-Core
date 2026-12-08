@@ -1,5 +1,6 @@
 import { collection, doc, limitToLast, onSnapshot, orderBy, query, where, type DocumentData } from "firebase/firestore";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
+import { STORAGE_PREFIX } from "@/lib/env";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { toDate } from "@/context/session";
@@ -388,7 +389,7 @@ export async function sendChatMessage(
   let attachment: { path: string; name: string; duration?: number } | null = null;
   if (file) {
     const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-120);
-    const path = `chat/${chatId}/${me}/${Date.now()}-${safe}`;
+    const path = `${STORAGE_PREFIX}chat/${chatId}/${me}/${Date.now()}-${safe}`;
     // contentType madhe codecs (";codecs=opus") nako — rules exact type tapasta.
     await uploadBytes(ref(core().storage, path), file, { contentType: chatFileType(file) });
     attachment = { path, name: file.name, duration: opts.duration };
@@ -436,7 +437,7 @@ export const setChatNotify = (chatId: string, mode: NotifyMode) => callCore("set
 /** Photo chhota (512px JPEG) karun group cha photo mhanun lavto. */
 export async function setGroupPhoto(me: string, chatId: string, file: File) {
   const blob = await squareJpeg(file, 512);
-  const path = `chat/${chatId}/${me}/group-photo-${Date.now()}.jpg`;
+  const path = `${STORAGE_PREFIX}chat/${chatId}/${me}/group-photo-${Date.now()}.jpg`;
   await uploadBytes(ref(core().storage, path), blob, { contentType: "image/jpeg" });
   await updateChatGroup(chatId, { photo: path });
 }

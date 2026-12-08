@@ -1,0 +1,13 @@
+{
+  "firestore": [
+    { "database": "test", "rules": "firestore.rules", "indexes": "firestore.indexes.json" }
+  ],
+  "functions": [
+    {
+      "source": "functions-test",
+      "codebase": "core-test",
+      "ignore": ["node_modules", ".git", "*.local"],
+      "predeploy": ["bash \"$PROJECT_DIR/scripts/build-test-functions.sh\""]
+    }
+  ]
+}

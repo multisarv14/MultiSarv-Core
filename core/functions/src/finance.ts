@@ -18,7 +18,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
 import { SMTP_URL } from "./garageguru.js";
-import { audit, callable, db, fail, now, requireSuper } from "./shared.js";
+import { audit, callable, db, fail, now, requireSuper, TEST, testOutbox } from "./shared.js";
 
 type Doc = Record<string, unknown>;
 type Row = Doc & { id: string };
@@ -356,7 +356,8 @@ export const finInvoiceAction = callable<{ id?: string; action?: string; to?: st
   if (!EMAIL.test(to)) fail("failed-precondition", "finNoEmail");
   const inv = (await ref.get()).data()!;
   const s = await seller();
-  await nodemailer.createTransport(SMTP_URL.value()).sendMail({
+  if (TEST) await testOutbox("email", { to, subject: `Invoice ${number}`, invoiceId: id });
+  else await nodemailer.createTransport(SMTP_URL.value()).sendMail({
     from: `"${(s.name || "Multisarv").replace(/["<>]/g, "")}" <${FROM_ADDR.value()}>`,
     replyTo: s.email || undefined,
     to,

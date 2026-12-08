@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getBlob, ref, uploadBytes } from "firebase/storage";
+import { STORAGE_PREFIX } from "@/lib/env";
 
 import { getLang, t, tMaybe } from "@/i18n";
 import { callCore, core, errorMessage } from "@/lib/firebase";
@@ -291,7 +292,7 @@ export const CORP_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.doc,.docx,.xl
 export async function uploadCorpFile(kind: string, id: string, file: File) {
   if (file.size > CORP_MAX_FILE) throw new Error(t("corp.file.tooBig"));
   const safe = file.name.replace(/[^\w.\-() ]+/g, "_").slice(-120);
-  const path = `corporate/${kind}/${id}/${Date.now()}-${safe}`;
+  const path = `${STORAGE_PREFIX}corporate/${kind}/${id}/${Date.now()}-${safe}`;
   await uploadBytes(ref(core().storage, path), file, { contentType: file.type || "application/octet-stream" });
   return callCore("corpAttach", { kind, id, path, name: file.name });
 }

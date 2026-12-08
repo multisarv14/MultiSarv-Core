@@ -12,7 +12,7 @@ import { httpsCallable, type Functions } from "firebase/functions";
 
 import { toDate } from "@/context/session";
 import type { CallRecord, CallSignal, CallType } from "@/lib/callEngine";
-import { core } from "@/lib/firebase";
+import { callCore, core } from "@/lib/firebase";
 
 /**
  * Calls signalling — core Firestore (`calls/{id}` + `candidates`) ani core functions
@@ -34,8 +34,9 @@ const recordOf = (id: string, x: Record<string, unknown>): CallRecord => ({
 });
 
 export function firestoreSignal(db: Firestore, functions: Functions): CallSignal {
+  // Core calls (test mode madhe `testApi`) — itar functions thet.
   const call = <T = unknown>(name: string, data: Record<string, unknown>) =>
-    httpsCallable<Record<string, unknown>, T>(functions, name)(data).then((r) => r.data);
+    functions === core().functions ? callCore<T>(name, data) : httpsCallable<Record<string, unknown>, T>(functions, name)(data).then((r) => r.data);
   let cfg: Promise<{ iceServers: RTCIceServer[]; ringSeconds: number }> | null = null;
   return {
     // TURN credentials thoda vel chaltat — call la ekda (cache 10 min).

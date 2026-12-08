@@ -12,7 +12,7 @@ import { getStorage } from "firebase-admin/storage";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { pushTo } from "./push.js";
-import { callable, db, FieldValue, fail, loadAdmin, now, str, type AdminDoc } from "./shared.js";
+import { callable, db, FieldValue, fail, loadAdmin, now, str, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 /** Storage rules sobat same. */
 export const CHAT_MAX_BYTES = 10 * 1024 * 1024;
@@ -259,7 +259,7 @@ export const sendChatMessage = callable<{
   if (req.data.attachment) {
     const path = str(req.data.attachment.path, "chatBadFile", 1, 400);
     // Fakt swatahchya folder madhli, ya chat chi file.
-    if (!path.startsWith(`chat/${chatId}/${uid}/`) || path.includes("..")) fail("permission-denied", "chatBadFile");
+    if (!path.startsWith(`${STORAGE_PREFIX}chat/${chatId}/${uid}/`) || path.includes("..")) fail("permission-denied", "chatBadFile");
     const file = getStorage().bucket().file(path);
     const [exists] = await file.exists();
     if (!exists) fail("not-found", "chatBadFile");
@@ -336,7 +336,7 @@ export const forwardChatMessages = callable<{ chatId?: string; ids?: string[]; t
       let attachment: Attachment | null = null;
       const a = o.attachment as Attachment | null;
       if (a?.path) {
-        const path = `chat/${t.chatId}/${uid}/${Date.now()}-${i}-${a.path.split("/").pop()!.replace(/^\d+-/, "")}`;
+        const path = `${STORAGE_PREFIX}chat/${t.chatId}/${uid}/${Date.now()}-${i}-${a.path.split("/").pop()!.replace(/^\d+-/, "")}`;
         const ok = await bucket.file(a.path).copy(bucket.file(path)).then(() => true, () => false);
         if (ok) attachment = { ...a, path };
       }
@@ -473,7 +473,7 @@ export const deleteChatMessage = callable<{ chatId?: string; id?: string; forEve
   if (m.deleted === true) return { ok: true };
   const path = (m.attachment as { path?: string } | null)?.path;
   await ref.update({ deleted: true, text: "", attachment: null, replyTo: null, deletedAt: now() });
-  if (path) await getStorage().bucket().file(path).delete().catch(() => {});
+  if (path && canDeleteFile(path)) await getStorage().bucket().file(path).delete().catch(() => {});
   // Shevatcha message hota tar list madhla preview pan.
   await db.runTransaction(async (tx) => {
     const c = await tx.get(chat);
@@ -529,7 +529,7 @@ const groupDescription = (v: unknown) => {
 /** Group photo path — fakt swatahne ya group sathi upload keleli image. */
 async function groupPhoto(chatId: string, uid: string, v: unknown) {
   const path = str(v, "groupBadPhoto", 1, 400);
-  const dir = `chat/${chatId}/${uid}/`;
+  const dir = `${STORAGE_PREFIX}chat/${chatId}/${uid}/`;
   if (!path.startsWith(dir) || path.includes("..") || !path.slice(dir.length).startsWith(GROUP_PHOTO_PREFIX)) fail("permission-denied", "groupBadPhoto");
   const file = getStorage().bucket().file(path);
   const [exists] = await file.exists();
@@ -683,7 +683,7 @@ export const updateChatGroup = callable<{
     return { fresh, removed: remove, promoted: promote, demoted: demote, title: (update.name as string | undefined) ?? cur!.name ?? "Group", oldPhoto };
   });
 
-  if (result.oldPhoto) await getStorage().bucket().file(result.oldPhoto).delete().catch(() => {});
+  if (result.oldPhoto && canDeleteFile(result.oldPhoto)) await getStorage().bucket().file(result.oldPhoto).delete().catch(() => {});
   // Jyanchya sathi badal ahe tyanna kalva (add / remove / admin).
   const note = (m: string, body: string) => pushTo(m, { title: result.title, body, link: `/chat?group=${chatId}`, tag: `chat-${chatId}`, from: uid, chatId });
   await Promise.all([

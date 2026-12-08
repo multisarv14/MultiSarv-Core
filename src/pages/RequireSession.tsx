@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
+import { TestEmpty } from "@/components/layout/TestMode";
 import { Spinner } from "@/components/ui/primitives";
 import { useCompanyFavicon } from "@/context/company";
 import { useProjectsLoaded } from "@/context/projects";
@@ -17,6 +18,7 @@ export function RequireSession() {
       </div>
     );
   }
+  if (session.status === "testEmpty") return <TestEmpty />;
   if (session.status !== "ready") {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }

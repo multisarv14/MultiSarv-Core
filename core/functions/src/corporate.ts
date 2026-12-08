@@ -17,7 +17,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { KIND_MAP, KINDS, PATTERNS, SECTIONS, type Field, type Kind, type KindDef } from "./corporateSchema.js";
-import { callable, db, fail, now, requireSuper, type AdminDoc } from "./shared.js";
+import { callable, db, fail, now, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 type By = { uid: string; me: AdminDoc };
 type Data = Record<string, unknown>;
@@ -645,7 +645,7 @@ export const corpAttach = callable<{ kind?: string; id?: string; path?: string; 
   const def = kindOf(req.data.kind);
   const id = def.singleton ? SINGLETON_ID : idOf(req.data.id);
   const path = typeof req.data.path === "string" ? req.data.path : "";
-  if (!path.startsWith(`corporate/${def.kind}/${id}/`) || path.includes("..")) fail("invalid-argument", "corpBadFile");
+  if (!path.startsWith(`${STORAGE_PREFIX}corporate/${def.kind}/${id}/`) || path.includes("..")) fail("invalid-argument", "corpBadFile");
   const ref = col(def.kind).doc(id);
   const snap = await ref.get();
   if (!snap.exists) fail("not-found", "corpNotFound");
@@ -680,7 +680,8 @@ export const corpDetach = callable<{ kind?: string; id?: string; fileId?: string
   const file = files.find((f) => f.id === req.data.fileId);
   if (!file) fail("not-found", "corpBadFile");
   await ref.update({ files: files.filter((f) => f !== file), updatedAt: now(), updatedBy: by.uid, updatedByName: by.me.name });
-  await getStorage()
+  if (canDeleteFile(String(file!.path)))
+    await getStorage()
     .bucket()
     .file(String(file!.path))
     .delete()
