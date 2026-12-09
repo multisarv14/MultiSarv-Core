@@ -70,10 +70,10 @@ export const ceoMsgs = defineMessages({
 
   "ceo.status.done": { en: "Project added", hi: "प्रोजेक्ट जुड़ा", mr: "प्रोजेक्ट जोडला", gu: "પ્રોજેક્ટ ઉમેરાયો" },
   "ceo.needKey": {
-    en: "Add a Claude API key to start — every command runs in the cloud with it.",
-    hi: "शुरू करने के लिए Claude API key जोड़ें — हर कमांड उसी से क्लाउड में चलता है।",
-    mr: "सुरू करायला Claude API key टाका — प्रत्येक कमांड तिच्याने क्लाउडमध्ये चालतो.",
-    gu: "શરૂ કરવા Claude API key ઉમેરો — દરેક કમાન્ડ તેનાથી ક્લાઉડમાં ચાલે છે.",
+    en: "Add a Claude API key or subscription token to start — every command runs in the cloud with it.",
+    hi: "शुरू करने के लिए Claude API key या subscription token जोड़ें — हर कमांड उसी से क्लाउड में चलता है।",
+    mr: "सुरू करायला Claude API key किंवा subscription token टाका — प्रत्येक कमांड त्याने क्लाउडमध्ये चालतो.",
+    gu: "શરૂ કરવા Claude API key અથવા subscription token ઉમેરો — દરેક કમાન્ડ તેનાથી ક્લાઉડમાં ચાલે છે.",
   },
 
   "ceo.projects.title": { en: "Projects", hi: "प्रोजेक्ट्स", mr: "प्रोजेक्ट्स", gu: "પ્રોજેક્ટ્સ" },
@@ -158,7 +158,15 @@ export const ceoMsgs = defineMessages({
     gu: "એજન્ટ આ API key થી કામ કરે છે — ખર્ચ આ key ના Anthropic એકાઉન્ટ પર.",
   },
   "ceo.claude.setBy": { en: "{name} · {when}", hi: "{name} · {when}", mr: "{name} · {when}", gu: "{name} · {when}" },
-  "ceo.claude.add": { en: "Add API key", hi: "API key जोड़ें", mr: "API key टाका", gu: "API key ઉમેરો" },
+  "ceo.claude.add": { en: "Add key or token", hi: "Key या token जोड़ें", mr: "Key किंवा token टाका", gu: "Key અથવા token ઉમેરો" },
+  "ceo.claude.kindApiKey": { en: "API key", hi: "API key", mr: "API key", gu: "API key" },
+  "ceo.claude.kindSubscription": { en: "Subscription", hi: "Subscription", mr: "Subscription", gu: "Subscription" },
+  "ceo.claude.subscriptionHint": {
+    en: "The agent works with your Claude subscription — no per-token bill, but it shares your plan's usage limits with your own Claude use.",
+    hi: "एजेंट आपके Claude subscription से काम करता है — प्रति-token बिल नहीं, पर plan की usage limit आपके अपने Claude इस्तेमाल के साथ साझा है।",
+    mr: "एजंट तुमच्या Claude subscription ने काम करतो — per-token बिल नाही, पण plan ची usage limit तुमच्या स्वतःच्या Claude वापरासोबत शेअर होते.",
+    gu: "એજન્ટ તમારા Claude subscription થી કામ કરે છે — per-token બિલ નહીં, પણ plan ની usage limit તમારા પોતાના Claude ઉપયોગ સાથે શેર થાય છે.",
+  },
   "ceo.claude.replace": { en: "Replace", hi: "बदलें", mr: "बदला", gu: "બદલો" },
   "ceo.claude.remove": { en: "Remove key", hi: "Key हटाएँ", mr: "Key काढा", gu: "Key કાઢો" },
   "ceo.claude.removeBody": {
@@ -167,14 +175,20 @@ export const ceoMsgs = defineMessages({
     mr: "Key नष्ट होईल. नवीन key टाकेपर्यंत CEO काम करू शकणार नाही.",
     gu: "Key નષ્ટ થશે. નવી key ઉમેરો ત્યાં સુધી CEO કામ નહીં કરી શકે.",
   },
-  "ceo.claude.addTitle": { en: "Claude API key", hi: "Claude API key", mr: "Claude API key", gu: "Claude API key" },
+  "ceo.claude.addTitle": { en: "Claude API key or subscription token", hi: "Claude API key या subscription token", mr: "Claude API key किंवा subscription token", gu: "Claude API key અથવા subscription token" },
   "ceo.claude.addBody": {
-    en: "It is checked with Anthropic, then stored in Google Secret Manager. Nobody can see it again here — only the last 4 characters.",
-    hi: "Anthropic से जाँच के बाद Google Secret Manager में रखी जाती है। यहाँ फिर कोई नहीं देख सकता — सिर्फ़ आख़िरी 4 अक्षर।",
-    mr: "Anthropic कडून तपासून Google Secret Manager मध्ये ठेवली जाते. इथे परत कोणालाही दिसत नाही — फक्त शेवटचे 4 अक्षर.",
-    gu: "Anthropic થી તપાસી Google Secret Manager માં રખાય છે. અહીં ફરી કોઈ જોઈ શકતું નથી — ફક્ત છેલ્લા 4 અક્ષર.",
+    en: "An API key is checked with Anthropic; a subscription token is saved as is. Both are stored in Google Secret Manager. Nobody can see it again here — only the last 4 characters.",
+    hi: "API key Anthropic से जाँची जाती है; subscription token वैसे ही सेव होता है। दोनों Google Secret Manager में रखे जाते हैं। यहाँ फिर कोई नहीं देख सकता — सिर्फ़ आख़िरी 4 अक्षर।",
+    mr: "API key Anthropic कडून तपासली जाते; subscription token तसाच सेव्ह होतो. दोन्ही Google Secret Manager मध्ये ठेवले जातात. इथे परत कोणालाही दिसत नाही — फक्त शेवटचे 4 अक्षर.",
+    gu: "API key Anthropic થી તપાસાય છે; subscription token એમ જ સેવ થાય છે. બંને Google Secret Manager માં રખાય છે. અહીં ફરી કોઈ જોઈ શકતું નથી — ફક્ત છેલ્લા 4 અક્ષર.",
   },
-  "ceo.claude.where": { en: "Create a key at", hi: "Key यहाँ बनाएँ:", mr: "Key इथे बनवा:", gu: "Key અહીં બનાવો:" },
+  "ceo.claude.where": { en: "API key: create one at", hi: "API key यहाँ बनाएँ:", mr: "API key इथे बनवा:", gu: "API key અહીં બનાવો:" },
+  "ceo.claude.whereSubscription": {
+    en: "Subscription token: on your laptop run",
+    hi: "Subscription token: अपने लैपटॉप पर चलाएँ",
+    mr: "Subscription token: तुमच्या लॅपटॉपवर चालवा",
+    gu: "Subscription token: તમારા લેપટોપ પર ચલાવો",
+  },
   "ceo.claude.save": { en: "Check & save", hi: "जाँचें और सेव करें", mr: "तपासा आणि सेव्ह करा", gu: "તપાસો અને સેવ કરો" },
   "ceo.claude.saved": {
     en: "Key saved — new commands will use it",
@@ -191,10 +205,10 @@ export const ceoMsgs = defineMessages({
   "ceo.claude.taskCost": { en: "Claude cost for this command", hi: "इस कमांड का Claude खर्च", mr: "या कमांडचा Claude खर्च", gu: "આ કમાન્ડનો Claude ખર્ચ" },
 
   "core.err.ceoKeyFormat": {
-    en: "That doesn't look like a Claude API key (it starts with sk-ant-).",
-    hi: "यह Claude API key नहीं लगती (sk-ant- से शुरू होती है)।",
-    mr: "ही Claude API key वाटत नाही (sk-ant- ने सुरू होते).",
-    gu: "આ Claude API key લાગતી નથી (sk-ant- થી શરૂ થાય છે).",
+    en: "That doesn't look like a Claude API key or subscription token (both start with sk-ant-).",
+    hi: "यह Claude API key या subscription token नहीं लगता (दोनों sk-ant- से शुरू होते हैं)।",
+    mr: "ही Claude API key किंवा subscription token वाटत नाही (दोन्ही sk-ant- ने सुरू होतात).",
+    gu: "આ Claude API key અથવા subscription token લાગતું નથી (બંને sk-ant- થી શરૂ થાય છે).",
   },
   "core.err.ceoKeyInvalid": {
     en: "Anthropic rejected this key — check it or create a new one.",
@@ -220,7 +234,7 @@ export const ceoMsgs = defineMessages({
     mr: "क्लाउड जॉब सुरू झाला नाही (GitHub). CEO_GITHUB_TOKEN आणि ceo-task workflow तपासा.",
     gu: "ક્લાઉડ જૉબ શરૂ ન થયો (GitHub). CEO_GITHUB_TOKEN અને ceo-task workflow તપાસો.",
   },
-  "core.err.ceoKeyMissing": { en: "Add an API key first.", hi: "पहले API key जोड़ें।", mr: "आधी API key टाका.", gu: "પહેલા API key ઉમેરો." },
+  "core.err.ceoKeyMissing": { en: "Add an API key or subscription token first.", hi: "पहले API key या subscription token जोड़ें।", mr: "आधी API key किंवा subscription token टाका.", gu: "પહેલા API key અથવા subscription token ઉમેરો." },
 
   "core.err.ceoBadCommand": {
     en: "Write the command (3–4000 letters).",

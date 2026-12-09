@@ -1,5 +1,6 @@
 /**
- * CEO agent cha Claude account — Anthropic API key (fakt hich; cloud job Mac login vapru shakat nahi).
+ * CEO agent cha Claude account — Anthropic API key (`sk-ant-api…`, per-token kharch) kinva Claude subscription
+ * token (`sk-ant-oat…`, laptop var `claude setup-token` ne; subscription chya limit madhe chalto).
  *
  * Key Firestore madhe kadhich nahi: Google Secret Manager (`CEO_CLAUDE_API_KEY`, core project) madhe navin
  * version. Cloud job tithun vachto. `ceoSettings/claude` madhe fakt shevatche 4 akshar, version ani
@@ -12,6 +13,8 @@ import { audit, callable, db, fail, now, requireSuper } from "./shared.js";
 const SECRET = "CEO_CLAUDE_API_KEY";
 const settings = () => db.collection("ceoSettings").doc("claude");
 const KEY = /^sk-ant-[A-Za-z0-9_-]{20,300}$/;
+/** Subscription token — Claude Code `CLAUDE_CODE_OAUTH_TOKEN` mhanun vaparto. */
+const isSubscription = (key: string) => key.startsWith("sk-ant-oat");
 
 const gauth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
 const project = () => process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT ?? "multisarv-core";
@@ -57,7 +60,10 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
   const by = await requireSuper(req);
   const key = typeof req.data.key === "string" ? req.data.key.trim() : "";
   if (!KEY.test(key)) fail("invalid-argument", "ceoKeyFormat");
-  await checkKey(key);
+  const kind = isSubscription(key) ? "subscription" : "apiKey";
+  // API key Anthropic kadun tapasta yete. Subscription token la tasa sadha check nahi — format barobar asel tar
+  // save; chukicha asel tar pahilya command chya log madhe Claude Code login error dakhavto.
+  if (kind === "apiKey") await checkKey(key);
 
   // Adhi version add kara; secret nasel (404) tarach banva. Function la fakt ya secret var
   // "Secret Version Manager" role ahe — secret adhich asla tari Google create la 403 deto, 409 nahi.
@@ -78,7 +84,7 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
   await destroyOld(version!.name);
 
   await settings().set({
-    mode: "apiKey",
+    mode: kind,
     runner: "cloud",
     hasKey: true,
     last4: key.slice(-4),
@@ -88,8 +94,8 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
     setAt: now(),
     updatedAt: now(),
   }, { merge: true });
-  await audit(by, "ceo.claudeKey.set", { uid: by.uid, email: by.me.email }, { last4: key.slice(-4) });
-  return { last4: key.slice(-4) };
+  await audit(by, "ceo.claudeKey.set", { uid: by.uid, email: by.me.email }, { last4: key.slice(-4), kind });
+  return { last4: key.slice(-4), kind };
 });
 
 export const ceoRemoveClaudeKey = callable(async (req) => {

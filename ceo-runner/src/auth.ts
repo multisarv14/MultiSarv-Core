@@ -1,7 +1,7 @@
 /**
- * Claude fakt API key ne — panel madhe takleli key Google Secret Manager (`CEO_CLAUDE_API_KEY`, core project)
- * madhe; `ceoSettings/claude.version` kontya version ne te sangto. Pratyek `claude` chalvnyapurvi `claudeEnv()`.
- * (Mac / subscription login aata vaparat nahi — sagla kaam cloud job madhe.)
+ * Claude credential — panel madhe takleli API key (`sk-ant-api…`) kinva subscription token (`sk-ant-oat…`,
+ * `claude setup-token` ne banavlela). Donhi Google Secret Manager (`CEO_CLAUDE_API_KEY`, core project) madhe;
+ * `ceoSettings/claude.version` kontya version ne te sangto. Pratyek `claude` chalvnyapurvi `claudeEnv()`.
  */
 import { GoogleAuth } from "google-auth-library";
 
@@ -24,14 +24,22 @@ async function current(): Promise<{ version: string; key: string; last4: string 
   return cached;
 }
 
+/** Subscription token (`claude setup-token`) — API key nahi. */
+const isSubscription = (key: string) => key.startsWith("sk-ant-oat");
+
 /** Log madhe — kontya key ne. */
 export async function claudeLabel(): Promise<string> {
   return current()
-    .then((c) => `API key …${c.last4}`)
+    .then((c) => `${isSubscription(c.key) ? "Subscription" : "API key"} …${c.last4}`)
     .catch((e: Error) => e.message);
 }
 
-/** `claude` process la env — key `ANTHROPIC_API_KEY` mhanun. */
+/**
+ * `claude` process la env. API key → `ANTHROPIC_API_KEY`; subscription token → `CLAUDE_CODE_OAUTH_TOKEN`.
+ * Doghanpaiki ekach: `ANTHROPIC_API_KEY` asel tar Claude Code ti adhi vaparto, mhanun token veli ti kadhto.
+ */
 export async function claudeEnv(): Promise<NodeJS.ProcessEnv> {
-  return { ...process.env, ANTHROPIC_API_KEY: (await current()).key };
+  const { key } = await current();
+  const { ANTHROPIC_API_KEY: _a, CLAUDE_CODE_OAUTH_TOKEN: _o, ...env } = process.env;
+  return isSubscription(key) ? { ...env, CLAUDE_CODE_OAUTH_TOKEN: key } : { ...env, ANTHROPIC_API_KEY: key };
 }

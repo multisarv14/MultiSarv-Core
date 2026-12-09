@@ -154,6 +154,8 @@ export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: str
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {
   hasKey: boolean;
+  /** `apiKey` — per-token kharch; `subscription` — Claude plan chya limit madhe (`claude setup-token`). */
+  kind: "apiKey" | "subscription";
   last4: string | null;
   setByName: string | null;
   setAt: Date | null;
@@ -164,12 +166,12 @@ export const useCeoClaude = () =>
     (set) =>
       onSnapshot(doc(core().db, "ceoSettings", "claude"), (snap) => {
         const d = snap.data() ?? {};
-        set({ hasKey: d.hasKey === true, last4: str(d.last4), setByName: str(d.setByName), setAt: toDate(d.setAt) });
+        set({ hasKey: d.hasKey === true, kind: d.mode === "subscription" ? "subscription" : "apiKey", last4: str(d.last4), setByName: str(d.setByName), setAt: toDate(d.setAt) });
       }, showError),
     [],
   );
 
-export const setCeoClaudeKey = (key: string) => callCore<{ last4: string }>("ceoSetClaudeKey", { key });
+export const setCeoClaudeKey = (key: string) => callCore<{ last4: string; kind: "apiKey" | "subscription" }>("ceoSetClaudeKey", { key });
 export const removeCeoClaudeKey = () => callCore("ceoRemoveClaudeKey", {});
 
 // ── Projects jodne / banvne ──────────────────────────────────────────

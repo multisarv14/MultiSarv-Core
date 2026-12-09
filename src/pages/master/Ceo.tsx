@@ -114,7 +114,7 @@ export function Ceo() {
   );
 }
 
-/** Agent cha Claude API key. Key fakt lihita yete, parat disat nahi. */
+/** Agent cha Claude account — API key kinva subscription token. Fakt lihita yete, parat disat nahi. */
 function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: ReturnType<typeof useCeoClaude> }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -153,11 +153,14 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
         <Skeleton className="h-10" />
       ) : (
         <>
-          <p className="text-xs text-muted">{t("ceo.claude.apiKeyHint")}</p>
+          <p className="text-xs text-muted">
+            {t(claude.hasKey && claude.kind === "subscription" ? "ceo.claude.subscriptionHint" : "ceo.claude.apiKeyHint")}
+          </p>
           {claude.hasKey ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <Badge tone="green" dot>
-                <span className="font-mono">sk-ant-…{claude.last4}</span>
+                {t(claude.kind === "subscription" ? "ceo.claude.kindSubscription" : "ceo.claude.kindApiKey")}
+                <span className="font-mono">…{claude.last4}</span>
               </Badge>
               <span className="text-muted" title={dateTime(claude.setAt)}>
                 {t("ceo.claude.setBy", { name: claude.setByName ?? "—", when: ago(claude.setAt) })}
@@ -176,7 +179,7 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
               {t("ceo.claude.add")}
             </Button>
           )}
-          {spent > 0 && <p className="text-xs text-muted">{t("ceo.claude.spent", { amount: usd(spent), n: tasks?.length ?? 0 })}</p>}
+          {spent > 0 && claude.kind === "apiKey" && <p className="text-xs text-muted">{t("ceo.claude.spent", { amount: usd(spent), n: tasks?.length ?? 0 })}</p>}
         </>
       )}
 
@@ -218,6 +221,9 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
             <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer" className="text-accent">
               console.anthropic.com
             </a>
+          </p>
+          <p className="text-xs text-muted">
+            {t("ceo.claude.whereSubscription")} <code className="rounded bg-surface-2 px-1 font-mono">claude setup-token</code>
           </p>
         </form>
       </Modal>
