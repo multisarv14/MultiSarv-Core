@@ -1,9 +1,11 @@
-import { ArrowDown, ArrowUp, Building2, ChevronLeft, ChevronRight, Download, Eye, Pencil, Plus, Search } from "lucide-react";
+import { ArchiveRestore, ArrowDown, ArrowUp, Building2, ChevronLeft, ChevronRight, Download, Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
+  archiveCorpRecord,
+  corpError,
   fetchCorpAll,
   fieldLabel,
   kindLabel,
@@ -13,6 +15,7 @@ import {
   useCorpList,
   useCorpOptions,
   useCorpRecord,
+  useCorpRefresh,
   type CorpField,
   type CorpKind,
   type CorpListParams,
@@ -20,6 +23,7 @@ import {
   type CorpSchema,
 } from "@/api/corporate";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { ConfirmDialog } from "@/components/ui/overlay";
 import { Badge, Button, Card, CardHeader, EmptyState, Input, Segmented, Select, Skeleton, Toggle } from "@/components/ui/primitives";
 import { useCompany } from "@/context/company";
 import { t, tMaybe } from "@/i18n";
@@ -104,7 +108,25 @@ function KindList({ kind, schema, onOpen }: { kind: CorpKind; schema: CorpSchema
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<CorpRow | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [archiving, setArchiving] = useState<CorpRow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = useCorpRefresh();
   const term = useDebounced(q);
+
+  // Delete = archive (itihas tikto); list madhun direct archive / restore.
+  const toggleArchive = async (row: CorpRow, reason: string) => {
+    setBusy(true);
+    try {
+      await archiveCorpRecord(kind.kind, row.id, !row.archived, reason);
+      toast.success(row.archived ? t("corp.restored") : t("corp.archived"));
+      setArchiving(null);
+      await refresh();
+    } catch (err) {
+      toast.error(corpError(err, kind));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Kind badalla (tab) — filters parat suruvatila.
   useEffect(() => {
@@ -186,6 +208,15 @@ function KindList({ kind, schema, onOpen }: { kind: CorpKind; schema: CorpSchema
           {!r.archived && (
             <Button size="icon" variant="ghost" className="size-8" title={t("corp.edit")} onClick={() => setEditing(r)}>
               <Pencil className="size-4" />
+            </Button>
+          )}
+          {r.archived ? (
+            <Button size="icon" variant="ghost" className="size-8" title={t("corp.restore")} onClick={() => toggleArchive(r, "")}>
+              <ArchiveRestore className="size-4" />
+            </Button>
+          ) : (
+            <Button size="icon" variant="ghost" className="size-8 text-rose-500" title={t("corp.archive")} onClick={() => setArchiving(r)}>
+              <Trash2 className="size-4" />
             </Button>
           )}
         </div>
@@ -322,6 +353,17 @@ function KindList({ kind, schema, onOpen }: { kind: CorpKind; schema: CorpSchema
 
       <RecordForm open={adding} onClose={() => setAdding(false)} kind={kind} schema={schema} onSaved={(id) => onOpen({ kind: kind.kind, id })} />
       {editing && <RecordForm open onClose={() => setEditing(null)} kind={kind} schema={schema} row={editing} />}
+      <ConfirmDialog
+        open={!!archiving}
+        onClose={() => setArchiving(null)}
+        onConfirm={(reason) => archiving && toggleArchive(archiving, reason)}
+        loading={busy}
+        tone="danger"
+        withReason
+        title={t("corp.archiveTitle", { name: archiving?._title ?? "" })}
+        description={t("corp.archiveDesc")}
+        confirmLabel={t("corp.archive")}
+      />
     </div>
   );
 }
