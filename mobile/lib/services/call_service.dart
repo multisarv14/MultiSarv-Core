@@ -80,6 +80,8 @@ class CallSession extends ChangeNotifier {
   final _pendingLocal = <Map<String, dynamic>>[];
   final _pendingRemote = <Map<String, dynamic>>[];
   bool _remoteSet = false;
+  // `_remoteSet` await nantar ch true hoto — dusra snapshot aala tar answer donda lagu hoto (call cut).
+  bool _settingRemote = false;
   bool _closed = false;
   bool _markedConnected = false;
   CallRecord? _record;
@@ -366,7 +368,8 @@ class CallSession extends ChangeNotifier {
     if (!outgoing) return;
     if (r.status == 'ringing' && phase == CallPhase.calling) _set(() => phase = CallPhase.ringing);
     final answer = r.answer;
-    if ((r.status == 'accepted' || r.status == 'connected') && answer != null && !_remoteSet && _pc != null) {
+    if ((r.status == 'accepted' || r.status == 'connected') && answer != null && !_remoteSet && !_settingRemote && _pc != null) {
+      _settingRemote = true;
       if (connectedAt == null) {
         _set(() => phase = CallPhase.connecting);
         _watchConnect();

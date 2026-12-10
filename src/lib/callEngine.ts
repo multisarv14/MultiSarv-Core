@@ -99,6 +99,7 @@ export class CallSession {
   private pendingLocal: RTCIceCandidateInit[] = [];
   private pendingRemote: RTCIceCandidateInit[] = [];
   private remoteSet = false;
+  private settingRemote = false;
   private closed = false;
   private markedConnected = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -348,12 +349,18 @@ export class CallSession {
 
   private async onRecord(r: CallRecord | null) {
     if (this.closed) return;
-    if (!r) return this.finish(this.state.outcome ?? "failed");
+    if (!r) {
+      // Listener error / ek snapshot chukla — chalu (jodlelya) call la todu naka; ICE / heartbeat swatah sangtat.
+      if (this.state.phase === "connecting" || this.state.phase === "connected" || this.state.phase === "reconnecting") return;
+      return this.finish(this.state.outcome ?? "failed");
+    }
     this.record = r;
     if (r.status === "ended") return this.finish(r.outcome ?? "completed", null, r.duration);
     if (this.state.outgoing) {
       if (r.status === "ringing" && this.state.phase === "calling") this.set({ phase: "ringing" });
-      if ((r.status === "accepted" || r.status === "connected") && r.answer && !this.remoteSet && this.pc) {
+      // `remoteSet` await nantar ch true hoto — dusra snapshot adhi aala tar answer donda lagu hoto (InvalidStateError → call cut).
+      if ((r.status === "accepted" || r.status === "connected") && r.answer && !this.remoteSet && !this.settingRemote && this.pc) {
+        this.settingRemote = true;
         this.set({ phase: this.state.connectedAt ? this.state.phase : "connecting" });
         try {
           await this.pc.setRemoteDescription(r.answer);
