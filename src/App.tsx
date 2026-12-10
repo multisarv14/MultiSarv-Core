@@ -11,8 +11,26 @@ import { EnvTransition } from "./components/layout/EnvTransition";
 import { RequireModule, RequireSession, RequireSuper } from "./pages/RequireSession";
 
 // Pages vegle chunks — pahila load halka, page ughadlyavar ch download.
+// Navin deploy nantar junya tab cha chunk hash 404 hoto (hosting tyala index.html deto) —
+// page kayam "load hot ahe" rahto. Ashya veli ekda reload karun navin index.html ghyaycha.
+const RELOAD_KEY = "ms-chunk-reload";
 const page = <K extends string>(load: () => Promise<Record<K, React.ComponentType>>, name: K) =>
-  lazy(() => load().then((m) => ({ default: m[name] })));
+  lazy(() =>
+    load().then(
+      (m) => {
+        sessionStorage.removeItem(RELOAD_KEY);
+        return { default: m[name] };
+      },
+      (err) => {
+        if (!sessionStorage.getItem(RELOAD_KEY)) {
+          sessionStorage.setItem(RELOAD_KEY, "1");
+          window.location.reload();
+          return new Promise<never>(() => {}); // reload hoyparyant spinner
+        }
+        throw err;
+      },
+    ),
+  );
 
 const Dashboard = page(() => import("./pages/Dashboard"), "Dashboard");
 const Users = page(() => import("./pages/Users"), "Users");

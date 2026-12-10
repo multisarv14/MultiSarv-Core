@@ -19,6 +19,15 @@ const queryClient = new QueryClient({
   },
 });
 
+// Vite chunk/CSS preload fail (navin deploy nantar jună hash) → ekda reload.
+window.addEventListener("vite:preloadError", (e) => {
+  e.preventDefault();
+  if (!sessionStorage.getItem("ms-chunk-reload")) {
+    sessionStorage.setItem("ms-chunk-reload", "1");
+    window.location.reload();
+  }
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
