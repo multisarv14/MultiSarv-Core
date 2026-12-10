@@ -248,8 +248,10 @@ export const sendChatMessage = callable<{
   /** Group — mention kelele members (uid). */
   mentions?: string[];
 }>(async (req) => {
-  const { uid, me } = await requireCoreUser(req);
-  const target = await resolveTarget(uid, req.data);
+  // Sender + target che reads ekdam — pratyek round trip = message la vilamb.
+  const authUid = req.auth?.uid;
+  if (!authUid) fail("unauthenticated", "signIn");
+  const [{ uid, me }, target] = await Promise.all([requireCoreUser(req), resolveTarget(authUid!, req.data)]);
   const { chatId, ref: chat } = target;
 
   const text = typeof req.data.text === "string" ? req.data.text.trim() : "";
@@ -301,7 +303,7 @@ export const sendChatMessage = callable<{
 
   const id = await post(target, uid, me, { text, attachment, replyTo, mentions });
   return { id, chatId };
-});
+}, [], { minInstances: 1 });
 
 // ── Forward ──────────────────────────────────────────────────────────
 

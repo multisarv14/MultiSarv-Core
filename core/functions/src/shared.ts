@@ -58,8 +58,9 @@ export const fail = (code: FunctionsErrorCode, key: string): never => {
   throw new HttpsError(code, `core.err.${key}`);
 };
 
-export const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>, secrets: SecretParam[] = []) =>
-  onCall<T>({ invoker: "public", secrets }, handler);
+/** `minInstances` — garam instance (cold start nahi); fakt latency-sensitive callables sathi (paise lagtat). */
+export const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>, secrets: SecretParam[] = [], opts: { minInstances?: number } = {}) =>
+  onCall<T>({ invoker: "public", secrets, ...opts }, handler);
 
 export async function loadAdmin(uid: string): Promise<AdminDoc | null> {
   const snap = await db.collection("admins").doc(uid).get();
