@@ -58,8 +58,15 @@ export const fail = (code: FunctionsErrorCode, key: string): never => {
   throw new HttpsError(code, `core.err.${key}`);
 };
 
-export const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>, secrets: SecretParam[] = []) =>
-  onCall<T>({ invoker: "public", secrets }, handler);
+/**
+ * `warm` — ek instance nehami chalu (`minInstances: 1`): cold start (~2.5 s) nahi. Fakt panel roj / pratyek
+ * load la vaparto ashya functions la; pratyek warm function cha lahan monthly kharch ahe.
+ */
+export const callable = <T>(
+  handler: (req: CallableRequest<T>) => Promise<unknown>,
+  secrets: SecretParam[] = [],
+  opts: { warm?: boolean } = {},
+) => onCall<T>({ invoker: "public", secrets, ...(opts.warm ? { minInstances: 1 } : {}) }, handler);
 
 export async function loadAdmin(uid: string): Promise<AdminDoc | null> {
   const snap = await db.collection("admins").doc(uid).get();

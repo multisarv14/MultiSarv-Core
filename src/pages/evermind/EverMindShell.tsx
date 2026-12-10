@@ -3,8 +3,8 @@ import { ExternalLink, LogOut, Menu, Moon, RefreshCw, ShieldCheck, Sun, X } from
 import { Suspense, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 
-import { ChatDock } from "@/components/chat/ChatDock";
-import { CallLayer } from "@/components/chat/calls";
+import { ChatDock } from "@/components/chat/lazy";
+import { CallLayer } from "@/components/chat/lazy";
 import { Backdrop } from "@/components/layout/Backdrop";
 import { LanguageMenu } from "@/components/layout/LanguageMenu";
 import { EVERMIND_NAV, evermindMenuForPath } from "@/components/layout/nav";

@@ -18,7 +18,9 @@ export default defineConfig({
       output: {
         // Firebase SDK vegla chunk — browser cache madhe rahto, app update la parat download nahi.
         // Recharts mudam vegla nahi: to fakt Dashboard chunk sobat lazy yeto.
+        // Storage ani Messaging (push) mudam vegle: te garaj padlyavarach (dynamic import) yetat.
         manualChunks(id) {
+          if (/node_modules\/(@firebase\/|firebase\/)(storage|messaging|installations)/.test(id)) return undefined;
           if (id.includes("node_modules/firebase") || id.includes("node_modules/@firebase")) return "firebase";
         },
       },

@@ -118,7 +118,7 @@ async function syncAll(uid: string, before: AdminDoc | null, after: AdminDoc | n
 // ── Project login ────────────────────────────────────────────────────
 
 /** Project madhe silent login sathi custom token (access asel tarach). */
-export const getProjectToken = callable<{ projectId?: string }>(async (req) => {
+export const getProjectToken = baseCallable<{ projectId?: string }>(async (req) => {
   const uid = req.auth?.uid;
   if (!uid) fail("unauthenticated", "signIn");
   const project = await getProject(req.data.projectId);
@@ -141,7 +141,7 @@ export const getProjectToken = callable<{ projectId?: string }>(async (req) => {
   });
   await db.collection("admins").doc(uid!).set({ lastSeenAt: now() }, { merge: true });
   return { token, menus };
-});
+}, PROJECT_SECRETS, { warm: true });
 
 // ── Admins (fakt super admin) ────────────────────────────────────────
 

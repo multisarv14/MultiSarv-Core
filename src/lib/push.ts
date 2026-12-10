@@ -1,5 +1,3 @@
-import { getMessaging, getToken, isSupported } from "firebase/messaging";
-
 import { registerAdminDevice } from "@/api/notifications";
 import type { ProjectDef } from "@/config/projects";
 import { getLang } from "@/i18n";
@@ -12,7 +10,10 @@ const SW_URL = "/firebase-messaging-sw.js";
 
 /** Browser madhe push chalu shakto ka, ani permission kay aahe. */
 export async function pushState(project: ProjectDef): Promise<PushState> {
-  if (!("Notification" in window) || !("serviceWorker" in navigator) || !(await isSupported())) {
+  if (!("Notification" in window) || !("serviceWorker" in navigator)) return "unsupported";
+  // Messaging SDK garaj padlyavarach load — pahilya load cha bundle halka.
+  const { isSupported } = await import("firebase/messaging");
+  if (!(await isSupported())) {
     return "unsupported";
   }
   if (!project.vapidKey) return "noVapid";
@@ -31,6 +32,7 @@ export async function enablePush(project: ProjectDef): Promise<PushState> {
   if (permission !== "granted") return permission as PushState;
 
   const registration = await navigator.serviceWorker.register(SW_URL);
+  const { getMessaging, getToken } = await import("firebase/messaging");
   const token = await getToken(getMessaging(services(project).app), {
     vapidKey: project.vapidKey,
     serviceWorkerRegistration: registration,

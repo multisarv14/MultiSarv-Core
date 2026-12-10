@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Building2, Crown, FolderKanban, KeyRound, Lock, ShieldCheck, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
+import { cachedQueues, fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { TestModeToggle } from "@/components/layout/TestMode";
 import { CountUp, rise } from "@/components/ui/motion";
@@ -41,6 +41,9 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
     queryFn: () => fetchProjectQueues(project),
     enabled: isAdmin,
     staleTime: 30_000,
+    // Magchya veli che counts lagech; nave lagech maag (updatedAt 0 = juna).
+    initialData: () => cachedQueues(project),
+    initialDataUpdatedAt: 0,
   });
   const queues = projectQueueItems(project, data);
 

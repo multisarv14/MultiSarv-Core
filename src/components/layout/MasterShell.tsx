@@ -10,8 +10,8 @@ import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 import { Avatar, Badge, Button, Spinner } from "../ui/primitives";
-import { ChatDock } from "../chat/ChatDock";
-import { CallLayer } from "../chat/calls";
+import { ChatDock } from "../chat/lazy";
+import { CallLayer } from "../chat/lazy";
 import { Backdrop } from "./Backdrop";
 import { CoreNotificationBell } from "./CoreNotificationBell";
 import { LanguageMenu } from "./LanguageMenu";

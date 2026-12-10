@@ -22,6 +22,32 @@ export interface QueueItem {
  * Query key `[project.id, "queues"]` (NOAI cha project shell pan hich vaparto — cache share).
  */
 export function fetchProjectQueues(p: ProjectDef): Promise<Record<string, number>> {
+  return loadQueues(p).then((counts) => {
+    try {
+      localStorage.setItem(CACHE_KEY + p.id, JSON.stringify(counts));
+    } catch {
+      /* private mode / jaga nahi */
+    }
+    return counts;
+  });
+}
+
+const CACHE_KEY = "ms-queues-";
+
+/**
+ * Shevatche mahit aslele counts (ya browser madhe) — dashboard lagech dakhavto, nave counts maag yetat.
+ * Fakt dakhavnyasathi: query la `initialDataUpdatedAt: 0` dyaycha, mhanje lagech refetch.
+ */
+export function cachedQueues(p: ProjectDef): Record<string, number> | undefined {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY + p.id);
+    return raw ? (JSON.parse(raw) as Record<string, number>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function loadQueues(p: ProjectDef): Promise<Record<string, number>> {
   const tpl = templateOf(p);
   if (tpl === "society") return getSocietyOverview(p).then((o) => ({ ...o }));
   // App address nasel tar EverMind shell setup sangto — ithe error / retry nako.

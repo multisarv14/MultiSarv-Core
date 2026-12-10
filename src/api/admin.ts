@@ -18,10 +18,9 @@ import {
   type QueryConstraint,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
-import { getDownloadURL, ref } from "firebase/storage";
 
 import type { ProjectDef } from "@/config/projects";
-import { callFn, services } from "@/lib/firebase";
+import { callFn, services, storageFor } from "@/lib/firebase";
 import { chunk } from "@/lib/utils";
 
 import { fromDoc, num } from "./convert";
@@ -387,8 +386,8 @@ export async function listKyc(p: ProjectDef, status: KycStatus): Promise<KycItem
 }
 
 export async function getKycImages(p: ProjectDef, uid: string) {
-  const url = (name: string) =>
-    getDownloadURL(ref(services(p).storage, `kyc/${uid}/${name}`)).catch(() => null);
+  const { storage, ref, getDownloadURL } = await storageFor(p);
+  const url = (name: string) => getDownloadURL(ref(storage, `kyc/${uid}/${name}`)).catch(() => null);
   const [front, back] = await Promise.all([url("front.jpg"), url("back.jpg")]);
   return { front, back };
 }

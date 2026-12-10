@@ -1,6 +1,6 @@
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { LogOut, Menu, Moon, RefreshCw, Search, ShieldCheck, Sun, X } from "lucide-react";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { allows, useProject } from "@/context/project";
@@ -11,17 +11,19 @@ import { useQueueCounts } from "@/hooks/queries";
 import { getLang, t } from "@/i18n";
 import { refreshPush } from "@/lib/push";
 import { cn } from "@/lib/utils";
-import { TaskDrawer } from "@/pages/TaskDrawer";
-import { UserDrawer } from "@/pages/UserDrawer";
 
 import { Avatar, Button, Spinner } from "../ui/primitives";
-import { ChatDock } from "../chat/ChatDock";
-import { CommandPalette } from "./CommandPalette";
+import { ChatDock } from "../chat/lazy";
 import { Backdrop } from "./Backdrop";
 import { LanguageMenu } from "./LanguageMenu";
 import { menuForPath, NAV } from "./nav";
 import { NotificationBell } from "./NotificationBell";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+
+// Drawers ani command palette garaj padlyavar — pahilya load chya main bundle madhe nahit.
+const TaskDrawer = lazy(() => import("@/pages/TaskDrawer").then((m) => ({ default: m.TaskDrawer })));
+const UserDrawer = lazy(() => import("@/pages/UserDrawer").then((m) => ({ default: m.UserDrawer })));
+const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { project, menus } = useProject();
@@ -198,9 +200,11 @@ export function AppShell() {
         </main>
       </div>
 
-      <CommandPalette open={palette} onClose={closePalette} />
-      <UserDrawer />
-      <TaskDrawer />
+      <Suspense fallback={null}>
+        <CommandPalette open={palette} onClose={closePalette} />
+        <UserDrawer />
+        <TaskDrawer />
+      </Suspense>
       <ChatDock />
     </div>
   );
