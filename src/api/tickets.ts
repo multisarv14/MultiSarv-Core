@@ -2,7 +2,7 @@ import { collection, doc, limit, onSnapshot, orderBy, query, where } from "fireb
 import { useEffect, useState } from "react";
 
 import { toDate, type ModuleKey } from "@/context/session";
-import { callCore, core, errorMessage } from "@/lib/firebase";
+import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 /** Core `tickets` — Client (CLT-…) ani Dev (DEV-…). Writes fakt core functions. */
 export type TicketKind = "client" | "dev";
@@ -57,6 +57,16 @@ export interface Ticket {
   updatedAt: Date | null;
 }
 
+export interface TicketFile {
+  path: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
+export const TICKET_MAX_FILE = 10 * 1024 * 1024;
+export const TICKET_MAX_FILES = 5;
+
 export interface TicketComment {
   id: string;
   type: "created" | "comment" | "status" | "assign" | "edit";
@@ -65,6 +75,8 @@ export interface TicketComment {
   to?: string;
   /** Comment madhe `@mention` kelele. */
   mentions: { uid: string; name: string }[];
+  /** Files attached to the comment (Storage). */
+  files: TicketFile[];
   by: Person;
   at: Date | null;
 }
@@ -165,6 +177,7 @@ export function useTicketComments(id: string | undefined): TicketComment[] | nul
               from: x.from,
               to: x.to,
               mentions: Array.isArray(x.mentions) ? x.mentions : [],
+              files: Array.isArray(x.files) ? (x.files as TicketFile[]) : [],
               by: x.by as Person,
               at: toDate(x.at),
             };
@@ -210,8 +223,29 @@ export const updateTicket = (id: string, input: TicketInput) => andBump(callCore
 export const assignTicket = (id: string, assignee: string | null) => andBump(callCore("assignTicket", { id, assignee }));
 export const setTicketStatus = (id: string, status: TicketStatus) => andBump(callCore("setTicketStatus", { id, status }));
 /** `status` = assignee cha comment ticket Open → In Process kela tar. */
-export const addTicketComment = (id: string, text: string, mentions: string[] = []) =>
-  andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions }));
+export const addTicketComment = (id: string, text: string, mentions: string[] = [], files: TicketFile[] = []) =>
+  andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions, ...(files.length && { files }) }));
+
+/** Upload to Storage (`tickets/{id}/{uid}/{batch}/…`); the paths go with the comment. */
+export async function uploadTicketFiles(id: string, files: File[]): Promise<TicketFile[]> {
+  const uid = core().auth.currentUser?.uid;
+  if (!uid) throw new Error("Not signed in");
+  const batch = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  const { storage, ref, uploadBytes } = await storageFor();
+  return Promise.all(
+    files.map(async (f, i) => {
+      const path = `tickets/${id}/${uid}/${batch}/${i}-${f.name.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file"}`;
+      const type = f.type || "application/octet-stream";
+      await uploadBytes(ref(storage, path), f, { contentType: type });
+      return { path, name: f.name, type, size: f.size };
+    }),
+  );
+}
+
+export async function ticketFileUrl(path: string) {
+  const { storage, ref, getDownloadURL } = await storageFor();
+  return getDownloadURL(ref(storage, path));
+}
 
 /** `@mention` sathi — ha ticket pahu shaknare users (server scope lavto). */
 export function useTicketPeople(id: string | undefined) {

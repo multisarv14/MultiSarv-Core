@@ -1,6 +1,9 @@
 import {
   ArrowDown,
   ArrowRight,
+  FileText,
+  Paperclip,
+  X,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +21,11 @@ import { toast } from "sonner";
 
 import {
   addTicketComment,
+  ticketFileUrl,
+  uploadTicketFiles,
+  TICKET_MAX_FILE,
+  TICKET_MAX_FILES,
+  type TicketFile,
   KIND_META,
   setTicketStatus,
   useTicket,
@@ -113,7 +121,43 @@ function Collapsible({ text, children, className }: { text: string; children: Re
   );
 }
 
-type Result = "passed" | "failed" | "pending" | "none";
+/** Open an attachment in a new tab (download URL is fetched on click). */
+function openFile(path: string) {
+  const tab = window.open("", "_blank");
+  ticketFileUrl(path)
+    .then((url) => (tab ? (tab.location.href = url) : window.open(url, "_blank")))
+    .catch((err) => {
+      tab?.close();
+      toast.error(errorMessage(err));
+    });
+}
+
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function FileChip({ f, onRemove }: { f: TicketFile | File; onRemove?: () => void }) {
+  const name = f.name;
+  const path = "path" in f ? f.path : null;
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface px-2 py-1 text-xs">
+      <FileText className="size-3.5 shrink-0 text-muted" />
+      {path ? (
+        <button type="button" className="min-w-0 truncate hover:text-accent hover:underline" onClick={() => openFile(path)}>
+          {name}
+        </button>
+      ) : (
+        <span className="min-w-0 truncate">{name}</span>
+      )}
+      <span className="shrink-0 text-muted">{kb(f.size)}</span>
+      {onRemove && (
+        <button type="button" aria-label={t("act.close")} className="shrink-0 text-muted hover:text-text" onClick={onRemove}>
+          <X className="size-3.5" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+type Result ="passed" | "failed" | "pending" | "none";
 
 /** Latest test result — derived from the status log: UAT = pending, UAT → Closed = passed, UAT → In Process = failed. */
 function latestResult(status: TicketStatus, comments: TicketComment[] | null): Result {
@@ -158,7 +202,14 @@ function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolea
               latest && "ring-1 ring-accent/30",
             )}
           >
-            <RichText text={c.text ?? ""} people={c.mentions} me={me} />
+            {c.text && <RichText text={c.text} people={c.mentions} me={me} />}
+            {c.files.length > 0 && (
+              <div className={cn("flex flex-wrap gap-1.5", c.text && "mt-2")}>
+                {c.files.map((f) => (
+                  <FileChip key={f.path} f={f} />
+                ))}
+              </div>
+            )}
           </Collapsible>
         </div>
       </li>
@@ -205,6 +256,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   // `@mention` — only people who can see this ticket.
   const people = useTicketPeople(ticketId).map((p) => ({ uid: p.uid, name: p.name }));
   const [text, setText] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
   const [assigning, setAssigning] = useState(false);
@@ -230,18 +283,30 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!tk || !text.trim()) return;
+    if (!tk || (!text.trim() && !files.length)) return;
     setSending(true);
     try {
       const body = text.trim();
-      const r = await addTicketComment(tk.id, body, mentionsIn(body, people));
+      const uploaded = files.length ? await uploadTicketFiles(tk.id, files) : [];
+      const r = await addTicketComment(tk.id, body, mentionsIn(body, people), uploaded);
       setText("");
+      setFiles([]);
       if (r.status) toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(r.status) }));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setSending(false);
     }
+  };
+
+  const addFiles = (picked: FileList | null) => {
+    const list = [...(picked ?? [])];
+    if (picker.current) picker.current.value = "";
+    const big = list.filter((f) => f.size > TICKET_MAX_FILE);
+    if (big.length) toast.error(t("tickets.d.tooBig", { name: big[0].name }));
+    const ok = list.filter((f) => f.size <= TICKET_MAX_FILE);
+    if (files.length + ok.length > TICKET_MAX_FILES) toast.error(t("tickets.d.tooMany", { n: TICKET_MAX_FILES }));
+    setFiles((cur) => [...cur, ...ok].slice(0, TICKET_MAX_FILES));
   };
 
   const move = async (status: TicketStatus) => {
@@ -470,7 +535,33 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
 
         {/* Comment box — fixed at the bottom */}
         <form onSubmit={send} className="shrink-0 border-t border-border bg-surface px-4 py-3 sm:px-6 lg:px-8">
+          {files.length > 0 && (
+            <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-1.5">
+              {files.map((f, i) => (
+                <FileChip key={`${f.name}-${i}`} f={f} onRemove={() => setFiles((cur) => cur.filter((_, j) => j !== i))} />
+              ))}
+            </div>
+          )}
           <div className="mx-auto flex max-w-3xl items-end gap-2">
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/csv,video/mp4,video/quicktime,video/webm,application/zip,.doc,.docx,.xls,.xlsx"
+              onChange={(e) => addFiles(e.target.files)}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              title={t("tickets.d.attach")}
+              aria-label={t("tickets.d.attach")}
+              disabled={sending || files.length >= TICKET_MAX_FILES}
+              onClick={() => picker.current?.click()}
+            >
+              <Paperclip className="size-4" />
+            </Button>
             <div className="min-w-0 flex-1">
               <MentionTextarea
                 value={text}
@@ -485,7 +576,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                 }}
               />
             </div>
-            <Button variant="primary" size="md" loading={sending} disabled={!text.trim()} icon={<Send className="size-4" />} aria-label={t("tickets.addComment")}>
+            <Button variant="primary" size="md" loading={sending} disabled={!text.trim() && !files.length} icon={<Send className="size-4" />} aria-label={t("tickets.addComment")}>
               <span className="hidden sm:inline">{t("tickets.addComment")}</span>
             </Button>
           </div>

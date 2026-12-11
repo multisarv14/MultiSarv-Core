@@ -225,6 +225,9 @@ export const ticketsMsgs = defineMessages({
   "tickets.d.showDesc": { en: "Show description", hi: "Show description", mr: "Show description", gu: "Show description" },
   "tickets.d.hideDesc": { en: "Hide description", hi: "Hide description", mr: "Hide description", gu: "Hide description" },
   "tickets.d.empty": { en: "No updates yet. Write the first comment below.", hi: "No updates yet. Write the first comment below.", mr: "No updates yet. Write the first comment below.", gu: "No updates yet. Write the first comment below." },
+  "tickets.d.attach": { en: "Attach files", hi: "Attach files", mr: "Attach files", gu: "Attach files" },
+  "tickets.d.tooBig": { en: "{name} is over 10 MB", hi: "{name} is over 10 MB", mr: "{name} is over 10 MB", gu: "{name} is over 10 MB" },
+  "tickets.d.tooMany": { en: "Up to {n} files per comment", hi: "Up to {n} files per comment", mr: "Up to {n} files per comment", gu: "Up to {n} files per comment" },
   "tickets.d.latest": { en: "Latest", hi: "Latest", mr: "Latest", gu: "Latest" },
   "tickets.d.jump": { en: "Jump to latest", hi: "Jump to latest", mr: "Jump to latest", gu: "Jump to latest" },
 
