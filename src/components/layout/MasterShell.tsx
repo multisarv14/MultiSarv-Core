@@ -8,6 +8,7 @@ import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { MessagesButton } from "../chat/MessagesButton";
 import { Backdrop } from "./Backdrop";
 
 import { Avatar, Button, Spinner } from "../ui/primitives";
@@ -166,7 +167,8 @@ export function MasterShell() {
             </Button>
             <HeaderTitle fallback={pageLabel ? t(pageLabel) : company?.name || "Multisarv"} />
             <div className="ml-auto flex shrink-0 items-center gap-1">
-              <LanguageMenu />
+              <MessagesButton />
+            <LanguageMenu />
               <CoreNotificationBell />
               <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
                 {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}

@@ -11,6 +11,7 @@ import { useQueueCounts } from "@/hooks/queries";
 import { getLang, t } from "@/i18n";
 import { refreshPush } from "@/lib/push";
 import { cn } from "@/lib/utils";
+import { MessagesButton } from "../chat/MessagesButton";
 import { Backdrop } from "./Backdrop";
 import { HeaderTitle, matchNav, TitleSlotProvider } from "./PageTitle";
 
@@ -176,7 +177,8 @@ export function AppShell() {
               <Button variant="ghost" size="icon" className="md:hidden" title={t("shell.search")} onClick={() => setPalette(true)}>
                 <Search className="size-4" />
               </Button>
-              <LanguageMenu />
+              <MessagesButton />
+            <LanguageMenu />
               <NotificationBell />
               <Button variant="ghost" size="icon" title={t("shell.refresh")} onClick={refresh}>
                 <RefreshCw className={cn("size-4", fetching > 0 && "animate-spin")} />

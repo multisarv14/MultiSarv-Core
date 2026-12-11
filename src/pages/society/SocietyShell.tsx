@@ -16,6 +16,7 @@ import { isSuper, signOutAll, useAdmin } from "@/context/session";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { MessagesButton } from "@/components/chat/MessagesButton";
 import { Backdrop } from "@/components/layout/Backdrop";
 import { HeaderTitle, matchNav, TitleSlotProvider } from "@/components/layout/PageTitle";
 
@@ -204,7 +205,8 @@ export function SocietyShell() {
                 </span>
               )}
               <div className="ml-auto flex shrink-0 items-center gap-1">
-                <LanguageMenu />
+                <MessagesButton />
+            <LanguageMenu />
                 <Button variant="ghost" size="icon" title={t("shell.refresh")} onClick={refresh}>
                   <RefreshCw className={cn("size-4", fetching > 0 && "animate-spin")} />
                 </Button>
