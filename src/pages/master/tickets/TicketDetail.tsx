@@ -4,7 +4,6 @@ import {
   FileText,
   Paperclip,
   X,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleDot,
@@ -263,7 +262,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const [assigning, setAssigning] = useState(false);
   const [confirm, setConfirm] = useState<"close" | "back" | null>(null);
   const [moving, setMoving] = useState(false);
-  const [info, setInfo] = useState(false);
+  const [tab, setTab] = useState<"details" | "discussion">("details");
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const base = KIND_META[kind].path;
@@ -369,13 +368,13 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
 
   return (
     <>
-      {/* Full screen like the CEO Agent: header on top, timeline scrolls, comment box fixed at the bottom. */}
+      {/* Full screen split: LEFT = the ticket, RIGHT = discussion. Each part scrolls on its own; tabs on mobile. */}
       <div
         className="relative -mx-4 -mt-6 flex min-h-[460px] flex-col overflow-hidden bg-surface sm:-mx-6 lg:-mx-8"
         style={{ height: "calc(100dvh - 4rem - var(--dock-space, 0px))", marginBottom: "-1.5rem" }}
       >
-        {/* Header */}
-        <header className="shrink-0 border-b border-border px-4 py-3 sm:px-6 lg:px-8">
+        {/* Top bar: breadcrumb + Previous / Next */}
+        <header className="shrink-0 border-b border-border px-4 py-2 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2 text-xs text-muted">
             <Link to={base} className="hover:text-text">
               {t(KIND_LABEL[kind])}
@@ -407,8 +406,37 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               )}
             </span>
           </div>
+        </header>
 
-          <div className="mt-1.5 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        {/* Mobile tabs */}
+        <div role="tablist" className="grid shrink-0 grid-cols-2 border-b border-border lg:hidden">
+          {(["details", "discussion"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={cn(
+                "border-b-2 px-3 py-2.5 text-sm font-medium transition",
+                tab === k ? "border-accent text-accent" : "border-transparent text-muted hover:text-text",
+              )}
+            >
+              {t(k === "details" ? "tickets.d.tabDetails" : "tickets.d.tabDiscussion")}
+              {k === "discussion" && total > 0 && <span className="ml-1.5 text-xs text-muted">{total}</span>}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+        {/* LEFT — the ticket, always visible on desktop */}
+        <section
+          className={cn(
+            "min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 lg:w-[420px] lg:flex-none lg:border-r lg:border-border xl:w-[460px]",
+            tab === "details" ? "block" : "hidden lg:block",
+          )}
+        >
+          <div className="flex flex-col gap-3">
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
@@ -464,40 +492,32 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             </div>
           </div>
 
-          {/* Description + details, collapsed by default */}
-          <button
-            type="button"
-            onClick={() => setInfo((o) => !o)}
-            aria-expanded={info}
-            className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-text"
-          >
-            <ChevronDown className={cn("size-3.5 transition", info && "rotate-180")} />
-            {info ? t("tickets.d.hideDesc") : t("tickets.d.showDesc")}
-          </button>
-          {info && (
-            <div className="animate-fade mt-2 max-h-[40vh] space-y-3 overflow-y-auto rounded-xl border border-border p-3">
-              <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{tk.description}</p>
-              <dl className="grid gap-x-6 gap-y-2 border-t border-border pt-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
-                {(
-                  [
-                    [t("tickets.col.project"), <ProjectName id={tk.projectId} />],
-                    [t("tickets.col.module"), <ModuleName module={tk.module} />],
-                    [t("tickets.col.raisedBy"), <PersonCell person={tk.raisedBy} />],
-                    [t("tickets.col.created"), dateTime(tk.createdAt)],
-                    [t("tickets.col.updated"), dateTime(tk.updatedAt)],
-                  ] as [string, ReactNode][]
-                ).map(([k, v]) => (
-                  <div key={k} className="flex items-center justify-between gap-3">
-                    <dt className="text-muted">{k}</dt>
-                    <dd className="min-w-0 text-right">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          )}
-          {tk.status === "open" && tk.assignedTo && <p className="mt-2 text-[11px] text-muted">{t("tickets.autoStartHint", { name: tk.assignedTo.name })}</p>}
-        </header>
+          {/* Full description — always shown */}
+          <h2 className="mt-5 mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{t("tickets.field.description")}</h2>
+          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{tk.description}</p>
 
+          <h2 className="mt-5 mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{t("tickets.d.details")}</h2>
+          <dl className="divide-y divide-border rounded-xl border border-border px-3 text-xs">
+            {(
+              [
+                [t("tickets.col.project"), <ProjectName id={tk.projectId} />],
+                [t("tickets.col.module"), <ModuleName module={tk.module} />],
+                [t("tickets.col.raisedBy"), <PersonCell person={tk.raisedBy} />],
+                [t("tickets.col.created"), dateTime(tk.createdAt)],
+                [t("tickets.col.updated"), dateTime(tk.updatedAt)],
+              ] as [string, ReactNode][]
+            ).map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between gap-3 py-2">
+                <dt className="text-muted">{k}</dt>
+                <dd className="min-w-0 text-right">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {tk.status === "open" && tk.assignedTo && <p className="mt-3 text-[11px] text-muted">{t("tickets.autoStartHint", { name: tk.assignedTo.name })}</p>}
+        </section>
+
+        {/* RIGHT — discussion: timeline scrolls, comment box fixed at the bottom of this part */}
+        <section className={cn("relative min-h-0 min-w-0 flex-1 flex-col", tab === "discussion" ? "flex" : "hidden lg:flex")}>
         {/* Timeline */}
         <div
           ref={scroller}
@@ -581,6 +601,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             </Button>
           </div>
         </form>
+        </section>
+        </div>
       </div>
 
       <TicketFormModal kind={kind} ticket={tk} open={editing} onClose={() => setEditing(false)} />
