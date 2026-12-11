@@ -5,25 +5,26 @@
  * Firebase console. A mail failure never touches the user's action (the trigger runs after the write).
  *
  * - Recipients are hard-coded below: they do not depend on any user's notification preferences.
- * - No duplicates: `mailOutbox/{eventId}` is created once per Firestore event (event id is stable across
- *   retries). Sent / dead events are skipped; failed ones are retried (`retry: true`, max MAX_ATTEMPTS).
+ * - Digest: triggers only queue each activity in `activityQueue/{eventId}` (doc id = event id → no
+ *   duplicates, retried by the platform). `sendActivityDigest` sends ONE email every 3 hours with
+ *   everything queued; nothing queued → no email. A failed send stays queued for the next digest.
  * - Transport: the existing `SMTP_URL` secret (same one Garage Guru / invoices use). No new secret.
  */
 import { logger } from "firebase-functions";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { defineString } from "firebase-functions/params";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { Timestamp } from "firebase-admin/firestore";
 import nodemailer from "nodemailer";
 
 import { SMTP_URL } from "./garageguru.js";
-import { db, now, TEST } from "./shared.js";
+import { db, TEST } from "./shared.js";
 
 export const ACTIVITY_TO = "ceomultisarv@gmail.com";
 export const ACTIVITY_CC = ["r@multisarv.com", "m@multisarv.com"];
 /** Only a sender override with a default — no new required setting (deploy must not block). */
 const FROM = defineString("ACTIVITY_MAIL_FROM", { default: "Multisarv Core <noreply@multisarv.com>" });
 const CORE_URL = "https://core.multisarv.com";
-const MAX_ATTEMPTS = 6;
 
 /**
  * Collections that never produce activity mail.
@@ -32,7 +33,7 @@ const MAX_ATTEMPTS = 6;
  *    Sarvi's task engine (the ticket itself still mails on every status change).
  */
 const SKIP = new Set([
-  "mailOutbox",
+  "activityQueue",
   "test_outbox",
   "auditLogs",
   "counters",
@@ -215,79 +216,108 @@ interface Mail {
   who: string;
   link: string;
   changes: Change[];
-  note?: string;
 }
 
-/** Plain text + HTML bodies (English). */
-export function render(m: Mail): { subject: string; text: string; html: string } {
-  const when = istNow();
-  const rows: [string, string][] = [
-    ["Record", m.name],
-    ["Type", m.kind],
-    ["Project", m.project],
-    ["Done by", m.who],
-    ["When (IST)", when],
-  ];
+/** One queued activity, stored in `activityQueue/{eventId}` until the next 3-hour digest. */
+interface Queued extends Mail {
+  status: "queued" | "sending" | "sent";
+  at: Timestamp;
+}
+
+const MAX_ITEMS = 150;
+
+/** One digest email (English): a section per activity, oldest first. Plain text + HTML. */
+export function renderDigest(items: (Mail & { at: Date })[], from: Date, to: Date): { subject: string; text: string; html: string } {
+  const shown = items.slice(0, MAX_ITEMS);
+  const more = items.length - shown.length;
+  const period = `${istNow(from)} – ${istNow(to)}`;
+  const n = `${items.length} update${items.length === 1 ? "" : "s"}`;
+  const subject = `[Core] Activity digest: ${n} (${istNow(to)})`;
   const text = [
-    m.head,
+    `Activity digest — ${n}`,
+    `Period (IST): ${period}`,
     "",
-    ...rows.map(([k, v]) => `${k}: ${v}`),
-    "",
-    m.changes.length ? "What changed (old → new):" : "",
-    ...m.changes.map((c) => `- ${c.field}: ${c.from} → ${c.to}`),
-    m.note ? `\n${m.note}` : "",
-    "",
-    `Open in Core: ${m.link}`,
+    ...shown.flatMap((m, i) => [
+      `${i + 1}. ${m.head} — ${m.name}`,
+      `   Type: ${m.kind} | Project: ${m.project} | Done by: ${m.who} | When (IST): ${istNow(m.at)}`,
+      ...m.changes.map((c) => `   - ${c.field}: ${c.from} → ${c.to}`),
+      `   Open in Core: ${m.link}`,
+      "",
+    ]),
+    more > 0 ? `… and ${more} more (open Core to see all).` : "",
   ].join("\n");
-  const td = "padding:6px 10px;border-bottom:1px solid #e5e7eb;font-size:13px;vertical-align:top";
+  const td = "padding:4px 8px;border-bottom:1px solid #e5e7eb;font-size:12px;vertical-align:top";
   const html =
-    `<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;color:#111827">` +
-    `<h2 style="margin:0 0 12px;font-size:18px">${esc(m.head)}</h2>` +
-    `<table style="border-collapse:collapse;width:100%">` +
-    rows.map(([k, v]) => `<tr><td style="${td};color:#6b7280;width:120px">${esc(k)}</td><td style="${td}"><b>${esc(v)}</b></td></tr>`).join("") +
-    `</table>` +
-    (m.changes.length
-      ? `<h3 style="margin:16px 0 6px;font-size:14px">What changed</h3><table style="border-collapse:collapse;width:100%">` +
-        `<tr><td style="${td};color:#6b7280">Field</td><td style="${td};color:#6b7280">Old value</td><td style="${td};color:#6b7280">New value</td></tr>` +
-        m.changes.map((c) => `<tr><td style="${td}">${esc(c.field)}</td><td style="${td}">${esc(c.from)}</td><td style="${td}"><b>${esc(c.to)}</b></td></tr>`).join("") +
-        `</table>`
-      : "") +
-    (m.note ? `<p style="font-size:13px;color:#374151;white-space:pre-wrap">${esc(m.note)}</p>` : "") +
-    `<p style="margin:18px 0"><a href="${esc(m.link)}" style="display:inline-block;padding:10px 18px;background:#4f46e5;color:#fff;border-radius:6px;text-decoration:none;font-size:14px">Open in Core</a></p>` +
-    `<p style="font-size:11px;color:#9ca3af">Automatic activity alert from Multisarv Core · ${esc(when)}</p></div>`;
-  return { subject: m.subject, text, html };
+    `<div style="font-family:Arial,Helvetica,sans-serif;max-width:720px;color:#111827">` +
+    `<h2 style="margin:0 0 4px;font-size:18px">Activity digest — ${n}</h2>` +
+    `<p style="margin:0 0 14px;font-size:12px;color:#6b7280">Period (IST): ${esc(period)}</p>` +
+    shown
+      .map(
+        (m) =>
+          `<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;margin:0 0 10px">` +
+          `<div style="font-size:14px"><b>${esc(m.head)}</b> — ${esc(m.name)}</div>` +
+          `<div style="font-size:12px;color:#6b7280;margin:2px 0 6px">${esc(m.kind)} · ${esc(m.project)} · by ${esc(m.who)} · ${esc(istNow(m.at))}</div>` +
+          (m.changes.length
+            ? `<table style="border-collapse:collapse;width:100%"><tr><td style="${td};color:#6b7280">Field</td><td style="${td};color:#6b7280">Old</td><td style="${td};color:#6b7280">New</td></tr>` +
+              m.changes.map((c) => `<tr><td style="${td}">${esc(c.field)}</td><td style="${td}">${esc(c.from)}</td><td style="${td}"><b>${esc(c.to)}</b></td></tr>`).join("") +
+              `</table>`
+            : "") +
+          `<div style="margin-top:6px"><a href="${esc(m.link)}" style="font-size:12px;color:#4f46e5">Open in Core</a></div></div>`,
+      )
+      .join("") +
+    (more > 0 ? `<p style="font-size:12px">… and ${more} more (open Core to see all).</p>` : "") +
+    `<p style="font-size:11px;color:#9ca3af">Automatic digest from Multisarv Core, sent every 3 hours only when something happened.</p></div>`;
+  return { subject, text, html };
 }
 
 /**
- * Send once per Firestore event. Throws on a send failure so the platform retries (same event id);
- * after MAX_ATTEMPTS the event is parked as "dead" in `mailOutbox` and logged.
+ * Queue one activity. Doc id = Firestore event id, so a retry / duplicate delivery never queues twice.
+ * Throws on a write failure so the platform retries the trigger.
  */
 async function deliver(eventId: string, mail: Mail) {
   if (TEST) return; // test backend never mails
-  const ref = db.collection("mailOutbox").doc(eventId);
+  const row: Queued = { ...mail, status: "queued", at: Timestamp.now() };
   try {
-    await ref.create({ status: "pending", attempts: 0, subject: mail.subject, link: mail.link, createdAt: now() });
+    await db.collection("activityQueue").doc(eventId).create(row);
   } catch (err) {
-    if ((err as { code?: number }).code !== 6) throw err; // 6 = ALREADY_EXISTS → a retry or a duplicate delivery
-    const st = (await ref.get()).get("status");
-    if (st === "sent" || st === "dead") return;
-  }
-  const attempts = Number((await ref.get()).get("attempts") ?? 0) + 1;
-  try {
-    const { subject, text, html } = render(mail);
-    await nodemailer.createTransport(SMTP_URL.value()).sendMail({ from: FROM.value(), to: ACTIVITY_TO, cc: ACTIVITY_CC, subject, text, html });
-    await ref.update({ status: "sent", attempts, sentAt: now(), error: null });
-  } catch (err) {
-    const msg = cut(String((err as Error)?.message ?? err), 400);
-    const dead = attempts >= MAX_ATTEMPTS;
-    await ref.update({ status: dead ? "dead" : "failed", attempts, error: msg }).catch(() => undefined);
-    logger.error("activity mail failed", { eventId, attempts, dead, err: msg });
-    if (!dead) throw err; // retry
+    if ((err as { code?: number }).code !== 6) throw err; // 6 = ALREADY_EXISTS → duplicate delivery, ignore
   }
 }
 
+/**
+ * Every 3 hours (IST clock): ONE email with everything queued since the last digest.
+ * Nothing queued → no email. Send fails → items go back to "queued" and go out in the next digest.
+ */
+export const sendActivityDigest = onSchedule(
+  { schedule: "0 */3 * * *", timeZone: "Asia/Kolkata", region: "asia-south1", secrets: [SMTP_URL], timeoutSeconds: 300 },
+  async () => {
+    if (TEST) return;
+    const snap = await db.collection("activityQueue").where("status", "==", "queued").limit(1000).get();
+    if (snap.empty) return;
+    const docs = snap.docs.sort((a, b) => (a.get("at") as Timestamp).toMillis() - (b.get("at") as Timestamp).toMillis());
+    const setAll = async (status: string, extra: Doc = {}) => {
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = db.batch();
+        docs.slice(i, i + 400).forEach((d) => batch.update(d.ref, { status, ...extra }));
+        await batch.commit();
+      }
+    };
+    // Claim first, so an overlapping run can never send the same items twice.
+    await setAll("sending");
+    const items = docs.map((d) => ({ ...(d.data() as Queued), at: (d.get("at") as Timestamp).toDate() }));
+    try {
+      const { subject, text, html } = renderDigest(items, items[0].at, new Date());
+      await nodemailer.createTransport(SMTP_URL.value()).sendMail({ from: FROM.value(), to: ACTIVITY_TO, cc: ACTIVITY_CC, subject, text, html });
+      await setAll("sent", { sentAt: Timestamp.now() });
+    } catch (err) {
+      logger.error("activity digest failed — items stay queued for the next digest", { count: docs.length, err: cut(String((err as Error)?.message ?? err), 400) });
+      await setAll("queued");
+    }
+  },
+);
+
 /** Every top-level document: tickets (all events) and every other module. */
-export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}", retry: true, secrets: [SMTP_URL] }, async (event) => {
+export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}", retry: true },async (event) => {
   const { col, id } = event.params;
   if (SKIP.has(col)) return;
   const before = event.data?.before.exists ? (event.data.before.data() as Doc) : undefined;
@@ -323,7 +353,7 @@ export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}", retr
 });
 
 /** New ticket comment (status / assign / edit entries in the thread are already covered by the ticket diff). */
-export const mailTicketComment = onDocumentCreated({ document: "tickets/{tid}/comments/{cid}", retry: true, secrets: [SMTP_URL] }, async (event) => {
+export const mailTicketComment = onDocumentCreated({ document: "tickets/{tid}/comments/{cid}", retry: true }, async (event) => {
   const c = event.data?.data() as Doc | undefined;
   if (!c || c.type !== "comment") return;
   const { tid } = event.params;
