@@ -60,7 +60,7 @@ class _CeoViewState extends State<CeoView> {
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
         title: Text(
-          task == null ? 'CEO Agent' : task.command,
+          task == null ? 'Sarvi' : task.command,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
@@ -570,7 +570,7 @@ class _NewChatState extends State<_NewChat> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Describe the change. The CEO works on a separate branch, shows a preview and deploys only after you approve.',
+                      'Describe the change. Sarvi works on a separate branch, shows a preview and deploys only after you approve.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: Wa.muted(context), height: 1.4),
                     ),
@@ -593,7 +593,7 @@ class _NewChatState extends State<_NewChat> {
           sending: sending != null,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          hint: 'Message the CEO…',
+          hint: 'Message Sarvi…',
           leading: Align(
             alignment: Alignment.centerLeft,
             child: Container(
@@ -746,7 +746,7 @@ class _TaskChatState extends State<_TaskChat> {
               : () => _confirm(
                   'approve',
                   'Deploy',
-                  'The CEO will pull the latest $branch, merge these changes, run checks, push and deploy the backend. Web live and APK stay separate.',
+                  'Sarvi will pull the latest $branch, merge these changes, run checks, push and deploy the backend. Web live and APK stay separate.',
                 ),
           icon: const Icon(Icons.rocket_launch_outlined, size: 16),
           label: const Text('Deploy'),
@@ -832,7 +832,7 @@ class _TaskChatState extends State<_TaskChat> {
           hint: task.canChange
               ? 'What else should change?'
               : task.busy
-              ? 'The CEO is working…'
+              ? 'Sarvi is working…'
               : task.status == 'needsProject'
               ? 'Choose a project above'
               : 'This chat is finished — start a new chat',

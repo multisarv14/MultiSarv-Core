@@ -34,7 +34,14 @@ function Item({ item, onNavigate }: { item: MasterNavItem; onNavigate?: () => vo
         <>
           {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
           <item.icon className="size-4 transition-transform group-hover:scale-110" />
-          <span className="flex-1">{t(item.label)}</span>
+          {item.sublabel ? (
+            <span className="flex min-w-0 flex-1 flex-col leading-tight">
+              <span>{t(item.label)}</span>
+              <span className="truncate text-[10px] font-normal opacity-70">{t(item.sublabel)}</span>
+            </span>
+          ) : (
+            <span className="flex-1">{t(item.label)}</span>
+          )}
         </>
       )}
     </NavLink>

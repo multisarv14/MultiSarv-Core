@@ -294,7 +294,7 @@ export const onCeoTaskUpdated = onDocumentUpdated("ceoTasks/{id}", async (event)
       : undefined;
   if (!title) return;
   await pushTo(after.createdBy, {
-    title: `CEO · ${title}`,
+    title: `Sarvi · ${title}`,
     body: String(after.command).slice(0, 120),
     link: `/ceo?task=${event.params.id}`,
     tag: `ceo-${event.params.id}`,

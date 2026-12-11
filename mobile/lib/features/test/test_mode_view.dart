@@ -257,7 +257,7 @@ class _TestDataViewState extends State<TestDataView> {
                 subtitle: Text('to ${(o['payload'] as Map?)?['to'] ?? ''} · ${_when(o['at'])}'),
               ),
             const SizedBox(height: 12),
-            const Text('Logins, other project panels, CEO agent and integration keys work only in Live mode.', style: TextStyle(fontSize: 12)),
+            const Text('Logins, other project panels, Sarvi and integration keys work only in Live mode.', style: TextStyle(fontSize: 12)),
           ],
         ),
       ),

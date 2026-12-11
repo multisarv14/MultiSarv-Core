@@ -126,7 +126,7 @@ export function TestDataModal({ onClose }: { onClose: () => void }) {
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Dummy data: tickets, chats, finance and corporate records made up for testing. Only users, roles, projects and company settings are read from live, so you can log in as usual. Logins, other project panels, CEO agent and integration keys work only in Live mode.
+            Dummy data: tickets, chats, finance and corporate records made up for testing. Only users, roles, projects and company settings are read from live, so you can log in as usual. Logins, other project panels, Sarvi and integration keys work only in Live mode.
           </p>
           <div>
             <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">

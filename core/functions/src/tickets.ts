@@ -65,7 +65,7 @@ const person = (uid: string, a: AdminDoc): Person => ({ uid, name: a.name, email
 
 /** Dev ticket "CEO Agent" la assign — agent kaam karto, UAT la preview deto, Closed kela ki deploy. */
 export const CEO_UID = "ceo-agent";
-const CEO_PERSON: Person = { uid: CEO_UID, name: "CEO Agent", email: "" };
+const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
 
 /** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Closed (deploy) / Hold (radd) karu shakto. */
 const canRunCeo = (a: AdminDoc) => a.role === "superAdmin" || hasModule(a, "devTickets", "assign");
@@ -370,13 +370,13 @@ async function needsNewCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
 
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
-  const ask = text.replace(/^\s*@ceo(\s+agent)?\b[\s:,-]*/i, "").trim();
+  const ask = text.replace(/^\s*@(?:sarvi|ceo(?:\s+agent)?)\b[\s:,-]*/i, "").trim();
   if (!(mentioned || ask !== text.trim()) || ask.length < 3 || !canRunCeo(me)) return false;
   const t = (await readTicket(ref)) as CeoTicket;
   if (t.assignedTo?.uid !== CEO_UID || t.status === "closed" || t.status === "hold") return false;
   const task = await ceoTaskOf(t);
   if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
-    await ceoSay(ref, task && ceoBusy(task) ? "⏳ Still working on the previous request — send this again when the preview is posted." : "This ticket has no CEO work to change.");
+    await ceoSay(ref, task && ceoBusy(task) ? "⏳ Still working on the previous request — send this again when the preview is posted." : "This ticket has no Sarvi work to change.");
     return false;
   }
   await taskAction(task.id, "changes", ask.slice(0, 4000), null, by.name);
@@ -400,7 +400,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
 
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
-  const link = `CEO task: /ceo?task=${event.params.id}`;
+  const link = `Sarvi task: /ceo?task=${event.params.id}`;
   let to: Status | null = null;
   let headline: string;
   let text: string;
@@ -413,7 +413,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         after.previewUrl && `Web preview: ${after.previewUrl}`,
         after.apkUrl && `Preview APK: ${after.apkUrl}`,
         last("ceo").slice(0, 3000),
-        'Test it, then: comment "@CEO <what to change>" for changes · move to Closed to deploy · Hold to discard.',
+        'Test it, then: comment "@Sarvi <what to change>" for changes · move to Closed to deploy · Hold to discard.',
         link,
       ]
         .filter(Boolean)
@@ -428,11 +428,11 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     case "failed": {
       const deploy = before.status === "deploying";
       to = deploy && t.status === "closed" ? "inProcess" : null;
-      headline = deploy ? "Deploy Failed" : "CEO Agent Stuck";
+      headline = deploy ? "Deploy Failed" : "Sarvi Stuck";
       text = [
-        deploy ? "✘ Deploy failed — the ticket is back In Process." : "✘ The CEO agent got stuck.",
+        deploy ? "✘ Deploy failed — the ticket is back In Process." : "✘ Sarvi got stuck.",
         last("system").slice(0, 2000),
-        'Retry with an "@CEO <instructions>" comment, or assign the ticket to a developer.',
+        'Retry with an "@Sarvi <instructions>" comment, or assign the ticket to a developer.',
         link,
       ]
         .filter(Boolean)
@@ -440,8 +440,8 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       break;
     }
     case "rejected":
-      headline = "CEO Work Discarded";
-      text = "🗑 CEO work discarded (its branch was deleted).";
+      headline = "Sarvi Work Discarded";
+      text = "🗑 Sarvi's work discarded (its branch was deleted).";
       break;
     default:
       return;
@@ -457,7 +457,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     ticket: await readTicket(ref),
     by: CEO_PERSON,
     headline,
-    line: `CEO Agent: ${text.split("\n")[0]}`,
+    line: `Sarvi:${text.split("\n")[0]}`,
     extra: typeof after.createdBy === "string" ? [after.createdBy] : [],
   });
 });

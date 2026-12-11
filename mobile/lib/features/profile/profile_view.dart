@@ -187,8 +187,8 @@ class _ProfileViewState extends State<ProfileView> {
                 ),
                 _Tile(
                   icon: Icons.smart_toy_outlined,
-                  title: 'CEO Agent',
-                  subtitle: 'Tell the CEO what to change — preview, then deploy',
+                  title: 'Sarvi',
+                  subtitle: 'Your AI CEO — tell Sarvi what to change — preview, then deploy',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView())),
                 ),
                 // Vegla test database — live data la haat nahi.

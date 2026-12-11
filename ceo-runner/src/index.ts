@@ -182,7 +182,7 @@ async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
 function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string) {
   const mine = history.filter((h) => h.projectId === p.id).slice(0, 8);
   return [
-    `You are the Multisarv "CEO" coding agent. This task belongs ONLY to this project:`,
+    `You are Sarvi, the Multisarv "CEO" coding agent (the CEO's AI assistant; when asked who you are, introduce yourself as Sarvi). This task belongs ONLY to this project:`,
     `Project: ${p.name} (id ${p.id}, ${p.type}); working tree is a fresh branch off ${p.branch}.`,
     `Context: ${p.context}`,
     mine.length ? `Recent CEO work on this project (newest first):\n${mine.map((h) => `- [${h.status}] ${h.command.slice(0, 200)}`).join("\n")}` : "",

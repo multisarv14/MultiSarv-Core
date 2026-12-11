@@ -40,6 +40,8 @@ import type { MsgKey } from "@/i18n";
 export interface MasterNavItem {
   to: string;
   label: MsgKey;
+  /** Small second line under the label (optional). */
+  sublabel?: MsgKey;
   icon: LucideIcon;
   /** Fakt super admin la. */
   superOnly?: boolean;
@@ -78,7 +80,7 @@ export const MASTER_NAV: MasterNavItem[] = [
   // Sagle Core Users (project users core madhe nastat).
   { to: "/chat", label: "master.nav.chat", icon: MessagesSquare },
   { to: "/notifications", label: "master.nav.notifications", icon: BellRing, superOnly: true },
-  { to: "/ceo", label: "master.nav.ceo", icon: Bot, superOnly: true },
+  { to: "/ceo", label: "master.nav.ceo", sublabel: "master.nav.ceo.sub", icon: Bot, superOnly: true },
   // Confidential — fakt super admin (server `corp*` callables pan `requireSuper`).
   {
     to: "/corporate",
