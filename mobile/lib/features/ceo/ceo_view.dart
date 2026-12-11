@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:mime/mime.dart';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -54,10 +59,13 @@ class _CeoViewState extends State<CeoView> {
         backgroundColor: Wa.surface(context),
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
-        title: Text(task == null ? 'CEO Agent' : task.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-        actions: [
-          IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null)),
-        ],
+        title: Text(
+          task == null ? 'CEO Agent' : task.command,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        actions: [IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null))],
       ),
       drawer: Drawer(
         backgroundColor: Wa.surface2(context),
@@ -121,7 +129,11 @@ class _ChatList extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
           child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14), backgroundColor: Wa.surface(context)),
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              backgroundColor: Wa.surface(context),
+            ),
             onPressed: () => onSelect(null),
             icon: const Icon(Icons.edit_square, size: 18),
             label: const Text('New chat'),
@@ -129,13 +141,19 @@ class _ChatList extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Text('CHATS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: Wa.muted(context))),
+          child: Text(
+            'CHATS',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: Wa.muted(context)),
+          ),
         ),
         Expanded(
           child: list == null
               ? const Center(child: CircularProgressIndicator())
               : list.isEmpty
-              ? Padding(padding: const EdgeInsets.all(16), child: Text('No commands yet', style: TextStyle(color: Wa.muted(context))))
+              ? Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('No commands yet', style: TextStyle(color: Wa.muted(context))),
+                )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   itemCount: list.length,
@@ -157,7 +175,11 @@ class _ChatList extends StatelessWidget {
                               const SizedBox(height: 3),
                               Row(
                                 children: [
-                                  Container(width: 6, height: 6, decoration: BoxDecoration(color: _statusColor(x.status), shape: BoxShape.circle)),
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(color: _statusColor(x.status), shape: BoxShape.circle),
+                                  ),
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
@@ -183,57 +205,148 @@ class _ChatList extends StatelessWidget {
   }
 }
 
-/// Khalcha message box — ucchi majkurasobat vadhte, gol send button.
-class _Composer extends StatelessWidget {
-  const _Composer({required this.controller, required this.onSend, required this.sending, required this.hint, this.enabled = true, this.leading});
+/// Khalcha message box — focus var accent border + glow, 📎 ne files, gol send button.
+class _Composer extends StatefulWidget {
+  const _Composer({
+    required this.controller,
+    required this.onSend,
+    required this.sending,
+    required this.hint,
+    required this.drafts,
+    required this.onDrafts,
+    this.enabled = true,
+    this.leading,
+  });
   final TextEditingController controller;
   final VoidCallback onSend;
   final bool sending;
   final bool enabled;
   final String hint;
   final Widget? leading;
+  final List<CeoDraft> drafts;
+  final ValueChanged<List<CeoDraft>> onDrafts;
+
+  @override
+  State<_Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends State<_Composer> {
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick() async {
+    final picked = await FilePicker.pickFiles();
+    final next = [...widget.drafts];
+    var skipped = false;
+    for (final f in picked) {
+      if (f.path == null) continue;
+      final size = f.lengthSync() ?? File(f.path!).lengthSync();
+      if (size > ceoMaxFile || size == 0) {
+        skipped = true;
+        continue;
+      }
+      if (next.length < ceoMaxFiles) next.add(CeoDraft(File(f.path!), f.name, size));
+    }
+    if (skipped && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Attach up to 10 files of 25 MB each.')));
+    widget.onDrafts(next);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final focused = _focus.hasFocus;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
         decoration: BoxDecoration(
           color: Wa.surface(context),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Wa.border(context)),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .05), blurRadius: 10, offset: const Offset(0, 2))],
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: focused ? Wa.accent : Wa.border(context), width: focused ? 1.5 : 1),
+          boxShadow: [
+            if (focused) BoxShadow(color: Wa.accent.withValues(alpha: .18), blurRadius: 0, spreadRadius: 4),
+            BoxShadow(color: Colors.black.withValues(alpha: .06), blurRadius: 14, offset: const Offset(0, 4)),
+          ],
         ),
-        padding: const EdgeInsets.fromLTRB(16, 6, 8, 8),
+        padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: controller,
-              enabled: enabled,
-              minLines: 1,
-              maxLines: 6,
-              maxLength: 4000,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(hintText: hint, border: InputBorder.none, isDense: true, counterText: '', filled: false),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              child: widget.drafts.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 4, 0, 4),
+                      child: _FileChips(
+                        files: [
+                          for (final d in widget.drafts)
+                            (name: d.name, size: d.size, image: lookupMimeType(d.name)?.startsWith('image/') == true, file: d.file),
+                        ],
+                        onRemove: widget.sending ? null : (i) => widget.onDrafts([...widget.drafts]..removeAt(i)),
+                      ),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: TextField(
+                controller: widget.controller,
+                focusNode: _focus,
+                enabled: widget.enabled,
+                minLines: 1,
+                maxLines: 6,
+                maxLength: 4000,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  hintText: widget.hint,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  isDense: true,
+                  counterText: '',
+                  filled: false,
+                ),
+              ),
             ),
             Row(
               children: [
-                Expanded(child: leading ?? const SizedBox()),
+                IconButton(
+                  tooltip: 'Attach files',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.enabled && !widget.sending && widget.drafts.length < ceoMaxFiles ? _pick : null,
+                  icon: const Icon(Icons.attach_file_rounded, size: 20),
+                ),
+                Expanded(child: widget.leading ?? const SizedBox()),
                 ValueListenableBuilder(
-                  valueListenable: controller,
+                  valueListenable: widget.controller,
                   builder: (_, v, _) {
-                    final ok = enabled && !sending && v.text.trim().length >= 3;
-                    return SizedBox(
-                      width: 36,
-                      height: 36,
-                      child: IconButton.filled(
-                        padding: EdgeInsets.zero,
-                        style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: Wa.surface2(context)),
-                        onPressed: ok ? onSend : null,
-                        icon: sending
-                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : Icon(Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
+                    final ok = widget.enabled && !widget.sending && v.text.trim().length >= 3;
+                    return AnimatedScale(
+                      scale: ok || widget.sending ? 1 : .92,
+                      duration: const Duration(milliseconds: 180),
+                      child: SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: IconButton.filled(
+                          padding: EdgeInsets.zero,
+                          style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: widget.sending ? Wa.accent : Wa.surface2(context)),
+                          onPressed: ok ? widget.onSend : null,
+                          icon: widget.sending
+                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : Icon(Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
+                        ),
                       ),
                     );
                   },
@@ -245,6 +358,130 @@ class _Composer extends StatelessWidget {
       ),
     );
   }
+}
+
+String _kb(int n) => n >= 1024 * 1024 ? '${(n / 1024 / 1024).toStringAsFixed(1)} MB' : '${(n / 1024).ceil()} KB';
+
+typedef _Chip = ({String name, int size, bool image, File? file});
+
+/// Files che chips — box madhe kadhta yeta, message madhe tap ne ughadta yeta.
+class _FileChips extends StatelessWidget {
+  const _FileChips({required this.files, this.onRemove, this.onOpen});
+  final List<_Chip> files;
+  final void Function(int i)? onRemove;
+  final void Function(int i)? onOpen;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final (i, f) in files.indexed)
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Material(
+              color: Wa.surface(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: Wa.border(context)),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onOpen == null ? null : () => onOpen!(i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(9),
+                        child: f.image && f.file != null
+                            ? Image.file(f.file!, width: 36, height: 36, fit: BoxFit.cover)
+                            : Container(
+                                width: 36,
+                                height: 36,
+                                color: Wa.accent.withValues(alpha: .1),
+                                child: Icon(f.image ? Icons.image_outlined : Icons.description_outlined, size: 18, color: Wa.accent),
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 150),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              f.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                            Text(_kb(f.size), style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (onRemove != null)
+              Positioned(
+                top: -6,
+                right: -6,
+                child: GestureDetector(
+                  onTap: () => onRemove!(i),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(color: Wa.text(context), shape: BoxShape.circle),
+                    child: Icon(Icons.close, size: 12, color: Wa.surface(context)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+    ],
+  );
+}
+
+/// "CEO lihitoy…" — teen udya marnare thipke.
+class _Dots extends StatefulWidget {
+  const _Dots();
+  @override
+  State<_Dots> createState() => _DotsState();
+}
+
+class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _c,
+    builder: (_, _) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < 3; i++)
+          Transform.translate(
+            offset: Offset(0, -3 * sin(((_c.value - i * .15) % 1) * pi).clamp(0, 1)),
+            child: Container(
+              width: 6,
+              height: 6,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(color: Wa.muted(context), shape: BoxShape.circle),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 class _NewChat extends StatefulWidget {
@@ -261,7 +498,8 @@ class _NewChat extends StatefulWidget {
 class _NewChatState extends State<_NewChat> {
   final _text = TextEditingController();
   String? _project;
-  bool _sending = false;
+  String? _sending;
+  List<CeoDraft> _drafts = const [];
 
   @override
   void dispose() {
@@ -270,60 +508,92 @@ class _NewChatState extends State<_NewChat> {
   }
 
   Future<void> _send() async {
-    setState(() => _sending = true);
+    setState(() => _sending = _text.text.trim());
     try {
-      final id = await widget.repo.send(_text.text.trim(), _project);
+      final files = await widget.repo.upload(_drafts);
+      final id = await widget.repo.send(_text.text.trim(), _project, files: files);
       _text.clear();
+      _drafts = const [];
       widget.onSent(id);
-    } on AppError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) setState(() => _sending = null);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final sending = _sending;
     return Column(
       children: [
-        Expanded(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
-                    child: const Icon(Icons.smart_toy_outlined, color: Wa.accent, size: 28),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('What should we build today?', textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Describe the change. The CEO works on a separate branch, shows a preview and deploys only after you approve.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: Wa.muted(context), height: 1.4),
-                  ),
-                  if (!widget.hasKey) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(color: Colors.amber.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
-                      child: const Text('Add a Claude key in the web panel Settings to start.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+        if (sending != null)
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              children: [
+                if (_drafts.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _FileChips(
+                        files: [
+                          for (final d in _drafts) (name: d.name, size: d.size, image: lookupMimeType(d.name)?.startsWith('image/') == true, file: d.file),
+                        ],
+                      ),
                     ),
+                  ),
+                _Bubble(text: sending),
+                const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+              ],
+            ),
+          )
+        else
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
+                      child: const Icon(Icons.smart_toy_outlined, color: Wa.accent, size: 28),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'What should we build today?',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Describe the change. The CEO works on a separate branch, shows a preview and deploys only after you approve.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: Wa.muted(context), height: 1.4),
+                    ),
+                    if (!widget.hasKey) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: Colors.amber.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
+                        child: const Text('Add a Claude key in the web panel Settings to start.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
-        ),
         _Composer(
           controller: _text,
           onSend: _send,
-          sending: _sending,
+          sending: sending != null,
+          drafts: _drafts,
+          onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message the CEO…',
           leading: Align(
             alignment: Alignment.centerLeft,
@@ -366,6 +636,7 @@ class _TaskChatState extends State<_TaskChat> {
   StreamSubscription<List<CeoEvent>>? _sub;
   List<CeoEvent>? _events;
   String? _acting;
+  List<CeoDraft> _drafts = const [];
 
   @override
   void initState() {
@@ -399,10 +670,14 @@ class _TaskChatState extends State<_TaskChat> {
   Future<void> _act(String action, {String? text, String? projectId}) async {
     setState(() => _acting = action);
     try {
-      await widget.repo.action(widget.task.id, action, text: text, projectId: projectId);
-      if (action == 'changes') _text.clear();
-    } on AppError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      final files = action == 'changes' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+      await widget.repo.action(widget.task.id, action, text: text, projectId: projectId, files: files);
+      if (action == 'changes') {
+        _text.clear();
+        _drafts = const [];
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
       if (mounted) setState(() => _acting = null);
     }
@@ -427,6 +702,14 @@ class _TaskChatState extends State<_TaskChat> {
     if (ok == true) await _act(action);
   }
 
+  Future<void> _openFile(CeoFile f) async {
+    try {
+      await launchUrl(Uri.parse(await widget.repo.fileUrl(f.path)), mode: LaunchMode.externalApplication);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
   String _youText(CeoEvent e) => switch (e.action) {
     null || 'changes' => e.text ?? '',
     'pick' => 'Project: ${_projectName(widget.projects, e.projectId)}',
@@ -445,20 +728,36 @@ class _TaskChatState extends State<_TaskChat> {
     final events = _events;
     final actions = <Widget>[
       if (!task.busy && task.previewUrl != null && task.status == 'preview')
-        OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse(task.previewUrl!), mode: LaunchMode.externalApplication), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open preview')),
+        OutlinedButton.icon(
+          onPressed: () => launchUrl(Uri.parse(task.previewUrl!), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.open_in_new, size: 16),
+          label: const Text('Open preview'),
+        ),
       if (!task.busy && task.apkUrl != null && const {'preview', 'deployed'}.contains(task.status))
-        OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse(task.apkUrl!), mode: LaunchMode.externalApplication), icon: const Icon(Icons.download, size: 16), label: const Text('Download APK')),
+        OutlinedButton.icon(
+          onPressed: () => launchUrl(Uri.parse(task.apkUrl!), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.download, size: 16),
+          label: const Text('Download APK'),
+        ),
       if (!task.busy && task.status == 'preview') ...[
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: Colors.green),
-          onPressed: _acting != null ? null : () => _confirm('approve', 'Deploy', 'The CEO will pull the latest $branch, merge these changes, run checks, push and deploy the backend. Web live and APK stay separate.'),
+          onPressed: _acting != null
+              ? null
+              : () => _confirm(
+                  'approve',
+                  'Deploy',
+                  'The CEO will pull the latest $branch, merge these changes, run checks, push and deploy the backend. Web live and APK stay separate.',
+                ),
           icon: const Icon(Icons.rocket_launch_outlined, size: 16),
           label: const Text('Deploy'),
         ),
       ],
       if (!task.busy && const {'preview', 'failed'}.contains(task.status))
         TextButton.icon(
-          onPressed: _acting != null ? null : () => _confirm('reject', 'Discard', 'The branch and all its changes will be deleted. Nothing is deployed.', danger: true),
+          onPressed: _acting != null
+              ? null
+              : () => _confirm('reject', 'Discard', 'The branch and all its changes will be deleted. Nothing is deployed.', danger: true),
           icon: const Icon(Icons.delete_outline, size: 16),
           label: const Text('Discard'),
         ),
@@ -469,7 +768,11 @@ class _TaskChatState extends State<_TaskChat> {
           label: const Text('Make web live'),
         ),
       if (!task.busy && task.status == 'deployed' && project?.mobile == true)
-        OutlinedButton.icon(onPressed: _acting != null ? null : () => _act('apk'), icon: const Icon(Icons.phone_android, size: 16), label: const Text('Production APK')),
+        OutlinedButton.icon(
+          onPressed: _acting != null ? null : () => _act('apk'),
+          icon: const Icon(Icons.phone_android, size: 16),
+          label: const Text('Production APK'),
+        ),
     ];
 
     return Column(
@@ -481,9 +784,12 @@ class _TaskChatState extends State<_TaskChat> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
-                    for (final e in events) _Message(e: e, youText: _youText(e)),
-                    if (task.busy)
-                      _Thinking(text: task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : (ceoStatusLabel[task.status] ?? task.status))),
+                    for (final e in events) _Message(e: e, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    if (task.busy || _acting == 'changes')
+                      _Thinking(
+                        label: ceoStatusLabel[task.busy ? task.status : 'working'] ?? task.status,
+                        text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
+                      ),
                   ],
                 ),
         ),
@@ -500,7 +806,10 @@ class _TaskChatState extends State<_TaskChat> {
                   runSpacing: 8,
                   children: [
                     for (final id in {...task.candidates, ...widget.projects.map((p) => p.id)})
-                      ActionChip(label: Text(_projectName(widget.projects, id)), onPressed: _acting != null ? null : () => _act('pick', projectId: id)),
+                      ActionChip(
+                        label: Text(_projectName(widget.projects, id)),
+                        onPressed: _acting != null ? null : () => _act('pick', projectId: id),
+                      ),
                   ],
                 ),
               ],
@@ -509,10 +818,15 @@ class _TaskChatState extends State<_TaskChat> {
         if (actions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 8, runSpacing: 8, children: actions)),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(spacing: 8, runSpacing: 8, children: actions),
+            ),
           ),
         _Composer(
           controller: _text,
+          drafts: _drafts,
+          onDrafts: (v) => setState(() => _drafts = v),
           enabled: task.canChange,
           sending: _acting == 'changes',
           onSend: () => _act('changes', text: _text.text.trim()),
@@ -529,22 +843,44 @@ class _TaskChatState extends State<_TaskChat> {
   }
 }
 
+class _Bubble extends StatelessWidget {
+  const _Bubble({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerRight,
+    child: Container(
+      margin: const EdgeInsets.only(bottom: 14, left: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
+      child: SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.4)),
+    ),
+  );
+}
+
 class _Message extends StatelessWidget {
-  const _Message({required this.e, required this.youText});
+  const _Message({required this.e, required this.youText, required this.onOpen});
   final CeoEvent e;
   final String youText;
+  final void Function(CeoFile f) onOpen;
 
   @override
   Widget build(BuildContext context) {
     if (e.role == 'you') {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 14, left: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
-          child: SelectableText(youText, style: const TextStyle(fontSize: 14, height: 1.4)),
-        ),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (e.files.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8, left: 48),
+              child: _FileChips(
+                files: [for (final f in e.files) (name: f.name, size: f.size, image: f.isImage, file: null)],
+                onOpen: (i) => onOpen(e.files[i]),
+              ),
+            ),
+          if (youText.isNotEmpty) _Bubble(text: youText),
+        ],
       );
     }
     if (e.role == 'system') {
@@ -596,7 +932,11 @@ class _Avatar extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: 30,
     height: 30,
-    decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Wa.border(context)), color: Wa.surface(context)),
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      border: Border.all(color: Wa.border(context)),
+      color: Wa.surface(context),
+    ),
     child: Center(child: child ?? const Icon(Icons.smart_toy_outlined, size: 17, color: Wa.accent)),
   );
 }
@@ -621,7 +961,10 @@ class _Rich extends StatelessWidget {
               decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(10)),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: SelectableText(parts[i].replaceFirst(RegExp(r'^\w*\n'), '').trim(), style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5)),
+                child: SelectableText(
+                  parts[i].replaceFirst(RegExp(r'^\w*\n'), '').trim(),
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5),
+                ),
               ),
             )
           else if (parts[i].trim().isNotEmpty)
@@ -632,8 +975,9 @@ class _Rich extends StatelessWidget {
 }
 
 class _Thinking extends StatelessWidget {
-  const _Thinking({required this.text});
-  final String text;
+  const _Thinking({required this.label, this.text});
+  final String label;
+  final String? text;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -644,9 +988,33 @@ class _Thinking extends StatelessWidget {
         const _Avatar(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))),
         const SizedBox(width: 10),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(text, style: TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5, color: Wa.muted(context))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  const SizedBox(width: 8),
+                  const _Dots(),
+                ],
+              ),
+              if (text != null)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(10),
+                  constraints: const BoxConstraints(maxHeight: 160),
+                  decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(12)),
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    child: Text(
+                      text!,
+                      style: TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5, color: Wa.muted(context)),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ],

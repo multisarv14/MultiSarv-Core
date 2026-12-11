@@ -84,14 +84,34 @@ export async function dispatchCloud(taskId: string, fresh: boolean) {
 const projectId = (v: unknown) =>
   typeof v === "string" && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail("invalid-argument", "ceoBadProject");
 
-export const ceoCommand = callable<{ command?: string; projectId?: string | null }>(async (req) => {
+/** Command sobat jodleli files (Storage `ceo/{uid}/{batch}/{naav}`) — runner agent la deto. */
+export interface CeoFile {
+  path: string;
+  name: string;
+  type: string;
+  size: number;
+}
+const MAX_FILES = 10;
+function ceoFiles(v: unknown, uid: string): CeoFile[] {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > MAX_FILES) fail("invalid-argument", "ceoBadFiles");
+  return (v as unknown[]).map((f) => {
+    const x = (f ?? {}) as Record<string, unknown>;
+    const path = String(x.path ?? "");
+    if (!path.startsWith(`ceo/${uid}/`) || !/^ceo\/[A-Za-z0-9]+\/[A-Za-z0-9_-]{6,40}\/[^/]{1,200}$/.test(path)) fail("invalid-argument", "ceoBadFiles");
+    return { path, name: String(x.name ?? path.split("/").pop()).slice(0, 200), type: String(x.type ?? "").slice(0, 100), size: Math.max(0, Number(x.size) || 0) };
+  });
+}
+
+export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown }>(async (req) => {
   const by = await requireSuper(req);
   const command = str(req.data.command, "ceoBadCommand", 3, 4000);
+  const files = ceoFiles(req.data.files, by.uid);
   // Project nivadla nasel tar runner command cha context baghun olkhto.
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid && !(await db.collection("ceoProjects").doc(pid).get()).exists) fail("not-found", "ceoBadProject");
   await requireKey();
-  return { id: await newTask(who(by), command, { projectId: pid }) };
+  return { id: await newTask(who(by), command, { projectId: pid, files }) };
 }, [GITHUB_TOKEN]);
 
 /** Task kona sathi (push) — super admin kinva ticket CEO la denara. */
@@ -115,7 +135,7 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject"; spec?: object; ticketId?: string },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject"; spec?: object; ticketId?: string; files?: CeoFile[] },
 ) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
@@ -125,6 +145,7 @@ export async function createTask(
     spec: extra.spec ?? null,
     projectId: extra.projectId ?? null,
     ticketId: extra.ticketId ?? null,
+    files: extra.files ?? [],
     runner: "cloud",
     status: (extra.kind && extra.kind !== "command" ? "working" : "routing") satisfies CeoStatus,
     pending: null,
@@ -137,7 +158,7 @@ export async function createTask(
     createdAt: now(),
     updatedAt: now(),
   });
-  batch.set(task.collection("events").doc(), { role: "you", text: command, at: now() });
+  batch.set(task.collection("events").doc(), { role: "you", text: command, ...(extra.files?.length && { files: extra.files }), at: now() });
   await batch.commit();
   return task.id;
 }
@@ -195,14 +216,15 @@ export const ceoLesson = callable<{ action?: string; projectId?: string | null; 
   return { id: ref.id };
 });
 
-export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string }>(async (req) => {
-  await requireSuper(req);
+export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown }>(async (req) => {
+  const by = await requireSuper(req);
   const taskId = str(req.data.taskId, "ceoBadTask", 1, 64);
   const action = req.data.action as Action;
   if (!(action in ALLOWED)) fail("invalid-argument", "ceoBadAction");
   const text = action === "changes" ? str(req.data.text, "ceoBadCommand", 3, 4000) : null;
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
-  await taskAction(taskId, action, text, pid);
+  const files = action === "changes" ? ceoFiles(req.data.files, by.uid) : [];
+  await taskAction(taskId, action, text, pid, undefined, files);
   return { ok: true };
 }, [GITHUB_TOKEN]);
 
@@ -210,7 +232,7 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
  * Task la action (CEO page kinva ticket varun). Runner kaam karat asel tar `ceoBusy`, status la chalat
  * nasel tar `ceoBadAction`. `byName` — ticket varun ali tar sambhashanat kon.
  */
-export async function taskAction(taskId: string, action: Action, text: string | null, pid: string | null = null, byName?: string) {
+export async function taskAction(taskId: string, action: Action, text: string | null, pid: string | null = null, byName?: string, files: CeoFile[] = []) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await requireKey();
   await db.runTransaction(async (tx) => {
@@ -221,13 +243,13 @@ export async function taskAction(taskId: string, action: Action, text: string | 
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
     if (!ALLOWED[action].includes(t.status)) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, {
-      pending: { action, text, projectId: pid },
+      pending: { action, text, projectId: pid, files },
       needsRunner: true,
       runner: "cloud",
       ...(pid && { projectId: pid }),
       updatedAt: now(),
     });
-    tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, ...(byName && { byName }), at: now() });
+    tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, ...(files.length && { files }), ...(byName && { byName }), at: now() });
   });
   await dispatchCloud(taskId, false);
 }

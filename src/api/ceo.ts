@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { toDate } from "@/context/session";
-import { callCore, core, errorMessage } from "@/lib/firebase";
+import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
@@ -52,9 +52,18 @@ export interface CeoTask {
   updatedAt: Date | null;
 }
 
+/** Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`). */
+export interface CeoFile {
+  path: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
 export interface CeoEvent {
   id: string;
   role: "you" | "ceo" | "system";
+  files: CeoFile[];
   text: string | null;
   action: CeoAction | null;
   projectId: string | null;
@@ -135,6 +144,7 @@ export const useCeoEvents = (taskId: string) =>
               action: (e.action as CeoAction) ?? null,
               projectId: str(e.projectId),
               link: str(e.link),
+              files: Array.isArray(e.files) ? (e.files as CeoFile[]) : [],
               error: e.error === true,
               at: toDate(e.at),
             };
@@ -145,11 +155,38 @@ export const useCeoEvents = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId });
+export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = []) =>
+  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }) });
 
-export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string } = {}) =>
-  callCore("ceoAction", { taskId, action, ...extra });
+/** Storage rules sobat same. */
+export const CEO_MAX_FILE = 25 * 1024 * 1024;
+export const CEO_MAX_FILES = 10;
+
+/** Files Storage var (`ceo/{uid}/{batch}/…`) — command / reply sobat path pathavto. */
+export async function uploadCeoFiles(files: File[]): Promise<CeoFile[]> {
+  const uid = core().auth.currentUser?.uid;
+  if (!uid) throw new Error("Not signed in");
+  const batch = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  const { storage, ref, uploadBytes } = await storageFor();
+  return Promise.all(
+    files.map(async (f, i) => {
+      const safe = `${i}-${f.name.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file"}`;
+      const path = `ceo/${uid}/${batch}/${safe}`;
+      const type = f.type || "application/octet-stream";
+      await uploadBytes(ref(storage, path), f, { contentType: type });
+      return { path, name: f.name, type, size: f.size };
+    }),
+  );
+}
+
+/** Jodleli file ughadnyasathi link. */
+export async function ceoFileUrl(path: string) {
+  const { storage, ref, getDownloadURL } = await storageFor();
+  return getDownloadURL(ref(storage, path));
+}
+
+export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[] } = {}) =>
+  callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {

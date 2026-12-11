@@ -50,6 +50,18 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
+    // CEO agent — command sobat jodleli files: ceo/{uid}/{batch}/{file}. Fakt super admin, swatahchya
+    // folder madhe, 25 MB paryant (functions `ceoFiles` path tapasto; runner Admin SDK ne vachto).
+    match /ceo/{uid}/{batch}/{fileName} {
+      allow read: if isSuper();
+      allow create: if isSuper()
+        && request.auth.uid == uid
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpe?g|gif|webp|svg[+]xml)|application/pdf|text/.*|application/json|application/(msword|vnd[.]openxmlformats-officedocument[.](wordprocessingml[.]document|spreadsheetml[.]sheet|presentationml[.]presentation)|vnd[.]ms-excel|vnd[.]ms-powerpoint)|application/(zip|x-zip-compressed)|application/octet-stream');
+      allow update, delete: if false;
+    }
+
     // Test mode (fakt super admin claim) — test/{chat|corporate}/… . Live paths la yacha sambandh nahi.
     match /test/{allPaths=**} {
       allow read: if request.auth != null && request.auth.token.get('superAdmin', false) == true;

@@ -1,4 +1,10 @@
+import 'dart:io';
+import 'dart:math';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:mime/mime.dart';
 
 import '../core/backend.dart';
 import '../core/env.dart';
@@ -67,6 +73,35 @@ class CeoTask {
   bool get canChange => !busy && const {'preview', 'failed', 'deployed'}.contains(status);
 }
 
+/// Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`).
+class CeoFile {
+  const CeoFile({required this.path, required this.name, required this.type, required this.size});
+  CeoFile.fromMap(Map<Object?, Object?> m)
+    : path = '${m['path']}',
+      name = '${m['name']}',
+      type = '${m['type'] ?? ''}',
+      size = (m['size'] as num?)?.toInt() ?? 0;
+
+  final String path;
+  final String name;
+  final String type;
+  final int size;
+
+  bool get isImage => type.startsWith('image/');
+  Map<String, Object> toMap() => {'path': path, 'name': name, 'type': type, 'size': size};
+}
+
+/// Phone var nivadleli file (upload adhi).
+class CeoDraft {
+  const CeoDraft(this.file, this.name, this.size);
+  final File file;
+  final String name;
+  final int size;
+}
+
+const ceoMaxFile = 25 * 1024 * 1024;
+const ceoMaxFiles = 10;
+
 class CeoEvent {
   CeoEvent.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
     : id = d.id,
@@ -75,6 +110,7 @@ class CeoEvent {
       action = _str(d.data()?['action']),
       projectId = _str(d.data()?['projectId']),
       link = _str(d.data()?['link']),
+      files = [for (final f in (d.data()?['files'] as List? ?? const [])) CeoFile.fromMap(f as Map)],
       error = d.data()?['error'] == true;
 
   final String id;
@@ -83,6 +119,7 @@ class CeoEvent {
   final String? action;
   final String? projectId;
   final String? link;
+  final List<CeoFile> files;
   final bool error;
 }
 
@@ -92,29 +129,50 @@ class CeoRepository {
       .snapshots()
       .map((s) => s.docs.map(CeoProject.fromDoc).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
 
-  Stream<List<CeoTask>> tasks() => AppEnv.db
-      .collection('ceoTasks')
-      .orderBy('createdAt', descending: true)
-      .limit(100)
-      .snapshots()
-      .map((s) => s.docs.map(CeoTask.fromDoc).toList());
+  Stream<List<CeoTask>> tasks() =>
+      AppEnv.db.collection('ceoTasks').orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => s.docs.map(CeoTask.fromDoc).toList());
 
-  Stream<List<CeoEvent>> events(String taskId) => AppEnv.db
-      .collection('ceoTasks')
-      .doc(taskId)
-      .collection('events')
-      .orderBy('at')
-      .snapshots()
-      .map((s) => s.docs.map(CeoEvent.fromDoc).toList());
+  Stream<List<CeoEvent>> events(String taskId) =>
+      AppEnv.db.collection('ceoTasks').doc(taskId).collection('events').orderBy('at').snapshots().map((s) => s.docs.map(CeoEvent.fromDoc).toList());
 
   /// Agent cha Claude account set ahe ka (key / token web Settings madhun).
   Stream<bool> hasKey() => AppEnv.db.collection('ceoSettings').doc('claude').snapshots().map((d) => d.data()?['hasKey'] == true);
 
-  Future<String> send(String command, String? projectId) async {
-    final r = await callCore<Map<Object?, Object?>>('ceoCommand', {'command': command, 'projectId': projectId});
+  /// Files Storage var — web `uploadCeoFiles` sarkhech path.
+  Future<List<CeoFile>> upload(List<CeoDraft> drafts) async {
+    if (drafts.isEmpty) return const [];
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw AppError('Not signed in');
+    final rnd = Random.secure();
+    final batch = List.generate(20, (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[rnd.nextInt(36)]).join();
+    final out = <CeoFile>[];
+    for (final (i, d) in drafts.indexed) {
+      var safe = d.name.replaceAll(RegExp(r'[^\w.\-() ]+'), '_');
+      if (safe.length > 120) safe = safe.substring(safe.length - 120);
+      final path = 'ceo/$uid/$batch/$i-$safe';
+      final type = lookupMimeType(d.name) ?? 'application/octet-stream';
+      await FirebaseStorage.instance.ref(path).putFile(d.file, SettableMetadata(contentType: type));
+      out.add(CeoFile(path: path, name: d.name, type: type, size: d.size));
+    }
+    return out;
+  }
+
+  Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
+
+  Future<String> send(String command, String? projectId, {List<CeoFile> files = const []}) async {
+    final r = await callCore<Map<Object?, Object?>>('ceoCommand', {
+      'command': command,
+      'projectId': projectId,
+      if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
+    });
     return '${r['id']}';
   }
 
-  Future<void> action(String taskId, String action, {String? text, String? projectId}) =>
-      callCore<Object?>('ceoAction', {'taskId': taskId, 'action': action, 'text': ?text, 'projectId': ?projectId});
+  Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const []}) => callCore<Object?>('ceoAction', {
+    'taskId': taskId,
+    'action': action,
+    'text': ?text,
+    'projectId': ?projectId,
+    if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
+  });
 }

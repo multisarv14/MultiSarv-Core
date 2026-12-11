@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 
 import type { DocumentReference } from "firebase-admin/firestore";
 
+import { attachFiles, type CeoFile } from "./attachments.ts";
 import { claudeLabel } from "./auth.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { runAgent, type AgentResult } from "./claude.ts";
@@ -35,7 +36,9 @@ interface Task {
   spec?: Record<string, unknown>;
   projectId: string | null;
   status: string;
-  pending: { action: Action; text: string | null; projectId: string | null } | null;
+  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[] } | null;
+  /** Pahilya command sobat jodleli files. */
+  files?: CeoFile[];
   sessionId?: string;
   cost?: number;
 }
@@ -123,15 +126,15 @@ async function dispatch(ctx: Ctx) {
     if (task.kind === "addProject") return addProject(ctx);
     if (task.kind === "newProject") return newProject(ctx);
     if (!task.projectId && !(await route(ctx))) return;
-    return work(ctx, task.command);
+    return work(ctx, task.command, task.files);
   }
   switch (action) {
     case "pick":
-      return work(ctx, task.command);
+      return work(ctx, task.command, task.files);
     case "changes":
       // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam.
       await study(ctx, "changes");
-      return work(ctx, task.pending!.text ?? "");
+      return work(ctx, task.pending!.text ?? "", task.pending!.files);
     case "approve":
       return approve(ctx);
     case "reject":
@@ -229,11 +232,12 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   return res;
 }
 
-async function work(ctx: Ctx, instruction: string) {
+async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
   await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null });
   const dir = await taskWorktree(p, ctx.id, ctx.log);
-  let res = await agent(ctx, p, dir, instruction);
+  const attached = await attachFiles(dir, attachments, ctx.log);
+  let res = await agent(ctx, p, dir, instruction + attached);
 
   let failed = await runChecks(p, dir, ctx.log);
   for (let i = 0; failed && i < 2; i++) {

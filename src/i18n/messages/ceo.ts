@@ -236,6 +236,7 @@ export const ceoMsgs = defineMessages({
   },
   "core.err.ceoKeyMissing": { en: "Add an API key or subscription token first.", hi: "पहले API key या subscription token जोड़ें।", mr: "आधी API key किंवा subscription token टाका.", gu: "પહેલા API key અથવા subscription token ઉમેરો." },
 
+  "core.err.ceoBadFiles": { en: "Those files can't be attached. Attach up to 10 files of 25 MB each.", hi: "ये फ़ाइलें नहीं जुड़ सकतीं। 25 MB तक की 10 फ़ाइलें जोड़ें।", mr: "या फाइल्स जोडता येत नाहीत. 25 MB पर्यंतच्या 10 फाइल्स जोडा.", gu: "આ ફાઇલો જોડી શકાતી નથી. 25 MB સુધીની 10 ફાઇલો જોડો." },
   "core.err.ceoBadCommand": {
     en: "Write the command (3–4000 letters).",
     hi: "कमांड लिखें (3–4000 अक्षर)।",
@@ -257,6 +258,8 @@ export const ceoMsgs = defineMessages({
     gu: "CEO હજી આના પર કામ કરે છે — પૂરું થવા દો.",
   },
   // ── Chat layout ──
+  "ceo.attach": { en: "Attach files", hi: "फ़ाइलें जोड़ें", mr: "फाइल्स जोडा", gu: "ફાઇલો જોડો" },
+  "ceo.dropHere": { en: "Drop files to attach", hi: "जोड़ने के लिए फ़ाइलें यहाँ छोड़ें", mr: "जोडायला फाइल्स इथे सोडा", gu: "જોડવા ફાઇલો અહીં મૂકો" },
   "ceo.newChat": { en: "New chat", hi: "नई चैट", mr: "नवीन चॅट", gu: "નવી ચેટ" },
   "ceo.chats": { en: "Chats", hi: "चैट्स", mr: "चॅट्स", gu: "ચેટ્સ" },
   "ceo.settings": { en: "Settings", hi: "सेटिंग्स", mr: "सेटिंग्स", gu: "સેટિંગ્સ" },

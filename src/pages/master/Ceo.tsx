@@ -4,11 +4,15 @@ import {
   Brain,
   Download,
   ExternalLink,
+  FileText,
   Globe,
+  ImageIcon,
   KeyRound,
   Layers,
   Monitor,
+  MoreHorizontal,
   PanelLeft,
+  Paperclip,
   Plus,
   Rocket,
   Send,
@@ -27,13 +31,17 @@ import {
   addCeoLesson,
   addCeoProject,
   CEO_BUSY,
+  CEO_MAX_FILE,
+  CEO_MAX_FILES,
   ceoAction,
+  ceoFileUrl,
   deleteCeoLesson,
   listCeoRepos,
   newCeoProject,
   removeCeoClaudeKey,
   sendCeoCommand,
   setCeoClaudeKey,
+  uploadCeoFiles,
   useCeoClaude,
   useCeoEvents,
   useCeoLessons,
@@ -47,6 +55,7 @@ import {
   type CeoStatus,
   type CeoTask,
 } from "@/api/ceo";
+import { useWide } from "@/components/layout/PageTitle";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
@@ -102,6 +111,37 @@ export function Ceo() {
   };
   const noKey = !!claude && !claude.hasKey;
 
+  const wide = useWide();
+  const menu = (
+    <>
+      <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => setOpen("lessons")}>
+        <Brain className="size-4" />
+      </Button>
+      <Button icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
+        {t("ceo.projects.add")}
+      </Button>
+      <Button variant="primary" icon={<Sparkles className="size-4" />} onClick={() => setOpen("new")}>
+        {t("ceo.projects.new")}
+      </Button>
+      <Button variant="ghost" size="icon" title={t("ceo.settings")} aria-label={t("ceo.settings")} onClick={() => setOpen("settings")} className="relative">
+        <Settings className="size-4" />
+        {noKey && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500" />}
+      </Button>
+    </>
+  );
+  // Phone var header madhe jaga nahi — chat chya patti madhe "⋯" menu.
+  const more = wide ? null : (
+    <MoreMenu
+      dot={noKey}
+      items={[
+        { icon: <Sparkles className="size-4" />, label: t("ceo.projects.new"), onClick: () => setOpen("new") },
+        { icon: <Plus className="size-4" />, label: t("ceo.projects.add"), onClick: () => setOpen("add") },
+        { icon: <Brain className="size-4" />, label: t("ceo.lessons.title"), onClick: () => setOpen("lessons") },
+        { icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => setOpen("settings"), dot: noKey },
+      ]}
+    />
+  );
+
   return (
     <>
       <PageHeader
@@ -112,37 +152,18 @@ export function Ceo() {
           </span>
         }
         description={t("ceo.subtitle")}
-        actions={
-          <>
-            <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => setOpen("lessons")}>
-              <Brain className="size-4" />
-            </Button>
-            <Button icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
-              {t("ceo.projects.add")}
-            </Button>
-            <Button variant="primary" icon={<Sparkles className="size-4" />} onClick={() => setOpen("new")}>
-              {t("ceo.projects.new")}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              title={t("ceo.settings")}
-              aria-label={t("ceo.settings")}
-              onClick={() => setOpen("settings")}
-              className="relative"
-            >
-              <Settings className="size-4" />
-              {noKey && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500" />}
-            </Button>
-          </>
-        }
+        actions={wide ? menu : undefined}
       />
 
-      <div className="relative flex h-[calc(100dvh-9.5rem-var(--dock-space,0px))] min-h-[480px] overflow-hidden rounded-xl border border-border bg-surface shadow-card">
+      {/* Puurna screen: main che padding radd — header khali sagli jaga chat la. */}
+      <div
+        className="relative -mx-4 -mt-6 flex min-h-[420px] overflow-hidden border-t border-border bg-surface sm:-mx-6 lg:-mx-8"
+        style={{ height: "calc(100dvh - 4rem - var(--dock-space, 0px))", marginBottom: "-1.5rem" }}
+      >
         {/* Chats (history) — desktop var nehami, phone var button ne. */}
         <aside
           className={cn(
-            "absolute inset-y-0 left-0 z-20 flex w-72 max-w-[85%] flex-col border-r border-border bg-surface-2/95 backdrop-blur transition-transform md:static md:translate-x-0 md:bg-surface-2/40",
+            "absolute inset-y-0 left-0 z-20 flex w-72 max-w-[85%] flex-col border-r border-border bg-surface-2 transition-transform duration-300 ease-out md:static md:translate-x-0 md:bg-surface-2/50",
             history ? "translate-x-0 shadow-pop" : "-translate-x-full",
           )}
         >
@@ -162,13 +183,24 @@ export function Ceo() {
             </p>
           )}
         </aside>
-        {history && <div className="absolute inset-0 z-10 bg-black/30 md:hidden" onClick={() => setHistory(false)} />}
+        <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
 
         <section className="flex min-w-0 flex-1 flex-col">
           {selected ? (
-            <TaskChat key={selected.id} task={selected} projects={projects ?? []} onHistory={() => setHistory(true)} />
+            <TaskChat key={selected.id} task={selected} projects={projects ?? []} onHistory={() => setHistory(true)} more={more} />
+          ) : selectedId && !tasks ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Spinner />
+            </div>
           ) : (
-            <NewChat projects={projects ?? []} noKey={noKey} onSent={select} onHistory={() => setHistory(true)} onSettings={() => setOpen("settings")} />
+            <NewChat
+              projects={projects ?? []}
+              noKey={noKey}
+              onSent={select}
+              onHistory={() => setHistory(true)}
+              onSettings={() => setOpen("settings")}
+              more={more}
+            />
           )}
         </section>
       </div>
@@ -178,6 +210,45 @@ export function Ceo() {
       {open === "lessons" && <LessonsModal projects={projects ?? []} onClose={close} />}
       {open === "settings" && <SettingsModal tasks={tasks} claude={claude} onClose={close} />}
     </>
+  );
+}
+
+/** Phone var "⋯" — New project, Add repo, niyam, Settings. */
+function MoreMenu({ items, dot }: { items: { icon: ReactNode; label: string; onClick: () => void; dot?: boolean }[]; dot?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <Button variant="ghost" size="icon" className="relative" aria-label={t("ceo.settings")} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <MoreHorizontal className="size-4" />
+        {dot && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500" />}
+      </Button>
+      {open && (
+        <div className="animate-pop absolute right-0 z-30 mt-1 w-56 rounded-xl border border-border bg-surface p-1 shadow-pop">
+          {items.map((i) => (
+            <button
+              key={i.label}
+              type="button"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-surface-2"
+              onClick={() => {
+                setOpen(false);
+                i.onClick();
+              }}
+            >
+              <span className="text-muted">{i.icon}</span>
+              <span className="flex-1">{i.label}</span>
+              {i.dot && <span className="size-2 rounded-full bg-amber-500" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -543,7 +614,92 @@ function LessonsModal({ projects, onClose }: { projects: CeoProject[]; onClose: 
   );
 }
 
-/** ChatGPT sarkha message box — Enter = pathva, Shift+Enter = navin oli; ucchi majkurasobat vadhte. */
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+/** Jodlelya files che chips (box madhe — kadhta yeta; bubble madhe — ughadta yeta). */
+function FileChips({
+  files,
+  onRemove,
+  onOpen,
+}: {
+  files: { name: string; size: number; type: string; preview?: string }[];
+  onRemove?: (i: number) => void;
+  onOpen?: (i: number) => void;
+}) {
+  if (!files.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {files.map((f, i) => (
+        <div
+          key={`${f.name}-${i}`}
+          className="animate-pop group relative flex max-w-60 items-center gap-2 rounded-xl border border-border bg-surface p-1.5 pr-3 text-left"
+        >
+          {f.preview ? (
+            <img src={f.preview} alt="" className="size-9 shrink-0 rounded-lg object-cover" />
+          ) : (
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              {f.type.startsWith("image/") ? <ImageIcon className="size-4" /> : <FileText className="size-4" />}
+            </span>
+          )}
+          <button type="button" className="min-w-0 text-left disabled:cursor-default" disabled={!onOpen} onClick={() => onOpen?.(i)}>
+            <span className="block truncate text-xs font-medium">{f.name}</span>
+            <span className="block text-[11px] text-muted">{kb(f.size)}</span>
+          </button>
+          {onRemove && (
+            <button
+              type="button"
+              aria-label={t("act.clear")}
+              onClick={() => onRemove(i)}
+              className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-text text-bg opacity-90 shadow hover:opacity-100"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Box madhli file (upload adhi) — image asel tar chhota preview. */
+interface Draft {
+  file: File;
+  preview?: string;
+}
+
+function useDrafts() {
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const add = (list: FileList | File[] | null) => {
+    const files = Array.from(list ?? []);
+    if (!files.length) return;
+    const tooBig = files.find((f) => f.size > CEO_MAX_FILE);
+    if (tooBig) toast.error(t("core.err.ceoBadFiles"));
+    setDrafts((d) =>
+      [
+        ...d,
+        ...files
+          .filter((f) => f.size <= CEO_MAX_FILE && f.size > 0)
+          .map((file) => ({ file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined })),
+      ].slice(0, CEO_MAX_FILES),
+    );
+  };
+  const remove = (i: number) =>
+    setDrafts((d) => {
+      if (d[i]?.preview) URL.revokeObjectURL(d[i].preview!);
+      return d.filter((_, j) => j !== i);
+    });
+  const clear = () =>
+    setDrafts((d) => {
+      d.forEach((x) => x.preview && URL.revokeObjectURL(x.preview));
+      return [];
+    });
+  return { drafts, add, remove, clear };
+}
+
+/**
+ * ChatGPT sarkha message box — Enter = pathva, Shift+Enter = navin oli; ucchi majkurasobat vadhte.
+ * 📎 / drag & drop / paste ne files (25 MB, 10 paryant).
+ */
 function ChatInput({
   value,
   onChange,
@@ -552,6 +708,8 @@ function ChatInput({
   disabled,
   placeholder,
   left,
+  drafts,
+  autoFocus,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -560,18 +718,53 @@ function ChatInput({
   disabled?: boolean;
   placeholder: string;
   left?: ReactNode;
+  drafts: ReturnType<typeof useDrafts>;
+  autoFocus?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [drag, setDrag] = useState(false);
   const ok = !disabled && value.trim().length >= 3;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [value]);
+  useEffect(() => {
+    if (autoFocus && !disabled && matchMedia("(pointer: fine)").matches) ref.current?.focus();
+  }, [autoFocus, disabled]);
+
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pb-3 sm:px-4 sm:pb-4">
-      <div className={cn("rounded-2xl border border-border bg-surface shadow-card transition focus-within:border-accent/60", disabled && "opacity-60")}>
+      <div
+        onDragOver={(e) => {
+          if (disabled || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          if (disabled) return;
+          e.preventDefault();
+          setDrag(false);
+          drafts.add(e.dataTransfer.files);
+        }}
+        className={cn(
+          "relative rounded-3xl border bg-surface shadow-card transition-all duration-200",
+          "focus-within:border-accent focus-within:shadow-[0_0_0_4px_var(--ring),0_8px_24px_-12px_rgb(0_0_0/0.25)]",
+          drag ? "border-accent border-dashed bg-accent/5" : "border-border",
+          disabled && "opacity-60",
+        )}
+      >
+        {drafts.drafts.length > 0 && (
+          <div className="px-3 pt-3">
+            <FileChips
+              files={drafts.drafts.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }))}
+              onRemove={sending ? undefined : drafts.remove}
+            />
+          </div>
+        )}
         <textarea
           ref={ref}
           rows={1}
@@ -580,15 +773,32 @@ function ChatInput({
           disabled={disabled}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
+          onPaste={(e) => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              drafts.add(e.clipboardData.files);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               if (ok && !sending) onSend();
             }
           }}
-          className="block max-h-[200px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
+          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
         />
-        <div className="flex items-center gap-2 px-2.5 pb-2.5">
+        <div className="flex items-center gap-1.5 px-2.5 pb-2.5">
+          <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
+          <button
+            type="button"
+            disabled={disabled || sending || drafts.drafts.length >= CEO_MAX_FILES}
+            onClick={() => picker.current?.click()}
+            aria-label={t("ceo.attach")}
+            title={t("ceo.attach")}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-text disabled:opacity-40"
+          >
+            <Paperclip className="size-4" />
+          </button>
           <div className="min-w-0 flex-1">{left}</div>
           <button
             type="button"
@@ -596,93 +806,143 @@ function ChatInput({
             title={t("ceo.send")}
             disabled={!ok || sending}
             onClick={onSend}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition hover:opacity-90 disabled:bg-surface-2 disabled:text-muted"
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+              ok || sending ? "scale-100 bg-accent text-accent-fg shadow-sm hover:scale-105 hover:opacity-95" : "bg-surface-2 text-muted",
+            )}
           >
-            {sending ? <Spinner className="size-4" /> : <ArrowUp className="size-4" />}
+            {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
           </button>
         </div>
+        {drag && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-3xl text-sm font-medium text-accent">
+            <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
+          </div>
+        )}
       </div>
       <p className="mt-1.5 hidden text-center text-[11px] text-muted sm:block">{t("ceo.enterHint")}</p>
     </div>
   );
 }
 
-/** Chat chya varchi patti — phone var chats ughadnyacha button; `desktop` asel tar motha screen var pan. */
-function ChatTop({ onHistory, desktop, children }: { onHistory: () => void; desktop?: boolean; children?: ReactNode }) {
+/** "CEO lihitoy…" — teen udya marnare thipke. */
+function Typing() {
   return (
-    <div className={cn("flex min-h-12 shrink-0 items-center gap-2 border-b border-border px-3 py-2 sm:px-4", !desktop && "md:hidden")}>
+    <span className="inline-flex items-center gap-1" aria-hidden>
+      {[0, 1, 2].map((i) => (
+        <span key={i} className="size-1.5 animate-bounce rounded-full bg-muted" style={{ animationDelay: `${i * 150}ms` }} />
+      ))}
+    </span>
+  );
+}
+
+/** Chat chya varchi patti — phone var chats ughadnyacha button; `desktop` asel tar motha screen var pan. */
+function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void; desktop?: boolean; more?: ReactNode; children?: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface/80 px-3 py-2 backdrop-blur sm:px-4",
+        !desktop && !more && "md:hidden",
+      )}
+    >
       <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t("ceo.chats")} onClick={onHistory}>
         <PanelLeft className="size-4" />
       </Button>
       <div className="min-w-0 flex-1">{children}</div>
+      {more}
     </div>
   );
 }
 
-/** Navin chat — swagat ani khali message box (project nivad kinva auto). */
+/** Navin chat — swagat ani khali message box (project nivad kinva auto). Pathavtana lagech tumcha message disto. */
 function NewChat({
   projects,
   noKey,
   onSent,
   onHistory,
   onSettings,
+  more,
 }: {
   projects: CeoProject[];
   noKey: boolean;
   onSent: (id: string) => void;
   onHistory: () => void;
   onSettings: () => void;
+  more?: ReactNode;
 }) {
   const [command, setCommand] = useState("");
   const [projectId, setProjectId] = useState("");
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const drafts = useDrafts();
 
   const send = async () => {
-    setSending(true);
+    const text = command.trim();
+    setSending(text);
     try {
-      const r = await sendCeoCommand(command.trim(), projectId || null);
+      const files = drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      const r = await sendCeoCommand(text, projectId || null, files);
       setCommand("");
+      drafts.clear();
       onSent(r.id);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
-      setSending(false);
+      setSending(null);
     }
   };
 
   return (
     <>
-      <ChatTop onHistory={onHistory}>
-        <p className="truncate text-sm font-semibold">{t("ceo.newChat")}</p>
+      <ChatTop onHistory={onHistory} more={more}>
+        <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
       </ChatTop>
-      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
-        <span className="flex size-12 items-center justify-center rounded-2xl bg-accent/10 text-accent">
-          <Bot className="size-6" />
-        </span>
-        <h2 className="mt-4 text-xl font-semibold tracking-tight sm:text-2xl">{t("ceo.welcome")}</h2>
-        <p className="mt-2 max-w-md text-sm text-muted">{t("ceo.welcomeHint")}</p>
-        {noKey && (
-          <button
-            type="button"
-            onClick={onSettings}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
-          >
-            <KeyRound className="size-3.5" /> {t("ceo.needKeyShort")}
-          </button>
-        )}
-      </div>
+      {sending ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
+            <li className="animate-rise flex flex-col items-end gap-2">
+              <FileChips files={drafts.drafts.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }))} />
+              <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">
+                {sending}
+              </div>
+            </li>
+            <li className="animate-rise flex items-center gap-3">
+              <CeoAvatar />
+              <Typing />
+            </li>
+          </ul>
+        </div>
+      ) : (
+        <div className="animate-fade flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-accent/15 to-cyan-400/15 text-accent">
+            <Bot className="size-7" />
+          </span>
+          <h2 className="mt-5 text-2xl font-semibold tracking-tight sm:text-3xl">{t("ceo.welcome")}</h2>
+          <p className="mt-2 max-w-md text-sm text-muted">{t("ceo.welcomeHint")}</p>
+          {noKey && (
+            <button
+              type="button"
+              onClick={onSettings}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+            >
+              <KeyRound className="size-3.5" /> {t("ceo.needKeyShort")}
+            </button>
+          )}
+        </div>
+      )}
       <ChatInput
         value={command}
         onChange={setCommand}
         onSend={send}
-        sending={sending}
+        sending={!!sending}
+        drafts={drafts}
+        autoFocus
         placeholder={t("ceo.placeholder")}
         left={
           <select
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             aria-label={t("ceo.projects.title")}
-            className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted outline-none hover:text-text"
+            className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
           >
             <option value="">{t("ceo.autoProject")}</option>
             {projects.map((p) => (
@@ -696,6 +956,13 @@ function NewChat({
     </>
   );
 }
+
+const CeoAvatar = ({ busy }: { busy?: boolean }) => (
+  <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-accent">
+    <Bot className="size-4" />
+    {busy && <span className="absolute -inset-0.5 animate-spin rounded-full border-2 border-transparent border-t-accent" />}
+  </div>
+);
 
 const projectName = (projects: CeoProject[], id: string | null) => (id ? (projects.find((p) => p.id === id)?.name ?? id) : null);
 
@@ -782,8 +1049,11 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
           ? t("ceo.act.pick", { name: projectName(projects, e.projectId) ?? "" })
           : t(`ceo.act.${e.action}` as MsgKey);
     return (
-      <li className="flex justify-end">
-        <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{text}</div>
+      <li className="animate-rise flex flex-col items-end gap-2">
+        {e.files.length > 0 && <FileChips files={e.files} onOpen={(i) => openFile(e.files[i].path)} />}
+        {text && (
+          <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{text}</div>
+        )}
       </li>
     );
   }
@@ -791,7 +1061,7 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
     return (
       <li
         className={cn(
-          "rounded-xl px-3 py-2 text-xs break-words",
+          "animate-rise rounded-xl px-3 py-2 text-xs break-words",
           e.error ? "border border-rose-500/20 bg-rose-500/10 text-rose-700 dark:text-rose-300" : "text-center text-muted",
         )}
       >
@@ -800,10 +1070,8 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
     );
   }
   return (
-    <li className="flex gap-3">
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-accent">
-        <Bot className="size-4" />
-      </div>
+    <li className="animate-rise flex gap-3">
+      <CeoAvatar />
       <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words">
         <Rich text={e.text ?? ""} />
         {e.link && (
@@ -814,6 +1082,17 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
       </div>
     </li>
   );
+}
+
+/** Jodleli file navin tab madhe. */
+function openFile(path: string) {
+  const tab = window.open("", "_blank");
+  ceoFileUrl(path)
+    .then((url) => (tab ? (tab.location.href = url) : window.open(url, "_blank")))
+    .catch((err) => {
+      tab?.close();
+      toast.error(errorMessage(err));
+    });
 }
 
 const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; children: ReactNode }) => (
@@ -828,7 +1107,7 @@ const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; c
   </a>
 );
 
-function TaskChat({ task, projects, onHistory }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void }) {
+function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const events = useCeoEvents(task.id);
   const project = projects.find((p) => p.id === task.projectId) ?? null;
   const busy = isBusy(task);
@@ -836,6 +1115,7 @@ function TaskChat({ task, projects, onHistory }: { task: CeoTask; projects: CeoP
   const [confirm, setConfirm] = useState<"approve" | "reject" | "live" | null>(null);
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
+  const drafts = useDrafts();
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -845,9 +1125,13 @@ function TaskChat({ task, projects, onHistory }: { task: CeoTask; projects: CeoP
   const act = async (action: CeoAction, extra: { text?: string; projectId?: string } = {}) => {
     setActing(action);
     try {
-      await ceoAction(task.id, action, extra);
+      const files = action === "changes" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      await ceoAction(task.id, action, { ...extra, ...(files.length && { files }) });
       setConfirm(null);
-      if (action === "changes") setChanges("");
+      if (action === "changes") {
+        setChanges("");
+        drafts.clear();
+      }
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -868,7 +1152,7 @@ function TaskChat({ task, projects, onHistory }: { task: CeoTask; projects: CeoP
 
   return (
     <>
-      <ChatTop onHistory={onHistory} desktop>
+      <ChatTop onHistory={onHistory} desktop more={more}>
         <div className="flex min-w-0 items-center gap-2">
           <p className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.command}>
             {task.command}
@@ -888,20 +1172,35 @@ function TaskChat({ task, projects, onHistory }: { task: CeoTask; projects: CeoP
       <div className="min-h-0 flex-1 overflow-y-auto">
         <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
           {!events ? (
-            <li>
-              <Skeleton className="ml-auto h-10 w-2/3 rounded-3xl" />
-            </li>
+            <>
+              <li>
+                <Skeleton className="ml-auto h-11 w-2/3 rounded-3xl" />
+              </li>
+              <li className="flex gap-3">
+                <Skeleton className="size-8 rounded-full" />
+                <div className="flex-1 space-y-2 pt-1">
+                  <Skeleton className="h-4 w-11/12" />
+                  <Skeleton className="h-4 w-3/4" />
+                </div>
+              </li>
+            </>
           ) : (
             events.map((e) => <EventItem key={e.id} e={e} projects={projects} />)
           )}
-          {busy && (
-            <li className="flex gap-3">
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-accent">
-                <Spinner className="size-4" />
+          {(busy || acting === "changes") && (
+            <li className="animate-rise flex gap-3">
+              <CeoAvatar busy />
+              <div className="min-w-0 flex-1 pt-1.5">
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  <span className="text-shine">{t(`ceo.status.${busy ? task.status : "working"}` as MsgKey)}</span>
+                  <Typing />
+                </p>
+                {(task.progress || task.waiting) && busy && (
+                  <pre className="mt-2 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
+                    {task.progress ?? t("ceo.waitingCloud")}
+                  </pre>
+                )}
               </div>
-              <pre className="min-w-0 flex-1 overflow-x-auto pt-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
-                {task.progress ?? (task.waiting ? t("ceo.waitingCloud") : t(`ceo.status.${task.status}` as MsgKey))}
-              </pre>
             </li>
           )}
           <div ref={end} />
@@ -980,6 +1279,8 @@ function TaskChat({ task, projects, onHistory }: { task: CeoTask; projects: CeoP
         onChange={setChanges}
         onSend={() => act("changes", { text: changes.trim() })}
         sending={acting === "changes"}
+        drafts={drafts}
+        autoFocus
         disabled={!canChange}
         placeholder={
           canChange ? t("ceo.changesPlaceholder") : busy ? t("ceo.busyHint") : task.status === "needsProject" ? t("ceo.pickProject") : t("ceo.closedHint")
