@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { cancelReceipt, finError, fmtDate, inr, MODE_LABEL, todayIso, useFinRefresh, useReceipts, type PayMode, type Receipt } from "@/api/fin";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { Badge, Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
@@ -160,35 +161,46 @@ export function Receipts() {
         <StatCard index={3} tone="blue" label="Total of list below" value={inr(stats.filtered)} icon={<IndianRupee className="size-4" />} loading={list.isLoading} />
       </div>
 
+      {/* Ekach oli: tabs, search ani Filters (project, mode, date). */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="w-full sm:w-64">
-          <Input value={q} placeholder="Search number, client, invoice, UTR" onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <ProjectSelect className="w-full sm:w-auto" value={project} onChange={setProject} allLabel="All projects" />
-        <Select className="w-full sm:w-auto" value={mode} onChange={(e) => setMode(e.target.value as PayMode | "")} aria-label="Mode">
-          <option value="">All modes</option>
-          {Object.entries(MODE_LABEL).map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </Select>
-        <div className="flex w-full items-center gap-1.5 text-xs text-muted sm:w-auto">
-          <span className="whitespace-nowrap">Date</span>
-          <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-          <span>–</span>
-          <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+        <Segmented
+          value={show}
+          onChange={setShow}
+          options={[
+            { value: "active", label: "Receipts", count: all.filter((r) => r.status === "active").length },
+            { value: "cancelled", label: "Cancelled", count: all.filter((r) => r.status === "cancelled").length },
+          ]}
+        />
+        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-60 sm:flex-none">
+            <Input value={q} placeholder="Search number, client, invoice, UTR" onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <FilterMenu
+            active={(project ? 1 : 0) + (mode ? 1 : 0) + (from || to ? 1 : 0)}
+            onReset={() => {
+              setProject("");
+              setMode("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
+            <Select value={mode} onChange={(e) => setMode(e.target.value as PayMode | "")} aria-label="Mode">
+              <option value="">All modes</option>
+              {Object.entries(MODE_LABEL).map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </Select>
+            <div className="flex items-center gap-1.5">
+              <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+              <span className="text-xs text-muted">–</span>
+              <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+            </div>
+          </FilterMenu>
         </div>
       </div>
-      <Segmented
-        className="mb-3"
-        value={show}
-        onChange={setShow}
-        options={[
-          { value: "active", label: "Receipts", count: all.filter((r) => r.status === "active").length },
-          { value: "cancelled", label: "Cancelled", count: all.filter((r) => r.status === "cancelled").length },
-        ]}
-      />
 
       {list.error ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />

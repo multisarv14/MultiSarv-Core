@@ -61,6 +61,7 @@ export const common = defineMessages({
   "act.viewAll": { en: "View all", hi: "सब देखें", mr: "सर्व पाहा", gu: "બધું જુઓ" },
   "act.clear": { en: "Clear", hi: "हटाएँ", mr: "काढा", gu: "દૂર કરો" },
   "word.all": { en: "All", hi: "सभी", mr: "सर्व", gu: "બધા" },
+  "word.filters": { en: "Filters", hi: "फ़िल्टर", mr: "फिल्टर", gu: "ફિલ્ટર" },
   "word.yes": { en: "Yes", hi: "हाँ", mr: "हो", gu: "હા" },
   "word.no": { en: "No", hi: "नहीं", mr: "नाही", gu: "ના" },
   "word.none": { en: "None", hi: "कोई नहीं", mr: "काहीही नाही", gu: "કોઈ નહીં" },

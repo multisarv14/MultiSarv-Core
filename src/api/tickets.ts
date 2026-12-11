@@ -99,10 +99,11 @@ const bump = () => changed.forEach((f) => f());
  * Dev Tickets (non-super): `listDevTickets` — server fakt allowed tickets deto
  * (project + assigned / raised / assign permission); badal / focus / 20s la taje.
  */
-export function useTickets(kind: TicketKind, scoped = false): Live<Ticket[]> {
+export function useTickets(kind: TicketKind, scoped = false, enabled = true): Live<Ticket[]> {
   const [state, setState] = useState<Live<Ticket[]>>({ data: null, error: null });
   useEffect(() => {
     setState({ data: null, error: null });
+    if (!enabled) return;
     if (kind === "dev" && scoped) {
       let alive = true;
       const load = () =>
@@ -125,7 +126,7 @@ export function useTickets(kind: TicketKind, scoped = false): Live<Ticket[]> {
       (snap) => setState({ data: snap.docs.map((d) => toTicket(d.id, d.data())), error: null }),
       (err) => setState({ data: null, error: errorMessage(err) }),
     );
-  }, [kind, scoped]);
+  }, [kind, scoped, enabled]);
   return state;
 }
 

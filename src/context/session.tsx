@@ -5,7 +5,7 @@ import {
   signOut,
   type User as FbUser,
 } from "firebase/auth";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { MenuKey } from "@/components/layout/nav";
@@ -92,12 +92,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       stopProfile?.();
       stopProfile = undefined;
       if (!user) return setSession({ status: "signedOut" });
-      // Test mode fakt super admin sathi — itaranna live la parat.
+      // Test mode fakt super admin ani Developer sathi — itaranna live la parat.
       if (TEST_MODE)
         user
           .getIdTokenResult()
-          .then((r) => r.claims.superAdmin !== true && setTestMode(false))
-          .catch(() => {});
+          .then(async (r) => {
+            if (r.claims.superAdmin === true) return;
+            const me = (await getDoc(doc(db, "admins", user.uid))).data();
+            const role = me?.roleId ? (await getDoc(doc(db, "roles", String(me.roleId)))).data() : undefined;
+            if (!isDevRoleName(role?.name)) setTestMode(false);
+          })
+          .catch(() => setTestMode(false));
       stopProfile = onSnapshot(
         doc(db, "admins", user.uid),
         (snap) => {
@@ -153,6 +158,30 @@ export function useAdmin(): AdminProfile {
 }
 
 export const isSuper = (p: AdminProfile | null | undefined) => p?.role === "superAdmin";
+
+/** Settings → Roles madhla "Developer" role (server `testEnv.ts` pan hech tapasto). */
+export const isDevRoleName = (name: unknown) => /develop/i.test(String(name ?? ""));
+
+/** User cha role (Settings → Roles) che naav — live. */
+export function useRoleName(p: AdminProfile | null | undefined) {
+  const roleId = p?.roleId ?? null;
+  const [name, setName] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    if (!roleId || !CORE.firebase) return;
+    return onSnapshot(
+      doc(core().db, "roles", roleId),
+      (snap) => setName({ id: roleId, name: String(snap.get("name") ?? "") }),
+      () => setName({ id: roleId, name: "" }),
+    );
+  }, [roleId]);
+  return roleId && name?.id === roleId ? name.name : null;
+}
+
+/** Live ⇄ Test option: super admin ani Developer. */
+export function useCanTest(p: AdminProfile | null | undefined) {
+  const role = useRoleName(p);
+  return isSuper(p) || (!!p?.active && isDevRoleName(role));
+}
 
 /** Ya project che menus — super admin `*`, access nasel tar null. */
 export function projectMenus(p: AdminProfile | null | undefined, projectId: string): string[] | null {

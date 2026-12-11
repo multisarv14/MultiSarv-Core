@@ -3,7 +3,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useCompany } from "@/context/company";
-import { canModule, isSuper, signOutAll, useAdmin } from "@/context/session";
+import { canModule, isSuper, signOutAll, useAdmin, useCanTest } from "@/context/session";
 import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
@@ -68,6 +68,7 @@ function Group({ item, open, onToggle, onNavigate }: { item: MasterNavItem; open
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const me = useAdmin();
   const company = useCompany();
+  const canTest = useCanTest(me);
   const nav = MASTER_NAV.filter((n) => (n.module ? canModule(me, n.module, "view") : !n.superOnly || isSuper(me)));
   const brand = company?.name || "Multisarv";
   const { pathname } = useLocation();
@@ -109,7 +110,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </nav>
 
-      {isSuper(me) && (
+      {canTest && (
         <div className="shrink-0">
           <TestModeSwitch />
         </div>

@@ -3,14 +3,14 @@
  *
  * - CORE_ENV=test → `shared.ts` cha `db` = Firestore `test` database. Pratyek callable la `testApi`
  *   madhun chalavto (`{ fn, data }`), mhanun 100+ functions punha deploy karayla nakot.
- * - Fakt super admin (token claim). Live / dusrya projects la badal karnare functions (`LIVE_ONLY`)
+ * - Super admin (token claim) ani "Developer" role che users. Dummy data reset fakt super admin. Live / dusrya projects la badal karnare functions (`LIVE_ONLY`)
  *   test madhe band; push / email `test_outbox` madhe jatat.
  * - Dummy data (`testSeed`): live madhun fakt paya (admins, roles, projects, settings) VACHTO,
  *   baki data banavat. Live madhe kahich lihit nahi.
  */
 import "./testFlag.js";
 
-import { type Firestore } from "firebase-admin/firestore";
+import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
@@ -61,6 +61,16 @@ export const LIVE_ONLY = new Set([
 type Callable = { run: (req: CallableRequest<unknown>) => Promise<unknown>; __endpoint?: { callableTrigger?: unknown } };
 
 const isSuper = (req: CallableRequest<unknown>) => req.auth?.token.superAdmin === true;
+
+/** Role che naav "Developer" (Settings → Roles) asnara active Core User — live madhun vachto. */
+const DEV_ROLE = /develop/i;
+async function isDeveloper(uid: string) {
+  const live = getFirestore();
+  const me = (await live.doc(`admins/${uid}`).get()).data();
+  if (!me || me.active === false || typeof me.roleId !== "string" || !me.roleId) return false;
+  const role = (await live.doc(`roles/${me.roleId}`).get()).data();
+  return DEV_ROLE.test(String(role?.name ?? ""));
+}
 
 const test = db as Firestore;
 
@@ -119,8 +129,11 @@ export const testApi = onCall<{ fn?: string; data?: Record<string, unknown> }>(
   { invoker: "public", timeoutSeconds: 540, memory: "1GiB", maxInstances: 5 },
   async (req) => {
     if (!req.auth) throw new HttpsError("unauthenticated", "core.err.signIn");
-    if (!isSuper(req)) throw new HttpsError("permission-denied", "core.err.testSuperOnly");
     const fn = String(req.data?.fn ?? "");
+    // Test mode: super admin ani Developer. Dummy data reset / clear fakt super admin.
+    const sup = isSuper(req);
+    if (!sup && !(await isDeveloper(req.auth.uid))) throw new HttpsError("permission-denied", "core.err.testSuperOnly");
+    if (!sup && (fn === "testSeed" || fn === "testClear")) throw new HttpsError("permission-denied", "core.err.testSuperOnly");
     if (LIVE_ONLY.has(fn)) throw new HttpsError("failed-precondition", "core.err.liveOnly");
     if (OWN[fn]) return OWN[fn](req as CallableRequest<{ fn: string; data?: Record<string, unknown> }>);
     const target = core[fn] as Callable | undefined;
