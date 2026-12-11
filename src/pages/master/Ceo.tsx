@@ -752,7 +752,7 @@ function ChatInput({
         }}
         className={cn(
           "relative rounded-3xl border bg-surface shadow-card transition-all duration-200",
-          "focus-within:border-accent focus-within:shadow-[0_0_0_4px_var(--ring),0_8px_24px_-12px_rgb(0_0_0/0.25)]",
+          "focus-within:border-accent/40 focus-within:shadow-[0_6px_24px_-10px_rgb(0_0_0/0.18)]",
           drag ? "border-accent border-dashed bg-accent/5" : "border-border",
           disabled && "opacity-60",
         )}
@@ -773,6 +773,7 @@ function ChatInput({
           disabled={disabled}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
+          style={{ outline: "none" }}
           onPaste={(e) => {
             if (e.clipboardData.files.length) {
               e.preventDefault();
@@ -944,7 +945,7 @@ function NewChat({
             aria-label={t("ceo.projects.title")}
             className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
           >
-            <option value="">{t("ceo.autoProject")}</option>
+            <option value="">{t("ceo.selectProject")}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

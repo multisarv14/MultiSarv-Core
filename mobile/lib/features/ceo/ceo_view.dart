@@ -273,10 +273,9 @@ class _ComposerState extends State<_Composer> {
         decoration: BoxDecoration(
           color: Wa.surface(context),
           borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: focused ? Wa.accent : Wa.border(context), width: focused ? 1.5 : 1),
+          border: Border.all(color: focused ? Wa.accent.withValues(alpha: .4) : Wa.border(context)),
           boxShadow: [
-            if (focused) BoxShadow(color: Wa.accent.withValues(alpha: .18), blurRadius: 0, spreadRadius: 4),
-            BoxShadow(color: Colors.black.withValues(alpha: .06), blurRadius: 14, offset: const Offset(0, 4)),
+            BoxShadow(color: Colors.black.withValues(alpha: focused ? .09 : .05), blurRadius: focused ? 20 : 12, offset: const Offset(0, 4)),
           ],
         ),
         padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
@@ -606,7 +605,7 @@ class _NewChatState extends State<_NewChat> {
                   isDense: true,
                   style: TextStyle(fontSize: 12, color: Wa.text(context)),
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('Auto — detect project')),
+                    const DropdownMenuItem(value: null, child: Text('Select project')),
                     for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
                   ],
                   onChanged: (v) => setState(() => _project = v),

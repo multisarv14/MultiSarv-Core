@@ -258,6 +258,7 @@ export const ceoMsgs = defineMessages({
     gu: "CEO હજી આના પર કામ કરે છે — પૂરું થવા દો.",
   },
   // ── Chat layout ──
+  "ceo.selectProject": { en: "Select project", hi: "प्रोजेक्ट चुनें", mr: "प्रोजेक्ट निवडा", gu: "પ્રોજેક્ટ પસંદ કરો" },
   "ceo.attach": { en: "Attach files", hi: "फ़ाइलें जोड़ें", mr: "फाइल्स जोडा", gu: "ફાઇલો જોડો" },
   "ceo.dropHere": { en: "Drop files to attach", hi: "जोड़ने के लिए फ़ाइलें यहाँ छोड़ें", mr: "जोडायला फाइल्स इथे सोडा", gu: "જોડવા ફાઇલો અહીં મૂકો" },
   "ceo.newChat": { en: "New chat", hi: "नई चैट", mr: "नवीन चॅट", gu: "નવી ચેટ" },
