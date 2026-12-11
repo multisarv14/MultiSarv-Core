@@ -107,7 +107,7 @@ function Collapsible({ text, children, className }: { text: string; children: Re
   const [open, setOpen] = useState(false);
   return (
     <div className={className}>
-      <div className={cn("relative", long && !open && "max-h-40 overflow-hidden")}>
+      <div className={cn("relative", long && !open && "max-h-36 overflow-hidden")}>
         {children}
         {long && !open && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-surface-2 to-transparent" />}
       </div>
@@ -183,9 +183,9 @@ function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolea
   if (c.type === "comment") {
     const mine = c.by?.uid === me;
     return (
-      <li className={cn("flex gap-2.5", mine && "flex-row-reverse")}>
+      <li className="flex gap-2.5">
         <Avatar name={c.by?.name ?? "?"} seed={c.by?.uid} size="sm" />
-        <div className={cn("min-w-0 max-w-[85%]", mine && "flex flex-col items-end")}>
+        <div className="min-w-0 flex-1">
           <p className="text-xs">
             <span className="font-semibold">{c.by?.name}</span>{" "}
             <span className="text-muted" title={dateTime(c.at)}>
@@ -534,7 +534,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
           ) : comments.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted">{t("tickets.d.empty")}</p>
           ) : (
-            <ol className="mx-auto max-w-3xl space-y-4">
+            <ol className="space-y-4">
               {comments.map((c) => (
                 <Entry key={c.id} c={c} me={me.uid} latest={c.id === latestId} />
               ))}
@@ -562,7 +562,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               ))}
             </div>
           )}
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
+          <div className="flex items-end gap-2">
             <input
               ref={picker}
               type="file"
@@ -589,8 +589,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                 maxLength={2000}
                 onChange={setText}
                 placeholder={t("tickets.commentPlaceholder")}
-                className="max-h-40 min-h-11 resize-none"
-                rows={2}
+                className="max-h-32 min-h-11 resize-none"
+                rows={1}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
                 }}
