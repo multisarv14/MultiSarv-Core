@@ -16,10 +16,28 @@ export interface EnvSwitchDetail {
   y: number;
 }
 
-export const TEST_MODE = typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "test";
+/** `/test/` var chalnara build (prod `/`). Test mode fakt ithech — URL madhe nehami `/test`. */
+export const IS_TEST_BUILD = import.meta.env.BASE_URL !== "/";
+const TEST_BASE = "/test/";
 
-/** Nivad save → reload (juna cache / listeners rahat nahit). */
+/** Prod madhun test mode → tech page `/test/...` var (test build cha test mode ON). */
+function goToTestBuild(animate: boolean) {
+  localStorage.setItem(`coreEnv:${TEST_BASE}`, "test");
+  if (animate) sessionStorage.setItem(`coreEnvArrive:${TEST_BASE}`, "test");
+  location.assign(TEST_BASE.replace(/\/$/, "") + location.pathname + location.search + location.hash);
+}
+
+// Juna nivad: prod build madhe test mode save asel tar `/test/...` var halva.
+if (!IS_TEST_BUILD && typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "test") {
+  localStorage.removeItem(KEY);
+  goToTestBuild(false);
+}
+
+export const TEST_MODE = IS_TEST_BUILD && typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "test";
+
+/** Nivad save → reload (juna cache / listeners rahat nahit). Prod var Test → `/test/...`. */
 export function commitTestMode(on: boolean, animate = false) {
+  if (on && !IS_TEST_BUILD) return goToTestBuild(animate);
   if (on) localStorage.setItem(KEY, "test");
   else localStorage.removeItem(KEY);
   if (animate) sessionStorage.setItem(ARRIVE_KEY, on ? "test" : "live");

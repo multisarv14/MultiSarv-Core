@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -42,31 +42,35 @@ export function Modal({
   useOverlay(open, onClose);
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-      <div className="animate-fade absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6">
+      <div className="animate-fade absolute inset-0 bg-slate-950/45 backdrop-blur-[3px]" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
         className={cn(
-          "animate-pop relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-border bg-surface shadow-pop sm:rounded-2xl",
-          size === "sm" && "sm:max-w-sm",
-          size === "md" && "sm:max-w-md",
+          "animate-pop relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-pop sm:rounded-xl",
+          size === "sm" && "sm:max-w-md",
+          size === "md" && "sm:max-w-lg",
           size === "lg" && "sm:max-w-2xl",
           size === "xl" && "sm:max-w-5xl",
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
-          <div>
-            <h2 className="text-base font-semibold">{title}</h2>
-            {description && <p className="mt-0.5 text-xs text-muted">{description}</p>}
+        {/* Mobile var bottom sheet — varti chhoti handle. */}
+        <span aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border sm:hidden" />
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 pt-4 pb-4 sm:pt-5">
+          <div className="min-w-0">
+            <h2 className="text-lg leading-snug font-semibold tracking-tight">{title}</h2>
+            {description && <p className="mt-1 text-sm leading-relaxed text-muted">{description}</p>}
           </div>
-          <Button variant="ghost" size="icon" className="-mr-2 -mt-1 size-8" onClick={onClose} aria-label={t("act.close")}>
+          <Button variant="ghost" size="icon" className="-mt-1 -mr-2 size-8 shrink-0 text-muted hover:text-text" onClick={onClose} aria-label={t("act.close")}>
             <X className="size-4" />
           </Button>
         </div>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
         {footer && (
-          <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3.5">{footer}</div>
+          <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-border bg-surface-2/50 px-6 py-4 sm:flex-row sm:flex-wrap sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">
+            {footer}
+          </div>
         )}
       </div>
     </div>,
@@ -95,19 +99,16 @@ export function Drawer({
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-0 z-40">
-      <div className="animate-fade absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="animate-fade absolute inset-0 bg-slate-950/40 backdrop-blur-[3px]" onClick={onClose} />
       <aside
         role="dialog"
         aria-modal="true"
-        className={cn(
-          "animate-slide-in absolute inset-y-0 right-0 flex w-full flex-col border-l border-border bg-bg shadow-pop",
-          width,
-        )}
+        className={cn("animate-slide-in absolute inset-y-0 right-0 flex w-full flex-col border-l border-border bg-bg shadow-pop", width)}
       >
-        <header className="flex items-start justify-between gap-3 border-b border-border bg-surface px-5 py-4">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-surface px-6 py-4">
           <div className="min-w-0">
-            <div className="truncate text-base font-semibold">{title}</div>
-            {subtitle && <div className="mt-0.5 truncate text-xs text-muted">{subtitle}</div>}
+            <div className="truncate text-lg leading-snug font-semibold tracking-tight">{title}</div>
+            {subtitle && <div className="mt-0.5 truncate text-sm text-muted">{subtitle}</div>}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {actions}
@@ -116,7 +117,7 @@ export function Drawer({
             </Button>
           </div>
         </header>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
       </aside>
     </div>,
     document.body,
@@ -168,10 +169,24 @@ export function ConfirmDialog({
         </>
       }
     >
-      {description && <p className="text-sm leading-relaxed text-muted">{description}</p>}
+      {description && (
+        <div className="flex gap-4">
+          <span
+            className={cn(
+              "flex size-10 shrink-0 items-center justify-center rounded-full",
+              tone === "danger" ? "bg-rose-500/10 text-rose-600" : tone === "success" ? "bg-emerald-500/10 text-emerald-600" : "bg-accent/10 text-accent",
+            )}
+          >
+            {tone === "danger" ? <AlertTriangle className="size-5" /> : tone === "success" ? <CheckCircle2 className="size-5" /> : <Info className="size-5" />}
+          </span>
+          <div className="min-w-0 flex-1 pt-0.5">
+            <p className="text-sm leading-relaxed text-muted">{description}</p>
+          </div>
+        </div>
+      )}
       {withReason && (
         <Textarea
-          className="mt-3"
+          className="mt-4"
           autoFocus
           value={reason}
           maxLength={300}

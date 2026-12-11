@@ -9,13 +9,15 @@ import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-import { Avatar, Badge, Button, Spinner } from "../ui/primitives";
+import { Avatar, Button, Spinner } from "../ui/primitives";
 import { ChatDock } from "../chat/lazy";
 import { CallLayer } from "../chat/lazy";
-import { Backdrop } from "./Backdrop";
 import { CoreNotificationBell } from "./CoreNotificationBell";
 import { LanguageMenu } from "./LanguageMenu";
 import { MASTER_NAV, type MasterNavItem } from "./masterNav";
+import { HeaderTitle, matchNav, TitleSlotProvider } from "./PageTitle";
+
+const FLAT_NAV = MASTER_NAV.flatMap((n) => [n, ...(n.children ?? [])]);
 
 const linkCls = (active: boolean) =>
   cn(
@@ -99,13 +101,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <nav ref={navRef} className="min-h-0 flex-1 overscroll-contain space-y-0.5 overflow-y-auto scroll-smooth">
         {nav.map((n) =>
           n.children ? (
-            <Group
-              key={n.to}
-              item={n}
-              open={openGroup === n.to}
-              onToggle={() => setOpenGroup((g) => (g === n.to ? null : n.to))}
-              onNavigate={onNavigate}
-            />
+            <Group key={n.to} item={n} open={openGroup === n.to} onToggle={() => setOpenGroup((g) => (g === n.to ? null : n.to))} onNavigate={onNavigate} />
           ) : (
             <Item key={n.to} item={n} onNavigate={onNavigate} />
           ),
@@ -133,67 +129,65 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
 /** Master panel layout — project shell (AppShell) sarkhach, pan Multisarv level che menus. */
 export function MasterShell() {
-  const me = useAdmin();
+  const company = useCompany();
   const { theme, toggle } = useTheme();
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
+  const pageLabel = matchNav(FLAT_NAV, location.pathname)?.label;
 
   useEffect(() => setMobileNav(false), [location.pathname]);
 
   return (
-    <div className="relative isolate flex min-h-full">
-      <Backdrop fixed />
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl lg:block">
-        <Sidebar />
-      </aside>
+    <TitleSlotProvider>
+      <div className="relative isolate flex min-h-full bg-bg">
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-surface lg:block">
+          <Sidebar />
+        </aside>
 
-      {mobileNav && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="animate-fade absolute inset-0 bg-black/50" onClick={() => setMobileNav(false)} />
-          <aside className="animate-slide-in absolute inset-y-0 left-0 w-[min(18rem,calc(100vw-4rem))] border-r border-border bg-bg/90 backdrop-blur-xl">
-            <Button variant="ghost" size="icon" className="absolute top-3 -right-12 bg-surface" onClick={() => setMobileNav(false)}>
-              <X className="size-4" />
-            </Button>
-            <Sidebar onNavigate={() => setMobileNav(false)} />
-          </aside>
-        </div>
-      )}
-
-      <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-bg/50 px-4 backdrop-blur-xl sm:px-6">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
-            <Menu className="size-5" />
-          </Button>
-          {isSuper(me) && (
-            <Badge tone="violet" className="hidden sm:inline-flex">
-              {t("access.role.superAdmin")}
-            </Badge>
-          )}
-          <div className="ml-auto flex items-center gap-1">
-            <LanguageMenu />
-            <CoreNotificationBell />
-            <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
-              {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            </Button>
+        {mobileNav && (
+          <div className="fixed inset-0 z-40 lg:hidden">
+            <div className="animate-fade absolute inset-0 bg-black/50" onClick={() => setMobileNav(false)} />
+            <aside className="animate-slide-in absolute inset-y-0 left-0 w-[min(18rem,calc(100vw-4rem))] border-r border-border bg-surface">
+              <Button variant="ghost" size="icon" className="absolute top-3 -right-12 bg-surface" onClick={() => setMobileNav(false)}>
+                <X className="size-4" />
+              </Button>
+              <Sidebar onNavigate={() => setMobileNav(false)} />
+            </aside>
           </div>
-        </header>
+        )}
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-[calc(1.5rem+var(--dock-space,0px))] sm:px-6 lg:px-8">
-          <Suspense
-            fallback={
-              <div className="flex h-64 items-center justify-center">
-                <Spinner />
-              </div>
-            }
-          >
-            <div key={location.pathname} className="animate-rise">
-              <Outlet />
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur sm:px-6">
+            <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
+              <Menu className="size-5" />
+            </Button>
+            <HeaderTitle fallback={pageLabel ? t(pageLabel) : company?.name || "Multisarv"} />
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <LanguageMenu />
+              <CoreNotificationBell />
+              <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
+                {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              </Button>
             </div>
-          </Suspense>
-        </main>
+          </header>
+
+          <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-[calc(1.5rem+var(--dock-space,0px))] sm:px-6 lg:px-8">
+            <Suspense
+              fallback={
+                <div className="flex h-64 items-center justify-center">
+                  <Spinner />
+                </div>
+              }
+            >
+              <div key={location.pathname} className="animate-rise">
+                <Outlet />
+              </div>
+            </Suspense>
+          </main>
+        </div>
+        <ChatDock />
+        <CallLayer />
       </div>
-      <ChatDock />
-      <CallLayer />
-    </div>
+    </TitleSlotProvider>
   );
 }

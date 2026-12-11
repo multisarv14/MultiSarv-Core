@@ -5,7 +5,6 @@ import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { ChatDock } from "@/components/chat/lazy";
 import { CallLayer } from "@/components/chat/lazy";
-import { Backdrop } from "@/components/layout/Backdrop";
 import { LanguageMenu } from "@/components/layout/LanguageMenu";
 import { EVERMIND_NAV, evermindMenuForPath } from "@/components/layout/nav";
 import { ProjectSwitcher } from "@/components/layout/ProjectSwitcher";
@@ -15,6 +14,7 @@ import { isSuper, signOutAll, useAdmin } from "@/context/session";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { HeaderTitle, matchNav, TitleSlotProvider } from "@/components/layout/PageTitle";
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { project, menus } = useProject();
@@ -30,28 +30,30 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {groups.map((g) => (
           <div key={g}>
             <p className="px-3 pb-1 text-[10px] font-semibold tracking-wider text-muted/80 uppercase">{t(g)}</p>
-            {nav.filter((n) => n.group === g).map((n) => (
-              <NavLink
-                key={n.to}
-                to={`/e/${project.id}/${n.to}`}
-                end={n.to === ""}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  cn(
-                    "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
-                    isActive ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-                    <n.icon className="size-4 transition-transform group-hover:scale-110" />
-                    <span className="flex-1">{t(n.label)}</span>
-                  </>
-                )}
-              </NavLink>
-            ))}
+            {nav
+              .filter((n) => n.group === g)
+              .map((n) => (
+                <NavLink
+                  key={n.to}
+                  to={`/e/${project.id}/${n.to}`}
+                  end={n.to === ""}
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    cn(
+                      "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
+                      isActive ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
+                    )
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
+                      <n.icon className="size-4 transition-transform group-hover:scale-110" />
+                      <span className="flex-1">{t(n.label)}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
           </div>
         ))}
       </nav>
@@ -105,6 +107,13 @@ export function EverMindShell() {
   const qc = useQueryClient();
   const fetching = useIsFetching({ queryKey: [project.id] });
   const location = useLocation();
+  const pageLabel = matchNav(
+    EVERMIND_NAV.map((n) => ({
+      ...n,
+      to: `/e/${project.id}${n.to ? `/${n.to}` : ""}`,
+    })),
+    location.pathname,
+  )?.label;
 
   useEffect(() => setMobileNav(false), [location.pathname]);
 
@@ -116,7 +125,9 @@ export function EverMindShell() {
       <EmptyState
         icon={<ExternalLink className="size-5" />}
         title={t("em.setup.title")}
-        description={t(isSuper(me) ? "em.setup.descSuper" : "em.setup.desc", { name: project.name })}
+        description={t(isSuper(me) ? "em.setup.descSuper" : "em.setup.desc", {
+          name: project.name,
+        })}
         action={
           isSuper(me) ? (
             <Link to={`/projects/${project.id}`}>
@@ -135,61 +146,59 @@ export function EverMindShell() {
   );
 
   return (
-    <div className="relative isolate flex min-h-full" style={{ ["--accent" as string]: project.accent }}>
-      <Backdrop fixed />
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl lg:block">
-        <Sidebar />
-      </aside>
+    <TitleSlotProvider>
+      <div className="relative isolate flex min-h-full bg-bg" style={{ ["--accent" as string]: project.accent }}>
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-surface lg:block">
+          <Sidebar />
+        </aside>
 
-      {mobileNav && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="animate-fade absolute inset-0 bg-black/50" onClick={() => setMobileNav(false)} />
-          <aside className="animate-slide-in absolute inset-y-0 left-0 w-[min(18rem,calc(100vw-4rem))] border-r border-border bg-bg/90 backdrop-blur-xl">
-            <Button variant="ghost" size="icon" className="absolute top-3 -right-12 bg-surface" onClick={() => setMobileNav(false)}>
-              <X className="size-4" />
-            </Button>
-            <Sidebar onNavigate={() => setMobileNav(false)} />
-          </aside>
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-bg/50 px-4 backdrop-blur-xl sm:px-6">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
-            <Menu className="size-5" />
-          </Button>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{project.name}</p>
-            {project.apiUrl && <p className="truncate font-mono text-[11px] text-muted">{project.apiUrl.replace(/^https?:\/\//, "")}</p>}
+        {mobileNav && (
+          <div className="fixed inset-0 z-40 lg:hidden">
+            <div className="animate-fade absolute inset-0 bg-black/50" onClick={() => setMobileNav(false)} />
+            <aside className="animate-slide-in absolute inset-y-0 left-0 w-[min(18rem,calc(100vw-4rem))] border-r border-border bg-surface">
+              <Button variant="ghost" size="icon" className="absolute top-3 -right-12 bg-surface" onClick={() => setMobileNav(false)}>
+                <X className="size-4" />
+              </Button>
+              <Sidebar onNavigate={() => setMobileNav(false)} />
+            </aside>
           </div>
-          <div className="ml-auto flex items-center gap-1">
-            <LanguageMenu />
-            <Button variant="ghost" size="icon" title={t("shell.refresh")} onClick={refresh}>
-              <RefreshCw className={cn("size-4", fetching > 0 && "animate-spin")} />
-            </Button>
-            <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
-              {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            </Button>
-          </div>
-        </header>
+        )}
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-[calc(1.5rem+var(--dock-space,0px))] sm:px-6 lg:px-8">
-          <Suspense
-            fallback={
-              <div className="flex h-64 items-center justify-center">
-                <Spinner />
-              </div>
-            }
-          >
-            <div key={location.pathname} className="animate-rise">
-              {body}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur sm:px-6">
+            <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
+              <Menu className="size-5" />
+            </Button>
+            <HeaderTitle fallback={pageLabel ? t(pageLabel) : project.name} sub={project.name} />
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <LanguageMenu />
+              <Button variant="ghost" size="icon" title={t("shell.refresh")} onClick={refresh}>
+                <RefreshCw className={cn("size-4", fetching > 0 && "animate-spin")} />
+              </Button>
+              <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
+                {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              </Button>
             </div>
-          </Suspense>
-        </main>
-      </div>
+          </header>
 
-      <ChatDock />
-      <CallLayer />
-    </div>
+          <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-[calc(1.5rem+var(--dock-space,0px))] sm:px-6 lg:px-8">
+            <Suspense
+              fallback={
+                <div className="flex h-64 items-center justify-center">
+                  <Spinner />
+                </div>
+              }
+            >
+              <div key={location.pathname} className="animate-rise">
+                {body}
+              </div>
+            </Suspense>
+          </main>
+        </div>
+
+        <ChatDock />
+        <CallLayer />
+      </div>
+    </TitleSlotProvider>
   );
 }

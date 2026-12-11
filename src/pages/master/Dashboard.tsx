@@ -6,7 +6,7 @@ import { cachedQueues, fetchProjectQueues, projectQueueItems } from "@/component
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { TestModeToggle } from "@/components/layout/TestMode";
 import { CountUp, rise } from "@/components/ui/motion";
-import { StatCard } from "@/components/ui/data";
+import { PageHeader, StatCard } from "@/components/ui/data";
 import { Badge, Card, CardHeader, Skeleton } from "@/components/ui/primitives";
 import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
@@ -102,35 +102,51 @@ export function Dashboard() {
   const projects = useVisibleProjects(me);
   const { admins } = useAdmins(sup);
   const company = useCompany();
-  const first = (me.name || me.email).split(/[\s@]/)[0];
 
   const shortcuts = [
     { to: "/settings/users", icon: Users, label: "master.nav.users" as const },
-    { to: "/settings/access", icon: KeyRound, label: "master.nav.access" as const },
-    { to: "/settings/company", icon: Building2, label: "master.nav.company" as const },
+    {
+      to: "/settings/access",
+      icon: KeyRound,
+      label: "master.nav.access" as const,
+    },
+    {
+      to: "/settings/company",
+      icon: Building2,
+      label: "master.nav.company" as const,
+    },
   ];
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm text-muted">
-            {t("access.home.greeting", { name: first })} <span className="animate-wave">👋</span>
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-            <span className="text-shine">{company?.name || t("home.title")}</span>
-          </h1>
-        </div>
-        {/* Test mode fakt super admin sathi. */}
-        {sup && <TestModeToggle />}
-      </div>
+      {/* Title header madhe; Test mode fakt super admin sathi. */}
+      <PageHeader title={t("master.nav.dashboard")} description={company?.name || t("home.title")} actions={sup ? <TestModeToggle /> : undefined} />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard index={0} label={t("master.nav.projects")} icon={<FolderKanban className="size-4" />} value={<CountUp value={projects.length} format={num} />} />
+        <StatCard
+          index={0}
+          label={t("master.nav.projects")}
+          icon={<FolderKanban className="size-4" />}
+          value={<CountUp value={projects.length} format={num} />}
+        />
         {sup ? (
           <>
-            <StatCard index={1} tone="green" label={t("access.stat.active")} icon={<ShieldCheck className="size-4" />} loading={!admins} value={<CountUp value={admins?.filter((a) => a.active).length ?? 0} format={num} />} />
-            <StatCard index={2} tone="violet" label={t("access.stat.supers")} icon={<Crown className="size-4" />} loading={!admins} value={<CountUp value={admins?.filter((a) => a.role === "superAdmin").length ?? 0} format={num} />} />
+            <StatCard
+              index={1}
+              tone="green"
+              label={t("access.stat.active")}
+              icon={<ShieldCheck className="size-4" />}
+              loading={!admins}
+              value={<CountUp value={admins?.filter((a) => a.active).length ?? 0} format={num} />}
+            />
+            <StatCard
+              index={2}
+              tone="violet"
+              label={t("access.stat.supers")}
+              icon={<Crown className="size-4" />}
+              loading={!admins}
+              value={<CountUp value={admins?.filter((a) => a.role === "superAdmin").length ?? 0} format={num} />}
+            />
           </>
         ) : (
           <StatCard index={1} tone="blue" label={t("access.editor.role")} icon={<ShieldCheck className="size-4" />} value={t("access.role.admin")} />
