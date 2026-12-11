@@ -138,6 +138,7 @@ export function DataTable<T>({
   empty,
   footer,
   card,
+  rowClass,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -148,6 +149,8 @@ export function DataTable<T>({
   footer?: ReactNode;
   /** Dila tar mobile (md khali) var table aivaji pratyek row ek card. */
   card?: (row: T) => ReactNode;
+  /** Row highlight (udaharanartha adhurya / na-jodlela data). */
+  rowClass?: (row: T) => string | undefined;
 }) {
   return (
     <Card className="overflow-hidden">
@@ -164,7 +167,7 @@ export function DataTable<T>({
                 <li
                   key={rowKey(row)}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={cn("p-4", onRowClick && "cursor-pointer active:bg-surface-2/70")}
+                  className={cn("p-4", onRowClick && "cursor-pointer active:bg-surface-2/70", rowClass?.(row))}
                 >
                   {card(row)}
                 </li>
@@ -205,7 +208,7 @@ export function DataTable<T>({
                   <tr
                     key={rowKey(row)}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    className={cn("group transition-colors", onRowClick && "cursor-pointer hover:bg-surface-2/70")}
+                    className={cn("group transition-colors", onRowClick && "cursor-pointer hover:bg-surface-2/70", rowClass?.(row))}
                   >
                     {columns.map((c) => (
                       <td

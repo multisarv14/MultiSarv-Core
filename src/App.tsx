@@ -56,6 +56,7 @@ const RegistryDashboard = page(() => import("./pages/master/registry/Dashboard")
 const RegistryProjects = page(() => import("./pages/master/registry/Projects"), "RegistryProjects");
 const RegistryProject = page(() => import("./pages/master/registry/Project360"), "RegistryProject");
 const RegistryPending = page(() => import("./pages/master/registry/Pending"), "RegistryPending");
+const RegistryReport = page(() => import("./pages/master/registry/Report"), "RegistryReport");
 const RegistryIntegrations = page(() => import("./pages/master/registry/Integrations"), "RegistryIntegrations");
 const RegistryHistory = page(() => import("./pages/master/registry/History"), "RegistryHistory");
 const InvoicePrint = page(() => import("./pages/master/finance/Print"), "InvoicePrint");
@@ -110,6 +111,7 @@ const router = createBrowserRouter([
               { path: "/registry/projects", element: <RegistryProjects /> },
               { path: "/registry/projects/:id", element: <RegistryProject /> },
               { path: "/registry/pending", element: <RegistryPending /> },
+              { path: "/registry/report", element: <RegistryReport /> },
               { path: "/registry/integrations", element: <RegistryIntegrations /> },
               { path: "/registry/history", element: <RegistryHistory /> },
             ],
