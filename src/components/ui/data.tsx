@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowDownRight, ArrowUpRight, RefreshCw } from "lucide-r
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { useTitleSlot } from "@/components/layout/PageTitle";
+import { useTitleSlot, useWide } from "@/components/layout/PageTitle";
 import { t } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { num } from "@/lib/format";
@@ -262,8 +262,9 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
 }
 
 export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
-  const slot = useTitleSlot();
-  // Shell madhe: title + description header madhe; actions page var ujvikade.
+  const { title: slot, actions: actionSlot } = useTitleSlot();
+  const wide = useWide();
+  // Shell madhe: title + description header madhe; buttons pan header madhe (mobile var page var).
   if (slot)
     return (
       <>
@@ -278,7 +279,8 @@ export function PageHeader({ title, description, actions }: { title: ReactNode; 
           </div>,
           slot,
         )}
-        {actions && <div className="mb-5 flex flex-wrap items-center justify-end gap-2">{actions}</div>}
+        {actions &&
+          (wide && actionSlot ? createPortal(actions, actionSlot) : <div className="mb-4 flex flex-wrap items-center justify-end gap-2">{actions}</div>)}
       </>
     );
   return (
