@@ -447,7 +447,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       return;
   }
   if (to) {
-    await ref.update({ status: to, updatedAt: now() });
+    await ref.update({ status: to, updatedBy: CEO_PERSON, updatedAt: now() });
     await log(ref, CEO_PERSON, { type: "status", from: t.status, to });
   }
   await ceoSay(ref, text);
@@ -554,7 +554,7 @@ export const updateTicket = callable<{
       ...(req.data.priority !== undefined && { priority: priorityOf(req.data.priority) }),
       ...(req.data.module !== undefined && { module: await moduleOf(projectId, req.data.module) }),
     };
-    await ref.update({ ...patch, updatedAt: now() });
+    await ref.update({ ...patch, updatedBy: by, updatedAt: now() });
     await log(ref, by, { type: "edit" });
 
     // Kay badalla — notification sathi.
@@ -586,7 +586,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   }
   // CEO kadun kadhla — tyacha preview / adaklela kaam radd (kaam chalu asel tar adhi sampu dya).
   if (prev === CEO_UID) await stopCeo(data, me, "reassign");
-  await ref.update({ assignedTo: next, updatedAt: now() });
+  await ref.update({ assignedTo: next, updatedBy: by, updatedAt: now() });
   const before = data.assignedTo as Person | null;
   await log(ref, by, { type: "assign", from: before?.name, to: next?.name });
   const line = !next
@@ -625,7 +625,7 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
     if (!NEXT[cur]?.includes(to)) fail("failed-precondition", "badStatusMove");
-    tx.update(ref, { status: to, updatedAt: now() });
+    tx.update(ref, { status: to, updatedBy: by, updatedAt: now() });
     return cur;
   });
   await log(ref, by, { type: "status", from, to });
@@ -663,7 +663,7 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
   const started = await db.runTransaction(async (tx) => {
     const cur = await tx.get(ref);
     const auto = cur.get("status") === "open" && (cur.get("assignedTo") as Person | null)?.uid === uid;
-    tx.update(ref, auto ? { status: "inProcess" satisfies Status, updatedAt: now() } : { updatedAt: now() });
+    tx.update(ref, auto ? { status: "inProcess" satisfies Status, updatedBy: by, updatedAt: now() } : { updatedAt: now() });
     return auto;
   });
   if (started) await log(ref, by, { type: "status", from: "open", to: "inProcess" });
