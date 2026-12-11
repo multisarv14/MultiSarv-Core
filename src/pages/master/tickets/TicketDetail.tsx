@@ -1,17 +1,43 @@
-import { ArrowRight, ChevronRight, CircleDot, MessageSquare, Pencil, PlusCircle, Send, UserPlus } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleDot,
+  Pencil,
+  PlusCircle,
+  RotateCcw,
+  Send,
+  CheckCircle2,
+  UserPlus,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
-import { addTicketComment, KIND_META, useTicket, useTicketComments, useTicketPeople, type TicketComment, type TicketKind } from "@/api/tickets";
+import {
+  addTicketComment,
+  KIND_META,
+  setTicketStatus,
+  useTicket,
+  useTicketComments,
+  useTicketPeople,
+  useTickets,
+  type Ticket,
+  type TicketComment,
+  type TicketKind,
+  type TicketStatus,
+} from "@/api/tickets";
 import { MentionText, MentionTextarea, mentionsIn } from "@/components/MentionTextarea";
-import { rise } from "@/components/ui/motion";
 import { ErrorState } from "@/components/ui/data";
-import { Avatar, Button, Card, CardHeader, EmptyState, KV, Skeleton } from "@/components/ui/primitives";
-import { useAdmin } from "@/context/session";
+import { ConfirmDialog } from "@/components/ui/overlay";
+import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
+import { isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
+import { cn } from "@/lib/utils";
 
 import {
   AssignModal,
@@ -27,22 +53,113 @@ import {
   useTicketPerms,
 } from "./shared";
 
-/** Comments / Updates thread madhli ek nond. */
-function Entry({ c, index, me }: { c: TicketComment; index: number; me: string }) {
+// ── Small helpers ────────────────────────────────────────────────────
+
+/** Comment text → paragraphs and bullet lists ("-", "*", "•", "1."). */
+function RichText({ text, people, me }: { text: string; people: TicketComment["mentions"]; me: string }) {
+  const blocks: ReactNode[] = [];
+  let items: string[] = [];
+  const flush = () => {
+    if (!items.length) return;
+    blocks.push(
+      <ul key={`l${blocks.length}`} className="my-1 list-disc space-y-0.5 pl-5">
+        {items.map((x, i) => (
+          <li key={i}>
+            <MentionText text={x} people={people} me={me} />
+          </li>
+        ))}
+      </ul>,
+    );
+    items = [];
+  };
+  for (const line of text.split("\n")) {
+    const m = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
+    if (m) {
+      items.push(m[1]);
+      continue;
+    }
+    flush();
+    if (line.trim()) {
+      blocks.push(
+        <p key={`p${blocks.length}`} className="my-1">
+          <MentionText text={line} people={people} me={me} />
+        </p>,
+      );
+    }
+  }
+  flush();
+  return <div className="text-sm break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{blocks}</div>;
+}
+
+const LONG_CHARS = 380;
+const LONG_LINES = 7;
+
+/** Long text is collapsed (max-height) with a Show more toggle. */
+function Collapsible({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+  const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={className}>
+      <div className={cn("relative", long && !open && "max-h-40 overflow-hidden")}>
+        {children}
+        {long && !open && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-surface-2 to-transparent" />}
+      </div>
+      {long && (
+        <button type="button" onClick={() => setOpen((o) => !o)} className="mt-1 text-xs font-medium text-accent hover:underline">
+          {open ? t("tickets.d.showLess") : t("tickets.d.showMore")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+type Result = "passed" | "failed" | "pending" | "none";
+
+/** Latest test result — derived from the status log: UAT = pending, UAT → Closed = passed, UAT → In Process = failed. */
+function latestResult(status: TicketStatus, comments: TicketComment[] | null): Result {
+  if (status === "uat") return "pending";
+  const last = [...(comments ?? [])].reverse().find((c) => c.type === "status" && c.from === "uat");
+  if (!last) return "none";
+  return last.to === "closed" ? "passed" : last.to === "inProcess" ? "failed" : "none";
+}
+
+const RESULT_TONE: Record<Result, Tone> = { passed: "green", failed: "red", pending: "amber", none: "neutral" };
+
+/** Who has to act next. */
+function nextActor(tk: Ticket): { label: string; person: Ticket["assignedTo"] } {
+  if (tk.status === "closed") return { label: t("tickets.d.nobody"), person: null };
+  if (tk.status === "uat") return { label: t("tickets.d.review", { name: tk.raisedBy.name }), person: tk.raisedBy };
+  if (!tk.assignedTo) return { label: t("tickets.d.needsAssignee"), person: null };
+  return { label: t("tickets.d.dev", { name: tk.assignedTo.name }), person: tk.assignedTo };
+}
+
+// ── Timeline ─────────────────────────────────────────────────────────
+
+/** One entry: a chat bubble for comments, a small line for everything else. */
+function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolean }) {
   if (c.type === "comment") {
+    const mine = c.by?.uid === me;
     return (
-      <li className="animate-rise flex gap-3" style={rise(index)}>
+      <li className={cn("flex gap-2.5", mine && "flex-row-reverse")}>
         <Avatar name={c.by?.name ?? "?"} seed={c.by?.uid} size="sm" />
-        <div className="min-w-0 flex-1">
+        <div className={cn("min-w-0 max-w-[85%]", mine && "flex flex-col items-end")}>
           <p className="text-xs">
             <span className="font-semibold">{c.by?.name}</span>{" "}
             <span className="text-muted" title={dateTime(c.at)}>
               · {ago(c.at)}
             </span>
+            {latest && <Badge tone="blue">{t("tickets.d.latest")}</Badge>}
           </p>
-          <div className="mt-1 rounded-xl rounded-tl-sm border border-border bg-surface-2/50 px-3 py-2 text-sm break-words whitespace-pre-wrap">
-            <MentionText text={c.text ?? ""} people={c.mentions} me={me} />
-          </div>
+          <Collapsible
+            text={c.text ?? ""}
+            className={cn(
+              "mt-1 rounded-2xl border px-3.5 py-2.5",
+              mine ? "rounded-tr-sm border-accent/20 bg-accent/10" : "rounded-tl-sm border-border bg-surface-2",
+              latest && "ring-1 ring-accent/30",
+            )}
+          >
+            <RichText text={c.text ?? ""} people={c.mentions} me={me} />
+          </Collapsible>
         </div>
       </li>
     );
@@ -54,11 +171,7 @@ function Entry({ c, index, me }: { c: TicketComment; index: number; me: string }
     ) : c.type === "edit" ? (
       t("tickets.log.edited")
     ) : c.type === "assign" ? (
-      c.to ? (
-        t("tickets.log.assigned", { name: c.to })
-      ) : (
-        t("tickets.log.unassigned")
-      )
+      c.to ? t("tickets.log.assigned", { name: c.to }) : t("tickets.log.unassigned")
     ) : (
       <span className="inline-flex flex-wrap items-center gap-1.5">
         {t("tickets.log.status")}
@@ -68,19 +181,19 @@ function Entry({ c, index, me }: { c: TicketComment; index: number; me: string }
       </span>
     );
   return (
-    <li className="animate-rise flex items-center gap-3 text-xs text-muted" style={rise(index)}>
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-2">
-        <Icon className="size-3.5" />
-      </span>
-      <span className="min-w-0 flex-1">
+    <li className="flex items-center justify-center gap-2 text-[11px] text-muted">
+      <Icon className="size-3 shrink-0" />
+      <span className="min-w-0">
         <span className="font-medium text-text">{c.by?.name}</span> {what}
       </span>
       <span className="shrink-0" title={dateTime(c.at)}>
-        {ago(c.at)}
+        · {ago(c.at)}
       </span>
     </li>
   );
 }
+
+// ── Screen ───────────────────────────────────────────────────────────
 
 function TicketDetail({ kind }: { kind: TicketKind }) {
   const { ticketId } = useParams();
@@ -88,16 +201,35 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const { data: tk, error, missing } = useTicket(ticketId);
   const comments = useTicketComments(ticketId);
   const me = useAdmin();
-  // `@mention` — fakt ha ticket pahu shaknare.
+  const list = useTickets(kind, !isSuper(me)).data;
+  // `@mention` — only people who can see this ticket.
   const people = useTicketPeople(ticketId).map((p) => ({ uid: p.uid, name: p.name }));
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
   const [assigning, setAssigning] = useState(false);
+  const [confirm, setConfirm] = useState<"close" | "back" | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [info, setInfo] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const scroller = useRef<HTMLDivElement>(null);
   const base = KIND_META[kind].path;
 
-  const send = async (e: FormEvent) => {
-    e.preventDefault();
+  const { prev, next } = useMemo(() => {
+    const i = list?.findIndex((x) => x.id === ticketId) ?? -1;
+    return i < 0 || !list ? { prev: null, next: null } : { prev: list[i - 1] ?? null, next: list[i + 1] ?? null };
+  }, [list, ticketId]);
+
+  const total = comments?.length ?? 0;
+  // Chat order: oldest on top, newest at the bottom next to the comment box.
+  const toBottom = (smooth = true) => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  useEffect(() => {
+    if (total) requestAnimationFrame(() => toBottom(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketId, total, !!tk]);
+
+  const send = async (e?: FormEvent) => {
+    e?.preventDefault();
     if (!tk || !text.trim()) return;
     setSending(true);
     try {
@@ -109,6 +241,20 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       toast.error(errorMessage(err));
     } finally {
       setSending(false);
+    }
+  };
+
+  const move = async (status: TicketStatus) => {
+    if (!tk) return;
+    setMoving(true);
+    try {
+      await setTicketStatus(tk.id, status);
+      toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(status) }));
+      setConfirm(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMoving(false);
     }
   };
 
@@ -144,136 +290,229 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     return (
       <>
         {crumbs}
-        <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-          <Skeleton className="h-96 rounded-2xl" />
-          <Skeleton className="h-72 rounded-2xl" />
-        </div>
+        <Skeleton className="h-96 rounded-2xl" />
       </>
     );
   }
 
+  const result = latestResult(tk.status, comments);
+  const actor = nextActor(tk);
+  const canMove = perms.status;
+  const canClose = canMove && tk.status === "uat";
+  const canSendBack = canClose;
+  const latestId = comments?.filter((c) => c.type === "comment").at(-1)?.id;
+
   return (
     <>
-      {crumbs}
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-sm font-semibold text-accent">{tk.id}</span>
-            <StatusBadge status={tk.status} />
-          </div>
-          <h1 className="mt-1 text-xl font-semibold tracking-tight break-words">{tk.title}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {perms.edit && (
-            <Button size="md" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(true)}>
-              {t("tickets.edit")}
-            </Button>
-          )}
-          {perms.assign && (
-            <Button size="md" icon={<UserPlus className="size-3.5" />} onClick={() => setAssigning(true)}>
-              {tk.assignedTo ? t("tickets.reassign") : t("tickets.assign")}
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="grid items-start gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-4">
-          <Card className="animate-rise">
-            <CardHeader title={t("tickets.field.description")} />
-            <p className="px-5 pb-5 text-sm leading-relaxed whitespace-pre-wrap">{tk.description}</p>
-          </Card>
-
-          {/* Status — comment chya adhi. */}
-          <Card className="animate-rise" style={rise(1)}>
-            <div className="flex flex-wrap items-center justify-between gap-3 p-5">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-muted">{t("tickets.col.status")}</p>
-                <div className="mt-1.5">
-                  <StatusBadge status={tk.status} />
-                </div>
-              </div>
-              {perms.status && <StatusMenu ticket={tk} size="md" />}
-            </div>
-            {tk.status === "open" && tk.assignedTo && (
-              <p className="border-t border-border px-5 py-2.5 text-[11px] text-muted">{t("tickets.autoStartHint", { name: tk.assignedTo.name })}</p>
-            )}
-          </Card>
-
-          <Card className="animate-rise" style={rise(2)}>
-            <CardHeader
-              title={
-                <span className="inline-flex items-center gap-2">
-                  <MessageSquare className="size-4" /> {t("tickets.comments")}
-                </span>
-              }
-            />
-            <div className="px-5 pb-5">
-              <form onSubmit={send} className="mb-5 border-b border-border pb-5">
-                <MentionTextarea
-                  value={text}
-                  people={people}
-                  maxLength={2000}
-                  onChange={setText}
-                  placeholder={t("tickets.commentPlaceholder")}
-                  className="min-h-20"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(e as unknown as FormEvent);
-                  }}
-                />
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-muted">⌘/Ctrl + Enter</span>
-                  <Button variant="primary" size="sm" loading={sending} disabled={!text.trim()} icon={<Send className="size-3.5" />}>
-                    {t("tickets.addComment")}
+      {/* Full screen like the CEO Agent: header on top, timeline scrolls, comment box fixed at the bottom. */}
+      <div
+        className="relative -mx-4 -mt-6 flex min-h-[460px] flex-col overflow-hidden bg-surface sm:-mx-6 lg:-mx-8"
+        style={{ height: "calc(100dvh - 4rem - var(--dock-space, 0px))", marginBottom: "-1.5rem" }}
+      >
+        {/* Header */}
+        <header className="shrink-0 border-b border-border px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <Link to={base} className="hover:text-text">
+              {t(KIND_LABEL[kind])}
+            </Link>
+            <ChevronRight className="size-3.5" />
+            <span className="font-mono font-semibold text-accent">{tk.id}</span>
+            <span className="ml-auto flex items-center gap-1">
+              {prev ? (
+                <Link to={`${base}/${prev.id}`} title={`${t("tickets.d.prev")} · ${prev.id}`} aria-label={t("tickets.d.prev")}>
+                  <Button variant="ghost" size="icon" tabIndex={-1}>
+                    <ChevronLeft className="size-4" />
                   </Button>
-                </div>
-              </form>
-              {/* Navin var — comment kela ki lagech disto. */}
-              {!comments ? (
-                <Skeleton className="h-24" />
+                </Link>
               ) : (
-                <ol className="space-y-4">
-                  {[...comments].reverse().map((c, i) => (
-                    <Entry key={c.id} c={c} index={i} me={me.uid} />
-                  ))}
-                </ol>
+                <Button variant="ghost" size="icon" disabled aria-label={t("tickets.d.prev")}>
+                  <ChevronLeft className="size-4" />
+                </Button>
+              )}
+              {next ? (
+                <Link to={`${base}/${next.id}`} title={`${t("tickets.d.next")} · ${next.id}`} aria-label={t("tickets.d.next")}>
+                  <Button variant="ghost" size="icon" tabIndex={-1}>
+                    <ChevronRight className="size-4" />
+                  </Button>
+                </Link>
+              ) : (
+                <Button variant="ghost" size="icon" disabled aria-label={t("tickets.d.next")}>
+                  <ChevronRight className="size-4" />
+                </Button>
+              )}
+            </span>
+          </div>
+
+          <div className="mt-1.5 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0">
+              <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                <StatusBadge status={tk.status} />
+                <PriorityBadge priority={tk.priority} />
+                <span className="inline-flex items-center gap-1.5 text-muted">
+                  {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canSendBack && (
+                <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
+                  {t("tickets.d.sendBack")}
+                </Button>
+              )}
+              {canClose && (
+                <Button variant="primary" icon={<CheckCircle2 className="size-3.5" />} onClick={() => setConfirm("close")}>
+                  {t("tickets.d.close")}
+                </Button>
+              )}
+              {perms.assign && (
+                <Button icon={<UserPlus className="size-3.5" />} onClick={() => setAssigning(true)}>
+                  {tk.assignedTo ? t("tickets.reassign") : t("tickets.assign")}
+                </Button>
+              )}
+              {/* Other transitions (Start, Hold, Resume) — only the ones that are valid now. */}
+              {canMove && !canClose && <StatusMenu ticket={tk} size="md" />}
+              {perms.edit && (
+                <Button variant="ghost" size="icon" title={t("tickets.edit")} aria-label={t("tickets.edit")} onClick={() => setEditing(true)}>
+                  <Pencil className="size-4" />
+                </Button>
               )}
             </div>
-          </Card>
-        </div>
-
-        <Card className="animate-rise order-first p-5 lg:sticky lg:top-20 lg:order-none" style={rise(0)}>
-          <div className="divide-y divide-border">
-            <KV label={t("tickets.col.id")}>
-              <span className="font-mono">{tk.id}</span>
-            </KV>
-            <KV label={t("tickets.col.status")}>
-              <StatusBadge status={tk.status} />
-            </KV>
-            <KV label={t("tickets.col.project")}>
-              <ProjectName id={tk.projectId} />
-            </KV>
-            <KV label={t("tickets.col.module")}>
-              <ModuleName module={tk.module} />
-            </KV>
-            <KV label={t("tickets.col.priority")}>
-              <PriorityBadge priority={tk.priority} />
-            </KV>
-            <KV label={t("tickets.col.raisedBy")}>
-              <PersonCell person={tk.raisedBy} />
-            </KV>
-            <KV label={t("tickets.col.assignedTo")}>
-              <PersonCell person={tk.assignedTo} />
-            </KV>
-            <KV label={t("tickets.col.created")}>{dateTime(tk.createdAt)}</KV>
-            <KV label={t("tickets.col.updated")}>{dateTime(tk.updatedAt)}</KV>
           </div>
-          {tk.status === "closed" && <p className="mt-3 text-[11px] text-muted">{t("tickets.closedFinal")}</p>}
-        </Card>
+
+          {/* Short summary: latest result + who has to act */}
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <div className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-xs">
+              <span className="text-muted">{t("tickets.d.result")}</span>
+              {result === "none" ? (
+                <span className="font-medium">{t("tickets.d.notTested")}</span>
+              ) : (
+                <Badge tone={RESULT_TONE[result]} dot>
+                  {t(`tickets.d.${result}` as "tickets.d.passed")}
+                </Badge>
+              )}
+            </div>
+            <div className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-xs">
+              <span className="text-muted">{t("tickets.d.waiting")}</span>
+              {actor.person && <Avatar name={actor.person.name} seed={actor.person.uid} size="sm" />}
+              <span className="min-w-0 truncate font-medium">{actor.label}</span>
+            </div>
+          </div>
+
+          {/* Description + details, collapsed by default */}
+          <button
+            type="button"
+            onClick={() => setInfo((o) => !o)}
+            aria-expanded={info}
+            className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-text"
+          >
+            <ChevronDown className={cn("size-3.5 transition", info && "rotate-180")} />
+            {info ? t("tickets.d.hideDesc") : t("tickets.d.showDesc")}
+          </button>
+          {info && (
+            <div className="animate-fade mt-2 max-h-[40vh] space-y-3 overflow-y-auto rounded-xl border border-border p-3">
+              <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{tk.description}</p>
+              <dl className="grid gap-x-6 gap-y-2 border-t border-border pt-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                {(
+                  [
+                    [t("tickets.col.project"), <ProjectName id={tk.projectId} />],
+                    [t("tickets.col.module"), <ModuleName module={tk.module} />],
+                    [t("tickets.col.raisedBy"), <PersonCell person={tk.raisedBy} />],
+                    [t("tickets.col.created"), dateTime(tk.createdAt)],
+                    [t("tickets.col.updated"), dateTime(tk.updatedAt)],
+                  ] as [string, ReactNode][]
+                ).map(([k, v]) => (
+                  <div key={k} className="flex items-center justify-between gap-3">
+                    <dt className="text-muted">{k}</dt>
+                    <dd className="min-w-0 text-right">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+          {tk.status === "open" && tk.assignedTo && <p className="mt-2 text-[11px] text-muted">{t("tickets.autoStartHint", { name: tk.assignedTo.name })}</p>}
+        </header>
+
+        {/* Timeline */}
+        <div
+          ref={scroller}
+          className="relative min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 lg:px-8"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+          }}
+        >
+          {!comments ? (
+            <div className="flex justify-center py-10">
+              <Spinner />
+            </div>
+          ) : comments.length === 0 ? (
+            <p className="py-10 text-center text-sm text-muted">{t("tickets.d.empty")}</p>
+          ) : (
+            <ol className="mx-auto max-w-3xl space-y-4">
+              {comments.map((c) => (
+                <Entry key={c.id} c={c} me={me.uid} latest={c.id === latestId} />
+              ))}
+            </ol>
+          )}
+          {tk.status === "closed" && <p className="mx-auto mt-4 max-w-3xl text-center text-[11px] text-muted">{t("tickets.closedFinal")}</p>}
+        </div>
+        {!atBottom && (
+          <Button
+            size="sm"
+            className="absolute right-4 bottom-24 z-10 shadow-pop sm:right-8"
+            icon={<ArrowDown className="size-3.5" />}
+            onClick={() => toBottom()}
+          >
+            {t("tickets.d.jump")}
+          </Button>
+        )}
+
+        {/* Comment box — fixed at the bottom */}
+        <form onSubmit={send} className="shrink-0 border-t border-border bg-surface px-4 py-3 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-3xl items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <MentionTextarea
+                value={text}
+                people={people}
+                maxLength={2000}
+                onChange={setText}
+                placeholder={t("tickets.commentPlaceholder")}
+                className="max-h-40 min-h-11 resize-none"
+                rows={2}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+                }}
+              />
+            </div>
+            <Button variant="primary" size="md" loading={sending} disabled={!text.trim()} icon={<Send className="size-4" />} aria-label={t("tickets.addComment")}>
+              <span className="hidden sm:inline">{t("tickets.addComment")}</span>
+            </Button>
+          </div>
+        </form>
       </div>
 
       <TicketFormModal kind={kind} ticket={tk} open={editing} onClose={() => setEditing(false)} />
       <AssignModal ticket={assigning ? tk : null} onClose={() => setAssigning(false)} />
+      <ConfirmDialog
+        open={confirm === "close"}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => move("closed")}
+        loading={moving}
+        tone="success"
+        title={t("tickets.d.closeTitle", { id: tk.id })}
+        description={t("tickets.d.closeBody")}
+        confirmLabel={t("tickets.d.close")}
+      />
+      <ConfirmDialog
+        open={confirm === "back"}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => move("inProcess")}
+        loading={moving}
+        title={t("tickets.d.sendBackTitle", { id: tk.id })}
+        description={t("tickets.d.sendBackBody")}
+        confirmLabel={t("tickets.d.sendBack")}
+      />
     </>
   );
 }
