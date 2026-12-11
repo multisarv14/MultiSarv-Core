@@ -8,6 +8,7 @@ import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { Backdrop } from "./Backdrop";
 
 import { Avatar, Button, Spinner } from "../ui/primitives";
 import { ChatDock } from "../chat/lazy";
@@ -139,15 +140,16 @@ export function MasterShell() {
 
   return (
     <TitleSlotProvider>
-      <div className="relative isolate flex min-h-full bg-bg">
-        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-surface lg:block">
+      <div className="relative isolate flex min-h-full">
+        <Backdrop fixed />
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl lg:block">
           <Sidebar />
         </aside>
 
         {mobileNav && (
           <div className="fixed inset-0 z-40 lg:hidden">
             <div className="animate-fade absolute inset-0 bg-black/50" onClick={() => setMobileNav(false)} />
-            <aside className="animate-slide-in absolute inset-y-0 left-0 w-[min(18rem,calc(100vw-4rem))] border-r border-border bg-surface">
+            <aside className="animate-slide-in absolute inset-y-0 left-0 w-[min(18rem,calc(100vw-4rem))] border-r border-border bg-bg/90 backdrop-blur-xl">
               <Button variant="ghost" size="icon" className="absolute top-3 -right-12 bg-surface" onClick={() => setMobileNav(false)}>
                 <X className="size-4" />
               </Button>
@@ -157,7 +159,7 @@ export function MasterShell() {
         )}
 
         <div className="relative flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur sm:px-6">
+          <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-bg/50 px-4 backdrop-blur-xl sm:px-6">
             <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
               <Menu className="size-5" />
             </Button>
