@@ -256,4 +256,25 @@ export const ceoMsgs = defineMessages({
     mr: "CEO अजून यावर काम करतोय — पूर्ण होऊ द्या.",
     gu: "CEO હજી આના પર કામ કરે છે — પૂરું થવા દો.",
   },
+  // ── Chat layout ──
+  "ceo.newChat": { en: "New chat", hi: "नई चैट", mr: "नवीन चॅट", gu: "નવી ચેટ" },
+  "ceo.chats": { en: "Chats", hi: "चैट्स", mr: "चॅट्स", gu: "ચેટ્સ" },
+  "ceo.settings": { en: "Settings", hi: "सेटिंग्स", mr: "सेटिंग्स", gu: "સેટિંગ્સ" },
+  "ceo.settingsBody": {
+    en: "The Claude account the agent works with. Only super admins can see or change this.",
+    hi: "एजेंट जिस Claude अकाउंट से काम करता है। सिर्फ़ super admin देख या बदल सकते हैं।",
+    mr: "एजंट ज्या Claude अकाउंटने काम करतो. फक्त super admin पाहू किंवा बदलू शकतात.",
+    gu: "એજન્ટ જે Claude એકાઉન્ટથી કામ કરે છે. ફક્ત super admin જોઈ કે બદલી શકે.",
+  },
+  "ceo.welcome": { en: "What should we build today?", hi: "आज क्या बनाएँ?", mr: "आज काय बनवायचे?", gu: "આજે શું બનાવીએ?" },
+  "ceo.welcomeHint": {
+    en: "Describe the change. The CEO works on a separate branch, shows a preview and deploys only after you approve.",
+    hi: "बदलाव लिखें। CEO अलग ब्रांच पर काम करता है, प्रीव्यू दिखाता है और आपकी मंज़ूरी के बाद ही डिप्लॉय करता है।",
+    mr: "बदल लिहा. CEO वेगळ्या ब्रांचवर काम करतो, प्रिव्ह्यू दाखवतो आणि तुमच्या मंजुरीनंतरच डिप्लॉय करतो.",
+    gu: "ફેરફાર લખો. CEO અલગ બ્રાન્ચ પર કામ કરે છે, પ્રિવ્યૂ બતાવે છે અને તમારી મંજૂરી પછી જ ડિપ્લોય કરે છે.",
+  },
+  "ceo.needKeyShort": { en: "Add a Claude key in Settings to start.", hi: "शुरू करने के लिए Settings में Claude key जोड़ें।", mr: "सुरू करायला Settings मध्ये Claude key टाका.", gu: "શરૂ કરવા Settings માં Claude key ઉમેરો." },
+  "ceo.enterHint": { en: "Enter to send · Shift + Enter for a new line", hi: "भेजने के लिए Enter · नई लाइन के लिए Shift + Enter", mr: "पाठवायला Enter · नवीन ओळीसाठी Shift + Enter", gu: "મોકલવા Enter · નવી લાઇન માટે Shift + Enter" },
+  "ceo.busyHint": { en: "The CEO is working — you can reply when it finishes.", hi: "CEO काम कर रहा है — पूरा होने पर जवाब दें।", mr: "CEO काम करतोय — पूर्ण झाल्यावर उत्तर द्या.", gu: "CEO કામ કરે છે — પૂરું થાય પછી જવાબ આપો." },
+  "ceo.closedHint": { en: "This chat is finished. Start a new chat for the next change.", hi: "यह चैट पूरी हुई। अगले बदलाव के लिए नई चैट शुरू करें।", mr: "ही चॅट पूर्ण झाली. पुढच्या बदलासाठी नवीन चॅट सुरू करा.", gu: "આ ચેટ પૂરી થઈ. આગલા ફેરફાર માટે નવી ચેટ શરૂ કરો." },
 });

@@ -9,6 +9,7 @@ import '../../data/ticket_repository.dart';
 import '../../services/push_service.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
+import '../ceo/ceo_view.dart';
 import '../corporate/corporate_home_view.dart';
 import '../test/test_mode_view.dart';
 import '../../core/env.dart';
@@ -183,6 +184,12 @@ class _ProfileViewState extends State<ProfileView> {
                   title: 'Corporate Affairs',
                   subtitle: 'Company, directors, shareholders, investors, compliance',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CorporateHomeView())),
+                ),
+                _Tile(
+                  icon: Icons.smart_toy_outlined,
+                  title: 'CEO Agent',
+                  subtitle: 'Tell the CEO what to change — preview, then deploy',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView())),
                 ),
                 // Vegla test database — live data la haat nahi.
                 _Tile(
