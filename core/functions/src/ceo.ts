@@ -28,7 +28,7 @@ export type CeoStatus =
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel";
+export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile";
 
 /** Konti action kontya status madhun chalte (runner pan hech tapasto). */
 export const ALLOWED: Record<Action, CeoStatus[]> = {
@@ -39,6 +39,8 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   apk: ["deployed"],
   live: ["deployed"],
   cancel: ["waitingLimit"],
+  /** Review: put one changed file back to production's version. */
+  discardFile: ["preview"],
 };
 
 /** multisarv14 cha fine-grained token — job suru karne (Actions) ani repos chi yadi. */
@@ -321,7 +323,8 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
   const taskId = str(req.data.taskId, "ceoBadTask", 1, 64);
   const action = req.data.action as Action;
   if (!(action in ALLOWED)) fail("invalid-argument", "ceoBadAction");
-  const text = action === "changes" ? str(req.data.text, "ceoBadCommand", 3, 4000) : null;
+  // discardFile: `text` is the repo path (the runner only acts on paths the task really changed).
+  const text = action === "changes" ? str(req.data.text, "ceoBadCommand", 3, 4000) : action === "discardFile" ? str(req.data.text, "ceoBadAction", 1, 500) : null;
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
   const files = action === "changes" ? ceoFiles(req.data.files, by.uid) : [];
   if (action === "cancel") {

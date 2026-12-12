@@ -20,7 +20,7 @@ export type CeoStatus =
   | "waitingLimit"
   | "done";
 
-export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel";
+export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile";
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];
@@ -172,7 +172,46 @@ export const useCeoEvents = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = []) =>
+/** One changed file of a task. `live` = from the agent's edits while it works; `final` = real git diff (review). */
+export interface CeoChange {
+  path: string;
+  state: "live" | "final";
+  status: "added" | "modified" | "deleted";
+  add: number;
+  del: number;
+  edits: number;
+  binary: boolean;
+  /** Unified diff (`final`) or the last `- old / + new` snippet (`live`). */
+  patch: string;
+}
+
+export const useCeoChanges = (taskId: string) =>
+  useLive<CeoChange[]>(
+    (set) =>
+      onSnapshot(collection(core().db, "ceoTasks", taskId, "changes"), (snap) =>
+        set(
+          snap.docs
+            .map((d) => {
+              const c = d.data();
+              return {
+                path: String(c.path ?? ""),
+                state: c.state === "final" ? ("final" as const) : ("live" as const),
+                status: c.status === "added" || c.status === "deleted" ? (c.status as CeoChange["status"]) : ("modified" as const),
+                add: Number(c.add) || 0,
+                del: Number(c.del) || 0,
+                edits: Number(c.edits) || 0,
+                binary: c.binary === true,
+                patch: typeof c.patch === "string" ? c.patch : "",
+              };
+            })
+            .sort((a, b) => a.path.localeCompare(b.path)),
+        ),
+        showError,
+      ),
+    [taskId],
+  );
+
+export const sendCeoCommand =(command: string, projectId: string | null, files: CeoFile[] = []) =>
   callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }) });
 
 /** Storage rules sobat same. */

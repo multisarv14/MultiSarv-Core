@@ -15,10 +15,11 @@ import type { DocumentReference } from "firebase-admin/firestore";
 
 import { attachFiles, type CeoFile } from "./attachments.ts";
 import { claudeLabel } from "./auth.ts";
+import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
+import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
 import { learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
@@ -27,7 +28,7 @@ import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { run, sh } from "./sh.ts";
 
-type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
+type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "discardFile";
 
 interface Task {
   command: string;
@@ -74,12 +75,15 @@ class Ctx {
   continued = false;
   private lines: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** File-wise changes shown live in the chat. */
+  readonly live: LiveChanges;
   readonly ref: DocumentReference;
   readonly task: Task;
 
   constructor(ref: DocumentReference, task: Task) {
     this.ref = ref;
     this.task = task;
+    this.live = new LiveChanges(ref);
   }
 
   get id() {
@@ -169,6 +173,8 @@ async function dispatch(ctx: Ctx) {
       return apk(ctx);
     case "live":
       return live(ctx);
+    case "discardFile":
+      return discardFile(ctx);
   }
 }
 
@@ -271,7 +277,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
   }
-  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log });
+  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onEdit: ctx.live.add });
   if (!res.ok && resume && !res.text && !res.limit) {
     // Juna session ya Mac var nahi — navin session, mool command sobat.
     const fresh = randomUUID();
@@ -284,8 +290,10 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       sessionId: fresh,
       resume: false,
       onProgress: ctx.log,
+      onEdit: ctx.live.add,
     });
   }
+  await ctx.live.flush();
   await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
   if (res.limit) {
     // Cloud jobs are throw-away machines: keep the half-done work on the task branch (not production) so the restart finds it.
@@ -300,6 +308,8 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
   await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null });
+  // New round → the live list starts empty (the final diff of the earlier round is replaced below).
+  await clearChanges(ctx.ref).catch(() => {});
   const dir = await taskWorktree(p, ctx.id, ctx.log);
   const attached = await attachFiles(dir, attachments, ctx.log);
   let res = await agent(ctx, p, dir, instruction + attached);
@@ -320,6 +330,8 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
     await ctx.say("ceo", `${res.text}\n\n(Code madhe kahich badal nahit.)`);
     return;
   }
+
+  await publishChanges(p, dir, ctx.ref).catch((e) => ctx.log(`⚠ changes list: ${e.message}`));
 
   const files = await changedFiles(p, dir);
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
@@ -383,6 +395,26 @@ async function approve(ctx: Ctx) {
       .join("\n\n"),
   );
   await study(ctx, "approved");
+}
+
+/** Review: throw away ONE file's changes (back to production's version). The rest of the task stays. */
+async function discardFile(ctx: Ctx) {
+  const p = ctx.project();
+  const file = ctx.task.pending?.text ?? "";
+  await ctx.set({ status: "working", pending: null, progress: null });
+  const dir = await taskWorktree(p, ctx.id, ctx.log);
+  const had = await discardPath(p, dir, file);
+  if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id);
+  await publishChanges(p, dir, ctx.ref);
+  const left = (await changedFiles(p, dir)).length;
+  ctx.stopLog();
+  await ctx.set({ status: left ? "preview" : "failed", progress: null });
+  await ctx.say(
+    "system",
+    had
+      ? `↩ Discarded ${file}. ${left ? `${left} file${left > 1 ? "s" : ""} still changed. The preview link / APK still show the earlier build — send a change request to rebuild it.` : "Nothing is left to deploy."}`
+      : `${file} has no changes to discard.`,
+  );
 }
 
 async function reject(ctx: Ctx) {

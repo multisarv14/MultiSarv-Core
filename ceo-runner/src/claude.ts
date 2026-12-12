@@ -98,6 +98,29 @@ function limitFrom(rejected: RateLimitInfo | null, text: string, ok: boolean): A
   return { resetsAt: secs ? new Date(secs * 1000) : null };
 }
 
+/** One file edit by the agent (read from the tool call input, not from git). */
+export interface AgentEdit {
+  /** Relative to the worktree. */
+  path: string;
+  /** `Write` replaces the whole file; `Edit` swaps one snippet. */
+  tool: "Edit" | "Write";
+  oldText: string;
+  newText: string;
+}
+
+/** Edit / Write / MultiEdit tool call → file edits (empty for every other block). */
+function editsOf(block: { type: string; name?: string; input?: Record<string, unknown> }, cwd: string): AgentEdit[] {
+  if (block.type !== "tool_use") return [];
+  const i = block.input ?? {};
+  const rel = (v: unknown) => (typeof v === "string" ? path.relative(cwd, v) || v : "");
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  if (block.name === "Write") return [{ path: rel(i.file_path), tool: "Write", oldText: "", newText: s(i.content) }];
+  if (block.name === "Edit") return [{ path: rel(i.file_path), tool: "Edit", oldText: s(i.old_string), newText: s(i.new_string) }];
+  if (block.name === "MultiEdit" && Array.isArray(i.edits))
+    return (i.edits as Record<string, unknown>[]).map((e) => ({ path: rel(i.file_path), tool: "Edit" as const, oldText: s(e.old_string), newText: s(e.new_string) }));
+  return [];
+}
+
 /** Ek tool call → ek chhoti line (panel var "kay chalu ahe"). */
 function describe(block: { type: string; name?: string; input?: Record<string, unknown>; text?: string }, cwd: string) {
   const file = (v: unknown) => (typeof v === "string" ? path.relative(cwd, v) || v : "");
@@ -131,6 +154,8 @@ export async function runAgent(opts: {
   sessionId: string;
   resume: boolean;
   onProgress: (line: string) => void;
+  /** Every Edit / Write the agent makes — the panel shows these live ("which file, how many lines"). */
+  onEdit?: (e: AgentEdit) => void;
 }): Promise<AgentResult> {
   const args = [
     "-p",
@@ -156,6 +181,7 @@ export async function runAgent(opts: {
       for (const b of (ev.message?.content ?? []) as Parameters<typeof describe>[0][]) {
         const d = describe(b, opts.cwd);
         if (d) opts.onProgress(d);
+        for (const e of editsOf(b, opts.cwd)) if (e.path && !e.path.startsWith("..")) opts.onEdit?.(e);
       }
     } else if (ev.type === "result") {
       result = { text: ev.result ?? "", ok: !ev.is_error };

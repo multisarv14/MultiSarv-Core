@@ -61,6 +61,7 @@ import {
 import { useWide } from "@/components/layout/PageTitle";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
+import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { Badge, Button, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
@@ -1421,7 +1422,17 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                     {task.progress ?? t("ceo.waitingCloud")}
                   </pre>
                 )}
+                {busy && task.status === "working" && (
+                  <div className="mt-3">
+                    <ChangesPanel taskId={task.id} live canDiscard={false} />
+                  </div>
+                )}
               </div>
+            </li>
+          )}
+          {!busy && ["preview", "failed", "deployed"].includes(task.status) && (
+            <li>
+              <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} />
             </li>
           )}
           <div ref={end} />

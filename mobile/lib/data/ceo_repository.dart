@@ -137,7 +137,37 @@ class CeoEvent {
   final bool error;
 }
 
+/// One changed file of a task (`ceoTasks/{id}/changes`). `live` rows come from the agent's edits while it
+/// works; `final` rows are the real git diff used for review.
+class CeoChange {
+  CeoChange.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
+    : path = '${d.data()?['path'] ?? ''}',
+      isFinal = d.data()?['state'] == 'final',
+      status = '${d.data()?['status'] ?? 'modified'}',
+      add = (d.data()?['add'] as num?)?.toInt() ?? 0,
+      del = (d.data()?['del'] as num?)?.toInt() ?? 0,
+      patch = '${d.data()?['patch'] ?? ''}';
+
+  final String path;
+  final bool isFinal;
+
+  /// `added` · `modified` · `deleted`.
+  final String status;
+  final int add;
+  final int del;
+
+  /// Unified diff (final) or the last `- old / + new` snippet (live).
+  final String patch;
+}
+
 class CeoRepository {
+  Stream<List<CeoChange>> changes(String taskId) => AppEnv.db
+      .collection('ceoTasks')
+      .doc(taskId)
+      .collection('changes')
+      .snapshots()
+      .map((s) => s.docs.map(CeoChange.fromDoc).toList()..sort((a, b) => a.path.compareTo(b.path)));
+
   Stream<List<CeoProject>> projects() => AppEnv.db
       .collection('ceoProjects')
       .snapshots()

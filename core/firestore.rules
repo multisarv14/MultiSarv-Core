@@ -160,6 +160,11 @@ service cloud.firestore {
         allow read: if isSuper();
         allow write: if false;
       }
+      // File-wise changes (live while working, real diff for review) — runner writes (Admin SDK).
+      match /changes/{changeId} {
+        allow read: if isSuper();
+        allow write: if false;
+      }
     }
     match /ceoProjects/{projectId} {
       allow read: if isSuper();

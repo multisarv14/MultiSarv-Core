@@ -12,6 +12,7 @@ import '../../app/theme.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
+import 'changes_card.dart';
 import 'mic_button.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -833,7 +834,9 @@ class _TaskChatState extends State<_TaskChat> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
   StreamSubscription<List<CeoEvent>>? _sub;
+  StreamSubscription<List<CeoChange>>? _changesSub;
   List<CeoEvent>? _events;
+  List<CeoChange> _changes = const [];
   String? _acting;
   List<CeoDraft> _drafts = const [];
 
@@ -844,6 +847,9 @@ class _TaskChatState extends State<_TaskChat> {
       setState(() => _events = v);
       _toEnd();
     });
+    _changesSub = widget.repo.changes(widget.task.id).listen((v) {
+      if (mounted) setState(() => _changes = v);
+    }, onError: (_) {});
   }
 
   @override
@@ -859,6 +865,7 @@ class _TaskChatState extends State<_TaskChat> {
   @override
   void dispose() {
     _sub?.cancel();
+    _changesSub?.cancel();
     _text.dispose();
     _scroll.dispose();
     super.dispose();
@@ -880,6 +887,22 @@ class _TaskChatState extends State<_TaskChat> {
     } finally {
       if (mounted) setState(() => _acting = null);
     }
+  }
+
+  /// Review: put one file back to the live version (the runner only acts on files the task really changed).
+  Future<void> _discardFile(String path) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Discard file'),
+        content: Text('$path goes back to the live version. The other changes stay. The preview link keeps showing the earlier build until you ask for a change.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Discard file')),
+        ],
+      ),
+    );
+    if (ok == true) await _act('discardFile', text: path);
   }
 
   Future<void> _confirm(String action, String title, String body, {bool danger = false}) async {
@@ -989,6 +1012,9 @@ class _TaskChatState extends State<_TaskChat> {
                         label: ceoStatusLabel[task.busy ? task.status : 'working'] ?? task.status,
                         text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
+                    if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
+                    if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
+                      ChangesCard(changes: _changes, live: false, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
                   ],
                 ),
         ),
