@@ -157,8 +157,6 @@ function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
   return null;
 }
 
-/** Backend allows discard only from these statuses (core ALLOWED.reject). */
-const canDiscard = (task: CeoTask) => ["needsProject", "preview", "failed"].includes(task.status) && !task.waiting;
 
 function loadFilters(): { project: string } {
   try {
@@ -1014,8 +1012,7 @@ function ChatList({
   canMore: boolean;
   onMore: () => void;
 }) {
-  const [discard, setDiscard] = useState<CeoTask | null>(null);
-  const [discarding, setDiscarding] = useState(false);
+  const [showDiscarded, setShowDiscarded] = useState(false);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
@@ -1054,19 +1051,6 @@ function ChatList({
   const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
   const shown = rows.filter((r) => inProject(r.task, filters.project) && matchesSearch(r.task));
 
-  const confirmDiscard = async () => {
-    if (!discard) return;
-    setDiscarding(true);
-    try {
-      await ceoAction(discard.id, "reject");
-      setDiscard(null);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setDiscarding(false);
-    }
-  };
-
   const renderRow = ({ task, bucket }: (typeof rows)[number]) => {
     const act = rowAction(task, bucket);
     return (
@@ -1084,17 +1068,6 @@ function ChatList({
           </p>
         </button>
         <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
-          {canDiscard(task) && (
-            <button
-              type="button"
-              title={t("ceo.reject")}
-              aria-label={t("ceo.reject")}
-              onClick={() => setDiscard(task)}
-              className="flex size-6 items-center justify-center rounded-md text-muted hover:bg-rose-500/10 hover:text-rose-600 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          )}
           {act ? (
             <button
               type="button"
@@ -1134,6 +1107,19 @@ function ChatList({
           aria-label={t("ceo.f.search")}
           className="h-8"
         />
+        <button
+          type="button"
+          title={t("ceo.g.discarded")}
+          aria-label={t("ceo.g.discarded")}
+          aria-pressed={showDiscarded}
+          onClick={() => setShowDiscarded((v) => !v)}
+          className={cn(
+            "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition",
+            showDiscarded ? "border-rose-500 bg-rose-500/10 text-rose-600" : "border-border bg-surface text-fg hover:border-accent/60",
+          )}
+        >
+          <Trash2 className="size-4" />
+        </button>
         <button
           type="button"
           aria-haspopup="listbox"
@@ -1191,11 +1177,11 @@ function ChatList({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {!shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
-          {GROUPS.map((g) => {
+          {GROUPS.filter((g) => (g === "discarded") === showDiscarded).map((g) => {
             const items = shown.filter((r) => groupOf(r.bucket) === g);
             if (!items.length) return null;
             // A search always opens every group, so a match is never hidden in a collapsed one.
-            const open = expanded[g] || !!q;
+            const open = expanded[g] || !!q || showDiscarded;
             return (
               <section key={g} className="mb-1">
                 <button
@@ -1221,16 +1207,6 @@ function ChatList({
           )}
         </div>
       )}
-      <ConfirmDialog
-        open={!!discard}
-        onClose={() => setDiscard(null)}
-        onConfirm={confirmDiscard}
-        title={t("ceo.reject")}
-        description={t("ceo.rejectBody")}
-        confirmLabel={t("ceo.reject")}
-        tone="danger"
-        loading={discarding}
-      />
     </>
   );
 }
