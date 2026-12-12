@@ -43,7 +43,7 @@ import { fileSize, mmss } from "./media";
  * 1:1 ani group donhi.
  */
 
-export const clock = (d: Date | null) => (d ? new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d) : "");
+export const clock = (d: Date | null) => (d ? new Intl.DateTimeFormat(undefined, { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" }).format(d) : "");
 
 /** WhatsApp sarkhe jhatpat reactions. */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];

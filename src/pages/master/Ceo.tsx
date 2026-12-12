@@ -15,6 +15,7 @@ import {
   Paperclip,
   Plus,
   Rocket,
+  Search,
   Send,
   Settings,
   Smartphone,
@@ -74,6 +75,7 @@ const STATUS_TONE: Record<CeoStatus, Tone> = {
   releasing: "blue",
   rejected: "neutral",
   failed: "red",
+  waitingLimit: "amber",
   done: "green",
 };
 
@@ -107,9 +109,9 @@ function UsageRows({ usage }: { usage: CeoUsage | null }) {
 }
 
 // ── Chat list filters ──
-type StatusFilter = "all" | "pending" | "working" | "preview" | "attention" | "webNotLive" | "deployed" | "rejected";
+type StatusFilter = "all" | "pending" | "working" | "waiting" | "preview" | "attention" | "webNotLive" | "deployed" | "rejected";
 type Bucket = Exclude<StatusFilter, "all" | "pending">;
-const STATUS_FILTERS: StatusFilter[] = ["all", "pending", "working", "preview", "attention", "webNotLive", "deployed", "rejected"];
+const STATUS_FILTERS: StatusFilter[] = ["all", "pending", "working", "waiting", "preview", "attention", "webNotLive", "deployed", "rejected"];
 const NO_PROJECT = "__none";
 const FILTER_KEY = "sarvi.chatFilters";
 
@@ -123,6 +125,9 @@ function bucketOf(task: CeoTask, projects: CeoProject[]): Bucket | null {
       return "attention";
     case "preview":
       return "preview";
+    // Own bucket: not "Working" (Sarvi is idle until the reset) and not "Needs attention" (nothing for you to do).
+    case "waitingLimit":
+      return "waiting";
     case "routing":
     case "working":
     case "deploying":
@@ -146,6 +151,7 @@ const NEXT_KEY: Record<Bucket, MsgKey> = {
   preview: "ceo.next.review",
   webNotLive: "ceo.next.live",
   working: "ceo.next.wait",
+  waiting: "ceo.next.waitLimit",
   deployed: "ceo.next.none",
   rejected: "ceo.next.none",
 };
@@ -1011,6 +1017,7 @@ function ChatList({
 }) {
   const [discard, setDiscard] = useState<CeoTask | null>(null);
   const [discarding, setDiscarding] = useState(false);
+  const [search, setSearch] = useState("");
 
   if (!tasks)
     return (
@@ -1023,14 +1030,16 @@ function ChatList({
 
   const rows = tasks.map((task) => ({ task, bucket: bucketOf(task, projects) }));
   const inProject = (task: CeoTask) => !filters.project || (filters.project === NO_PROJECT ? !task.projectId : task.projectId === filters.project);
-  // Counts of one filter respect the other, so the numbers match what the list will show.
-  const statusCount = (f: StatusFilter) => rows.filter((r) => inProject(r.task) && matchesStatus(r.bucket, f)).length;
+  const q = search.trim().toLowerCase();
+  const matchesSearch = (task: CeoTask) => !q || task.command.toLowerCase().includes(q) || (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
+  // Counts of one filter respect the other filter and the search, so the numbers match what the list will show.
+  const statusCount = (f: StatusFilter) => rows.filter((r) => inProject(r.task) && matchesSearch(r.task) && matchesStatus(r.bucket, f)).length;
   const projectCount = (id: string) =>
-    rows.filter((r) => matchesStatus(r.bucket, filters.status) && (!id || (id === NO_PROJECT ? !r.task.projectId : r.task.projectId === id))).length;
+    rows.filter((r) => matchesSearch(r.task) && matchesStatus(r.bucket, filters.status) && (!id || (id === NO_PROJECT ? !r.task.projectId : r.task.projectId === id))).length;
   const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
   const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
-  const shown = rows.filter((r) => inProject(r.task) && matchesStatus(r.bucket, filters.status));
+  const shown = rows.filter((r) => inProject(r.task) && matchesSearch(r.task) && matchesStatus(r.bucket, filters.status));
 
   const confirmDiscard = async () => {
     if (!discard) return;
@@ -1045,28 +1054,52 @@ function ChatList({
     }
   };
 
-  const selectCls =
-    "h-9 w-full cursor-pointer rounded-lg border border-border bg-surface px-2.5 text-xs font-medium outline-none focus:border-accent pointer-coarse:h-10 pointer-coarse:text-sm";
+  const chip = (on: boolean) =>
+    cn(
+      "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium whitespace-nowrap transition pointer-coarse:h-8 pointer-coarse:text-xs",
+      on ? "border-accent bg-accent text-white" : "border-border bg-surface text-fg hover:border-accent/60",
+    );
+  const count = (on: boolean, n: number) => <span className={cn("tabular-nums", on ? "text-white/80" : "text-muted")}>{n}</span>;
   return (
     <>
-      <div className="space-y-1.5 px-3 pb-2">
-        <select value={filters.project} onChange={(e) => onFilter({ project: e.target.value })} aria-label={t("ceo.f.project")} className={selectCls}>
-          <option value="">
-            {t("ceo.f.allProjects")} ({projectCount("")})
-          </option>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name} ({projectCount(o.id)})
-            </option>
-          ))}
-        </select>
-        <select value={filters.status} onChange={(e) => onFilter({ status: e.target.value as StatusFilter })} aria-label={t("ceo.f.status")} className={selectCls}>
-          {STATUS_FILTERS.map((f) => (
-            <option key={f} value={f}>
-              {t(`ceo.f.${f}` as MsgKey)} ({statusCount(f)})
-            </option>
-          ))}
-        </select>
+      <div className="space-y-2 px-3 pb-2">
+        <Input
+          icon={<Search className="size-4" />}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t("ceo.f.search")}
+          aria-label={t("ceo.f.search")}
+          className="h-9"
+        />
+        <div className="space-y-1">
+          <p className="text-[10px] font-semibold tracking-wide text-muted uppercase">{t("ceo.f.status")}</p>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("ceo.f.status")}>
+            {STATUS_FILTERS.map((f) => {
+              const on = filters.status === f;
+              const n = statusCount(f);
+              // Hide empty status chips (except the selected one and "All") to keep the list short.
+              if (!on && f !== "all" && n === 0) return null;
+              return (
+                <button key={f} type="button" aria-pressed={on} className={chip(on)} onClick={() => onFilter({ status: f })}>
+                  {t(`ceo.f.${f}` as MsgKey)} {count(on, n)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="space-y-1">
+          <p className="text-[10px] font-semibold tracking-wide text-muted uppercase">{t("ceo.f.project")}</p>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("ceo.f.project")}>
+            {[{ id: "", name: t("ceo.f.allProjects") }, ...options].map((o) => {
+              const on = filters.project === o.id;
+              return (
+                <button key={o.id || "all"} type="button" aria-pressed={on} className={chip(on)} onClick={() => onFilter({ project: o.id })}>
+                  {o.name} {count(on, projectCount(o.id))}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
       <p className="px-4 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{t("ceo.chats")}</p>
       {!tasks.length ? (
@@ -1088,7 +1121,7 @@ function ChatList({
                   {task.projectId && <span className="truncate">· {projectName(projects, task.projectId)}</span>}
                   <span className="ml-auto shrink-0">{ago(task.createdAt)}</span>
                 </p>
-                {bucket && PENDING.concat("working").includes(bucket) && (
+                {bucket && PENDING.concat("working", "waiting").includes(bucket) && (
                   <p className="mt-0.5 truncate text-[11px] font-medium text-accent">→ {t(NEXT_KEY[bucket])}</p>
                 )}
               </button>
@@ -1272,6 +1305,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const hasActions =
     !busy &&
     (task.status === "needsProject" ||
+      task.status === "waitingLimit" ||
       showLinks ||
       task.status === "preview" ||
       task.status === "failed" ||
@@ -1359,6 +1393,19 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </div>
             </div>
           )}
+          {task.status === "waitingLimit" && (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{t("ceo.status.waitingLimit")}</p>
+                <p className="text-xs text-muted">
+                  {task.limitResetAt ? t("ceo.waitLimit.at", { time: dateTime(task.limitResetAt) }) : t("ceo.waitLimit.unknown")}
+                </p>
+              </div>
+              <Button variant="ghost" icon={<X className="size-4" />} loading={acting === "cancel"} onClick={() => act("cancel")}>
+                {t("ceo.waitLimit.cancel")}
+              </Button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {showLinks && task.previewUrl && task.status === "preview" && (
               <LinkButton href={task.previewUrl} icon={<ExternalLink className="size-4" />}>
@@ -1418,7 +1465,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         autoFocus
         disabled={!canChange}
         placeholder={
-          canChange ? t("ceo.changesPlaceholder") : busy ? t("ceo.busyHint") : task.status === "needsProject" ? t("ceo.pickProject") : t("ceo.closedHint")
+          canChange ? t("ceo.changesPlaceholder") : busy ? t("ceo.busyHint") : task.status === "waitingLimit" ? t("ceo.waitLimit.hint") : task.status === "needsProject" ? t("ceo.pickProject") : t("ceo.closedHint")
         }
       />
 

@@ -10,7 +10,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
+import 'mic_button.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
 /// Web `src/pages/master/Ceo.tsx` sarkhech. Claude key ani navin project web Settings madhun.
@@ -99,7 +101,7 @@ Color _statusColor(String s) => switch (s) {
   'preview' => Colors.deepPurple,
   'deployed' || 'done' => Colors.green,
   'failed' => Colors.red,
-  'needsProject' => Colors.orange,
+  'needsProject' || 'waitingLimit' => Colors.orange,
   'rejected' => Colors.grey,
   _ => Colors.blue,
 };
@@ -113,7 +115,35 @@ String _ago(DateTime? d) {
   return '${m ~/ (60 * 24)}d';
 }
 
-class _ChatList extends StatelessWidget {
+/// One bucket per chat — same groups as the web chat list (Working = routing, working, deploying, releasing;
+/// Needs attention = failed, needsProject). `done` (project added) has none and shows under "All" only.
+String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
+  'rejected' => 'rejected',
+  'failed' || 'needsProject' => 'attention',
+  'preview' => 'preview',
+  'waitingLimit' => 'waiting',
+  'routing' || 'working' || 'deploying' || 'releasing' => 'working',
+  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && (t.webPending ?? t.liveAt == null)) ? 'webNotLive' : 'deployed',
+  _ => null,
+};
+
+const _statusChips = [
+  ('all', 'All'),
+  ('pending', 'Pending'),
+  ('working', 'Working'),
+  ('waiting', 'Waiting for limit'),
+  ('preview', 'Ready for review'),
+  ('attention', 'Needs attention'),
+  ('webNotLive', 'Deployed, web not live'),
+  ('deployed', 'Deployed'),
+  ('rejected', 'Discarded'),
+];
+
+/// "Pending" = still needs an action from you.
+const _pendingBuckets = {'attention', 'preview', 'webNotLive'};
+const _noProject = '__none';
+
+class _ChatList extends StatefulWidget {
   const _ChatList({required this.tasks, required this.projects, required this.selected, required this.onSelect});
   final List<CeoTask>? tasks;
   final List<CeoProject> projects;
@@ -121,8 +151,50 @@ class _ChatList extends StatelessWidget {
   final void Function(String? id) onSelect;
 
   @override
+  State<_ChatList> createState() => _ChatListState();
+}
+
+class _ChatListState extends State<_ChatList> {
+  String _status = 'all';
+  String _project = '';
+  String _q = '';
+
+  List<CeoProject> get projects => widget.projects;
+  String? get selected => widget.selected;
+  void Function(String? id) get onSelect => widget.onSelect;
+
+  bool _inStatus(String? b, String f) => f == 'all' || (b != null && (f == 'pending' ? _pendingBuckets.contains(b) : b == f));
+  bool _inProject(CeoTask t, String p) => p.isEmpty || (p == _noProject ? t.projectId == null : t.projectId == p);
+  bool _inSearch(CeoTask t) {
+    final q = _q.trim().toLowerCase();
+    return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
+  }
+
+  Widget _chip(String label, int n, bool on, VoidCallback tap) => Padding(
+    padding: const EdgeInsets.only(right: 6),
+    child: ChoiceChip(
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      label: Text('$label $n', style: const TextStyle(fontSize: 12)),
+      selected: on,
+      onSelected: (_) => tap(),
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
-    final list = tasks;
+    final all = widget.tasks;
+    final rows = [for (final t in all ?? const <CeoTask>[]) (task: t, bucket: _bucketOf(t, projects))];
+    // Each count respects the other filter and the search, so it matches what the list will show.
+    int statusCount(String f) => rows.where((r) => _inProject(r.task, _project) && _inSearch(r.task) && _inStatus(r.bucket, f)).length;
+    int projectCount(String p) => rows.where((r) => _inSearch(r.task) && _inStatus(r.bucket, _status) && _inProject(r.task, p)).length;
+    final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
+    final projectChips = [
+      ('', 'All projects'),
+      for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
+      if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
+    ];
+    final list = all == null ? null : [for (final r in rows) if (_inProject(r.task, _project) && _inSearch(r.task) && _inStatus(r.bucket, _status)) r.task];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -139,6 +211,38 @@ class _ChatList extends StatelessWidget {
             label: const Text('New chat'),
           ),
         ),
+        // Filters sit between "New chat" and the chat list.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: TextField(
+            onChanged: (v) => setState(() => _q = v),
+            decoration: InputDecoration(
+              hintText: 'Search chats',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 10),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+          child: Row(
+            children: [
+              for (final c in _statusChips)
+                // Hide empty status chips (except "All" and the selected one) to keep the row short.
+                if (c.$1 == 'all' || c.$1 == _status || statusCount(c.$1) > 0) _chip(c.$2, statusCount(c.$1), _status == c.$1, () => setState(() => _status = c.$1)),
+            ],
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+          child: Row(
+            children: [for (final c in projectChips) _chip(c.$2, projectCount(c.$1), _project == c.$1, () => setState(() => _project = c.$1))],
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: Text(
@@ -152,7 +256,7 @@ class _ChatList extends StatelessWidget {
               : list.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text('No commands yet', style: TextStyle(color: Wa.muted(context))),
+                  child: Text(all!.isEmpty ? 'No commands yet' : 'No chats match these filters', style: TextStyle(color: Wa.muted(context))),
                 )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -327,6 +431,7 @@ class _ComposerState extends State<_Composer> {
                   onPressed: widget.enabled && !widget.sending && widget.drafts.length < ceoMaxFiles ? _pick : null,
                   icon: const Icon(Icons.attach_file_rounded, size: 20),
                 ),
+                MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
                 Expanded(child: widget.leading ?? const SizedBox()),
                 ValueListenableBuilder(
                   valueListenable: widget.controller,
@@ -814,6 +919,40 @@ class _TaskChatState extends State<_TaskChat> {
               ],
             ),
           ),
+        if (task.status == 'waitingLimit')
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.orange.withValues(alpha: .08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.orange.withValues(alpha: .4)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Waiting for limit reset', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(
+                        task.limitResetAt != null
+                            ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
+                            : 'Claude did not report the reset time.',
+                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _acting != null ? null : () => _act('cancel'),
+                  icon: const Icon(Icons.close, size: 16),
+                  label: const Text('Cancel wait'),
+                ),
+              ],
+            ),
+          ),
         if (actions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -835,6 +974,8 @@ class _TaskChatState extends State<_TaskChat> {
               ? 'Sarvi is working…'
               : task.status == 'needsProject'
               ? 'Choose a project above'
+              : task.status == 'waitingLimit'
+              ? 'Waiting for the Claude limit to reset — cancel the wait to send a change'
               : 'This chat is finished — start a new chat',
         ),
       ],

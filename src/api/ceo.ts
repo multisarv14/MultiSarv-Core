@@ -16,9 +16,11 @@ export type CeoStatus =
   | "releasing"
   | "rejected"
   | "failed"
+  /** Claude usage limit reached — Sarvi restarts by itself after `limitResetAt` (never deploys). */
+  | "waitingLimit"
   | "done";
 
-export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
+export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel";
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];
@@ -39,7 +41,9 @@ export interface CeoTask {
   command: string;
   projectId: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
-  kind: "command" | "addProject" | "newProject";
+  kind: "command" | "addProject" | "newProject" | "learn";
+  /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
+  costUsd: number | null;
   status: CeoStatus;
   /** Cloud job ne ajun uchalli nahi. */
   waiting: boolean;
@@ -53,6 +57,8 @@ export interface CeoTask {
   webPending: boolean | null;
   apkPending: boolean | null;
   progress: string | null;
+  /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
+  limitResetAt: Date | null;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
@@ -84,7 +90,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
   status: (d.status as CeoStatus) ?? "routing",
-  kind: d.kind === "addProject" || d.kind === "newProject" ? d.kind : "command",
+  kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
+  costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
   waiting: d.needsRunner === true,
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),
@@ -94,6 +101,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   webPending: typeof d.webPending === "boolean" ? d.webPending : null,
   apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
   progress: str(d.progress),
+  limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
   updatedAt: toDate(d.updatedAt),
 });
@@ -309,7 +317,10 @@ export const useCeoLessons = (projectId: string | null) =>
     [projectId],
   );
 
-export const addCeoLesson = (projectId: string | null, text: string, kind: CeoKind = "lesson", topic: string | null = null) =>
+/** "Learn now" — Sarvi reads the project's repo (read-only) and records facts for these gap topics. Returns the chat id. */
+export const learnCeoNow = (projectId: string, topics: string[]) => callCore<{ id: string }>("ceoLearnNow", { projectId, topics });
+
+export const addCeoLesson =(projectId: string | null, text: string, kind: CeoKind = "lesson", topic: string | null = null) =>
   callCore("ceoLesson", { action: "add", projectId, text, kind, topic });
 export const editCeoLesson = (projectId: string | null, id: string, text: string, kind: CeoKind, topic: string | null) =>
   callCore("ceoLesson", { action: "edit", projectId, id, text, kind, topic });

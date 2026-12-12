@@ -453,7 +453,7 @@ function Compose({ onReport }: { onReport: (b: Broadcast) => void }) {
 
 /** Phone lock-screen sarkha preview — admin la "user la kasa disel" kalte. */
 function PhonePreview({ title, body, lang, appName }: { title?: string; body?: string; lang: Lang; appName: string }) {
-  const time = new Intl.DateTimeFormat(`${lang}-IN-u-nu-latn`, { hour: "numeric", minute: "2-digit" }).format(new Date());
+  const time = new Intl.DateTimeFormat(`${lang}-IN-u-nu-latn`, { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" }).format(new Date());
   return (
     <Card className="animate-rise overflow-hidden lg:sticky lg:top-20" style={rise(1)}>
       <CardHeader title={t("notif.preview")} />

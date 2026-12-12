@@ -58,6 +58,8 @@ dependencies:
   flutter_webrtc: ^1.6.2+hotfix.4
   flutter_callkit_incoming: ^3.1.6
   share_plus: ^13.3.1
+  # Sarvi mic — phone's free built-in speech recognition (Android SpeechRecognizer), no paid API.
+  speech_to_text: ^7.3.0
 
 dev_dependencies:
   flutter_test:

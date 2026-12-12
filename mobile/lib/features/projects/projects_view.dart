@@ -7,6 +7,7 @@ import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/project_repository.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
@@ -211,7 +212,9 @@ class ProjectDetailView extends StatelessWidget {
 
   String _date(String? d) {
     final v = d == null ? null : DateTime.tryParse(d);
-    return v == null ? '—' : DateFormat('dd MMM yyyy').format(v);
+    if (v == null) return '—';
+    // Date-only values (yyyy-MM-dd) are calendar days — no zone shift; full timestamps show in IST.
+    return d!.contains('T') ? istDate(v) : DateFormat('dd MMM yyyy').format(v);
   }
 
   @override

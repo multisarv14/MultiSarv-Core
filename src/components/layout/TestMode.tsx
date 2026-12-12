@@ -18,7 +18,7 @@ interface TestStatus {
   outbox: { id: string; kind: string; payload: Record<string, unknown>; at: string | null }[];
 }
 
-const when = (d: string | null) => (d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const when = (d: string | null) => (d ? `${new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} IST` : "—");
 
 function useTestStatus(enabled: boolean) {
   return useQuery({

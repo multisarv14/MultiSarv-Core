@@ -6,6 +6,7 @@ import '../../data/inbox_repository.dart';
 import '../../services/call_service.dart';
 import '../../services/push_service.dart';
 import '../../services/session_service.dart';
+import '../ceo/ceo_view.dart';
 import '../chats/chats_view.dart';
 import '../dashboard/dashboard_view.dart';
 import '../profile/profile_view.dart';
@@ -54,30 +55,63 @@ class _HomeViewState extends State<HomeView> {
     (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
   ];
 
+  /// Sarvi button sits in the middle of the bar (between Projects and Dashboard) — super admin only,
+  /// same as the Sarvi entry in Profile. One tap = a new, empty Sarvi chat.
+  static const _sarviSlot = 3;
+
+  void _openSarvi() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView()));
+
   @override
   Widget build(BuildContext context) {
+    final sarvi = locator<SessionService>().me.superAdmin;
     return ValueListenableBuilder<int>(
       valueListenable: homeTab,
       builder: (context, tab, _) => Scaffold(
         // Sagle tabs jivant (chat stream, tickets list scroll) — WhatsApp sarkha.
         body: IndexedStack(index: tab, children: const [ChatsView(), TicketsView(), ProjectsView(), DashboardView(), ProfileView()]),
         bottomNavigationBar: NavigationBar(
-          selectedIndex: tab,
+          selectedIndex: sarvi && tab >= _sarviSlot ? tab + 1 : tab,
           backgroundColor: Wa.surface(context),
           indicatorColor: Wa.accent.withValues(alpha: .14),
           height: 66,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (i) => homeTab.value = i,
+          onDestinationSelected: (i) {
+            if (sarvi && i == _sarviSlot) return _openSarvi();
+            homeTab.value = sarvi && i > _sarviSlot ? i - 1 : i;
+          },
           destinations: [
-            for (final t in _tabs)
+            for (var n = 0; n < _tabs.length; n++) ...[
+              if (sarvi && n == _sarviSlot) const _SarviDestination(),
               NavigationDestination(
-                icon: Icon(t.$1),
-                selectedIcon: Icon(t.$2, color: Wa.accent),
-                label: t.$3,
+                icon: Icon(_tabs[n].$1),
+                selectedIcon: Icon(_tabs[n].$2, color: Wa.accent),
+                label: _tabs[n].$3,
               ),
+            ],
           ],
         ),
       ),
     );
   }
+}
+
+/// Big filled Sarvi button for the bottom bar (opens a new chat; never "selected").
+class _SarviDestination extends StatelessWidget {
+  const _SarviDestination();
+
+  @override
+  Widget build(BuildContext context) => NavigationDestination(
+    tooltip: 'New Sarvi chat',
+    icon: Container(
+      width: 44,
+      height: 34,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(colors: [Wa.logoFrom, Wa.logoTo]),
+        borderRadius: BorderRadius.circular(17),
+        boxShadow: [BoxShadow(color: Wa.accent.withValues(alpha: .35), blurRadius: 8, offset: const Offset(0, 2))],
+      ),
+      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
+    ),
+    label: 'Sarvi',
+  );
 }

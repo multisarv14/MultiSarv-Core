@@ -1,6 +1,6 @@
-import { ArrowLeft, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, GraduationCap, MessageSquarePlus, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
@@ -11,6 +11,7 @@ import {
   deleteCeoMemory,
   editCeoLesson,
   editCeoMemory,
+  learnCeoNow,
   setCeoTopic,
   useCeoLearning,
   useCeoLessons,
@@ -20,6 +21,7 @@ import {
   type CeoKind,
   type CeoLesson,
   type CeoMemory,
+  type CeoProject,
   type TopicStatus,
 } from "@/api/ceo";
 import { PageHeader } from "@/components/ui/data";
@@ -162,6 +164,11 @@ function ProjectBody({ x }: { x: ProjectLearning }) {
         </p>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted">Gaps: topics that are partial or unknown. Learn now = Sarvi reads the repo. Answer = you tell Sarvi.</p>
+        <LearnAll project={p} states={x.states} />
+      </div>
+
       <ul className="divide-y divide-border rounded-lg border border-border">
         {x.states.map((s) => (
           <li key={s.topic.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
@@ -173,9 +180,13 @@ function ProjectBody({ x }: { x: ProjectLearning }) {
               <p className="text-xs text-muted">{s.reason}</p>
               {s.note?.note && <p className="mt-0.5 text-xs">{s.note.note}</p>}
             </div>
-            <Button size="sm" variant="ghost" aria-label={`Correct ${s.topic.label}`} title="Correct this status" onClick={() => setTopic(s)}>
-              <Pencil className="size-4" />
-            </Button>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              <GapActions project={p} s={s} />
+              <Button size="sm" variant="ghost" aria-label={`Correct ${s.topic.label}`} title="Correct this status" onClick={() => setTopic(s)}>
+                <Pencil className="size-4" />
+              </Button>
+              {s.note && <DeleteNote projectId={p.id} s={s} />}
+            </div>
           </li>
         ))}
       </ul>
@@ -186,6 +197,140 @@ function ProjectBody({ x }: { x: ProjectLearning }) {
       </div>
       {topic && <TopicModal projectId={p.id} s={topic} onClose={() => setTopic(null)} />}
     </div>
+  );
+}
+
+// ── Gap actions: Learn now / Answer / Delete ──────────────────────────
+
+/** Topics Sarvi can read from a repo. "Pending work" and "Rules" come from chats and feedback, not from code. */
+const LEARNABLE = (s: TopicState) => s.status !== "known" && s.topic.id !== "pending" && s.topic.id !== "rules";
+
+/** Cost shown before a Learn run: only what Claude reported for earlier Learn runs — never an estimate. */
+function LearnDialog({ project, topics, onClose }: { project: CeoProject; topics: TopicState[]; onClose: () => void }) {
+  const tasks = useCeoTasks(300);
+  const navigate = useNavigate();
+  const { busy, act } = useAct();
+  const runs = (tasks ?? []).filter((x) => x.kind === "learn" && x.costUsd != null);
+  const avg = runs.length ? runs.reduce((a, x) => a + (x.costUsd ?? 0), 0) / runs.length : null;
+  return (
+    <ConfirmDialog
+      open
+      onClose={onClose}
+      title={`Learn now: ${project.name}`}
+      confirmLabel="Start learning"
+      loading={busy === "learn"}
+      description={
+        <span className="block space-y-2 text-left">
+          <span className="block">Sarvi will read the {project.name} repo (read-only) for: {topics.map((s) => s.topic.label).join(", ")}. No code is changed and nothing is deployed.</span>
+          <span className="block font-medium">
+            Expected cost:{" "}
+            {!tasks
+              ? "checking…"
+              : avg != null
+                ? `about $${avg.toFixed(2)} per run (average of ${runs.length} earlier Learn run${runs.length > 1 ? "s" : ""}, as reported by Claude)`
+                : "Not reported — no earlier Learn run has reported a cost yet"}
+          </span>
+          <span className="block text-xs">It uses your Claude plan limit. The result shows up in Sarvi chat and on this page.</span>
+        </span>
+      }
+      onConfirm={() =>
+        act(
+          "learn",
+          async () => {
+            const r = await learnCeoNow(project.id, topics.map((s) => s.topic.id));
+            toast.success("Sarvi is learning — opening the chat");
+            onClose();
+            navigate(`/ceo?task=${r.id}`);
+          },
+        )
+      }
+    />
+  );
+}
+
+function LearnAll({ project, states }: { project: CeoProject; states: TopicState[] }) {
+  const [open, setOpen] = useState(false);
+  const gaps = states.filter(LEARNABLE);
+  if (!gaps.length) return null;
+  return (
+    <>
+      <Button size="sm" variant="secondary" icon={<GraduationCap className="size-4" />} onClick={() => setOpen(true)}>
+        Learn all gaps ({gaps.length})
+      </Button>
+      {open && <LearnDialog project={project} topics={gaps} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** "Learn now" + "Answer" for one gap (partial / unknown topic). */
+function GapActions({ project, s }: { project: CeoProject; s: TopicState }) {
+  const [modal, setModal] = useState<"learn" | "answer" | null>(null);
+  if (s.status === "known") return null;
+  return (
+    <>
+      {LEARNABLE(s) && (
+        <Button size="sm" variant="secondary" icon={<GraduationCap className="size-4" />} onClick={() => setModal("learn")}>
+          Learn now
+        </Button>
+      )}
+      <Button size="sm" variant="secondary" icon={<MessageSquarePlus className="size-4" />} onClick={() => setModal("answer")}>
+        Answer
+      </Button>
+      {modal === "learn" && <LearnDialog project={project} topics={[s]} onClose={() => setModal(null)} />}
+      {modal === "answer" && <AnswerModal project={project} s={s} onClose={() => setModal(null)} />}
+    </>
+  );
+}
+
+/** You type the missing information; it is saved as a fact tagged to this topic (2 facts = known). */
+function AnswerModal({ project, s, onClose }: { project: CeoProject; s: TopicState; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const { busy, act } = useAct();
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Answer: ${s.topic.label} — ${project.name}`}
+      description={s.note?.needs ?? s.topic.needs}
+      footer={
+        <Button
+          variant="primary"
+          loading={busy === "save"}
+          disabled={text.trim().length < 3}
+          onClick={() => act("save", () => addCeoLesson(project.id, text.trim(), "fact", s.topic.id), () => (toast.success("Saved — Sarvi will use this"), onClose()))}
+        >
+          Save answer
+        </Button>
+      }
+    >
+      <div className="space-y-2 text-sm">
+        <Textarea rows={4} value={text} maxLength={300} autoFocus placeholder="Type the missing information (no passwords or keys)" onChange={(e) => setText(e.target.value)} />
+        <p className="text-xs text-muted">Saved as a fact under “{s.topic.label}”. You can edit or delete it below under “Lessons, facts and rules”.</p>
+      </div>
+    </Modal>
+  );
+}
+
+/** Removes the topic status you set by hand — goes back to the automatic status. */
+function DeleteNote({ projectId, s }: { projectId: string; s: TopicState }) {
+  const [open, setOpen] = useState(false);
+  const { busy, act } = useAct();
+  return (
+    <>
+      <Button size="sm" variant="ghost" aria-label={`Delete your setting for ${s.topic.label}`} title="Delete your setting (back to automatic)" onClick={() => setOpen(true)}>
+        <Trash2 className="size-4" />
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        onConfirm={() => act("del", () => clearCeoTopic(projectId, s.topic.id), () => setOpen(false))}
+        title={`Delete your setting for ${s.topic.label}?`}
+        description="The status goes back to automatic. Recorded facts are not deleted."
+        confirmLabel="Delete"
+        tone="danger"
+        loading={busy === "del"}
+      />
+    </>
   );
 }
 
@@ -387,7 +532,10 @@ function PlanTab({ all }: { all: ProjectLearning[] | null }) {
         <Card key={x.project.id} className="p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
             <span className="font-medium">{x.project.name}</span>
-            <span className="text-sm tabular text-muted">{x.percent}% learned</span>
+            <span className="flex items-center gap-2">
+              <LearnAll project={x.project} states={x.states} />
+              <span className="text-sm tabular text-muted">{x.percent}% learned</span>
+            </span>
           </div>
           <ul className="space-y-3">
             {rows.map((s) => (
@@ -399,6 +547,9 @@ function PlanTab({ all }: { all: ProjectLearning[] | null }) {
                 <Line label="Why">{s.topic.why}</Line>
                 <Line label="Next step">{s.note?.nextStep ?? s.topic.next}</Line>
                 <Line label="Needs from you">{s.note?.needs ?? s.topic.needs}</Line>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <GapActions project={x.project} s={s} />
+                </div>
               </li>
             ))}
           </ul>

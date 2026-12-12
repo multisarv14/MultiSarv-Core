@@ -41,14 +41,16 @@ export function moneyCompact(n: number | null | undefined): string {
 
 export const num = (n: number | null | undefined) => (n ?? 0).toLocaleString(intlLocale());
 
-const dateFmt = memo((l) => new Intl.DateTimeFormat(l, { day: "numeric", month: "short", year: "numeric" }));
+// Every Core date / time is shown in Indian Standard Time (IST), never UTC or the browser's zone.
+const IST = "Asia/Kolkata";
+const dateFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "numeric", month: "short", year: "numeric" }));
 const dateTimeFmt = memo(
-  (l) => new Intl.DateTimeFormat(l, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }),
+  (l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }),
 );
-const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { day: "numeric", month: "short" }));
+const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "numeric", month: "short" }));
 
 export const date = (d: Date | null | undefined) => (d ? dateFmt().format(d) : "—");
-export const dateTime = (d: Date | null | undefined) => (d ? dateTimeFmt().format(d) : "—");
+export const dateTime = (d: Date | null | undefined) => (d ? `${dateTimeFmt().format(d)} IST` : "—");
 /** Chart axis — "12 Oct" / "12 ऑक्टो". */
 export const dayLabel = (d: Date) => dayFmt().format(d);
 

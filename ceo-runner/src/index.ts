@@ -19,8 +19,9 @@ import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from
 import { runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
-import { learn, lessonsFor, lessonsPrompt } from "./lessons.ts";
-import { loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
+import { istDateTime } from "./ist.ts";
+import { learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
+import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -31,7 +32,7 @@ type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
 interface Task {
   command: string;
   /** `command` (default) · `addProject` (juna GitHub repo) · `newProject`. */
-  kind?: "command" | "addProject" | "newProject";
+  kind?: "command" | "addProject" | "newProject" | "learn";
   /** addProject: `{ github, branch }` · newProject: `NewSpec`. */
   spec?: Record<string, unknown>;
   projectId: string | null;
@@ -40,6 +41,10 @@ interface Task {
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
   sessionId?: string;
+  /** Set by the scheduler (`ceoResumeWaiting`) when the Claude limit has reset — continue where it stopped. */
+  resumeFromLimit?: boolean;
+  /** How many times this task already waited for a limit reset. */
+  limitWaits?: number;
   /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
   webPending?: boolean;
   apkPending?: boolean;
@@ -53,7 +58,20 @@ console.log(`🤖 Claude: ${await claudeLabel()} · task ${TASK_ID}`);
 const projects = await loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
 
+/** The agent stopped because the Claude plan's usage limit was reached. `resetsAt` = what Claude reported (or null). */
+class LimitError extends Error {
+  readonly resetsAt: Date | null;
+  constructor(resetsAt: Date | null) {
+    super("Claude usage limit reached");
+    this.resetsAt = resetsAt;
+  }
+}
+
 class Ctx {
+  /** This run continues a task that waited for a limit reset. */
+  resumed = false;
+  /** The "continue where you stopped" note was already sent to the agent. */
+  continued = false;
   private lines: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   readonly ref: DocumentReference;
@@ -109,10 +127,15 @@ async function handle(ref: DocumentReference) {
   const ctx = new Ctx(ref, task);
   console.log(`▶ ${ref.id} ${task.pending?.action ?? task.kind ?? "command"} (${task.projectId ?? "?"})`);
   try {
+    if (task.resumeFromLimit) {
+      ctx.resumed = true;
+      await ctx.set({ resumeFromLimit: false, limitResetAt: null });
+    }
     await dispatch(ctx);
   } catch (err) {
     console.error(err);
     ctx.stopLog();
+    if (err instanceof LimitError) return onLimit(ctx, err);
     const releasing = ctx.task.pending?.action === "apk" || ctx.task.pending?.action === "live";
     await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null });
     await ctx.say("system", `✘ ${err instanceof Error ? err.message : String(err)}`.slice(0, 4000), { error: true });
@@ -127,6 +150,7 @@ async function dispatch(ctx: Ctx) {
   if (!action) {
     if (task.kind === "addProject") return addProject(ctx);
     if (task.kind === "newProject") return newProject(ctx);
+    if (task.kind === "learn") return learnNow(ctx);
     if (!task.projectId && !(await route(ctx))) return;
     return work(ctx, task.command, task.files);
   }
@@ -134,8 +158,8 @@ async function dispatch(ctx: Ctx) {
     case "pick":
       return work(ctx, task.command, task.files);
     case "changes":
-      // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam.
-      await study(ctx, "changes");
+      // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam. (Not again on a limit restart.)
+      if (!ctx.resumed) await study(ctx, "changes");
       return work(ctx, task.pending!.text ?? "", task.pending!.files);
     case "approve":
       return approve(ctx);
@@ -146,6 +170,37 @@ async function dispatch(ctx: Ctx) {
     case "live":
       return live(ctx);
   }
+}
+
+/** Reset time Claude itself reported earlier (`ceoSettings/usage`) — only a future one; never a guess. */
+async function reportedReset(): Promise<Date | null> {
+  const d = (await db.collection("ceoSettings").doc("usage").get()).data() ?? {};
+  const times = [d.fiveHour?.resetsAt, d.sevenDay?.resetsAt].map((t) => t?.toDate?.() as Date | undefined).filter((t): t is Date => !!t && t.getTime() > Date.now());
+  return times.sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+}
+
+/**
+ * Claude limit hit mid-task. Work / change tasks wait for the reset and the scheduler (`ceoResumeWaiting`)
+ * restarts them from the saved branch + session — up to the preview only. Deploy / release actions are never
+ * resumed by themselves: they go back to the status they came from.
+ */
+async function onLimit(ctx: Ctx, err: LimitError) {
+  const action = ctx.task.pending?.action;
+  const waits = (ctx.task.limitWaits ?? 0) + 1;
+  const at = err.resetsAt ? new Date(Math.max(err.resetsAt.getTime(), Date.now() + 60_000)) : await reportedReset();
+  const release = action === "approve" || action === "apk" || action === "live";
+  if (release || !at || waits > 6) {
+    const why = release
+      ? "Deploy and release steps never restart by themselves — press the button again after the limit resets."
+      : !at
+        ? "Claude did not report when the limit resets, so Sarvi will not retry on its own. Send a change request to continue."
+        : "The limit was hit too many times in a row. Send a change request to continue.";
+    await ctx.set({ status: release ? (action === "approve" ? "preview" : "deployed") : "failed", progress: null, pending: null, resumeAfterLimit: false });
+    await ctx.say("system", `⏳ Claude usage limit reached. Nothing was deployed. ${why}${at ? ` Limit resets ${istDateTime(at)}.` : ""}`, { error: true });
+    return;
+  }
+  await ctx.set({ status: "waitingLimit", progress: null, pending: ctx.task.pending ?? null, limitResetAt: at, resumeAfterLimit: true, limitWaits: waits });
+  await ctx.say("system", `⏳ Claude usage limit reached. Waiting for the reset at ${istDateTime(at)} — Sarvi will then continue automatically from where it stopped. Nothing will be deployed without your approval.`);
 }
 
 // ── Project olkha ─────────────────────────────────────────────────────
@@ -208,13 +263,16 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
   const resume = !!had && (await restoreSession(ctx.id, had));
   const sessionId = resume ? had! : randomUUID();
-  const input = had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt;
+  // After a Claude-limit wait: tell the agent to carry on, not start over (once per run).
+  const cont = ctx.resumed && !ctx.continued ? "You were interrupted by the Claude usage limit. Continue exactly from where you stopped — your earlier edits are already on this branch; do not redo finished work.\n\n" : "";
+  ctx.continued = true;
+  const input = cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
   }
   let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log });
-  if (!res.ok && resume && !res.text) {
+  if (!res.ok && resume && !res.text && !res.limit) {
     // Juna session ya Mac var nahi — navin session, mool command sobat.
     const fresh = randomUUID();
     ctx.task.sessionId = fresh;
@@ -229,6 +287,12 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     });
   }
   await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
+  if (res.limit) {
+    // Cloud jobs are throw-away machines: keep the half-done work on the task branch (not production) so the restart finds it.
+    await commitAll(dir, "ceo: work in progress (Claude limit)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    throw new LimitError(res.limit.resetsAt);
+  }
   if (!res.ok) throw new Error(`Agent atakla: ${res.text || "uttar nahi"}`);
   return res;
 }
@@ -372,6 +436,33 @@ async function newProject(ctx: Ctx) {
   await ctx.set({ projectId: c.id });
   await ctx.say("system", `✔ Tayar: GitHub ${c.github} · Firebase ${c.web?.firebaseProject ?? c.deploy?.[0]?.run.split("--project ")[1] ?? ""}${c.mobile ? " · Android keystore Secret Manager madhe" : ""}. Aata pahila version banvtoy…`);
   await work(ctx, firstCommand(spec));
+}
+
+// ── Learn now (read-only) ────────────────────────────────────────────
+
+/** Read the repo and record facts for the gap topics. No branch, no preview, no deploy. */
+async function learnNow(ctx: Ctx) {
+  const p = ctx.project();
+  const topics = Array.isArray(ctx.task.spec?.topics) ? (ctx.task.spec!.topics as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  await ctx.set({ status: "working", progress: null });
+  await ensureRepo(p, ctx.log);
+  await run(`git fetch ${p.remotes[0]} ${p.branch} && git checkout -f --detach ${p.remotes[0]}/${p.branch}`, p.root).catch((e) => ctx.log(`⚠ fetch: ${e.message}`));
+  ctx.log("🧠 reading the repo");
+  const meta: { costUsd?: number } = {};
+  const r = await studyProject(p.id, topics, ctx.id, p.root, meta);
+  ctx.stopLog();
+  // Cost only when Claude reported it; otherwise null ("Not reported").
+  await ctx.set({ status: r ? "done" : "failed", progress: null, costUsd: meta.costUsd ?? null });
+  if (!r) return void (await ctx.say("system", "✘ Sarvi could not read the repo (Claude gave no answer — maybe the usage limit). Try Learn now again later.", { error: true }));
+  await ctx.say(
+    "ceo",
+    [
+      r.saved.length ? `Learned ${r.saved.length} new fact${r.saved.length > 1 ? "s" : ""} about ${p.name}:\n${r.saved.map((s) => `• ${s}`).join("\n")}` : `Nothing new could be learned from the repo for: ${topics.join(", ")}.`,
+      r.missing.length ? `Sarvi still needs your answer on:\n${r.missing.map((m) => `• ${m}`).join("\n")}\nUse "Answer" on the What Sarvi learned page.` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
 }
 
 // ── Release (production branch varun) ────────────────────────────────

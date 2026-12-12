@@ -417,7 +417,7 @@ export class GitHub {
       // Rate limit: reset paryant thamba (jast 60 s), mag punha.
       if ((res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0") {
         const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000 - Date.now();
-        if (reset > 60_000 || i === 2) throw new ProviderError("syncFailed", `GitHub rate limit reached; resets at ${new Date(Date.now() + reset).toISOString()}`);
+        if (reset > 60_000 || i === 2) throw new ProviderError("syncFailed", `GitHub rate limit reached; resets at ${new Date(Date.now() + reset).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} IST`);
         await sleep(Math.max(reset, 1000));
         continue;
       }

@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/push_service.dart';
 import '../../services/session_service.dart';
@@ -232,7 +232,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                           if (t.module != null) _Row('Module', t.module!),
                           _Row('Raised by', t.raisedBy?.label ?? '—'),
                           _Row('Assigned to', t.assignedTo?.label ?? 'Unassigned'),
-                          if (t.createdAt != null) _Row('Created', DateFormat('dd MMM yyyy, h:mm a').format(t.createdAt!)),
+                          if (t.createdAt != null) _Row('Created', istDateTime(t.createdAt!)),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -332,7 +332,7 @@ class _CommentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final muted = Wa.muted(context);
     final who = c.by?.label ?? 'Someone';
-    final when = c.at == null ? '' : DateFormat('dd MMM, h:mm a').format(c.at!);
+    final when = c.at == null ? '' : istDateTime(c.at!);
     if (c.type != 'comment') {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),

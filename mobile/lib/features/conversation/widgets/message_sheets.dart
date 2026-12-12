@@ -6,13 +6,14 @@ import 'package:intl/intl.dart';
 import '../../../app/locator.dart';
 import '../../../app/theme.dart';
 import '../../../core/backend.dart';
+import '../../../core/ist.dart';
 import '../../../data/chat_repository.dart';
 import '../../../data/models.dart';
 import 'avatar.dart';
 
 /// Conversation chi sadhane (web `tools.tsx` sarkhi): forward, message info, reactions, search.
 
-final _when = DateFormat('d MMM, h:mm a');
+String _when(DateTime d) => istDateTime(d);
 
 // ── Forward ──────────────────────────────────────────────────────────
 
@@ -183,7 +184,7 @@ void showMessageInfo(BuildContext context, {required ChatMessage m, required Cha
                 dense: true,
                 leading: Avatar(name: names[e.key] ?? '?', seed: e.key, radius: 16),
                 title: Text(names[e.key] ?? 'Member'),
-                trailing: Text(e.value == null ? '' : _when.format(e.value!), style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                trailing: Text(e.value == null ? '' : _when(e.value!), style: TextStyle(fontSize: 12, color: Wa.muted(context))),
               ),
           ],
         );
@@ -317,7 +318,7 @@ class _ChatSearchViewState extends State<ChatSearchView> {
                       return ListTile(
                         title: Text(m.by == widget.me ? 'You' : m.byName, style: const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(m.preview, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        trailing: Text(m.at == null ? '' : _when.format(m.at!), style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
+                        trailing: Text(m.at == null ? '' : _when(m.at!), style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
                         onTap: () => Navigator.pop(context, m.id),
                       );
                     },

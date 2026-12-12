@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../app/theme.dart';
+import '../../core/ist.dart';
 import '../../data/corporate_repository.dart';
 
 /// Section → icon (web `masterNav.ts` sarkhe).
@@ -114,7 +114,7 @@ class CorpHistoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final icon = _icons[h.action] ?? _icons['update']!;
     final def = schema.kinds.where((k) => k.kind == h.kind).firstOrNull;
-    final when = h.at == null ? '' : DateFormat('d MMM y, h:mm a').format(h.at!);
+    final when = h.at == null ? '' : istDateTime(h.at!);
     return InkWell(
       onTap: onOpen,
       child: Padding(

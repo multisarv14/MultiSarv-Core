@@ -80,6 +80,22 @@ async function saveUsage(i: RateLimitInfo) {
 export interface AgentResult {
   text: string;
   ok: boolean;
+  /** Claude stopped because the plan's usage limit was reached. `resetsAt` only if Claude reported it (never guessed). */
+  limit?: { resetsAt: Date | null };
+}
+
+/**
+ * Usage-limit stop. Signals (UNVERIFIED against a real limit hit — the field names come from Claude Code's stream
+ * and may differ): a `rate_limit_event` whose status is `rejected`, or a failed result whose text says the limit was reached.
+ */
+const LIMIT_TEXT = /usage limit|limit reached|rate limit|limit will reset/i;
+function limitFrom(rejected: RateLimitInfo | null, text: string, ok: boolean): AgentResult["limit"] {
+  if (ok) return undefined;
+  if (!rejected && !LIMIT_TEXT.test(text)) return undefined;
+  // Older Claude Code prints "…limit reached|<epoch seconds>".
+  const fromText = Number(/\|(\d{10})\b/.exec(text)?.[1]);
+  const secs = typeof rejected?.resetsAt === "number" ? rejected.resetsAt : fromText || null;
+  return { resetsAt: secs ? new Date(secs * 1000) : null };
 }
 
 /** Ek tool call → ek chhoti line (panel var "kay chalu ahe"). */
@@ -128,6 +144,7 @@ export async function runAgent(opts: {
     ...(MODEL ? ["--model", MODEL] : []),
   ];
   let result: AgentResult = { text: "", ok: false };
+  let rejected: RateLimitInfo | null = null;
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
     let ev: { type?: string; message?: { content?: unknown[] }; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
     try {
@@ -144,9 +161,11 @@ export async function runAgent(opts: {
       result = { text: ev.result ?? "", ok: !ev.is_error };
     } else if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
       void saveUsage(ev.rate_limit_info);
+      if (ev.rate_limit_info.status === "rejected") rejected = ev.rate_limit_info;
     }
   });
   if (code !== 0 && result.ok) result.ok = false;
+  result.limit = limitFrom(rejected, result.text, result.ok);
   return result;
 }
 
@@ -154,7 +173,7 @@ export async function runAgent(opts: {
  * Ek prashna, JSON uttar. Default: tools nahit, swast model (project olkhne, shikne).
  * `read: true` — repo vachayla Read / Glob / Grep ani agent cha model (juna repo jodtana config).
  */
-export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean } = {}): Promise<T | null> {
+export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean; meta?: { costUsd?: number } } = {}): Promise<T | null> {
   const model = opts.read ? MODEL : process.env.CEO_ROUTER_MODEL || "haiku";
   const tools = opts.read ? ["--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write"] : ["--tools", ""];
   const args = ["-p", "--output-format", "json", ...(model ? ["--model", model] : []), ...tools, "--json-schema", JSON.stringify(schema)];
@@ -163,6 +182,8 @@ export async function askJson<T>(prompt: string, schema: object, cwd: string, op
   if (code !== 0) return null;
   try {
     const j = JSON.parse(out);
+    // Cost only if Claude reported it (field `total_cost_usd` — unverified until a real run logs it).
+    if (opts.meta && typeof j.total_cost_usd === "number") opts.meta.costUsd = j.total_cost_usd;
     return (j.structured_output ?? JSON.parse(j.result)) as T;
   } catch {
     return null;

@@ -24,6 +24,7 @@ const ceoStatusLabel = {
   'releasing': 'Releasing',
   'rejected': 'Discarded',
   'failed': 'Needs attention',
+  'waitingLimit': 'Waiting for limit reset',
   'done': 'Project added',
 };
 
@@ -56,6 +57,12 @@ class CeoTask {
       previewUrl = _str(d.data()?['previewUrl']),
       apkUrl = _str(d.data()?['apkUrl']),
       progress = _str(d.data()?['progress']),
+      limitResetAt = _when(d.data()?['limitResetAt']),
+      liveAt = _when(d.data()?['liveAt']),
+      webPending = switch (d.data()?['webPending']) {
+        final bool b => b,
+        _ => null,
+      },
       createdAt = _when(d.data()?['createdAt']);
 
   final String id;
@@ -67,6 +74,13 @@ class CeoTask {
   final String? previewUrl;
   final String? apkUrl;
   final String? progress;
+
+  /// `waitingLimit`: when Claude said the limit resets (show in IST). null = not reported.
+  final DateTime? limitResetAt;
+  final DateTime? liveAt;
+
+  /// Merged but web not released yet. null = old task, unknown.
+  final bool? webPending;
   final DateTime? createdAt;
 
   bool get busy => waiting || ceoBusy.contains(status);

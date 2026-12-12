@@ -115,3 +115,50 @@ export async function learn(task: DocumentReference, projectId: string | null, o
     await task.collection("events").add({ role: "system", text: `🧠 Shikla: ${text}`, at: now() });
   }
 }
+
+const STUDY_SCHEMA = {
+  type: "object",
+  properties: {
+    facts: {
+      type: "array",
+      maxItems: 8,
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "One factual statement about the project, max 200 characters, English" },
+          topic: { type: "string", enum: TOPICS.filter((t) => t !== "pending" && t !== "rules") },
+        },
+        required: ["text", "topic"],
+      },
+    },
+    missing: { type: "array", maxItems: 6, items: { type: "string" }, description: "Things that could not be found in the repo and need the CEO to answer" },
+  },
+  required: ["facts", "missing"],
+};
+
+/**
+ * "Learn now": read the project's repo (read-only) and record facts for the gap topics.
+ * Returns what was saved + what Claude could not find, or null if Claude gave no answer.
+ */
+export async function studyProject(projectId: string, topics: string[], taskId: string, cwd: string, meta: { costUsd?: number }) {
+  const known = await lessonsFor(projectId);
+  const prompt = [
+    "You are Sarvi, a coding agent learning a project so it can work on it later. Read this repository (read-only; do not change anything).",
+    `Find durable facts for these topics only: ${topics.join(", ")}.`,
+    "Only state what you can see in the files (README, CLAUDE.md, config, code). Never guess. Never record passwords, keys or tokens.",
+    "If a topic cannot be learned from the repo, add a short question to `missing` for the CEO instead.",
+    "Do not repeat known items.",
+    known.length ? `\nKnown items:\n${known.map((l) => `- ${l.text}`).join("\n")}` : "",
+  ].join("\n");
+  const r = await askJson<{ facts: { text: string; topic: string }[]; missing: string[] }>(prompt, STUDY_SCHEMA, cwd, { read: true, meta });
+  if (!r) return null;
+  const seen = new Set(known.map((l) => l.text.toLowerCase()));
+  const saved: string[] = [];
+  for (const f of (r.facts ?? []).slice(0, 8)) {
+    const text = f.text?.trim().slice(0, 300);
+    if (!text || !topics.includes(f.topic) || seen.has(text.toLowerCase()) || SECRET.some((x) => x.test(text))) continue;
+    await projectCol(projectId).add({ text, kind: "fact", topic: f.topic, source: taskId, createdAt: now() });
+    saved.push(text);
+  }
+  return { saved, missing: (r.missing ?? []).filter((m) => typeof m === "string" && m.trim()).slice(0, 6) };
+}

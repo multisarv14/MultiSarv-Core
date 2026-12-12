@@ -8,6 +8,7 @@
  */
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { pushTo } from "./push.js";
 import { callable, db, fail, now, requireSuper, str } from "./shared.js";
@@ -22,10 +23,12 @@ export type CeoStatus =
   | "releasing"
   | "rejected"
   | "failed"
+  /** Claude usage limit reached — the runner restarts the task by itself after `limitResetAt` (never deploys). */
+  | "waitingLimit"
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
+export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel";
 
 /** Konti action kontya status madhun chalte (runner pan hech tapasto). */
 export const ALLOWED: Record<Action, CeoStatus[]> = {
@@ -35,6 +38,7 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   reject: ["needsProject", "preview", "failed"],
   apk: ["deployed"],
   live: ["deployed"],
+  cancel: ["waitingLimit"],
 };
 
 /** multisarv14 cha fine-grained token — job suru karne (Actions) ani repos chi yadi. */
@@ -135,7 +139,7 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject"; spec?: object; ticketId?: string; files?: CeoFile[] },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[] },
 ) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
@@ -148,6 +152,7 @@ export async function createTask(
     files: extra.files ?? [],
     runner: "cloud",
     status: (extra.kind && extra.kind !== "command" ? "working" : "routing") satisfies CeoStatus,
+    ...(extra.kind === "learn" && { costUsd: null }),
     pending: null,
     needsRunner: true,
     previewUrl: null,
@@ -222,6 +227,22 @@ const safeText = (v: unknown, min: number, max: number) => {
   return text;
 };
 const oneOf = <T extends string>(v: unknown, list: readonly T[], fallback: T | null = null): T | null => (list.includes(v as T) ? (v as T) : fallback);
+
+/**
+ * "Learn now" on the What Sarvi learned page — a read-only run: Sarvi reads the project's repo and records facts
+ * for the gap topics. No code change, no preview, no deploy. Uses the Claude plan like any other Sarvi run.
+ */
+export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(async (req) => {
+  const by = await requireSuper(req);
+  const pid = projectId(req.data.projectId);
+  const proj = await db.collection("ceoProjects").doc(pid).get();
+  if (!proj.exists) fail("not-found", "ceoBadProject");
+  const topics = Array.isArray(req.data.topics) ? [...new Set(req.data.topics.filter((x): x is (typeof TOPICS)[number] => TOPICS.includes(x as (typeof TOPICS)[number]) && x !== "pending" && x !== "rules"))] : [];
+  if (!topics.length) fail("invalid-argument", "ceoBadAction");
+  await requireKey();
+  const name = String(proj.get("name") ?? pid);
+  return { id: await newTask(who(by), `Learn: ${name} — ${topics.join(", ")}`, { kind: "learn", projectId: pid, spec: { topics } }) };
+}, [GITHUB_TOKEN]);
 
 /** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
 export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string }>(async (req) => {
@@ -303,9 +324,67 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
   const text = action === "changes" ? str(req.data.text, "ceoBadCommand", 3, 4000) : null;
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
   const files = action === "changes" ? ceoFiles(req.data.files, by.uid) : [];
+  if (action === "cancel") {
+    await cancelWait(taskId, by.me.name);
+    return { ok: true };
+  }
   await taskAction(taskId, action, text, pid, undefined, files);
   return { ok: true };
 }, [GITHUB_TOKEN]);
+
+/** Cancel "Waiting for limit reset" — no automatic restart; the chat stays open for "changes". */
+async function cancelWait(taskId: string, byName: string) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("not-found", "ceoBadTask");
+    if (snap.get("status") !== "waitingLimit") fail("failed-precondition", "ceoBadAction");
+    tx.update(ref, { status: "failed", cancelled: true, resumeAfterLimit: false, limitResetAt: null, pending: null, needsRunner: false, progress: null, updatedAt: now() });
+    tx.set(ref.collection("events").doc(), {
+      role: "system",
+      text: `Waiting for the limit reset was cancelled by ${byName}. Nothing was restarted or deployed. Send a change request to continue this chat.`,
+      at: now(),
+    });
+  });
+}
+
+/**
+ * Tasks stopped by the Claude usage limit restart by themselves once the reset time Claude reported has passed.
+ * The runner only continues the coding step up to the preview — approve / deploy always need the CEO.
+ */
+export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+  // Single-field query (no composite index); the reset time is checked here.
+  const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
+  const nowMs = Date.now();
+  for (const d of waiting.docs) {
+    const at = d.get("limitResetAt")?.toDate?.() as Date | undefined;
+    if (d.get("resumeAfterLimit") !== true || d.get("needsRunner") === true || !at || at.getTime() > nowMs) continue;
+    // Claim first, so a second scheduler tick cannot start the same task twice.
+    const claimed = await db.runTransaction(async (tx) => {
+      const s = await tx.get(d.ref);
+      if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true) return false;
+      tx.update(d.ref, { status: "working", resumeAfterLimit: false, resumeFromLimit: true, needsRunner: true, runner: "cloud", updatedAt: now() });
+      return true;
+    });
+    if (!claimed) continue;
+    await d.ref.collection("events").add({ role: "system", text: "Claude limit has reset — Sarvi is continuing from where it stopped.", at: now() });
+    try {
+      await dispatchCloud(d.id, false);
+    } catch (err) {
+      // Job did not start — wait 10 more minutes and try again (dispatchCloud already logged why).
+      console.error("ceoResumeWaiting", d.id, err);
+      await d.ref.update({
+        status: "waitingLimit",
+        resumeAfterLimit: true,
+        resumeFromLimit: false,
+        needsRunner: false,
+        pending: d.get("pending") ?? null, // dispatchCloud clears it on failure
+        limitResetAt: new Date(Date.now() + 10 * 60_000),
+        updatedAt: now(),
+      });
+    }
+  }
+});
 
 /**
  * Task la action (CEO page kinva ticket varun). Runner kaam karat asel tar `ceoBusy`, status la chalat
@@ -352,6 +431,7 @@ const NOTIFY: Partial<Record<CeoStatus, string>> = {
   preview: "Changes tayar — preview bagha",
   deployed: "Deploy purna",
   failed: "Kaam atakla",
+  waitingLimit: "Waiting for Claude limit reset",
   done: "Project jodla",
 };
 
@@ -359,6 +439,8 @@ export const onCeoTaskUpdated = onDocumentUpdated("ceoTasks/{id}", async (event)
   const before = event.data?.before.data();
   const after = event.data?.after.data();
   if (!before || !after) return;
+  // "Cancel" on a waiting task also lands on `failed` — the CEO did it, no alert needed.
+  if (after.cancelled === true && after.status === "failed" && before.status === "waitingLimit") return;
   // APK / Web live nantar status parat "deployed" — fail zala tar apkUrl / liveAt badalat nahit.
   const released = before.status === "releasing" && after.status === "deployed";
   const wentLive = !!after.liveAt && !(before.liveAt && after.liveAt.isEqual(before.liveAt));
@@ -369,7 +451,9 @@ export const onCeoTaskUpdated = onDocumentUpdated("ceoTasks/{id}", async (event)
         ? "Web live zala"
         : "Release atakla"
     : before.status !== after.status
-      ? NOTIFY[after.status as CeoStatus]
+      ? after.kind === "learn" && after.status === "done"
+        ? "Learning finished"
+        : NOTIFY[after.status as CeoStatus]
       : undefined;
   if (!title) return;
   await pushTo(after.createdBy, {

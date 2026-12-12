@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/inbox_repository.dart';
 import '../tickets/ticket_detail_view.dart';
 
@@ -72,7 +72,7 @@ class NotificationsView extends StatelessWidget {
 
   static String _meta(InboxItem n) {
     final at = n.at;
-    final when = at == null ? '' : DateFormat('d MMM, h:mm a').format(at);
+    final when = at == null ? '' : istDateTime(at);
     return [if (n.byName.isNotEmpty) n.byName, if (when.isNotEmpty) when].join(' · ');
   }
 

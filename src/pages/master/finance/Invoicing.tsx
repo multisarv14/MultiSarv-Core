@@ -545,7 +545,7 @@ function InvoiceDrawer({ id, onClose, onEdit }: { id: string | null; onClose: ()
             </KV>
             <KV label="Tax">{inv.interState ? "IGST (other state)" : "CGST + SGST"}</KV>
             {inv.period && <KV label="Billing period">{inv.period}</KV>}
-            {inv.sentAt && <KV label="Last sent">{`${new Date(inv.sentAt).toLocaleString("en-IN")} → ${inv.sentTo ?? ""}`}</KV>}
+            {inv.sentAt && <KV label="Last sent">{`${new Date(inv.sentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST → ${inv.sentTo ?? ""}`}</KV>}
             {inv.cancelReason && <KV label="Cancel reason">{inv.cancelReason}</KV>}
           </div>
 
