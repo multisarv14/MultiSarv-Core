@@ -2,6 +2,11 @@ import { defineMessages } from "../define";
 
 /** CEO agent (`/ceo`) — command → branch → preview → deploy. */
 export const ceoMsgs = defineMessages({
+  // Marketing menu (UI is English-only by the owner's choice).
+  "master.nav.marketing": { en: "Marketing", hi: "Marketing", mr: "Marketing", gu: "Marketing" },
+  "mkt.nav.accounts": { en: "Accounts", hi: "Accounts", mr: "Accounts", gu: "Accounts" },
+  "mkt.nav.settings": { en: "Settings", hi: "Settings", mr: "Settings", gu: "Settings" },
+  "mkt.nav.posts": { en: "Posts", hi: "Posts", mr: "Posts", gu: "Posts" },
   "master.nav.ceo": { en: "Sarvi", hi: "Sarvi", mr: "Sarvi", gu: "Sarvi" },
   "master.nav.ceo.sub": { en: "Your AI CEO", hi: "आपका AI CEO", mr: "तुमचा AI CEO", gu: "તમારો AI CEO" },
   "ceo.beta": { en: "Beta", hi: "बीटा", mr: "बीटा", gu: "બીટા" },
