@@ -66,9 +66,11 @@ interface RateLimitInfo {
 
 /** Panel che "Claude usage" — `ceoSettings/usage`. Fakt Claude ne dilelya values; nasleli field lihit nahi. */
 async function saveUsage(i: RateLimitInfo) {
+  // Fakt field *nave* ani limit type log hotat — kadhich values / tokens nahit.
+  console.log(`ℹ rate_limit_event type=${String(i.rateLimitType)} fields=${Object.keys(i).sort().join(",")}`);
   const key = i.rateLimitType === "five_hour" ? "fiveHour" : i.rateLimitType === "seven_day" ? "sevenDay" : null;
   if (!key) return;
-  const win: Record<string, unknown> = { seenAt: now() };
+  const win: Record<string, unknown> = { seenAt: now(), fields: Object.keys(i).sort() };
   if (typeof i.utilization === "number") win.utilization = i.utilization;
   if (typeof i.resetsAt === "number") win.resetsAt = new Date(i.resetsAt * 1000);
   if (typeof i.status === "string") win.status = i.status;

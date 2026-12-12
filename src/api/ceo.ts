@@ -223,16 +223,21 @@ export interface CeoUsageWindow {
   utilization: number | null;
   resetsAt: Date | null;
   status: string | null;
+  /** Runner ne ha value Claude kadun keva ghetla. */
+  seenAt: Date | null;
+  /** Claude ne pathavleli field nave (values nahit). */
+  fields: string[];
 }
 export interface CeoUsage {
   fiveHour: CeoUsageWindow | null;
   sevenDay: CeoUsageWindow | null;
+  updatedAt: Date | null;
 }
 
 const usageWindow = (v: unknown): CeoUsageWindow | null => {
   if (!v || typeof v !== "object") return null;
   const d = v as Record<string, unknown>;
-  return { utilization: typeof d.utilization === "number" ? d.utilization : null, resetsAt: toDate(d.resetsAt), status: str(d.status) };
+  return { utilization: typeof d.utilization === "number" ? d.utilization : null, resetsAt: toDate(d.resetsAt), status: str(d.status), seenAt: toDate(d.seenAt), fields: Array.isArray(d.fields) ? d.fields.filter((x): x is string => typeof x === "string") : [] };
 };
 
 export const useCeoUsage = () =>
@@ -240,7 +245,7 @@ export const useCeoUsage = () =>
     (set) =>
       onSnapshot(doc(core().db, "ceoSettings", "usage"), (snap) => {
         const d = snap.data() ?? {};
-        set({ fiveHour: usageWindow(d.fiveHour), sevenDay: usageWindow(d.sevenDay) });
+        set({ fiveHour: usageWindow(d.fiveHour), sevenDay: usageWindow(d.sevenDay), updatedAt: toDate(d.updatedAt) });
       }, showError),
     [],
   );

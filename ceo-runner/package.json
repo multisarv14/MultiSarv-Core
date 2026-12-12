@@ -12,6 +12,7 @@
     "typecheck": "tsc -p .",
     "upload-file": "node --env-file-if-exists=.env src/upload-file.ts",
     "cloud-fail": "node src/cloud-fail.ts",
+    "rename-core": "node --env-file-if-exists=.env src/rename-core.ts",
     "seed-projects": "node --env-file-if-exists=.env src/seed-projects.ts"
   },
   "dependencies": {
