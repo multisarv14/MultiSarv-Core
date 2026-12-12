@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../core/env.dart';
+import '../../core/ist.dart';
 
 /// Test mode — web `TestMode.tsx` sarkha: naranji patti, Test data screen, rikama test database.
 
@@ -135,10 +136,7 @@ Future<String> _seed() async {
 
 String _when(Object? iso) {
   if (iso is! String) return '—';
-  final d = DateTime.tryParse(iso)?.toLocal();
-  if (d == null) return '—';
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+  return istDateTime(iso);
 }
 
 /// Status, Reset dummy data, Clear, ani na pathavlele (held) email / push.
@@ -257,7 +255,7 @@ class _TestDataViewState extends State<TestDataView> {
                 subtitle: Text('to ${(o['payload'] as Map?)?['to'] ?? ''} · ${_when(o['at'])}'),
               ),
             const SizedBox(height: 12),
-            const Text('Logins, other project panels, CEO agent and integration keys work only in Live mode.', style: TextStyle(fontSize: 12)),
+            const Text('Logins, other project panels, Sarvi and integration keys work only in Live mode.', style: TextStyle(fontSize: 12)),
           ],
         ),
       ),

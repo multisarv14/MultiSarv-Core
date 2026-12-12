@@ -88,6 +88,17 @@ export async function mergeBase(p: Project, dir: string): Promise<string[]> {
   return files;
 }
 
+/**
+ * Put ONE file back to production's version (or remove it if production has none).
+ * `file` must be a path the task really changed — the raw string is never trusted.
+ */
+export async function discardPath(p: Project, dir: string, file: string): Promise<boolean> {
+  if (!(await changedFiles(p, dir)).includes(file)) return false;
+  const inBase = (await sh(`git cat-file -e ${q(`${base(p)}:${file}`)}`, dir)).code === 0;
+  await run(inBase ? `git checkout ${q(base(p))} -- ${q(file)}` : `git rm -f -- ${q(file)}`, dir);
+  return true;
+}
+
 /** Push adhi production var kay badalnar (deploy `when` sathi). */
 export async function changedFiles(p: Project, dir: string): Promise<string[]> {
   return (await run(`git diff --name-only ${q(base(p))}...HEAD`, dir)).split("\n").filter(Boolean);

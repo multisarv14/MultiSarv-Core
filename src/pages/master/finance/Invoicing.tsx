@@ -25,6 +25,7 @@ import {
   type Invoice,
   type InvoiceLine,
 } from "@/api/fin";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
 import { Button, Card, EmptyState, Input, KV, Segmented, Select, Skeleton, Textarea } from "@/components/ui/primitives";
@@ -169,28 +170,38 @@ export function Invoicing() {
         <StatCard index={3} tone="amber" label="Drafts" value={String(stats.drafts)} icon={<Pencil className="size-4" />} loading={list.isLoading} onClick={() => setFilter("draft")} />
       </div>
 
+      {/* Ekach oli: status tabs, search ani Filters (project, date). */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="w-full sm:w-64">
-          <Input value={q} placeholder="Search number, client, GSTIN, item" onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <ProjectSelect className="w-full sm:w-auto" value={project} onChange={setProject} allLabel="All projects" />
-        <div className="flex w-full items-center gap-1.5 text-xs text-muted sm:w-auto">
-          <span className="whitespace-nowrap">Date</span>
-          <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-          <span>–</span>
-          <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+        <Segmented
+          value={filter}
+          onChange={setFilter}
+          options={(["all", "draft", "unpaid", "overdue", "paid", "cancelled"] as const).map((f) => ({
+            value: f,
+            label: { all: "All", draft: "Drafts", unpaid: "Unpaid", overdue: "Overdue", paid: "Paid", cancelled: "Cancelled" }[f],
+            count: all.filter((i) => pass(i, f)).length,
+          }))}
+        />
+        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-60 sm:flex-none">
+            <Input value={q} placeholder="Search number, client, GSTIN, item" onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <FilterMenu
+            active={(project ? 1 : 0) + (from || to ? 1 : 0)}
+            onReset={() => {
+              setProject("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
+            <div className="flex items-center gap-1.5">
+              <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+              <span className="text-xs text-muted">–</span>
+              <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+            </div>
+          </FilterMenu>
         </div>
       </div>
-      <Segmented
-        className="mb-3"
-        value={filter}
-        onChange={setFilter}
-        options={(["all", "draft", "unpaid", "overdue", "paid", "cancelled"] as const).map((f) => ({
-          value: f,
-          label: { all: "All", draft: "Drafts", unpaid: "Unpaid", overdue: "Overdue", paid: "Paid", cancelled: "Cancelled" }[f],
-          count: all.filter((i) => pass(i, f)).length,
-        }))}
-      />
 
       {list.error ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
@@ -534,7 +545,7 @@ function InvoiceDrawer({ id, onClose, onEdit }: { id: string | null; onClose: ()
             </KV>
             <KV label="Tax">{inv.interState ? "IGST (other state)" : "CGST + SGST"}</KV>
             {inv.period && <KV label="Billing period">{inv.period}</KV>}
-            {inv.sentAt && <KV label="Last sent">{`${new Date(inv.sentAt).toLocaleString("en-IN")} → ${inv.sentTo ?? ""}`}</KV>}
+            {inv.sentAt && <KV label="Last sent">{`${new Date(inv.sentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST → ${inv.sentTo ?? ""}`}</KV>}
             {inv.cancelReason && <KV label="Cancel reason">{inv.cancelReason}</KV>}
           </div>
 

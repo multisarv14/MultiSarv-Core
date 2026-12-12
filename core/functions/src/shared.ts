@@ -58,9 +58,11 @@ export const fail = (code: FunctionsErrorCode, key: string): never => {
   throw new HttpsError(code, `core.err.${key}`);
 };
 
-/** `minInstances` — garam instance (cold start nahi); fakt latency-sensitive callables sathi (paise lagtat). */
-export const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>, secrets: SecretParam[] = [], opts: { minInstances?: number } = {}) =>
-  onCall<T>({ invoker: "public", secrets, ...opts }, handler);
+/** No minInstances anywhere: a warm instance adds a minimum monthly bill and blocks non-interactive deploys. */
+export const callable = <T>(
+  handler: (req: CallableRequest<T>) => Promise<unknown>,
+  secrets: SecretParam[] = [],
+) => onCall<T>({ invoker: "public", secrets }, handler);
 
 export async function loadAdmin(uid: string): Promise<AdminDoc | null> {
   const snap = await db.collection("admins").doc(uid).get();

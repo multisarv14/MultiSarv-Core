@@ -44,7 +44,9 @@ export async function webPreview(p: Project, dir: string, taskId: string, log: L
   const channel = `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
-  const out = await withHosting(p, dir, () => run(`firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir));
+  // PROD_REF=HEAD: `scripts/build-hosting.sh` otherwise builds the site root from origin/main, so a preview
+  // would show the OLD app at `/` and the task's change only under `/test/`. Other projects ignore the variable.
+  const out = await withHosting(p, dir, () => run(`PROD_REF=HEAD firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir));
   const url = out.match(new RegExp(`https://[^\\s"]+--${channel}-[^\\s"]+\\.web\\.app`))?.[0];
   if (!url) throw new Error(`Preview URL milala nahi:\n${tail(out, 1000)}`);
   return url;

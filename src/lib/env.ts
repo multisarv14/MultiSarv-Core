@@ -1,7 +1,7 @@
 /**
  * Test mode — fakt super admin. ON asel tar core Firestore `test` database ani sagle core calls
  * `testApi` madhun (server var test database). Live data la haat lagat nahi.
- * Nivad pratyek build sathi vegli (`/` ani `/test`) — localStorage madhe.
+ * `/test/` URL var nehami Test, `/` var nehami Live.
  */
 const KEY = `coreEnv:${import.meta.env.BASE_URL}`;
 
@@ -16,14 +16,27 @@ export interface EnvSwitchDetail {
   y: number;
 }
 
-export const TEST_MODE = typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "test";
+/**
+ * URL hach mode: `/test/...` = Test (test database), `/...` = Live. Switch kela ki tech page
+ * dusrya URL var ughadte (`/chat` ⇄ `/test/chat`).
+ */
+export const IS_TEST_BUILD = import.meta.env.BASE_URL !== "/";
+const TEST_BASE = "/test/";
 
-/** Nivad save → reload (juna cache / listeners rahat nahit). */
+// Juna localStorage nivad ata lagat nahi.
+if (typeof localStorage !== "undefined") localStorage.removeItem(KEY);
+
+export const TEST_MODE = IS_TEST_BUILD;
+
+/** Live ⇄ Test: tech page dusrya build var (`/test` lavun kiva kadhun). */
 export function commitTestMode(on: boolean, animate = false) {
-  if (on) localStorage.setItem(KEY, "test");
-  else localStorage.removeItem(KEY);
-  if (animate) sessionStorage.setItem(ARRIVE_KEY, on ? "test" : "live");
-  location.reload();
+  const base = on ? TEST_BASE : "/";
+  if (animate) sessionStorage.setItem(`coreEnvArrive:${base}`, on ? "test" : "live");
+  // Sadhya build cha base kadhun route kadha (`/test/chat` → `/chat`).
+  const route = "/" + location.pathname.slice(import.meta.env.BASE_URL.length).replace(/^\/+/, "");
+  const target = (base === "/" ? "" : base.replace(/\/$/, "")) + route + location.search + location.hash;
+  if (on === TEST_MODE) location.reload();
+  else location.assign(target);
 }
 
 /**

@@ -1,13 +1,13 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/locator.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/backend.dart';
+import '../../../core/ist.dart';
 import '../../../data/chat_repository.dart';
 import '../../../data/models.dart';
 import 'media_viewer.dart';
@@ -255,7 +255,7 @@ class _BubbleState extends State<Bubble> {
       children: [
         if (m.starred) ...[Icon(Icons.star_rounded, size: 12, color: timeColor), const SizedBox(width: 2)],
         if (m.edited) ...[Text('Edited', style: TextStyle(fontSize: 10.5, fontStyle: FontStyle.italic, color: timeColor)), const SizedBox(width: 4)],
-        Text(m.at == null ? '' : DateFormat.jm().format(m.at!), style: TextStyle(fontSize: 10.5, color: timeColor)),
+        Text(m.at == null ? '' : istTime(m.at!), style: TextStyle(fontSize: 10.5, color: timeColor)),
         if (r != null && !m.deleted) ...[
           const SizedBox(width: 3),
           Icon(

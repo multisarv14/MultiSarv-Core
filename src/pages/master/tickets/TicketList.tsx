@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { KIND_META, TICKET_STATUSES, useTickets, type Ticket, type TicketKind, type TicketStatus } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
 import { isSuper, useAdmin } from "@/context/session";
@@ -152,7 +153,8 @@ function TicketList({ kind }: { kind: TicketKind }) {
         }
       />
 
-      <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+      {/* Ekach oli: status tabs, search ani "Filters" (kon / project / sort). */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <Segmented
           value={status}
           onChange={setStatus}
@@ -161,44 +163,52 @@ function TicketList({ kind }: { kind: TicketKind }) {
             { value: "all", label: t("word.all"), count: counts.all },
           ]}
         />
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <Select className="w-full sm:w-40" value={who} onChange={(e) => setWho(e.target.value as WhoFilter)}>
-            <option value="all">{t("tickets.filter.everyone")}</option>
-            <option value="mine">{t("tickets.filter.mine")}</option>
-            <option value="raisedByMe">{t("tickets.filter.raisedByMe")}</option>
-            <option value="unassigned">{t("tickets.unassigned")}</option>
-          </Select>
-          {projects.length > 1 && (
-            <Select className="w-full sm:w-40" value={project} onChange={(e) => setProject(e.target.value)}>
-              <option value="">{t("tickets.filter.allProjects")}</option>
-              {projects.map((id) => (
-                <option key={id} value={id}>
-                  {findTicketProject(id)?.name ?? id}
-                </option>
-              ))}
-            </Select>
-          )}
-          <div className="col-span-2 flex gap-2">
-            <Select className="w-full sm:w-44" aria-label={t("tickets.sort.label")} value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-              {SORT_KEYS.map((k) => (
-                <option key={k} value={k}>
-                  {t("tickets.sort.label")}: {t(SORT_LABEL[k])}
-                </option>
-              ))}
-            </Select>
-            <Button
-              size="icon"
-              className="shrink-0"
-              title={t(dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
-              aria-label={t(dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
-              onClick={() => setDir((d) => (d === "asc" ? "desc" : "asc"))}
-            >
-              {dir === "asc" ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
-            </Button>
-          </div>
-          <div className="col-span-2 sm:w-64">
+        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
             <Input icon={<Search className="size-4" />} placeholder={t("tickets.search")} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
+          <FilterMenu
+            active={(who !== "all" ? 1 : 0) + (project ? 1 : 0)}
+            onReset={() => {
+              setWho("all");
+              setProject("");
+            }}
+          >
+            <Select value={who} onChange={(e) => setWho(e.target.value as WhoFilter)}>
+              <option value="all">{t("tickets.filter.everyone")}</option>
+              <option value="mine">{t("tickets.filter.mine")}</option>
+              <option value="raisedByMe">{t("tickets.filter.raisedByMe")}</option>
+              <option value="unassigned">{t("tickets.unassigned")}</option>
+            </Select>
+            {projects.length > 1 && (
+              <Select value={project} onChange={(e) => setProject(e.target.value)}>
+                <option value="">{t("tickets.filter.allProjects")}</option>
+                {projects.map((id) => (
+                  <option key={id} value={id}>
+                    {findTicketProject(id)?.name ?? id}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <div className="flex gap-2">
+              <Select className="min-w-0 flex-1" aria-label={t("tickets.sort.label")} value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+                {SORT_KEYS.map((k) => (
+                  <option key={k} value={k}>
+                    {t("tickets.sort.label")}: {t(SORT_LABEL[k])}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                size="icon"
+                className="shrink-0"
+                title={t(dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
+                aria-label={t(dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
+                onClick={() => setDir((d) => (d === "asc" ? "desc" : "asc"))}
+              >
+                {dir === "asc" ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
+              </Button>
+            </div>
+          </FilterMenu>
         </div>
       </div>
 

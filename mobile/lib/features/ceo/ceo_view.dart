@@ -1,0 +1,1284 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:mime/mime.dart';
+
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../app/theme.dart';
+import '../../core/backend.dart';
+import '../../core/ist.dart';
+import '../../data/ceo_repository.dart';
+import 'changes_card.dart';
+import 'mic_button.dart';
+
+/// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
+/// Web `src/pages/master/Ceo.tsx` sarkhech. Claude key ani navin project web Settings madhun.
+class CeoView extends StatefulWidget {
+  const CeoView({super.key});
+
+  @override
+  State<CeoView> createState() => _CeoViewState();
+}
+
+class _CeoViewState extends State<CeoView> {
+  final _repo = CeoRepository();
+  final _subs = <StreamSubscription<Object?>>[];
+  List<CeoTask>? _tasks;
+  List<CeoProject> _projects = const [];
+  bool _hasKey = true;
+  String? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _subs
+      ..add(_repo.tasks().listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
+      ..add(_repo.projects().listen((v) => setState(() => _projects = v), onError: (_) {}))
+      ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}));
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  CeoTask? get _task => _tasks?.where((x) => x.id == _selected).firstOrNull;
+
+  void _open(String? id) => setState(() => _selected = id);
+
+  @override
+  Widget build(BuildContext context) {
+    final task = _task;
+    return Scaffold(
+      backgroundColor: Wa.surface(context),
+      appBar: AppBar(
+        backgroundColor: Wa.surface(context),
+        surfaceTintColor: Colors.transparent,
+        titleSpacing: 0,
+        title: Text(
+          task == null ? 'Sarvi' : task.command,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        actions: [IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null))],
+      ),
+      drawer: Drawer(
+        backgroundColor: Wa.surface2(context),
+        child: SafeArea(
+          child: Builder(
+            builder: (dc) => _ChatList(
+              tasks: _tasks,
+              projects: _projects,
+              selected: _selected,
+              onSelect: (id) {
+                Navigator.of(dc).pop();
+                _open(id);
+              },
+            ),
+          ),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: task == null
+            ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, onSent: _open)
+            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, projects: _projects),
+      ),
+    );
+  }
+}
+
+String _projectName(List<CeoProject> ps, String? id) => id == null ? '' : (ps.where((p) => p.id == id).firstOrNull?.name ?? id);
+
+Color _statusColor(String s) => switch (s) {
+  'preview' => Colors.deepPurple,
+  'deployed' || 'done' => Colors.green,
+  'failed' => Colors.red,
+  'needsProject' || 'waitingLimit' => Colors.orange,
+  'rejected' => Colors.grey,
+  _ => Colors.blue,
+};
+
+String _ago(DateTime? d) {
+  if (d == null) return '';
+  final m = DateTime.now().difference(d).inMinutes;
+  if (m < 1) return 'now';
+  if (m < 60) return '${m}m';
+  if (m < 60 * 24) return '${m ~/ 60}h';
+  return '${m ~/ (60 * 24)}d';
+}
+
+/// One bucket per chat — same groups as the web chat list (Working = routing, working, deploying, releasing;
+/// Needs attention = failed, needsProject). `done` (project added) has none and shows under "All" only.
+String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
+  'rejected' => 'rejected',
+  'failed' || 'needsProject' => 'attention',
+  'preview' => 'preview',
+  'waitingLimit' => 'waiting',
+  'routing' || 'working' || 'deploying' || 'releasing' => 'working',
+  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && (t.webPending ?? t.liveAt == null)) ? 'webNotLive' : 'deployed',
+  _ => null,
+};
+
+/// Chat list groups, in display order — what the CEO must do.
+const _groups = [('needs', 'NEEDS YOU'), ('working', 'WORKING'), ('done', 'DONE'), ('discarded', 'DISCARDED')];
+
+String _groupOf(String? b) => switch (b) {
+  'attention' || 'preview' || 'webNotLive' => 'needs',
+  'working' || 'waiting' => 'working',
+  'rejected' => 'discarded',
+  _ => 'done',
+};
+
+/// The one action shown on the right of a row (it opens the chat, where the action lives).
+String? _rowAction(CeoTask t, String? b) => switch (b) {
+  'preview' => 'Review',
+  'webNotLive' => 'Make web live',
+  'attention' => t.status == 'needsProject' ? 'Choose project' : 'Fix error',
+  _ => null,
+};
+
+const _noProject = '__none';
+
+class _ChatList extends StatefulWidget {
+  const _ChatList({required this.tasks, required this.projects, required this.selected, required this.onSelect});
+  final List<CeoTask>? tasks;
+  final List<CeoProject> projects;
+  final String? selected;
+  final void Function(String? id) onSelect;
+
+  @override
+  State<_ChatList> createState() => _ChatListState();
+}
+
+class _ChatListState extends State<_ChatList> {
+  String _project = '';
+  String _q = '';
+  // DONE and DISCARDED start collapsed.
+  final Map<String, bool> _open = {'needs': true, 'working': true, 'done': false, 'discarded': false};
+
+  List<CeoProject> get projects => widget.projects;
+  String? get selected => widget.selected;
+  void Function(String? id) get onSelect => widget.onSelect;
+
+  bool _inProject(CeoTask t, String p) => p.isEmpty || (p == _noProject ? t.projectId == null : t.projectId == p);
+  bool _inSearch(CeoTask t) {
+    final q = _q.trim().toLowerCase();
+    return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
+  }
+
+  /// Searchable project list with counts (bottom sheet).
+  Future<void> _pickProject(List<(String, String)> options, int Function(String) count) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        var q = '';
+        return StatefulBuilder(
+          builder: (ctx, setS) {
+            final list = [for (final o in options) if (q.isEmpty || o.$2.toLowerCase().contains(q)) o];
+            return Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.6,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: TextField(
+                        autofocus: true,
+                        onChanged: (v) => setS(() => q = v.trim().toLowerCase()),
+                        decoration: InputDecoration(
+                          hintText: 'Search projects',
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          isDense: true,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final o in list)
+                            ListTile(
+                              dense: true,
+                              selected: o.$1 == _project,
+                              title: Text(o.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              trailing: Text('${count(o.$1)}'),
+                              onTap: () => Navigator.pop(ctx, o.$1),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (picked != null) setState(() => _project = picked);
+  }
+
+  Widget _groupHeader(String key, String label, int n, bool open) => InkWell(
+    onTap: () => setState(() => _open[key] = !(_open[key] ?? false)),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Row(
+        children: [
+          Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: Wa.muted(context)),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6, color: key == 'needs' ? Theme.of(context).colorScheme.primary : Wa.muted(context))),
+          const SizedBox(width: 6),
+          Text('$n', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Wa.muted(context))),
+        ],
+      ),
+    ),
+  );
+
+  Widget _row(CeoTask x, String? bucket) {
+    final on = x.id == selected;
+    final action = _rowAction(x, bucket);
+    final cs = Theme.of(context).colorScheme;
+    final danger = bucket == 'attention';
+    return Material(
+      color: on ? Wa.surface(context) : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => onSelect(x.id),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(x.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(color: _statusColor(x.status), shape: BoxShape.circle),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: Wa.muted(context)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (action != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: (danger ? Colors.red : cs.primary).withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(action, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: danger ? Colors.red : cs.primary)),
+                )
+              else if (bucket == 'waiting')
+                Text('Waiting for reset', style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final all = widget.tasks;
+    final rows = [for (final t in all ?? const <CeoTask>[]) (task: t, bucket: _bucketOf(t, projects))];
+    // Project counts respect the search, so they match what the list will show.
+    int projectCount(String p) => rows.where((r) => _inSearch(r.task) && _inProject(r.task, p)).length;
+    final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
+    final projectChips = [
+      ('', 'All projects'),
+      for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
+      if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
+    ];
+    final shown = all == null ? null : [for (final r in rows) if (_inProject(r.task, _project) && _inSearch(r.task)) r];
+    final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
+    final searching = _q.trim().isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              backgroundColor: Wa.surface(context),
+            ),
+            onPressed: () => onSelect(null),
+            icon: const Icon(Icons.edit_square, size: 18),
+            label: const Text('New chat'),
+          ),
+        ),
+        // One row: search box + small project button (opens a searchable list with counts).
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _q = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search chats',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 120),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                    minimumSize: const Size(0, 38),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => _pickProject(projectChips, projectCount),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                      const Icon(Icons.expand_more, size: 16),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: shown == null
+              ? const Center(child: CircularProgressIndicator())
+              : shown.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(all!.isEmpty ? 'No commands yet' : 'No chats match these filters', style: TextStyle(color: Wa.muted(context))),
+                )
+              : ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    for (final g in _groups)
+                      ...() {
+                        final items = [for (final r in shown) if (_groupOf(r.bucket) == g.$1) r];
+                        if (items.isEmpty) return <Widget>[];
+                        // A search opens every group, so a match is never hidden in a collapsed one.
+                        final open = (_open[g.$1] ?? false) || searching;
+                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) for (final r in items) _row(r.task, r.bucket)];
+                      }(),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Khalcha message box — focus var accent border + glow, 📎 ne files, gol send button.
+class _Composer extends StatefulWidget {
+  const _Composer({
+    required this.controller,
+    required this.onSend,
+    required this.sending,
+    required this.hint,
+    required this.drafts,
+    required this.onDrafts,
+    this.enabled = true,
+    this.leading,
+  });
+  final TextEditingController controller;
+  final VoidCallback onSend;
+  final bool sending;
+  final bool enabled;
+  final String hint;
+  final Widget? leading;
+  final List<CeoDraft> drafts;
+  final ValueChanged<List<CeoDraft>> onDrafts;
+
+  @override
+  State<_Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends State<_Composer> {
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick() async {
+    final picked = await FilePicker.pickFiles();
+    final next = [...widget.drafts];
+    var skipped = false;
+    for (final f in picked) {
+      if (f.path == null) continue;
+      final size = f.lengthSync() ?? File(f.path!).lengthSync();
+      if (size > ceoMaxFile || size == 0) {
+        skipped = true;
+        continue;
+      }
+      if (next.length < ceoMaxFiles) next.add(CeoDraft(File(f.path!), f.name, size));
+    }
+    if (skipped && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Attach up to 10 files of 25 MB each.')));
+    widget.onDrafts(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final focused = _focus.hasFocus;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: Wa.surface(context),
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: focused ? Wa.accent.withValues(alpha: .4) : Wa.border(context)),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withValues(alpha: focused ? .09 : .05), blurRadius: focused ? 20 : 12, offset: const Offset(0, 4)),
+          ],
+        ),
+        padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              child: widget.drafts.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 4, 0, 4),
+                      child: _FileChips(
+                        files: [
+                          for (final d in widget.drafts)
+                            (name: d.name, size: d.size, image: lookupMimeType(d.name)?.startsWith('image/') == true, file: d.file),
+                        ],
+                        onRemove: widget.sending ? null : (i) => widget.onDrafts([...widget.drafts]..removeAt(i)),
+                      ),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: TextField(
+                controller: widget.controller,
+                focusNode: _focus,
+                enabled: widget.enabled,
+                minLines: 1,
+                maxLines: 6,
+                maxLength: 4000,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  hintText: widget.hint,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  isDense: true,
+                  counterText: '',
+                  filled: false,
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Attach files',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.enabled && !widget.sending && widget.drafts.length < ceoMaxFiles ? _pick : null,
+                  icon: const Icon(Icons.attach_file_rounded, size: 20),
+                ),
+                MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
+                Expanded(child: widget.leading ?? const SizedBox()),
+                ValueListenableBuilder(
+                  valueListenable: widget.controller,
+                  builder: (_, v, _) {
+                    final ok = widget.enabled && !widget.sending && v.text.trim().length >= 3;
+                    return AnimatedScale(
+                      scale: ok || widget.sending ? 1 : .92,
+                      duration: const Duration(milliseconds: 180),
+                      child: SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: IconButton.filled(
+                          padding: EdgeInsets.zero,
+                          style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: widget.sending ? Wa.accent : Wa.surface2(context)),
+                          onPressed: ok ? widget.onSend : null,
+                          icon: widget.sending
+                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : Icon(Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _kb(int n) => n >= 1024 * 1024 ? '${(n / 1024 / 1024).toStringAsFixed(1)} MB' : '${(n / 1024).ceil()} KB';
+
+typedef _Chip = ({String name, int size, bool image, File? file});
+
+/// Files che chips — box madhe kadhta yeta, message madhe tap ne ughadta yeta.
+class _FileChips extends StatelessWidget {
+  const _FileChips({required this.files, this.onRemove, this.onOpen});
+  final List<_Chip> files;
+  final void Function(int i)? onRemove;
+  final void Function(int i)? onOpen;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final (i, f) in files.indexed)
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Material(
+              color: Wa.surface(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: Wa.border(context)),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onOpen == null ? null : () => onOpen!(i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(9),
+                        child: f.image && f.file != null
+                            ? Image.file(f.file!, width: 36, height: 36, fit: BoxFit.cover)
+                            : Container(
+                                width: 36,
+                                height: 36,
+                                color: Wa.accent.withValues(alpha: .1),
+                                child: Icon(f.image ? Icons.image_outlined : Icons.description_outlined, size: 18, color: Wa.accent),
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 150),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              f.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                            Text(_kb(f.size), style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (onRemove != null)
+              Positioned(
+                top: -6,
+                right: -6,
+                child: GestureDetector(
+                  onTap: () => onRemove!(i),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(color: Wa.text(context), shape: BoxShape.circle),
+                    child: Icon(Icons.close, size: 12, color: Wa.surface(context)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+    ],
+  );
+}
+
+/// "CEO lihitoy…" — teen udya marnare thipke.
+class _Dots extends StatefulWidget {
+  const _Dots();
+  @override
+  State<_Dots> createState() => _DotsState();
+}
+
+class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _c,
+    builder: (_, _) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < 3; i++)
+          Transform.translate(
+            offset: Offset(0, -3 * sin(((_c.value - i * .15) % 1) * pi).clamp(0, 1)),
+            child: Container(
+              width: 6,
+              height: 6,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(color: Wa.muted(context), shape: BoxShape.circle),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _NewChat extends StatefulWidget {
+  const _NewChat({required this.repo, required this.projects, required this.hasKey, required this.onSent});
+  final CeoRepository repo;
+  final List<CeoProject> projects;
+  final bool hasKey;
+  final void Function(String id) onSent;
+
+  @override
+  State<_NewChat> createState() => _NewChatState();
+}
+
+class _NewChatState extends State<_NewChat> {
+  final _text = TextEditingController();
+  String? _project;
+  String? _sending;
+  List<CeoDraft> _drafts = const [];
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    setState(() => _sending = _text.text.trim());
+    try {
+      final files = await widget.repo.upload(_drafts);
+      final id = await widget.repo.send(_text.text.trim(), _project, files: files);
+      _text.clear();
+      _drafts = const [];
+      widget.onSent(id);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _sending = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sending = _sending;
+    return Column(
+      children: [
+        if (sending != null)
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              children: [
+                if (_drafts.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _FileChips(
+                        files: [
+                          for (final d in _drafts) (name: d.name, size: d.size, image: lookupMimeType(d.name)?.startsWith('image/') == true, file: d.file),
+                        ],
+                      ),
+                    ),
+                  ),
+                _Bubble(text: sending),
+                const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+              ],
+            ),
+          )
+        else
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
+                      child: const Icon(Icons.smart_toy_outlined, color: Wa.accent, size: 28),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'What should we build today?',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Describe the change. Sarvi works on a separate branch, shows a preview and deploys only after you approve.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: Wa.muted(context), height: 1.4),
+                    ),
+                    if (!widget.hasKey) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: Colors.amber.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
+                        child: const Text('Add a Claude key in the web panel Settings to start.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        _Composer(
+          controller: _text,
+          onSend: _send,
+          sending: sending != null,
+          drafts: _drafts,
+          onDrafts: (v) => setState(() => _drafts = v),
+          hint: 'Message Sarvi…',
+          leading: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  value: _project,
+                  isDense: true,
+                  style: TextStyle(fontSize: 12, color: Wa.text(context)),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('Select project')),
+                    for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
+                  ],
+                  onChanged: (v) => setState(() => _project = v),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TaskChat extends StatefulWidget {
+  const _TaskChat({super.key, required this.repo, required this.task, required this.projects});
+  final CeoRepository repo;
+  final CeoTask task;
+  final List<CeoProject> projects;
+
+  @override
+  State<_TaskChat> createState() => _TaskChatState();
+}
+
+class _TaskChatState extends State<_TaskChat> {
+  final _text = TextEditingController();
+  final _scroll = ScrollController();
+  StreamSubscription<List<CeoEvent>>? _sub;
+  StreamSubscription<List<CeoChange>>? _changesSub;
+  List<CeoEvent>? _events;
+  List<CeoChange> _changes = const [];
+  String? _acting;
+  List<CeoDraft> _drafts = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = widget.repo.events(widget.task.id).listen((v) {
+      setState(() => _events = v);
+      _toEnd();
+    });
+    _changesSub = widget.repo.changes(widget.task.id).listen((v) {
+      if (mounted) setState(() => _changes = v);
+    }, onError: (_) {});
+  }
+
+  @override
+  void didUpdateWidget(_TaskChat old) {
+    super.didUpdateWidget(old);
+    if (old.task.progress != widget.task.progress) _toEnd();
+  }
+
+  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  });
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _changesSub?.cancel();
+    _text.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  CeoProject? get _project => widget.projects.where((p) => p.id == widget.task.projectId).firstOrNull;
+
+  Future<void> _act(String action, {String? text, String? projectId}) async {
+    setState(() => _acting = action);
+    try {
+      final files = action == 'changes' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+      await widget.repo.action(widget.task.id, action, text: text, projectId: projectId, files: files);
+      if (action == 'changes') {
+        _text.clear();
+        _drafts = const [];
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _acting = null);
+    }
+  }
+
+  /// Review: put one file back to the live version (the runner only acts on files the task really changed).
+  Future<void> _discardFile(String path) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Discard file'),
+        content: Text('$path goes back to the live version. The other changes stay. The preview link keeps showing the earlier build until you ask for a change.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Discard file')),
+        ],
+      ),
+    );
+    if (ok == true) await _act('discardFile', text: path);
+  }
+
+  Future<void> _confirm(String action, String title, String body, {bool danger = false}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+            style: danger ? FilledButton.styleFrom(backgroundColor: Colors.red) : null,
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(title),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await _act(action);
+  }
+
+  Future<void> _openFile(CeoFile f) async {
+    try {
+      await launchUrl(Uri.parse(await widget.repo.fileUrl(f.path)), mode: LaunchMode.externalApplication);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  String _youText(CeoEvent e) => switch (e.action) {
+    null || 'changes' => e.text ?? '',
+    'pick' => 'Project: ${_projectName(widget.projects, e.projectId)}',
+    'approve' => 'Approved — deploy',
+    'reject' => 'Discarded',
+    'apk' => 'Asked for production APK',
+    'live' => 'Asked to make web live',
+    _ => e.text ?? '',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+    final project = _project;
+    final branch = project?.branch ?? 'main';
+    final events = _events;
+    final actions = <Widget>[
+      if (!task.busy && task.previewUrl != null && task.status == 'preview')
+        OutlinedButton.icon(
+          onPressed: () => launchUrl(Uri.parse(task.previewUrl!), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.open_in_new, size: 16),
+          label: const Text('Open preview'),
+        ),
+      if (!task.busy && task.apkUrl != null && const {'preview', 'deployed'}.contains(task.status))
+        OutlinedButton.icon(
+          onPressed: () => launchUrl(Uri.parse(task.apkUrl!), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.download, size: 16),
+          label: const Text('Download APK'),
+        ),
+      if (!task.busy && task.status == 'preview') ...[
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.green),
+          onPressed: _acting != null
+              ? null
+              : () => _confirm(
+                  'approve',
+                  'Deploy',
+                  'Sarvi will pull the latest $branch, merge these changes, run checks, push and deploy the backend. Web live and APK stay separate.',
+                ),
+          icon: const Icon(Icons.rocket_launch_outlined, size: 16),
+          label: const Text('Deploy'),
+        ),
+      ],
+      if (!task.busy && const {'preview', 'failed'}.contains(task.status))
+        TextButton.icon(
+          onPressed: _acting != null
+              ? null
+              : () => _confirm('reject', 'Discard', 'The branch and all its changes will be deleted. Nothing is deployed.', danger: true),
+          icon: const Icon(Icons.delete_outline, size: 16),
+          label: const Text('Discard'),
+        ),
+      if (!task.busy && task.status == 'deployed' && project?.web == true)
+        FilledButton.icon(
+          onPressed: _acting != null ? null : () => _confirm('live', 'Make web live', 'Deploys the current $branch to the production website.'),
+          icon: const Icon(Icons.public, size: 16),
+          label: const Text('Make web live'),
+        ),
+      if (!task.busy && task.status == 'deployed' && project?.mobile == true)
+        OutlinedButton.icon(
+          onPressed: _acting != null ? null : () => _act('apk'),
+          icon: const Icon(Icons.phone_android, size: 16),
+          label: const Text('Production APK'),
+        ),
+    ];
+
+    return Column(
+      children: [
+        Expanded(
+          child: events == null
+              ? const Center(child: CircularProgressIndicator())
+              : ListView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  children: [
+                    for (final e in events) _Message(e: e, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    if (task.busy || _acting == 'changes')
+                      _Thinking(
+                        label: ceoStatusLabel[task.busy ? task.status : 'working'] ?? task.status,
+                        text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
+                      ),
+                    if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
+                    if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
+                      ChangesCard(changes: _changes, live: false, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
+                  ],
+                ),
+        ),
+        if (!task.busy && task.status == 'needsProject')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Which project is this for?', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final id in {...task.candidates, ...widget.projects.map((p) => p.id)})
+                      ActionChip(
+                        label: Text(_projectName(widget.projects, id)),
+                        onPressed: _acting != null ? null : () => _act('pick', projectId: id),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        if (task.status == 'waitingLimit')
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.orange.withValues(alpha: .08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.orange.withValues(alpha: .4)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Waiting for limit reset', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(
+                        task.limitResetAt != null
+                            ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
+                            : 'Claude did not report the reset time.',
+                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _acting != null ? null : () => _act('cancel'),
+                  icon: const Icon(Icons.close, size: 16),
+                  label: const Text('Cancel wait'),
+                ),
+              ],
+            ),
+          ),
+        if (actions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(spacing: 8, runSpacing: 8, children: actions),
+            ),
+          ),
+        _Composer(
+          controller: _text,
+          drafts: _drafts,
+          onDrafts: (v) => setState(() => _drafts = v),
+          enabled: task.canChange,
+          sending: _acting == 'changes',
+          onSend: () => _act('changes', text: _text.text.trim()),
+          hint: task.canChange
+              ? 'What else should change?'
+              : task.busy
+              ? 'Sarvi is working…'
+              : task.status == 'needsProject'
+              ? 'Choose a project above'
+              : task.status == 'waitingLimit'
+              ? 'Waiting for the Claude limit to reset — cancel the wait to send a change'
+              : 'This chat is finished — start a new chat',
+        ),
+      ],
+    );
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerRight,
+    child: Container(
+      margin: const EdgeInsets.only(bottom: 14, left: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
+      child: SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.4)),
+    ),
+  );
+}
+
+class _Message extends StatelessWidget {
+  const _Message({required this.e, required this.youText, required this.onOpen});
+  final CeoEvent e;
+  final String youText;
+  final void Function(CeoFile f) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    if (e.role == 'you') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (e.files.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8, left: 48),
+              child: _FileChips(
+                files: [for (final f in e.files) (name: f.name, size: f.size, image: f.isImage, file: null)],
+                onOpen: (i) => onOpen(e.files[i]),
+              ),
+            ),
+          if (youText.isNotEmpty) _Bubble(text: youText),
+        ],
+      );
+    }
+    if (e.role == 'system') {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: e.error ? BoxDecoration(color: Colors.red.withValues(alpha: .08), borderRadius: BorderRadius.circular(12)) : null,
+        child: SelectableText(
+          (e.text ?? '').replaceAll('```', ''),
+          textAlign: e.error ? TextAlign.start : TextAlign.center,
+          style: TextStyle(fontSize: 12, color: e.error ? Colors.red.shade700 : Wa.muted(context)),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _Avatar(),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 4),
+                _Rich(text: e.text ?? ''),
+                if (e.link != null)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => launchUrl(Uri.parse(e.link!), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.download, size: 16),
+                    label: const Text('Download APK'),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Avatar extends StatelessWidget {
+  const _Avatar({this.child});
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 30,
+    height: 30,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      border: Border.all(color: Wa.border(context)),
+      color: Wa.surface(context),
+    ),
+    child: Center(child: child ?? const Icon(Icons.smart_toy_outlined, size: 17, color: Wa.accent)),
+  );
+}
+
+/// ``` blocks monospace madhe (web `Rich` sarkha).
+class _Rich extends StatelessWidget {
+  const _Rich({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = text.split('```');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < parts.length; i++)
+          if (i.isOdd)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(10)),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SelectableText(
+                  parts[i].replaceFirst(RegExp(r'^\w*\n'), '').trim(),
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5),
+                ),
+              ),
+            )
+          else if (parts[i].trim().isNotEmpty)
+            SelectableText(parts[i].trim(), style: const TextStyle(fontSize: 14, height: 1.5)),
+      ],
+    );
+  }
+}
+
+class _Thinking extends StatelessWidget {
+  const _Thinking({required this.label, this.text});
+  final String label;
+  final String? text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _Avatar(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  const SizedBox(width: 8),
+                  const _Dots(),
+                ],
+              ),
+              if (text != null)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(10),
+                  constraints: const BoxConstraints(maxHeight: 160),
+                  decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(12)),
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    child: Text(
+                      text!,
+                      style: TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5, color: Wa.muted(context)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}

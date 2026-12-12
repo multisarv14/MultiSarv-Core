@@ -1,6 +1,8 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 
+import { useTitleSlot, useWide } from "@/components/layout/PageTitle";
 import { t } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { num } from "@/lib/format";
@@ -58,11 +60,7 @@ export function StatCard({
         <p className="text-xs font-medium text-muted">{label}</p>
         <span className={cn("flex size-8 items-center justify-center rounded-lg", toneCls)}>{icon}</span>
       </div>
-      {loading ? (
-        <Skeleton className="mt-2 h-7 w-24" />
-      ) : (
-        <p className="mt-1 text-2xl font-semibold tracking-tight tabular">{value}</p>
-      )}
+      {loading ? <Skeleton className="mt-2 h-7 w-24" /> : <p className="mt-1 text-2xl font-semibold tracking-tight tabular">{value}</p>}
       <div className="mt-1 flex min-h-4 items-center gap-2 text-[11px] text-muted">
         {trend && !loading && (
           <span
@@ -129,8 +127,7 @@ export interface Column<T> {
   sticky?: boolean;
 }
 
-const colClass = <T,>(c: Column<T>) =>
-  cn(c.hideSm && "hidden md:table-cell", c.hideMd && "hidden xl:table-cell", c.sticky && "sticky left-0 z-[1] bg-surface");
+const colClass = <T,>(c: Column<T>) => cn(c.hideSm && "hidden md:table-cell", c.hideMd && "hidden xl:table-cell", c.sticky && "sticky left-0 z-[1] bg-surface");
 
 export function DataTable<T>({
   columns,
@@ -141,6 +138,7 @@ export function DataTable<T>({
   empty,
   footer,
   card,
+  rowClass,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -151,6 +149,8 @@ export function DataTable<T>({
   footer?: ReactNode;
   /** Dila tar mobile (md khali) var table aivaji pratyek row ek card. */
   card?: (row: T) => ReactNode;
+  /** Row highlight (udaharanartha adhurya / na-jodlela data). */
+  rowClass?: (row: T) => string | undefined;
 }) {
   return (
     <Card className="overflow-hidden">
@@ -167,7 +167,7 @@ export function DataTable<T>({
                 <li
                   key={rowKey(row)}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={cn("p-4", onRowClick && "cursor-pointer active:bg-surface-2/70")}
+                  className={cn("p-4", onRowClick && "cursor-pointer active:bg-surface-2/70", rowClass?.(row))}
                 >
                   {card(row)}
                 </li>
@@ -208,7 +208,7 @@ export function DataTable<T>({
                   <tr
                     key={rowKey(row)}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    className={cn("group transition-colors", onRowClick && "cursor-pointer hover:bg-surface-2/70")}
+                    className={cn("group transition-colors", onRowClick && "cursor-pointer hover:bg-surface-2/70", rowClass?.(row))}
                   >
                     {columns.map((c) => (
                       <td
@@ -229,17 +229,7 @@ export function DataTable<T>({
   );
 }
 
-export function LoadMore({
-  hasMore,
-  loading,
-  onClick,
-  shown,
-}: {
-  hasMore: boolean;
-  loading: boolean;
-  onClick: () => void;
-  shown: number;
-}) {
+export function LoadMore({ hasMore, loading, onClick, shown }: { hasMore: boolean; loading: boolean; onClick: () => void; shown: number }) {
   if (shown === 0) return null;
   return (
     <div className="flex items-center justify-between border-t border-border px-4 py-2.5 text-xs text-muted">
@@ -274,15 +264,28 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   );
 }
 
-export function PageHeader({
-  title,
-  description,
-  actions,
-}: {
-  title: ReactNode;
-  description?: ReactNode;
-  actions?: ReactNode;
-}) {
+export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
+  const { title: slot, actions: actionSlot } = useTitleSlot();
+  const wide = useWide();
+  // Shell madhe: title + description header madhe; buttons pan header madhe (mobile var page var).
+  if (slot)
+    return (
+      <>
+        {createPortal(
+          <div className="min-w-0">
+            <h1 className="truncate text-[15px] leading-tight font-semibold tracking-tight">{title}</h1>
+            {description && (
+              <p className="mt-0.5 hidden truncate text-xs leading-tight text-muted sm:block" title={typeof description === "string" ? description : undefined}>
+                {description}
+              </p>
+            )}
+          </div>,
+          slot,
+        )}
+        {actions &&
+          (wide && actionSlot ? createPortal(actions, actionSlot) : <div className="mb-4 flex flex-wrap items-center justify-end gap-2">{actions}</div>)}
+      </>
+    );
   return (
     <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>

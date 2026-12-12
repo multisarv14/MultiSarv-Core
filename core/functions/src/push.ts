@@ -129,7 +129,7 @@ export const testCorePush = callable<{ deviceId?: string }>(async (req) => {
   // `force` — app samor asla tari notification bar madhe dakhva (test).
   const sent = await pushTo(
     uid,
-    { title: "MultiSarv", body: "🔔 Test notification", link: "/chat", tag: `test-${Date.now()}`, force: true },
+    { title: "MultiSarv Core", body: "🔔 Test notification", link: "/chat", tag: `test-${Date.now()}`, force: true },
     list.map((d) => d.token),
   );
   return { devices: list.length, sent, platforms: list.map((d) => d.platform) };

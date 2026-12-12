@@ -107,8 +107,8 @@ export const useProjectsLoaded = () => useSyncExternalStore(subscribe, () => loa
 /** Tickets sathi — master panel swatah (Firebase project nahi). Core `MULTISARV_ID` sobat same. */
 export const MULTISARV_PROJECT: ProjectDef = {
   id: "multisarv",
-  name: "MultiSarv",
-  tagline: "Master admin panel",
+  name: "MultiSarv Core",
+  tagline: "MultiSarv Core",
   accent: "#6366f1",
   region: "asia-south1",
   currency: "INR",

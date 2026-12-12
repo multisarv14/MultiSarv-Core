@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:stacked/stacked.dart';
 
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/chat_repository.dart';
 import '../../data/models.dart';
 import '../../services/push_service.dart';
@@ -665,12 +665,9 @@ class _Empty extends StatelessWidget {
 
 /// Aaj → vel, kal → Yesterday, ya athvadyat → var, nahi tar tarikh (WhatsApp sarkha).
 String listTime(DateTime d) {
-  final now = DateTime.now();
-  final day = DateTime(d.year, d.month, d.day);
-  final today = DateTime(now.year, now.month, now.day);
-  final diff = today.difference(day).inDays;
-  if (diff == 0) return DateFormat.jm().format(d);
+  final diff = istDaysAgo(d);
+  if (diff == 0) return istTime(d);
   if (diff == 1) return 'Yesterday';
-  if (diff < 7) return DateFormat.EEEE().format(d);
-  return DateFormat('dd/MM/yy').format(d);
+  if (diff < 7) return istWeekday(d);
+  return istShortDate(d);
 }

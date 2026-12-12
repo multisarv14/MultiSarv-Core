@@ -1,10 +1,11 @@
-import { Bell, BellOff, BellRing, ChevronDown, ChevronUp, Maximize2, MessageCircle, Minus, Users, X } from "lucide-react";
+import { Bell, BellOff, BellRing, Maximize2, MessageCircle, Minus, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { chatIdOf, markChatDelivered, testCorePush } from "@/api/chat";
+import { setDock, useDock } from "./dockStore";
 import { Avatar, Button } from "@/components/ui/primitives";
 import { useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -28,8 +29,6 @@ const MAX_POPUPS = 2;
  * Mobile: floating button → bottom sheet (list → conversation).
  * Navin message: toast + sound (tab ughda asel tar); band asel tar push (service worker).
  */
-/** Messaging list ughadi ki band — reload nantar pan tasach (default band). */
-const DOCK_OPEN_KEY = "chatDock.open";
 
 export function ChatDock() {
   const me = useAdmin();
@@ -37,18 +36,14 @@ export function ChatDock() {
   const navigate = useNavigate();
   const onChatPage = pathname.startsWith("/chat");
   const { users, chats, rows, unread } = useChatDirectory(me.uid);
-  const [listOpen, setListOpenState] = useState(() => localStorage.getItem(DOCK_OPEN_KEY) === "1");
-  const setListOpen = (f: (o: boolean) => boolean) =>
-    setListOpenState((o) => {
-      const n = f(o);
-      localStorage.setItem(DOCK_OPEN_KEY, n ? "1" : "0");
-      return n;
-    });
+  const { open: listOpen } = useDock();
+  const panel = useRef<HTMLDivElement>(null);
   const [popups, setPopups] = useState<{ peer: ChatPeer; min: boolean }[]>([]);
   const [sheet, setSheet] = useState<ChatPeer | "list" | null>(null);
   const desktop = useDesktop();
 
   const open = (peer: ChatPeer) => {
+    setDock({ open: false });
     if (onChatPage) return navigate(peerLink(peer));
     if (!desktop) return setSheet(peer);
     const key = peerKey(peer);
@@ -139,14 +134,33 @@ export function ChatDock() {
     }
   }, [chats, users, me.uid]);
 
-  // Dock khali content zakat nahi: shell cha <main> ha `--dock-space` evdhi khali jaga sodto.
+  // Header cha button unread dakhavto.
+  useEffect(() => setDock({ unread }), [unread]);
+  useEffect(() => () => setDock({ open: false, unread: 0 }), []);
+  // Page badalla ki list band.
+  useEffect(() => setDock({ open: false }), [pathname]);
+  // Phone: header button → bottom sheet (list).
   useEffect(() => {
-    if (onChatPage) return;
-    document.documentElement.style.setProperty("--dock-space", desktop ? "3.5rem" : "4.5rem");
-    return () => {
-      document.documentElement.style.removeProperty("--dock-space");
+    if (!desktop && listOpen) {
+      setSheet("list");
+      setDock({ open: false });
+    }
+  }, [desktop, listOpen]);
+  // Baher click / Esc → list band (header button swatah toggle karto).
+  useEffect(() => {
+    if (!listOpen || !desktop) return;
+    const away = (e: PointerEvent) => {
+      const el = e.target as Element;
+      if (!panel.current?.contains(el) && !el.closest?.("[data-dock-toggle]")) setDock({ open: false });
     };
-  }, [onChatPage, desktop]);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setDock({ open: false });
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [listOpen, desktop]);
 
   if (onChatPage) return null;
 
@@ -157,17 +171,6 @@ export function ChatDock() {
     const current = sheet && sheet !== "list" ? sheet : null;
     return (
       <>
-        {!sheet && (
-          <button
-            type="button"
-            onClick={() => setSheet("list")}
-            aria-label={t("chat.messaging")}
-            className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex size-13 items-center justify-center rounded-full bg-accent text-accent-fg shadow-pop transition active:scale-95"
-          >
-            <MessageCircle className="size-6" />
-            {unread > 0 && <UnreadDot n={unread} className="absolute -top-0.5 -right-0.5" />}
-          </button>
-        )}
         {sheet &&
           createPortal(
             <div className="fixed inset-0 z-40">
@@ -207,67 +210,85 @@ export function ChatDock() {
     );
   }
 
-  // ── Desktop: bottom dock (list + popups) ──
+  // ── Desktop: header khali list (dropdown) + khali chat popups ──
   return createPortal(
-    <div className="pointer-events-none fixed right-4 bottom-0 z-30 flex flex-row-reverse items-end gap-3">
-      <div className="pointer-events-auto flex w-72 flex-col overflow-hidden rounded-t-xl border border-b-0 border-border bg-surface shadow-pop">
-        <button type="button" onClick={() => setListOpen((o) => !o)} className="flex h-12 items-center gap-2.5 px-3 text-left hover:bg-surface-2/60">
-          <span className="relative">
-            <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
-            <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-surface" />
-          </span>
-          <span className="flex-1 text-sm font-semibold">{t("chat.messaging")}</span>
-          {unread > 0 && <UnreadDot n={unread} />}
-          {listOpen ? <ChevronDown className="size-4 text-muted" /> : <ChevronUp className="size-4 text-muted" />}
-        </button>
-        {listOpen && (
-          <div className="flex h-[min(30rem,70dvh)] flex-col border-t border-border">
-            <ChatList me={me.uid} rows={rows} users={users} loading={!users} onOpen={open} header={listHeader} />
+    <>
+      {listOpen && (
+        <div
+          ref={panel}
+          className="animate-pop fixed top-[calc(4rem+0.5rem)] right-4 z-40 flex h-[min(34rem,calc(100dvh-6rem))] w-80 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-pop"
+        >
+          <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-3">
+            <span className="relative">
+              <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
+              <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-surface" />
+            </span>
+            <span className="flex-1 text-sm font-semibold">{t("chat.messaging")}</span>
+            <Button variant="ghost" size="icon" className="size-8" onClick={() => navigate("/chat")} title={t("chat.expand")} aria-label={t("chat.expand")}>
+              <Maximize2 className="size-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon" className="size-8" onClick={() => setDock({ open: false })} aria-label={t("act.close")}>
+              <X className="size-4" />
+            </Button>
           </div>
-        )}
-      </div>
-
-      {popups.map(({ peer, min }) => {
-        const key = peerKey(peer);
-        const chatId = peer.kind === "user" ? chatIdOf(me.uid, peer.user.uid) : peer.chatId;
-        const chat = chats?.find((c) => c.id === chatId);
-        const toggle = () => setPopups((p) => p.map((x) => (peerKey(x.peer) === key ? { ...x, min: !x.min } : x)));
-        const close = () => setPopups((p) => p.filter((x) => peerKey(x.peer) !== key));
-        return (
-          <div key={key} className="animate-pop pointer-events-auto flex w-80 flex-col overflow-hidden rounded-t-xl border border-b-0 border-border bg-surface shadow-pop">
-            <div className={cn("flex items-center gap-1", min && "cursor-pointer")} onClick={min ? toggle : undefined}>
-              <div className="min-w-0 flex-1">
-                <ChatHeader me={me.uid} peer={peer} />
+          <ChatList me={me.uid} rows={rows} users={users} loading={!users} onOpen={open} header={listHeader} />
+        </div>
+      )}
+      <div className="pointer-events-none fixed right-4 bottom-0 z-30 flex flex-row-reverse items-end gap-3">
+        {popups.map(({ peer, min }) => {
+          const key = peerKey(peer);
+          const chatId = peer.kind === "user" ? chatIdOf(me.uid, peer.user.uid) : peer.chatId;
+          const chat = chats?.find((c) => c.id === chatId);
+          const toggle = () => setPopups((p) => p.map((x) => (peerKey(x.peer) === key ? { ...x, min: !x.min } : x)));
+          const close = () => setPopups((p) => p.filter((x) => peerKey(x.peer) !== key));
+          return (
+            <div
+              key={key}
+              className="animate-pop pointer-events-auto flex w-80 flex-col overflow-hidden rounded-t-xl border border-b-0 border-border bg-surface shadow-pop"
+            >
+              <div className={cn("flex items-center gap-1", min && "cursor-pointer")} onClick={min ? toggle : undefined}>
+                <div className="min-w-0 flex-1">
+                  <ChatHeader me={me.uid} peer={peer} />
+                </div>
+                {min && chat?.unread && <UnreadDot n={1} />}
+                <div className="flex items-center pr-1.5" onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    onClick={() => navigate(peerLink(peer))}
+                    title={t("chat.expand")}
+                    aria-label={t("chat.expand")}
+                  >
+                    <Maximize2 className="size-3.5" />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="size-7" onClick={toggle} title={t("chat.minimize")} aria-label={t("chat.minimize")}>
+                    <Minus className="size-3.5" />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="size-7" onClick={close} aria-label={t("act.close")}>
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
               </div>
-              {min && chat?.unread && <UnreadDot n={1} />}
-              <div className="flex items-center pr-1.5" onClick={(e) => e.stopPropagation()}>
-                <Button variant="ghost" size="icon" className="size-7" onClick={() => navigate(peerLink(peer))} title={t("chat.expand")} aria-label={t("chat.expand")}>
-                  <Maximize2 className="size-3.5" />
-                </Button>
-                <Button variant="ghost" size="icon" className="size-7" onClick={toggle} title={t("chat.minimize")} aria-label={t("chat.minimize")}>
-                  <Minus className="size-3.5" />
-                </Button>
-                <Button variant="ghost" size="icon" className="size-7" onClick={close} aria-label={t("act.close")}>
-                  <X className="size-3.5" />
-                </Button>
-              </div>
+              {!min && (
+                <div className="flex h-[min(26rem,65dvh)] flex-col">
+                  <Conversation key={key} me={me.uid} peer={peer} header={false} />
+                </div>
+              )}
             </div>
-            {!min && (
-              <div className="flex h-[min(26rem,65dvh)] flex-col">
-                <Conversation key={key} me={me.uid} peer={peer} header={false} />
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>,
+          );
+        })}
+      </div>
+    </>,
     document.body,
   );
 }
 
 function UnreadDot({ n, className }: { n: number; className?: string }) {
   return (
-    <span className={cn("flex min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] leading-5 font-bold text-white tabular", className)}>
+    <span
+      className={cn("flex min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] leading-5 font-bold text-white tabular", className)}
+    >
       {n > 9 ? "9+" : n}
     </span>
   );

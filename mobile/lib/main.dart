@@ -35,7 +35,7 @@ class MultisarvApp extends StatelessWidget {
     return ValueListenableBuilder(
       valueListenable: themeController,
       builder: (context, mode, _) => MaterialApp(
-        title: 'MultiSarv',
+        title: 'MultiSarv Core',
         debugShowCheckedModeBanner: false,
         navigatorKey: navigatorKey,
         themeMode: mode,
@@ -104,7 +104,7 @@ class _Offline extends StatelessWidget {
             children: [
               const Logo(size: 56),
               const SizedBox(height: 20),
-              const Text("Can't reach MultiSarv", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const Text("Can't reach MultiSarv Core", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               Text('Check your internet connection and try again.', textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))),
               const SizedBox(height: 20),

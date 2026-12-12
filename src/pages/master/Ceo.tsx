@@ -1,36 +1,68 @@
-import { ArrowLeft, Bot, Brain, Cloud, Download, ExternalLink, FolderGit2, Globe, KeyRound, Layers, Monitor, Plus, Rocket, Send, Smartphone, Sparkles, Trash2 } from "lucide-react";
+import {
+  ArrowUp,
+  Bot,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  ImageIcon,
+  KeyRound,
+  Layers,
+  Monitor,
+  MoreHorizontal,
+  PanelLeft,
+  Paperclip,
+  Plus,
+  Rocket,
+  Search,
+  Send,
+  Settings,
+  Smartphone,
+  Sparkles,
+  SquarePen,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
-  addCeoLesson,
   addCeoProject,
   CEO_BUSY,
+  CEO_MAX_FILE,
+  CEO_MAX_FILES,
   ceoAction,
-  deleteCeoLesson,
+  ceoFileUrl,
   listCeoRepos,
   newCeoProject,
   removeCeoClaudeKey,
   sendCeoCommand,
   setCeoClaudeKey,
+  uploadCeoFiles,
   useCeoClaude,
   useCeoEvents,
-  useCeoLessons,
   useCeoProjects,
   useCeoTasks,
+  useCeoUsage,
   type CeoAction,
   type CeoEvent,
   type CeoNewKind,
   type CeoProject,
   type CeoRepo,
   type CeoStatus,
+  type CeoUsage,
+  type CeoUsageWindow,
   type CeoTask,
 } from "@/api/ceo";
+import { useWide } from "@/components/layout/PageTitle";
 import { PageHeader } from "@/components/ui/data";
-import { rise } from "@/components/ui/motion";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
-import { Badge, Button, Card, EmptyState, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
+import { ChangesPanel } from "@/pages/master/CeoChanges";
+import { Badge, Button, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -46,6 +78,7 @@ const STATUS_TONE: Record<CeoStatus, Tone> = {
   releasing: "blue",
   rejected: "neutral",
   failed: "red",
+  waitingLimit: "amber",
   done: "green",
 };
 
@@ -57,17 +90,148 @@ const StatusBadge = ({ status }: { status: CeoStatus }) => (
 
 const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status);
 
-const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
+/** Claude plan usage — 5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
+function UsageRows({ usage }: { usage: CeoUsage | null }) {
+  const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => (
+    <div className="flex items-baseline justify-between gap-3">
+      <span>{t(label)}</span>
+      <span className="text-right">
+        {w?.utilization != null ? <b className="font-semibold text-fg">{t("ceo.usage.used", { pct: Math.round(w.utilization * 100) })}</b> : <span>{t("ceo.usage.notReported")}</span>}
+        {" · "}
+        {w?.resetsAt ? <span title={dateTime(w.resetsAt)}>{t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span> : <span>{t("ceo.usage.resetUnknown")}</span>}
+      </span>
+    </div>
+  );
+  if (!usage) return <p className="text-xs text-muted">{t("ceo.usage.notReported")}</p>;
+  return (
+    <div className="space-y-1 text-[11px] text-muted">
+      {row("ceo.usage.fiveHour", usage.fiveHour)}
+      {row("ceo.usage.weekly", usage.sevenDay)}
+    </div>
+  );
+}
 
-/** Super Admin → CEO agent: command dya, preview bagha, deploy / web live / APK; projects joda / banva. Phone var pan. */
+// ── Chat list: grouped by what the CEO must do ──
+type Bucket = "attention" | "preview" | "webNotLive" | "working" | "waiting" | "deployed" | "rejected";
+type Group = "needs" | "working" | "done" | "discarded";
+const GROUPS: Group[] = ["needs", "working", "done", "discarded"];
+const NO_PROJECT = "__none";
+const FILTER_KEY = "sarvi.chatFilters";
+
+/** One bucket per chat. `done` (project added) has none — it shows under "All" only. */
+function bucketOf(task: CeoTask, projects: CeoProject[]): Bucket | null {
+  switch (task.status) {
+    case "rejected":
+      return "rejected";
+    case "failed":
+    case "needsProject":
+      return "attention";
+    case "preview":
+      return "preview";
+    // Own bucket: not "Working" (Sarvi is idle until the reset) and not "Needs attention" (nothing for you to do).
+    case "waitingLimit":
+      return "waiting";
+    case "routing":
+    case "working":
+    case "deploying":
+    case "releasing":
+      return "working";
+    case "deployed": {
+      const web = projects.find((p) => p.id === task.projectId)?.web;
+      return web && (task.webPending ?? !task.liveAt) ? "webNotLive" : "deployed";
+    }
+    default:
+      return null;
+  }
+}
+
+const groupOf = (b: Bucket | null): Group =>
+  b === "attention" || b === "preview" || b === "webNotLive" ? "needs" : b === "working" || b === "waiting" ? "working" : b === "rejected" ? "discarded" : "done";
+
+/** The one action shown on the right of a row (opens the chat, where the action lives). */
+function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
+  if (b === "preview") return "ceo.act.review";
+  if (b === "webNotLive") return "ceo.next.live";
+  if (b === "attention") return task.status === "needsProject" ? "ceo.next.choose" : "ceo.next.fix";
+  return null;
+}
+
+/** Backend allows discard only from these statuses (core ALLOWED.reject). */
+const canDiscard = (task: CeoTask) => ["needsProject", "preview", "failed"].includes(task.status) && !task.waiting;
+
+function loadFilters(): { project: string } {
+  try {
+    const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}");
+    return { project: typeof v.project === "string" ? v.project : "" };
+  } catch {
+    return { project: "" };
+  }
+}
+
+/**
+ * Super Admin → CEO agent — ChatGPT sarkha: davikade chats (commands), madhe chat, khali message box.
+ * New project / Add repo / shiklele niyam header madhe; Claude key Settings madhe (samor nahi).
+ */
 export function Ceo() {
   const projects = useCeoProjects();
-  const tasks = useCeoTasks();
+  const [max, setMax] = useState(200);
+  const tasks = useCeoTasks(max);
+  const [filters, setFilters] = useState(loadFilters);
+  const setFilter = (patch: Partial<typeof filters>) =>
+    setFilters((f) => {
+      const next = { ...f, ...patch };
+      localStorage.setItem(FILTER_KEY, JSON.stringify(next));
+      return next;
+    });
   const claude = useCeoClaude();
+  const usage = useCeoUsage();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
   const selected = tasks?.find((x) => x.id === selectedId) ?? null;
-  const select = (id: string | null) => setParams(id ? { task: id } : {}, { replace: !id });
+  const navigate = useNavigate();
+  const [open, setOpen] = useState<"add" | "new" | "settings" | null>(null);
+  const [history, setHistory] = useState(false);
+  const select = (id: string | null) => {
+    setHistory(false);
+    setParams(id ? { task: id } : {}, { replace: !id });
+  };
+  const close = () => setOpen(null);
+  const sent = (id: string) => {
+    close();
+    select(id);
+  };
+  const noKey = !!claude && !claude.hasKey;
+
+  const wide = useWide();
+  const menu = (
+    <>
+      <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
+        <Brain className="size-4" />
+      </Button>
+      <Button icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
+        {t("ceo.projects.add")}
+      </Button>
+      <Button variant="primary" icon={<Sparkles className="size-4" />} onClick={() => setOpen("new")}>
+        {t("ceo.projects.new")}
+      </Button>
+      <Button variant="ghost" size="icon" title={t("ceo.settings")} aria-label={t("ceo.settings")} onClick={() => setOpen("settings")} className="relative">
+        <Settings className="size-4" />
+        {noKey && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500" />}
+      </Button>
+    </>
+  );
+  // Phone var header madhe jaga nahi — chat chya patti madhe "⋯" menu.
+  const more = wide ? null : (
+    <MoreMenu
+      dot={noKey}
+      items={[
+        { icon: <Sparkles className="size-4" />, label: t("ceo.projects.new"), onClick: () => setOpen("new") },
+        { icon: <Plus className="size-4" />, label: t("ceo.projects.add"), onClick: () => setOpen("add") },
+        { icon: <Brain className="size-4" />, label: t("ceo.lessons.title"), onClick: () => navigate("/ceo/learned") },
+        { icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => setOpen("settings"), dot: noKey },
+      ]}
+    />
+  );
 
   return (
     <>
@@ -79,48 +243,119 @@ export function Ceo() {
           </span>
         }
         description={t("ceo.subtitle")}
-        actions={
-          claude?.hasKey && (
-            <Badge tone="green" dot>
-              <Cloud className="size-3.5" /> {t("ceo.cloudOn")}
-            </Badge>
-          )
-        }
+        actions={wide ? menu : undefined}
       />
-      {claude && !claude.hasKey && (
-        <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
-          {t("ceo.needKey")}
-        </div>
-      )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-        <div className={cn("space-y-4", selected && "hidden lg:block")}>
-          <ClaudeCard tasks={tasks} claude={claude} />
-          <ProjectsCard projects={projects} onSent={select} />
-          <Composer projects={projects ?? []} onSent={select} />
-          <TaskList tasks={tasks} projects={projects ?? []} selectedId={selectedId} onSelect={select} />
-        </div>
-        <div className={cn(!selected && "hidden lg:block")}>
-          {selected ? (
-            <TaskDetail key={selected.id} task={selected} projects={projects ?? []} onBack={() => select(null)} />
-          ) : (
-            <Card>
-              <EmptyState icon={<Bot className="size-5" />} title={t("ceo.select")} />
-            </Card>
+      {/* Puurna screen: main che padding radd — header khali sagli jaga chat la. */}
+      <div
+        className="relative -mx-4 -mt-6 flex min-h-[420px] overflow-hidden border-t border-border bg-surface sm:-mx-6 lg:-mx-8"
+        style={{ height: "calc(100dvh - 4rem - var(--dock-space, 0px))", marginBottom: "-1.5rem" }}
+      >
+        {/* Chats (history) — desktop var nehami, phone var button ne. */}
+        <aside
+          className={cn(
+            "absolute inset-y-0 left-0 z-20 flex w-72 max-w-[85%] flex-col border-r border-border bg-surface-2 transition-transform duration-300 ease-out md:static md:translate-x-0 md:bg-surface-2/50",
+            history ? "translate-x-0 shadow-pop" : "-translate-x-full",
           )}
-        </div>
+        >
+          <div className="flex items-center gap-2 p-3">
+            <Button className="flex-1 justify-start" icon={<SquarePen className="size-4" />} onClick={() => select(null)}>
+              {t("ceo.newChat")}
+            </Button>
+            <Button variant="ghost" size="icon" className="md:hidden" aria-label={t("act.close")} onClick={() => setHistory(false)}>
+              <X className="size-4" />
+            </Button>
+          </div>
+          <ChatList
+            tasks={tasks}
+            projects={projects ?? []}
+            selectedId={selectedId}
+            onSelect={select}
+            filters={filters}
+            onFilter={setFilter}
+            canMore={!!tasks && tasks.length >= max}
+            onMore={() => setMax((m) => m + 300)}
+          />
+          <div className="border-t border-border px-4 py-2.5">
+            <p className="mb-1 text-[11px] font-semibold">{t("ceo.usage.title")}</p>
+            <UsageRows usage={usage ?? null} />
+          </div>
+        </aside>
+        <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
+
+        <section className="flex min-w-0 flex-1 flex-col">
+          {selected ? (
+            <TaskChat key={selected.id} task={selected} projects={projects ?? []} onHistory={() => setHistory(true)} more={more} />
+          ) : selectedId && !tasks ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Spinner />
+            </div>
+          ) : (
+            <NewChat
+              projects={projects ?? []}
+              defaultProject={filters.project && filters.project !== NO_PROJECT ? filters.project : ""}
+              noKey={noKey}
+              onSent={select}
+              onHistory={() => setHistory(true)}
+              onSettings={() => setOpen("settings")}
+              more={more}
+            />
+          )}
+        </section>
       </div>
+
+      {open === "add" && <AddProjectModal onClose={close} onSent={sent} />}
+      {open === "new" && <NewProjectModal onClose={close} onSent={sent} />}
+      {open === "settings" && <SettingsModal claude={claude} usage={usage} onClose={close} />}
     </>
   );
 }
 
-/** Agent cha Claude account — API key kinva subscription token. Fakt lihita yete, parat disat nahi. */
-function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: ReturnType<typeof useCeoClaude> }) {
+/** Phone var "⋯" — New project, Add repo, niyam, Settings. */
+function MoreMenu({ items, dot }: { items: { icon: ReactNode; label: string; onClick: () => void; dot?: boolean }[]; dot?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <Button variant="ghost" size="icon" className="relative" aria-label={t("ceo.settings")} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <MoreHorizontal className="size-4" />
+        {dot && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500" />}
+      </Button>
+      {open && (
+        <div className="animate-pop absolute right-0 z-30 mt-1 w-56 rounded-xl border border-border bg-surface p-1 shadow-pop">
+          {items.map((i) => (
+            <button
+              key={i.label}
+              type="button"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-surface-2"
+              onClick={() => {
+                setOpen(false);
+                i.onClick();
+              }}
+            >
+              <span className="text-muted">{i.icon}</span>
+              <span className="flex-1">{i.label}</span>
+              {i.dot && <span className="size-2 rounded-full bg-amber-500" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Settings — agent cha Claude account (API key kinva subscription token). Lihita yete, parat disat nahi. */
+function SettingsModal({ claude, usage, onClose }: { claude: ReturnType<typeof useCeoClaude>; usage: CeoUsage | null; onClose: () => void }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState<"key" | "remove" | null>(null);
-  const spent = (tasks ?? []).reduce((sum, x) => sum + x.cost, 0);
 
   const run = async (kind: "key" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
     setBusy(kind);
@@ -139,49 +374,60 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
     setKey("");
   };
   const saveKey = () =>
-    run("key", () => setCeoClaudeKey(key.trim()), () => {
-      closeKey();
-      toast.success(t("ceo.claude.saved"));
-    });
+    run(
+      "key",
+      () => setCeoClaudeKey(key.trim()),
+      () => {
+        closeKey();
+        toast.success(t("ceo.claude.saved"));
+      },
+    );
 
   return (
-    <Card className="animate-rise space-y-3 p-4">
-      <p className="flex items-center gap-2 text-sm font-semibold">
-        <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
-      </p>
-      {!claude ? (
-        <Skeleton className="h-10" />
-      ) : (
-        <>
-          <p className="text-xs text-muted">
-            {t(claude.hasKey && claude.kind === "subscription" ? "ceo.claude.subscriptionHint" : "ceo.claude.apiKeyHint")}
+    <>
+      <Modal open={!keyOpen && !removeOpen} onClose={onClose} title={t("ceo.settings")} description={t("ceo.settingsBody")}>
+        <div className="space-y-3">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
           </p>
-          {claude.hasKey ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge tone="green" dot>
-                {t(claude.kind === "subscription" ? "ceo.claude.kindSubscription" : "ceo.claude.kindApiKey")}
-                <span className="font-mono">…{claude.last4}</span>
-              </Badge>
-              <span className="text-muted" title={dateTime(claude.setAt)}>
-                {t("ceo.claude.setBy", { name: claude.setByName ?? "—", when: ago(claude.setAt) })}
-              </span>
-              <span className="ml-auto flex gap-1">
-                <Button size="sm" variant="ghost" onClick={() => setKeyOpen(true)}>
-                  {t("ceo.claude.replace")}
-                </Button>
-                <Button size="sm" variant="ghost" aria-label={t("ceo.claude.remove")} title={t("ceo.claude.remove")} onClick={() => setRemoveOpen(true)}>
-                  <Trash2 className="size-4" />
-                </Button>
-              </span>
-            </div>
+          {!claude ? (
+            <Skeleton className="h-10" />
           ) : (
-            <Button size="sm" icon={<KeyRound className="size-4" />} onClick={() => setKeyOpen(true)}>
-              {t("ceo.claude.add")}
-            </Button>
+            <div className="space-y-3 rounded-lg border border-border p-3">
+              <p className="text-xs text-muted">
+                {t(claude.hasKey && claude.kind === "subscription" ? "ceo.claude.subscriptionHint" : "ceo.claude.apiKeyHint")}
+              </p>
+              {claude.hasKey ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Badge tone="green" dot>
+                    {t(claude.kind === "subscription" ? "ceo.claude.kindSubscription" : "ceo.claude.kindApiKey")}
+                    <span className="font-mono">…{claude.last4}</span>
+                  </Badge>
+                  <span className="text-muted" title={dateTime(claude.setAt)}>
+                    {t("ceo.claude.setBy", { name: claude.setByName ?? "—", when: ago(claude.setAt) })}
+                  </span>
+                  <span className="ml-auto flex gap-1">
+                    <Button size="sm" onClick={() => setKeyOpen(true)}>
+                      {t("ceo.claude.replace")}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="text-rose-600" icon={<Trash2 className="size-4" />} onClick={() => setRemoveOpen(true)}>
+                      {t("ceo.claude.remove")}
+                    </Button>
+                  </span>
+                </div>
+              ) : (
+                <Button size="sm" variant="primary" icon={<KeyRound className="size-4" />} onClick={() => setKeyOpen(true)}>
+                  {t("ceo.claude.add")}
+                </Button>
+              )}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold">{t("ceo.usage.title")}</p>
+                <UsageRows usage={usage ?? null} />
+              </div>
+            </div>
           )}
-          {spent > 0 && claude.kind === "apiKey" && <p className="text-xs text-muted">{t("ceo.claude.spent", { amount: usd(spent), n: tasks?.length ?? 0 })}</p>}
-        </>
-      )}
+        </div>
+      </Modal>
 
       <Modal
         open={keyOpen}
@@ -237,7 +483,7 @@ function ClaudeCard({ tasks, claude }: { tasks: CeoTask[] | null; claude: Return
         tone="danger"
         loading={busy === "remove"}
       />
-    </Card>
+    </>
   );
 }
 
@@ -247,38 +493,6 @@ const KIND_ICON: Record<CeoNewKind, ReactNode> = {
   mobile: <Smartphone className="size-5" />,
   webMobile: <Layers className="size-5" />,
 };
-
-/** Projects — juna GitHub repo joda, navin project banva, agent ne shiklele niyam. */
-function ProjectsCard({ projects, onSent }: { projects: CeoProject[] | null; onSent: (id: string) => void }) {
-  const [open, setOpen] = useState<"add" | "new" | "lessons" | null>(null);
-  const close = () => setOpen(null);
-  const sent = (id: string) => {
-    close();
-    onSent(id);
-  };
-  return (
-    <Card className="animate-rise space-y-3 p-4">
-      <p className="flex items-center gap-2 text-sm font-semibold">
-        <FolderGit2 className="size-4 text-muted" /> {t("ceo.projects.title")}
-        {projects && <Badge>{projects.length}</Badge>}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" icon={<Sparkles className="size-4" />} variant="primary" onClick={() => setOpen("new")}>
-          {t("ceo.projects.new")}
-        </Button>
-        <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
-          {t("ceo.projects.add")}
-        </Button>
-        <Button size="sm" variant="ghost" icon={<Brain className="size-4" />} onClick={() => setOpen("lessons")}>
-          {t("ceo.lessons.title")}
-        </Button>
-      </div>
-      {open === "add" && <AddProjectModal onClose={close} onSent={sent} />}
-      {open === "new" && <NewProjectModal onClose={close} onSent={sent} />}
-      {open === "lessons" && <LessonsModal projects={projects ?? []} onClose={close} />}
-    </Card>
-  );
-}
 
 function AddProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id: string) => void }) {
   const [repos, setRepos] = useState<CeoRepo[] | null>(null);
@@ -424,171 +638,602 @@ function NewProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id
   );
 }
 
-function LessonsModal({ projects, onClose }: { projects: CeoProject[]; onClose: () => void }) {
-  const [scope, setScope] = useState("");
-  const pid = scope || null;
-  const lessons = useCeoLessons(pid);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-  const act = async (id: string, fn: () => Promise<unknown>) => {
-    setBusy(id);
-    try {
-      await fn();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(null);
-    }
-  };
-
+/** Jodlelya files che chips (box madhe — kadhta yeta; bubble madhe — ughadta yeta). */
+function FileChips({
+  files,
+  onRemove,
+  onOpen,
+}: {
+  files: { name: string; size: number; type: string; preview?: string }[];
+  onRemove?: (i: number) => void;
+  onOpen?: (i: number) => void;
+}) {
+  if (!files.length) return null;
   return (
-    <Modal open onClose={onClose} title={t("ceo.lessons.title")} description={t("ceo.lessons.body")}>
-      <div className="space-y-3">
-        <Select value={scope} onChange={(e) => setScope(e.target.value)}>
-          <option value="">{t("ceo.lessons.all")}</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-        {!lessons ? (
-          <Skeleton className="h-16" />
-        ) : !lessons.length ? (
-          <p className="text-sm text-muted">{t("ceo.lessons.empty")}</p>
-        ) : (
-          <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border">
-            {lessons.map((l) => (
-              <li key={l.id} className="flex items-start gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">
-                  {l.text}
-                  <span className="block text-xs text-muted">
-                    {l.source === "manual" ? t("ceo.lessons.manual") : t("ceo.lessons.learned")} · {ago(l.createdAt)}
-                  </span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t("ceo.lessons.delete")}
-                  title={t("ceo.lessons.delete")}
-                  loading={busy === l.id}
-                  onClick={() => act(l.id, () => deleteCeoLesson(pid, l.id))}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (text.trim().length >= 3) act("add", () => addCeoLesson(pid, text.trim()).then(() => setText("")));
-          }}
+    <div className="flex flex-wrap gap-2">
+      {files.map((f, i) => (
+        <div
+          key={`${f.name}-${i}`}
+          className="animate-pop group relative flex max-w-60 items-center gap-2 rounded-xl border border-border bg-surface p-1.5 pr-3 text-left"
         >
-          <Input value={text} maxLength={300} placeholder={t("ceo.lessons.addPlaceholder")} onChange={(e) => setText(e.target.value)} />
-          <Button type="submit" variant="secondary" loading={busy === "add"} disabled={text.trim().length < 3} aria-label={t("ceo.lessons.add")}>
-            <Plus className="size-4" />
-          </Button>
-        </form>
-      </div>
-    </Modal>
+          {f.preview ? (
+            <img src={f.preview} alt="" className="size-9 shrink-0 rounded-lg object-cover" />
+          ) : (
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              {f.type.startsWith("image/") ? <ImageIcon className="size-4" /> : <FileText className="size-4" />}
+            </span>
+          )}
+          <button type="button" className="min-w-0 text-left disabled:cursor-default" disabled={!onOpen} onClick={() => onOpen?.(i)}>
+            <span className="block truncate text-xs font-medium">{f.name}</span>
+            <span className="block text-[11px] text-muted">{kb(f.size)}</span>
+          </button>
+          {onRemove && (
+            <button
+              type="button"
+              aria-label={t("act.clear")}
+              onClick={() => onRemove(i)}
+              className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-text text-bg opacity-90 shadow hover:opacity-100"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
-function Composer({ projects, onSent }: { projects: CeoProject[]; onSent: (id: string) => void }) {
+/** Box madhli file (upload adhi) — image asel tar chhota preview. */
+interface Draft {
+  file: File;
+  preview?: string;
+}
+
+function useDrafts() {
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const add = (list: FileList | File[] | null) => {
+    const files = Array.from(list ?? []);
+    if (!files.length) return;
+    const tooBig = files.find((f) => f.size > CEO_MAX_FILE);
+    if (tooBig) toast.error(t("core.err.ceoBadFiles"));
+    setDrafts((d) =>
+      [
+        ...d,
+        ...files
+          .filter((f) => f.size <= CEO_MAX_FILE && f.size > 0)
+          .map((file) => ({ file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined })),
+      ].slice(0, CEO_MAX_FILES),
+    );
+  };
+  const remove = (i: number) =>
+    setDrafts((d) => {
+      if (d[i]?.preview) URL.revokeObjectURL(d[i].preview!);
+      return d.filter((_, j) => j !== i);
+    });
+  const clear = () =>
+    setDrafts((d) => {
+      d.forEach((x) => x.preview && URL.revokeObjectURL(x.preview));
+      return [];
+    });
+  return { drafts, add, remove, clear };
+}
+
+/**
+ * ChatGPT sarkha message box — Enter = pathva, Shift+Enter = navin oli; ucchi majkurasobat vadhte.
+ * 📎 / drag & drop / paste ne files (25 MB, 10 paryant).
+ */
+function ChatInput({
+  value,
+  onChange,
+  onSend,
+  sending,
+  disabled,
+  placeholder,
+  left,
+  drafts,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  sending: boolean;
+  disabled?: boolean;
+  placeholder: string;
+  left?: ReactNode;
+  drafts: ReturnType<typeof useDrafts>;
+  autoFocus?: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [drag, setDrag] = useState(false);
+  const ok = !disabled && value.trim().length >= 3;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [value]);
+  useEffect(() => {
+    if (autoFocus && !disabled && matchMedia("(pointer: fine)").matches) ref.current?.focus();
+  }, [autoFocus, disabled]);
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-3 pb-3 sm:px-4 sm:pb-4">
+      <div
+        onDragOver={(e) => {
+          if (disabled || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          if (disabled) return;
+          e.preventDefault();
+          setDrag(false);
+          drafts.add(e.dataTransfer.files);
+        }}
+        className={cn(
+          "relative rounded-3xl border bg-surface shadow-card transition-all duration-200",
+          "focus-within:border-accent/40 focus-within:shadow-[0_6px_24px_-10px_rgb(0_0_0/0.18)]",
+          drag ? "border-accent border-dashed bg-accent/5" : "border-border",
+          disabled && "opacity-60",
+        )}
+      >
+        {drafts.drafts.length > 0 && (
+          <div className="px-3 pt-3">
+            <FileChips
+              files={drafts.drafts.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }))}
+              onRemove={sending ? undefined : drafts.remove}
+            />
+          </div>
+        )}
+        <textarea
+          ref={ref}
+          rows={1}
+          value={value}
+          maxLength={4000}
+          disabled={disabled}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          style={{ outline: "none" }}
+          onPaste={(e) => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              drafts.add(e.clipboardData.files);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (ok && !sending) onSend();
+            }
+          }}
+          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
+        />
+        <div className="flex items-center gap-1.5 px-2.5 pb-2.5">
+          <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
+          <button
+            type="button"
+            disabled={disabled || sending || drafts.drafts.length >= CEO_MAX_FILES}
+            onClick={() => picker.current?.click()}
+            aria-label={t("ceo.attach")}
+            title={t("ceo.attach")}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-text disabled:opacity-40"
+          >
+            <Paperclip className="size-4" />
+          </button>
+          <div className="min-w-0 flex-1">{left}</div>
+          <button
+            type="button"
+            aria-label={t("ceo.send")}
+            title={t("ceo.send")}
+            disabled={!ok || sending}
+            onClick={onSend}
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+              ok || sending ? "scale-100 bg-accent text-accent-fg shadow-sm hover:scale-105 hover:opacity-95" : "bg-surface-2 text-muted",
+            )}
+          >
+            {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
+          </button>
+        </div>
+        {drag && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-3xl text-sm font-medium text-accent">
+            <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
+          </div>
+        )}
+      </div>
+      <p className="mt-1.5 hidden text-center text-[11px] text-muted sm:block">{t("ceo.enterHint")}</p>
+    </div>
+  );
+}
+
+/** "CEO lihitoy…" — teen udya marnare thipke. */
+function Typing() {
+  return (
+    <span className="inline-flex items-center gap-1" aria-hidden>
+      {[0, 1, 2].map((i) => (
+        <span key={i} className="size-1.5 animate-bounce rounded-full bg-muted" style={{ animationDelay: `${i * 150}ms` }} />
+      ))}
+    </span>
+  );
+}
+
+/** Chat chya varchi patti — phone var chats ughadnyacha button; `desktop` asel tar motha screen var pan. */
+function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void; desktop?: boolean; more?: ReactNode; children?: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface/80 px-3 py-2 backdrop-blur sm:px-4",
+        !desktop && !more && "md:hidden",
+      )}
+    >
+      <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t("ceo.chats")} onClick={onHistory}>
+        <PanelLeft className="size-4" />
+      </Button>
+      <div className="min-w-0 flex-1">{children}</div>
+      {more}
+    </div>
+  );
+}
+
+/** Navin chat — swagat ani khali message box (project nivad kinva auto). Pathavtana lagech tumcha message disto. */
+function NewChat({
+  projects,
+  defaultProject,
+  noKey,
+  onSent,
+  onHistory,
+  onSettings,
+  more,
+}: {
+  projects: CeoProject[];
+  defaultProject: string;
+  noKey: boolean;
+  onSent: (id: string) => void;
+  onHistory: () => void;
+  onSettings: () => void;
+  more?: ReactNode;
+}) {
   const [command, setCommand] = useState("");
-  const [projectId, setProjectId] = useState("");
-  const [sending, setSending] = useState(false);
+  const [projectId, setProjectId] = useState(defaultProject);
+  // "New chat" keeps the project picked in the list filter.
+  useEffect(() => setProjectId(defaultProject), [defaultProject]);
+  const [sending, setSending] = useState<string | null>(null);
+  const drafts = useDrafts();
 
   const send = async () => {
-    setSending(true);
+    const text = command.trim();
+    setSending(text);
     try {
-      const r = await sendCeoCommand(command.trim(), projectId || null);
+      const files = drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      const r = await sendCeoCommand(text, projectId || null, files);
       setCommand("");
+      drafts.clear();
       onSent(r.id);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
-      setSending(false);
+      setSending(null);
     }
   };
 
   return (
-    <Card className="animate-rise space-y-3 p-4">
-      <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-        <option value="">{t("ceo.autoProject")}</option>
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </Select>
-      <Textarea
-        rows={4}
+    <>
+      <ChatTop onHistory={onHistory} more={more}>
+        <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
+      </ChatTop>
+      {sending ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
+            <li className="animate-rise flex flex-col items-end gap-2">
+              <FileChips files={drafts.drafts.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }))} />
+              <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">
+                {sending}
+              </div>
+            </li>
+            <li className="animate-rise flex items-center gap-3">
+              <CeoAvatar />
+              <Typing />
+            </li>
+          </ul>
+        </div>
+      ) : (
+        <div className="animate-fade flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-accent/15 to-cyan-400/15 text-accent">
+            <Bot className="size-7" />
+          </span>
+          <h2 className="mt-5 text-2xl font-semibold tracking-tight sm:text-3xl">{t("ceo.welcome")}</h2>
+          <p className="mt-2 max-w-md text-sm text-muted">{t("ceo.welcomeHint")}</p>
+          {noKey && (
+            <button
+              type="button"
+              onClick={onSettings}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+            >
+              <KeyRound className="size-3.5" /> {t("ceo.needKeyShort")}
+            </button>
+          )}
+        </div>
+      )}
+      <ChatInput
         value={command}
-        maxLength={4000}
+        onChange={setCommand}
+        onSend={send}
+        sending={!!sending}
+        drafts={drafts}
+        autoFocus
         placeholder={t("ceo.placeholder")}
-        onChange={(e) => setCommand(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && command.trim().length >= 3) send();
-        }}
+        left={
+          <select
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+            aria-label={t("ceo.projects.title")}
+            className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
+          >
+            <option value="">{t("ceo.selectProject")}</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        }
       />
-      <Button variant="primary" className="w-full justify-center" icon={<Send className="size-4" />} loading={sending} disabled={command.trim().length < 3} onClick={send}>
-        {t("ceo.send")}
-      </Button>
-    </Card>
+    </>
   );
 }
 
+const CeoAvatar = ({ busy }: { busy?: boolean }) => (
+  <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-accent">
+    <Bot className="size-4" />
+    {busy && <span className="absolute -inset-0.5 animate-spin rounded-full border-2 border-transparent border-t-accent" />}
+  </div>
+);
+
 const projectName = (projects: CeoProject[], id: string | null) => (id ? (projects.find((p) => p.id === id)?.name ?? id) : null);
 
-function TaskList({
+/** Davikadchi chats list — command chi pahili oli, status cha thipka, vel. */
+function ChatList({
   tasks,
   projects,
   selectedId,
   onSelect,
+  filters,
+  onFilter,
+  canMore,
+  onMore,
 }: {
   tasks: CeoTask[] | null;
   projects: CeoProject[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  filters: { project: string };
+  onFilter: (patch: Partial<{ project: string }>) => void;
+  canMore: boolean;
+  onMore: () => void;
 }) {
-  return (
-    <Card className="overflow-hidden">
-      <p className="border-b border-border px-4 py-3 text-sm font-semibold">{t("ceo.tasks")}</p>
-      {!tasks ? (
-        <div className="space-y-2 p-4">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-14" />
-          ))}
+  const [discard, setDiscard] = useState<CeoTask | null>(null);
+  const [discarding, setDiscarding] = useState(false);
+  const [search, setSearch] = useState("");
+  const [pickOpen, setPickOpen] = useState(false);
+  const [pickQ, setPickQ] = useState("");
+  const [expanded, setExpanded] = useState<Record<Group, boolean>>({ needs: true, working: true, done: false, discarded: false });
+  const pickRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pickOpen) return;
+    const off = (e: MouseEvent) => {
+      if (!pickRef.current?.contains(e.target as Node)) setPickOpen(false);
+    };
+    document.addEventListener("mousedown", off);
+    return () => document.removeEventListener("mousedown", off);
+  }, [pickOpen]);
+
+  if (!tasks)
+    return (
+      <div className="space-y-1.5 p-3">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-10" />
+        ))}
+      </div>
+    );
+
+  const rows = tasks.map((task) => ({ task, bucket: bucketOf(task, projects) }));
+  const inProject = (task: CeoTask, id: string) => !id || (id === NO_PROJECT ? !task.projectId : task.projectId === id);
+  const q = search.trim().toLowerCase();
+  const matchesSearch = (task: CeoTask) => !q || task.command.toLowerCase().includes(q) || (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
+  // Project counts respect the search, so the numbers match what the list will show.
+  const projectCount = (id: string) => rows.filter((r) => matchesSearch(r.task) && inProject(r.task, id)).length;
+  const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
+  const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
+  if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
+  const allOptions = [{ id: "", name: t("ceo.f.allProjects") }, ...options];
+  const current = allOptions.find((o) => o.id === filters.project) ?? allOptions[0];
+  const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
+  const shown = rows.filter((r) => inProject(r.task, filters.project) && matchesSearch(r.task));
+
+  const confirmDiscard = async () => {
+    if (!discard) return;
+    setDiscarding(true);
+    try {
+      await ceoAction(discard.id, "reject");
+      setDiscard(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  const renderRow = ({ task, bucket }: (typeof rows)[number]) => {
+    const act = rowAction(task, bucket);
+    return (
+      <li key={task.id} className="group relative flex items-center">
+        <button
+          className={cn("min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface", task.id === selectedId && "bg-surface shadow-card")}
+          onClick={() => onSelect(task.id)}
+          title={task.command}
+        >
+          <p className="truncate text-[13px] leading-snug">{task.command}</p>
+          <p className="flex items-center gap-1 text-[11px] leading-snug text-muted">
+            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
+            <span className="truncate">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</span>
+            <span className="shrink-0">· {ago(task.createdAt)}</span>
+          </p>
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
+          {canDiscard(task) && (
+            <button
+              type="button"
+              title={t("ceo.reject")}
+              aria-label={t("ceo.reject")}
+              onClick={() => setDiscard(task)}
+              className="flex size-6 items-center justify-center rounded-md text-muted hover:bg-rose-500/10 hover:text-rose-600 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
+          {act ? (
+            <button
+              type="button"
+              onClick={() => onSelect(task.id)}
+              className={cn(
+                "h-6 rounded-md px-2 text-[11px] font-semibold whitespace-nowrap transition",
+                bucket === "attention" ? "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20" : "bg-accent/10 text-accent hover:bg-accent/20",
+              )}
+            >
+              {t(act)}
+            </button>
+          ) : bucket === "waiting" ? (
+            <span className="text-[11px] whitespace-nowrap text-muted">{t("ceo.g.waitLimit")}</span>
+          ) : null}
         </div>
-      ) : !tasks.length ? (
-        <EmptyState title={t("ceo.empty")} />
+      </li>
+    );
+  };
+
+  return (
+    <>
+      <div className="relative flex items-center gap-1.5 px-3 pb-2" ref={pickRef}>
+        <Input
+          icon={<Search className="size-4" />}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t("ceo.f.search")}
+          aria-label={t("ceo.f.search")}
+          className="h-8"
+        />
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={pickOpen}
+          title={current.name}
+          onClick={() => setPickOpen((o) => !o)}
+          className={cn(
+            "inline-flex h-8 max-w-[44%] shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition",
+            filters.project ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface text-fg hover:border-accent/60",
+          )}
+        >
+          <span className="truncate">{current.name}</span>
+          <ChevronDown className="size-3.5 shrink-0" />
+        </button>
+        {pickOpen && (
+          <div className="absolute top-9 right-3 z-30 w-60 rounded-xl border border-border bg-surface p-2 shadow-pop">
+            <Input
+              icon={<Search className="size-4" />}
+              value={pickQ}
+              onChange={(e) => setPickQ(e.target.value)}
+              placeholder={t("ceo.f.searchProjects")}
+              aria-label={t("ceo.f.searchProjects")}
+              className="h-8"
+              autoFocus
+            />
+            <ul className="mt-1.5 max-h-64 space-y-0.5 overflow-y-auto" role="listbox">
+              {pickList.map((o) => (
+                <li key={o.id || "all"}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={filters.project === o.id}
+                    onClick={() => {
+                      onFilter({ project: o.id });
+                      setPickOpen(false);
+                      setPickQ("");
+                    }}
+                    className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2", filters.project === o.id && "bg-accent/10 font-semibold text-accent")}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                    <span className="tabular-nums text-muted">{projectCount(o.id)}</span>
+                  </button>
+                </li>
+              ))}
+              {!pickList.length && <li className="px-2 py-2 text-xs text-muted">{t("ceo.f.noMatch")}</li>}
+            </ul>
+          </div>
+        )}
+      </div>
+      {!tasks.length ? (
+        <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
-        <ul className="max-h-[60vh] divide-y divide-border overflow-y-auto">
-          {tasks.map((task, i) => (
-            <li key={task.id} className="animate-rise" style={rise(i)}>
-              <button
-                className={cn("w-full px-4 py-3 text-left transition hover:bg-surface-2", task.id === selectedId && "bg-surface-2")}
-                onClick={() => onSelect(task.id)}
-              >
-                <p className="line-clamp-2 text-sm">{task.command}</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                  <StatusBadge status={task.status} />
-                  {task.projectId && <Badge>{projectName(projects, task.projectId)}</Badge>}
-                  <span title={dateTime(task.createdAt)}>{ago(task.createdAt)}</span>
-                </div>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {!shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
+          {GROUPS.map((g) => {
+            const items = shown.filter((r) => groupOf(r.bucket) === g);
+            if (!items.length) return null;
+            // A search always opens every group, so a match is never hidden in a collapsed one.
+            const open = expanded[g] || !!q;
+            return (
+              <section key={g} className="mb-1">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setExpanded((e) => ({ ...e, [g]: !e[g] }))}
+                  className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
+                >
+                  {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                  <span className={cn(g === "needs" && "text-accent")}>{t(`ceo.g.${g}` as MsgKey)}</span>
+                  <span className="tabular-nums">{items.length}</span>
+                </button>
+                {open && <ul className="space-y-0.5">{items.map(renderRow)}</ul>}
+              </section>
+            );
+          })}
+          {canMore && (
+            <div className="p-1">
+              <Button size="sm" variant="ghost" className="w-full" onClick={onMore}>
+                {t("ceo.f.older")}
+              </Button>
+            </div>
+          )}
+        </div>
       )}
-    </Card>
+      <ConfirmDialog
+        open={!!discard}
+        onClose={() => setDiscard(null)}
+        onConfirm={confirmDiscard}
+        title={t("ceo.reject")}
+        description={t("ceo.rejectBody")}
+        confirmLabel={t("ceo.reject")}
+        tone="danger"
+        loading={discarding}
+      />
+    </>
   );
 }
+
+const DOT: Record<Tone, string> = {
+  neutral: "bg-muted",
+  accent: "bg-accent",
+  green: "bg-emerald-500",
+  amber: "bg-amber-500",
+  red: "bg-rose-500",
+  blue: "bg-sky-500",
+  violet: "bg-violet-500",
+  cyan: "bg-cyan-500",
+};
 
 /** Agent che uttar — ``` blocks (diff stat, errors) monospace madhe. */
 function Rich({ text }: { text: string }) {
@@ -618,24 +1263,30 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
           ? t("ceo.act.pick", { name: projectName(projects, e.projectId) ?? "" })
           : t(`ceo.act.${e.action}` as MsgKey);
     return (
-      <li className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-sm break-words whitespace-pre-wrap text-accent-fg">{text}</div>
+      <li className="animate-rise flex flex-col items-end gap-2">
+        {e.files.length > 0 && <FileChips files={e.files} onOpen={(i) => openFile(e.files[i].path)} />}
+        {text && (
+          <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{text}</div>
+        )}
       </li>
     );
   }
   if (e.role === "system") {
     return (
-      <li className={cn("rounded-lg px-3 py-2 text-xs break-words", e.error ? "bg-rose-500/10 text-rose-700 dark:text-rose-300" : "text-center text-muted")}>
+      <li
+        className={cn(
+          "animate-rise rounded-xl px-3 py-2 text-xs break-words",
+          e.error ? "border border-rose-500/20 bg-rose-500/10 text-rose-700 dark:text-rose-300" : "text-center text-muted",
+        )}
+      >
         <Rich text={e.text ?? ""} />
       </li>
     );
   }
   return (
-    <li className="flex gap-2">
-      <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
-        <Bot className="size-4" />
-      </div>
-      <div className="max-w-[85%] min-w-0 rounded-2xl rounded-tl-sm border border-border bg-surface-2/50 px-3 py-2 text-sm break-words">
+    <li className="animate-rise flex gap-3">
+      <CeoAvatar />
+      <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words">
         <Rich text={e.text ?? ""} />
         {e.link && (
           <a href={e.link} className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-accent">
@@ -645,6 +1296,17 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
       </div>
     </li>
   );
+}
+
+/** Jodleli file navin tab madhe. */
+function openFile(path: string) {
+  const tab = window.open("", "_blank");
+  ceoFileUrl(path)
+    .then((url) => (tab ? (tab.location.href = url) : window.open(url, "_blank")))
+    .catch((err) => {
+      tab?.close();
+      toast.error(errorMessage(err));
+    });
 }
 
 const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; children: ReactNode }) => (
@@ -659,7 +1321,7 @@ const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; c
   </a>
 );
 
-function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoProject[]; onBack: () => void }) {
+function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const events = useCeoEvents(task.id);
   const project = projects.find((p) => p.id === task.projectId) ?? null;
   const busy = isBusy(task);
@@ -667,6 +1329,7 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
   const [confirm, setConfirm] = useState<"approve" | "reject" | "live" | null>(null);
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
+  const drafts = useDrafts();
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -676,9 +1339,13 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
   const act = async (action: CeoAction, extra: { text?: string; projectId?: string } = {}) => {
     setActing(action);
     try {
-      await ceoAction(task.id, action, extra);
+      const files = action === "changes" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      await ceoAction(task.id, action, { ...extra, ...(files.length && { files }) });
       setConfirm(null);
-      if (action === "changes") setChanges("");
+      if (action === "changes") {
+        setChanges("");
+        drafts.clear();
+      }
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -688,48 +1355,98 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
 
   const canChange = !busy && ["preview", "failed", "deployed"].includes(task.status);
   const branch = project?.branch ?? "main";
+  const showLinks = (task.previewUrl || task.apkUrl) && ["preview", "deployed"].includes(task.status);
+  // Release buttons only while there is something not released yet; otherwise show a status line.
+  // Old tasks (no pending flag) fall back to "not released yet" = no liveAt / apkAt.
+  const deployed = task.status === "deployed";
+  const webPending = task.webPending ?? !task.liveAt;
+  const apkPending = task.apkPending ?? !task.apkAt;
+  const showLiveBtn = deployed && !!project?.web && webPending;
+  const showApkBtn = deployed && !!project?.mobile && apkPending;
+  const webLiveAt = deployed && project?.web && !webPending ? task.liveAt : null;
+  const apkReadyAt = deployed && project?.mobile && !apkPending ? task.apkAt : null;
+  const hasActions =
+    !busy &&
+    (task.status === "needsProject" ||
+      task.status === "waitingLimit" ||
+      showLinks ||
+      task.status === "preview" ||
+      task.status === "failed" ||
+      showLiveBtn ||
+      showApkBtn ||
+      !!webLiveAt ||
+      !!apkReadyAt);
 
   return (
-    <Card className="animate-rise flex flex-col">
-      <div className="flex items-start gap-2 border-b border-border p-4">
-        <Button variant="ghost" size="icon" className="-ml-2 lg:hidden" onClick={onBack} aria-label={t("ceo.back")}>
-          <ArrowLeft className="size-4" />
-        </Button>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge status={task.status} />
+    <>
+      <ChatTop onHistory={onHistory} desktop more={more}>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.command}>
+            {task.command}
+          </p>
+          <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
-            {task.cost > 0 && (
-              <span title={t("ceo.claude.taskCost")}>
-                <Badge>{usd(task.cost)}</Badge>
-              </span>
-            )}
-          </div>
-          <p className="mt-1.5 line-clamp-3 text-sm font-medium">{task.command}</p>
+            <StatusBadge status={task.status} />
+          </span>
         </div>
+      </ChatTop>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
+          {!events ? (
+            <>
+              <li>
+                <Skeleton className="ml-auto h-11 w-2/3 rounded-3xl" />
+              </li>
+              <li className="flex gap-3">
+                <Skeleton className="size-8 rounded-full" />
+                <div className="flex-1 space-y-2 pt-1">
+                  <Skeleton className="h-4 w-11/12" />
+                  <Skeleton className="h-4 w-3/4" />
+                </div>
+              </li>
+            </>
+          ) : (
+            events.map((e) => <EventItem key={e.id} e={e} projects={projects} />)
+          )}
+          {(busy || acting === "changes") && (
+            <li className="animate-rise flex gap-3">
+              <CeoAvatar busy />
+              <div className="min-w-0 flex-1 pt-1.5">
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  <span className="text-shine">{t(`ceo.status.${busy ? task.status : "working"}` as MsgKey)}</span>
+                  <Typing />
+                </p>
+                {(task.progress || task.waiting) && busy && (
+                  <pre className="mt-2 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
+                    {task.progress ?? t("ceo.waitingCloud")}
+                  </pre>
+                )}
+                {busy && task.status === "working" && (
+                  <div className="mt-3">
+                    <ChangesPanel taskId={task.id} live canDiscard={false} />
+                  </div>
+                )}
+              </div>
+            </li>
+          )}
+          {!busy && ["preview", "failed", "deployed"].includes(task.status) && (
+            <li>
+              <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} />
+            </li>
+          )}
+          <div ref={end} />
+        </ul>
       </div>
 
-      <ul className="max-h-[55vh] min-h-40 space-y-3 overflow-y-auto p-4">
-        {events?.map((e) => <EventItem key={e.id} e={e} projects={projects} />)}
-        {busy && (
-          <li className="flex gap-2 rounded-xl border border-dashed border-border p-3">
-            <Spinner className="size-4 shrink-0" />
-            <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
-              {task.progress ?? (task.waiting ? t("ceo.waitingCloud") : t(`ceo.status.${task.status}` as MsgKey))}
-            </pre>
-          </li>
-        )}
-        <div ref={end} />
-      </ul>
-
-      {!busy && (
-        <div className="space-y-3 border-t border-border p-4">
+      {hasActions && (
+        <div className="mx-auto w-full max-w-3xl space-y-2.5 px-3 pb-2 sm:px-4">
           {task.status === "needsProject" && (
-            <div className="space-y-2">
+            <div className="space-y-2 rounded-2xl border border-border bg-surface-2/40 p-3">
               <p className="text-sm font-medium">{t("ceo.pickProject")}</p>
               <div className="flex flex-wrap gap-2">
                 {(task.match?.candidates ?? []).map((id) => (
-                  <Button key={id} loading={acting === "pick"} onClick={() => act("pick", { projectId: id })}>
+                  <Button key={id} size="sm" loading={acting === "pick"} onClick={() => act("pick", { projectId: id })}>
                     {projectName(projects, id)}
                   </Button>
                 ))}
@@ -749,71 +1466,81 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
               </div>
             </div>
           )}
-
-          {(task.previewUrl || task.apkUrl) && ["preview", "deployed"].includes(task.status) && (
-            <div className="flex flex-wrap gap-2">
-              {task.previewUrl && task.status === "preview" && (
-                <LinkButton href={task.previewUrl} icon={<ExternalLink className="size-4" />}>
-                  {t("ceo.openPreview")}
-                </LinkButton>
-              )}
-              {task.apkUrl && (
-                <LinkButton href={task.apkUrl} icon={<Download className="size-4" />}>
-                  {t("ceo.downloadApk")}
-                </LinkButton>
-              )}
+          {task.status === "waitingLimit" && (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{t("ceo.status.waitingLimit")}</p>
+                <p className="text-xs text-muted">
+                  {task.limitResetAt ? t("ceo.waitLimit.at", { time: dateTime(task.limitResetAt) }) : t("ceo.waitLimit.unknown")}
+                </p>
+              </div>
+              <Button variant="ghost" icon={<X className="size-4" />} loading={acting === "cancel"} onClick={() => act("cancel")}>
+                {t("ceo.waitLimit.cancel")}
+              </Button>
             </div>
           )}
-
-          {task.status === "preview" && (
-            <div className="flex flex-wrap gap-2">
-              <Button variant="success" icon={<Rocket className="size-4" />} onClick={() => setConfirm("approve")}>
-                {t("ceo.approve")}
-              </Button>
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+            {showLinks && task.previewUrl && task.status === "preview" && (
+              <LinkButton href={task.previewUrl} icon={<ExternalLink className="size-4" />}>
+                {t("ceo.openPreview")}
+              </LinkButton>
+            )}
+            {showLinks && task.apkUrl && (
+              <LinkButton href={task.apkUrl} icon={<Download className="size-4" />}>
+                {t("ceo.downloadApk")}
+              </LinkButton>
+            )}
+            {task.status === "preview" && (
+              <>
+                <Button variant="success" icon={<Rocket className="size-4" />} onClick={() => setConfirm("approve")}>
+                  {t("ceo.approve")}
+                </Button>
+                <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
+                  {t("ceo.reject")}
+                </Button>
+              </>
+            )}
+            {task.status === "failed" && (
               <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
                 {t("ceo.reject")}
               </Button>
-            </div>
-          )}
-          {task.status === "failed" && (
-            <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
-              {t("ceo.reject")}
-            </Button>
-          )}
-
-          {task.status === "deployed" && (project?.web || project?.mobile) && (
-            <div className="flex flex-wrap gap-2">
-              {project.web && (
-                <Button variant="primary" icon={<Globe className="size-4" />} onClick={() => setConfirm("live")}>
-                  {t("ceo.live")}
-                </Button>
-              )}
-              {project.mobile && (
-                <Button icon={<Smartphone className="size-4" />} loading={acting === "apk"} onClick={() => act("apk")}>
-                  {t("ceo.apk")}
-                </Button>
-              )}
-            </div>
-          )}
-
-          {canChange && (
-            <div className="flex items-end gap-2">
-              <Textarea rows={2} value={changes} maxLength={4000} placeholder={t("ceo.changesPlaceholder")} onChange={(e) => setChanges(e.target.value)} />
-              <Button
-                variant="secondary"
-                className="shrink-0"
-                aria-label={t("ceo.changes")}
-                title={t("ceo.changes")}
-                loading={acting === "changes"}
-                disabled={changes.trim().length < 3}
-                onClick={() => act("changes", { text: changes.trim() })}
-              >
-                <Send className="size-4" />
+            )}
+            {showLiveBtn && (
+              <Button variant="primary" icon={<Globe className="size-4" />} onClick={() => setConfirm("live")}>
+                {t("ceo.live")}
               </Button>
-            </div>
-          )}
+            )}
+            {webLiveAt && (
+              <Badge tone="green">
+                <Globe className="mr-1 size-3.5" /> {t("ceo.webIsLive", { time: dateTime(webLiveAt) })}
+              </Badge>
+            )}
+            {showApkBtn && (
+              <Button icon={<Smartphone className="size-4" />} loading={acting === "apk"} onClick={() => act("apk")}>
+                {t("ceo.apk")}
+              </Button>
+            )}
+            {apkReadyAt && (
+              <Badge tone="green">
+                <Smartphone className="mr-1 size-3.5" /> {t("ceo.apkIsReady", { time: dateTime(apkReadyAt) })}
+              </Badge>
+            )}
+          </div>
         </div>
       )}
+
+      <ChatInput
+        value={changes}
+        onChange={setChanges}
+        onSend={() => act("changes", { text: changes.trim() })}
+        sending={acting === "changes"}
+        drafts={drafts}
+        autoFocus
+        disabled={!canChange}
+        placeholder={
+          canChange ? t("ceo.changesPlaceholder") : busy ? t("ceo.busyHint") : task.status === "waitingLimit" ? t("ceo.waitLimit.hint") : task.status === "needsProject" ? t("ceo.pickProject") : t("ceo.closedHint")
+        }
+      />
 
       <ConfirmDialog
         open={confirm === "approve"}
@@ -844,6 +1571,6 @@ function TaskDetail({ task, projects, onBack }: { task: CeoTask; projects: CeoPr
         confirmLabel={t("ceo.live")}
         loading={acting === "live"}
       />
-    </Card>
+    </>
   );
 }

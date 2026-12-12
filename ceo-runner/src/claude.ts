@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 
 import { claudeEnv } from "./auth.ts";
+import { db, now } from "./firebase.ts";
 
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.CEO_MODEL; // nasel tar Claude Code cha default
@@ -55,10 +56,69 @@ async function spawnClaude(args: string[], cwd: string, input: string, onLine: (
   });
 }
 
+/** `rate_limit_event` jo Claude Code stream madhe deto — plan chi 5-hour / weekly limit. Nasleli value anuman karat nahi. */
+interface RateLimitInfo {
+  rateLimitType?: string;
+  status?: string;
+  utilization?: number;
+  resetsAt?: number;
+}
+
+/** Panel che "Claude usage" — `ceoSettings/usage`. Fakt Claude ne dilelya values; nasleli field lihit nahi. */
+async function saveUsage(i: RateLimitInfo) {
+  // Fakt field *nave* ani limit type log hotat — kadhich values / tokens nahit.
+  console.log(`ℹ rate_limit_event type=${String(i.rateLimitType)} fields=${Object.keys(i).sort().join(",")}`);
+  const key = i.rateLimitType === "five_hour" ? "fiveHour" : i.rateLimitType === "seven_day" ? "sevenDay" : null;
+  if (!key) return;
+  const win: Record<string, unknown> = { seenAt: now(), fields: Object.keys(i).sort() };
+  if (typeof i.utilization === "number") win.utilization = i.utilization;
+  if (typeof i.resetsAt === "number") win.resetsAt = new Date(i.resetsAt * 1000);
+  if (typeof i.status === "string") win.status = i.status;
+  await db.collection("ceoSettings").doc("usage").set({ [key]: win, updatedAt: now() }, { merge: true }).catch(() => {});
+}
+
 export interface AgentResult {
   text: string;
   ok: boolean;
-  cost: number;
+  /** Claude stopped because the plan's usage limit was reached. `resetsAt` only if Claude reported it (never guessed). */
+  limit?: { resetsAt: Date | null };
+}
+
+/**
+ * Usage-limit stop. Signals (UNVERIFIED against a real limit hit — the field names come from Claude Code's stream
+ * and may differ): a `rate_limit_event` whose status is `rejected`, or a failed result whose text says the limit was reached.
+ */
+const LIMIT_TEXT = /usage limit|limit reached|rate limit|limit will reset/i;
+function limitFrom(rejected: RateLimitInfo | null, text: string, ok: boolean): AgentResult["limit"] {
+  if (ok) return undefined;
+  if (!rejected && !LIMIT_TEXT.test(text)) return undefined;
+  // Older Claude Code prints "…limit reached|<epoch seconds>".
+  const fromText = Number(/\|(\d{10})\b/.exec(text)?.[1]);
+  const secs = typeof rejected?.resetsAt === "number" ? rejected.resetsAt : fromText || null;
+  return { resetsAt: secs ? new Date(secs * 1000) : null };
+}
+
+/** One file edit by the agent (read from the tool call input, not from git). */
+export interface AgentEdit {
+  /** Relative to the worktree. */
+  path: string;
+  /** `Write` replaces the whole file; `Edit` swaps one snippet. */
+  tool: "Edit" | "Write";
+  oldText: string;
+  newText: string;
+}
+
+/** Edit / Write / MultiEdit tool call → file edits (empty for every other block). */
+function editsOf(block: { type: string; name?: string; input?: Record<string, unknown> }, cwd: string): AgentEdit[] {
+  if (block.type !== "tool_use") return [];
+  const i = block.input ?? {};
+  const rel = (v: unknown) => (typeof v === "string" ? path.relative(cwd, v) || v : "");
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  if (block.name === "Write") return [{ path: rel(i.file_path), tool: "Write", oldText: "", newText: s(i.content) }];
+  if (block.name === "Edit") return [{ path: rel(i.file_path), tool: "Edit", oldText: s(i.old_string), newText: s(i.new_string) }];
+  if (block.name === "MultiEdit" && Array.isArray(i.edits))
+    return (i.edits as Record<string, unknown>[]).map((e) => ({ path: rel(i.file_path), tool: "Edit" as const, oldText: s(e.old_string), newText: s(e.new_string) }));
+  return [];
 }
 
 /** Ek tool call → ek chhoti line (panel var "kay chalu ahe"). */
@@ -94,6 +154,8 @@ export async function runAgent(opts: {
   sessionId: string;
   resume: boolean;
   onProgress: (line: string) => void;
+  /** Every Edit / Write the agent makes — the panel shows these live ("which file, how many lines"). */
+  onEdit?: (e: AgentEdit) => void;
 }): Promise<AgentResult> {
   const args = [
     "-p",
@@ -106,9 +168,10 @@ export async function runAgent(opts: {
     ...(opts.resume ? ["--resume", opts.sessionId] : ["--session-id", opts.sessionId]),
     ...(MODEL ? ["--model", MODEL] : []),
   ];
-  let result: AgentResult = { text: "", ok: false, cost: 0 };
+  let result: AgentResult = { text: "", ok: false };
+  let rejected: RateLimitInfo | null = null;
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
-    let ev: { type?: string; message?: { content?: unknown[] }; result?: string; is_error?: boolean; total_cost_usd?: number };
+    let ev: { type?: string; message?: { content?: unknown[] }; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
     try {
       ev = JSON.parse(line);
     } catch {
@@ -118,12 +181,17 @@ export async function runAgent(opts: {
       for (const b of (ev.message?.content ?? []) as Parameters<typeof describe>[0][]) {
         const d = describe(b, opts.cwd);
         if (d) opts.onProgress(d);
+        for (const e of editsOf(b, opts.cwd)) if (e.path && !e.path.startsWith("..")) opts.onEdit?.(e);
       }
     } else if (ev.type === "result") {
-      result = { text: ev.result ?? "", ok: !ev.is_error, cost: ev.total_cost_usd ?? 0 };
+      result = { text: ev.result ?? "", ok: !ev.is_error };
+    } else if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
+      void saveUsage(ev.rate_limit_info);
+      if (ev.rate_limit_info.status === "rejected") rejected = ev.rate_limit_info;
     }
   });
   if (code !== 0 && result.ok) result.ok = false;
+  result.limit = limitFrom(rejected, result.text, result.ok);
   return result;
 }
 
@@ -131,7 +199,7 @@ export async function runAgent(opts: {
  * Ek prashna, JSON uttar. Default: tools nahit, swast model (project olkhne, shikne).
  * `read: true` — repo vachayla Read / Glob / Grep ani agent cha model (juna repo jodtana config).
  */
-export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean } = {}): Promise<T | null> {
+export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean; meta?: { costUsd?: number } } = {}): Promise<T | null> {
   const model = opts.read ? MODEL : process.env.CEO_ROUTER_MODEL || "haiku";
   const tools = opts.read ? ["--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write"] : ["--tools", ""];
   const args = ["-p", "--output-format", "json", ...(model ? ["--model", model] : []), ...tools, "--json-schema", JSON.stringify(schema)];
@@ -140,6 +208,8 @@ export async function askJson<T>(prompt: string, schema: object, cwd: string, op
   if (code !== 0) return null;
   try {
     const j = JSON.parse(out);
+    // Cost only if Claude reported it (field `total_cost_usd` — unverified until a real run logs it).
+    if (opts.meta && typeof j.total_cost_usd === "number") opts.meta.costUsd = j.total_cost_usd;
     return (j.structured_output ?? JSON.parse(j.result)) as T;
   } catch {
     return null;

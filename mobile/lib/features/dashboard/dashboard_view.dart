@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
@@ -102,7 +103,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
     final mine = _mine;
     final raised = _active.where((t) => t.raisedBy?.uid == _me.uid).length;
     final unread = _chats?.where((c) => c.unread).length;
-    final hour = DateTime.now().hour;
+    final hour = istHourNow();
     final hello = hour < 12 ? 'Good morning' : (hour < 17 ? 'Good afternoon' : 'Good evening');
 
     return Scaffold(

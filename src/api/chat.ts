@@ -1,11 +1,10 @@
 import { collection, doc, limitToLast, onSnapshot, orderBy, query, where, type DocumentData } from "firebase/firestore";
-import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { STORAGE_PREFIX } from "@/lib/env";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { toDate } from "@/context/session";
 import { deviceId } from "@/lib/corePush";
-import { callCore, core } from "@/lib/firebase";
+import { callCore, core, storageFor } from "@/lib/firebase";
 
 /** Internal Chat — fakt Core Users (core `chats`). Writes core functions karto. */
 
@@ -391,7 +390,8 @@ export async function sendChatMessage(
     const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-120);
     const path = `${STORAGE_PREFIX}chat/${chatId}/${me}/${Date.now()}-${safe}`;
     // contentType madhe codecs (";codecs=opus") nako — rules exact type tapasta.
-    await uploadBytes(ref(core().storage, path), file, { contentType: chatFileType(file) });
+    const { storage, ref, uploadBytes } = await storageFor();
+    await uploadBytes(ref(storage, path), file, { contentType: chatFileType(file) });
     attachment = { path, name: file.name, duration: opts.duration };
   }
   return callCore<{ id: string; chatId: string }>("sendChatMessage", {
@@ -438,7 +438,8 @@ export const setChatNotify = (chatId: string, mode: NotifyMode) => callCore("set
 export async function setGroupPhoto(me: string, chatId: string, file: File) {
   const blob = await squareJpeg(file, 512);
   const path = `${STORAGE_PREFIX}chat/${chatId}/${me}/group-photo-${Date.now()}.jpg`;
-  await uploadBytes(ref(core().storage, path), blob, { contentType: "image/jpeg" });
+  const { storage, ref, uploadBytes } = await storageFor();
+  await uploadBytes(ref(storage, path), blob, { contentType: "image/jpeg" });
   await updateChatGroup(chatId, { photo: path });
 }
 
@@ -457,7 +458,7 @@ const photoUrls = new Map<string, Promise<string>>();
 export const groupPhotoUrl = (path: string) => {
   let p = photoUrls.get(path);
   if (!p) {
-    p = getDownloadURL(ref(core().storage, path));
+    p = storageFor().then(({ storage, ref, getDownloadURL }) => getDownloadURL(ref(storage, path)));
     p.catch(() => photoUrls.delete(path));
     photoUrls.set(path, p);
   }
@@ -488,4 +489,5 @@ export const forwardChatMessages = (chatId: string, ids: string[], targets: Chat
   callCore<{ chats: string[] }>("forwardChatMessages", { chatId, ids, targets });
 
 /** Attachment ughadnyasathi URL (storage rules — fakt chat members). */
-export const attachmentUrl = (path: string) => getDownloadURL(ref(core().storage, path));
+export const attachmentUrl = (path: string) =>
+  storageFor().then(({ storage, ref, getDownloadURL }) => getDownloadURL(ref(storage, path)));

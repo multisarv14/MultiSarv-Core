@@ -1,5 +1,3 @@
-import { deleteToken, getMessaging, getToken, isSupported } from "firebase/messaging";
-
 import { callCore, core } from "./firebase";
 
 /**
@@ -26,7 +24,10 @@ export function deviceId() {
 export type CorePushState = "unsupported" | "denied" | "default" | "granted";
 
 export async function corePushState(): Promise<CorePushState> {
-  if (!("Notification" in window) || !("serviceWorker" in navigator) || !(await isSupported().catch(() => false))) return "unsupported";
+  if (!("Notification" in window) || !("serviceWorker" in navigator)) return "unsupported";
+  // Messaging SDK garaj padlyavarach load — pahilya load cha bundle halka.
+  const { isSupported } = await import("firebase/messaging");
+  if (!(await isSupported().catch(() => false))) return "unsupported";
   return Notification.permission as CorePushState;
 }
 
@@ -42,6 +43,7 @@ export async function enableCorePush(fresh = false): Promise<CorePushState> {
 
   const registration = await navigator.serviceWorker.register(SW_URL, { scope: SCOPE });
   const vapidKey = (import.meta.env.VITE_CORE_VAPID_KEY as string | undefined)?.trim() || undefined;
+  const { deleteToken, getMessaging, getToken } = await import("firebase/messaging");
   const messaging = getMessaging(core().app);
   if (fresh) await deleteToken(messaging).catch(() => {});
   const token = await getToken(messaging, { serviceWorkerRegistration: registration, vapidKey });

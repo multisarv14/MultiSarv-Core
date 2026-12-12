@@ -131,13 +131,16 @@ export function Badge({
 const field =
   "w-full rounded-lg border border-border bg-surface px-3 text-sm text-text placeholder:text-muted/70 pointer-coarse:text-base transition focus:border-accent focus:outline-none focus:ring-3 focus:ring-[var(--ring)] disabled:opacity-60";
 
+/** `w-38` sarkhi base width dili tar `w-full` kadha (nahitar CSS order madhe w-full jinkto). */
+const fieldFor = (className?: string) => (/(^|\s)w-/.test(className ?? "") ? field.replace("w-full ", "") : field);
+
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { icon?: ReactNode }>(
   function Input({ className, icon, ...rest }, ref) {
-    if (!icon) return <input ref={ref} className={cn(field, "h-9 pointer-coarse:h-10", className)} {...rest} />;
+    if (!icon) return <input ref={ref} className={cn(fieldFor(className), "h-9 pointer-coarse:h-10", className)} {...rest} />;
     return (
       <div className="relative">
         <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted">{icon}</span>
-        <input ref={ref} className={cn(field, "h-9 pl-9 pointer-coarse:h-10", className)} {...rest} />
+        <input ref={ref} className={cn(fieldFor(className), "h-9 pl-9 pointer-coarse:h-10", className)} {...rest} />
       </div>
     );
   },

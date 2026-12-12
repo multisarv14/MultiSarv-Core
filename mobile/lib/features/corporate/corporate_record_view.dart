@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/corporate_repository.dart';
 import 'corporate_form_view.dart';
 import 'corporate_widgets.dart';
@@ -288,7 +288,7 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
   Widget _details(CorpRow row) {
     final short = _kind.fields.where((f) => f.type != 'textarea' && corpVisible(_kind.kind, f, row.data)).toList();
     final long = _kind.fields.where((f) => f.type == 'textarea' && (row[f.key] ?? '') != '').toList();
-    final fmt = DateFormat('d MMM y, h:mm a');
+    String fmt(DateTime d) => istDateTime(d);
     return RefreshIndicator(
       onRefresh: () async => _reload(),
       child: ListView(
@@ -374,8 +374,8 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
           ],
           const SizedBox(height: 14),
           Text(
-            'Created ${row.createdAt == null ? '—' : fmt.format(row.createdAt!)} by ${row['createdByName'] ?? '—'} · '
-            'last changed ${row.updatedAt == null ? '—' : fmt.format(row.updatedAt!)} by ${row['updatedByName'] ?? '—'}',
+            'Created ${row.createdAt == null ? '—' : fmt(row.createdAt!)} by ${row['createdByName'] ?? '—'} · '
+            'last changed ${row.updatedAt == null ? '—' : fmt(row.updatedAt!)} by ${row['updatedByName'] ?? '—'}',
             style: TextStyle(fontSize: 11.5, color: Wa.muted(context)),
           ),
         ],
@@ -419,7 +419,7 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
                     leading: const Icon(Icons.description_outlined, color: Wa.accent),
                     title: Text(files[i].name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
-                      '${corpFileSize(files[i].size)} · ${files[i].byName}${files[i].uploadedAt != null ? ' · ${DateFormat('d MMM y').format(files[i].uploadedAt!)}' : ''}',
+                      '${corpFileSize(files[i].size)} · ${files[i].byName}${files[i].uploadedAt != null ? ' · ${istDate(files[i].uploadedAt!)}' : ''}',
                       style: TextStyle(fontSize: 12, color: Wa.muted(context)),
                     ),
                     onTap: _busy != null ? null : () => _openFile(row, files[i]),

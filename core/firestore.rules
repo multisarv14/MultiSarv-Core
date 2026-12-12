@@ -160,6 +160,11 @@ service cloud.firestore {
         allow read: if isSuper();
         allow write: if false;
       }
+      // File-wise changes (live while working, real diff for review) — runner writes (Admin SDK).
+      match /changes/{changeId} {
+        allow read: if isSuper();
+        allow write: if false;
+      }
     }
     match /ceoProjects/{projectId} {
       allow read: if isSuper();
@@ -170,6 +175,43 @@ service cloud.firestore {
         allow read: if isSuper();
         allow write: if false;
       }
+      // Checklist status / next step per topic (written by `ceoKnow`).
+      match /knowledge/{topic} {
+        allow read: if isSuper();
+        allow write: if false;
+      }
+    }
+    // Marketing (phase 1) — super admin only. The client can never write posted / failed:
+    // those states belong to the (phase 2) posting engine, which uses the Admin SDK.
+    match /settings/marketing {
+      allow read: if isSuper();
+      allow write: if isSuper()
+        && request.resource.data.keys().hasOnly(['autoPost', 'platforms', 'intervalHours', 'requireApproval', 'updatedBy', 'updatedAt'])
+        && request.resource.data.autoPost is bool
+        && request.resource.data.requireApproval is bool
+        && request.resource.data.intervalHours is int
+        && request.resource.data.intervalHours >= 1 && request.resource.data.intervalHours <= 24
+        && request.resource.data.platforms is map
+        && request.resource.data.updatedBy == request.auth.uid;
+    }
+    match /marketingPosts/{id} {
+      allow read: if isSuper();
+      allow create: if isSuper()
+        && request.resource.data.status == 'draft'
+        && request.resource.data.headline is string && request.resource.data.headline.size() <= 90
+        && request.resource.data.text is string && request.resource.data.text.size() <= 1500
+        && request.resource.data.platforms is list && request.resource.data.platforms.size() <= 4;
+      allow update: if isSuper()
+        && resource.data.status in ['draft', 'approved']
+        && request.resource.data.status in ['draft', 'approved']
+        && request.resource.data.headline.size() <= 90
+        && request.resource.data.text.size() <= 1500;
+      allow delete: if isSuper() && resource.data.status != 'posted';
+    }
+    // Notes about the CEO ("you") and the company (written by `ceoKnow`).
+    match /ceoMemory/{id} {
+      allow read: if isSuper();
+      allow write: if false;
     }
     // Sagalya projects la lagu niyam.
     match /ceoLessons/{lessonId} {

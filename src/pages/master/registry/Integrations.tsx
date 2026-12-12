@@ -2,6 +2,7 @@ import { Copy, KeyRound, Plug, PlugZap, RefreshCw, ShieldCheck, Unplug } from "l
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useCeoClaude, useCeoUsage, type CeoUsageWindow } from "@/api/ceo";
 import { connect, disconnect, PROVIDER_LABEL, shortDate, syncNow, testIntegration, useIntegrations, useRegRefresh, webhookSecret, type Integration, type Provider } from "@/api/registry";
 import { ErrorState, PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
@@ -37,9 +38,53 @@ export function RegistryIntegrations() {
       <div className="grid gap-4 lg:grid-cols-2">
         {isLoading && Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-56" />)}
         {data?.map((i) => <IntegrationCard key={i.provider} i={i} canEdit={canEdit} onConnect={() => setOpen(i.provider)} gcpConnected={data.find((x) => x.provider === "gcp")?.status === "connected"} />)}
+        {canEdit && <ClaudeCard />}
       </div>
       {open && <ConnectModal provider={open} onClose={() => setOpen(null)} />}
     </>
+  );
+}
+
+const when = (d: Date | null | undefined) => (d ? shortDate(d.toISOString()) : "Not reported");
+
+/**
+ * Claude (Sarvi chi subscription) — Sarvi chya pratyek run nantar runner ne save kelele last values.
+ * Account-wide limits; Claude ne dilya nahit tar "Not reported" (anuman nahi). Token kadhich dakhavat nahi.
+ */
+function ClaudeCard() {
+  const claude = useCeoClaude();
+  const usage = useCeoUsage();
+  const seen = !!(usage?.fiveHour?.seenAt || usage?.sevenDay?.seenAt);
+  const connected = claude?.hasKey === true;
+  const row = (label: string, w: CeoUsageWindow | null | undefined) => (
+    <>
+      <dt className="text-muted">{label}</dt>
+      <dd>{w?.utilization != null ? `${Math.round(w.utilization * 100)}% used` : "Not reported"}</dd>
+      <dt className="text-muted">{label} resets</dt>
+      <dd>{when(w?.resetsAt)}</dd>
+    </>
+  );
+  return (
+    <Card className="flex flex-col p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="font-semibold">Claude</p>
+          <p className="mt-0.5 text-xs text-muted">{!claude ? "…" : connected ? (claude.kind === "subscription" ? "Subscription account" : "API key account") : "Not connected"}</p>
+        </div>
+        <Badge tone={seen ? "green" : "amber"}>{seen ? "Reported by Claude" : "Unverified"}</Badge>
+      </div>
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+        <dt className="text-muted">Account name</dt>
+        <dd>Not reported</dd>
+        <dt className="text-muted">Connected by</dt>
+        <dd>{claude?.setByName ? `${claude.setByName} · ${when(claude.setAt)}` : "Not reported"}</dd>
+        {row("5-hour limit", usage?.fiveHour)}
+        {row("Weekly limit", usage?.sevenDay)}
+        <dt className="text-muted">Last updated</dt>
+        <dd>{when(usage?.updatedAt)}</dd>
+      </dl>
+      <p className="mt-3 text-[11px] text-muted">Account-wide subscription limits, saved by Sarvi after each run. They show the last saved values, not live ones. The token is never shown.</p>
+    </Card>
   );
 }
 

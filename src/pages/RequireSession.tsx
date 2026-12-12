@@ -39,6 +39,13 @@ function FaviconSync() {
 /** Fakt super admin (finance menus, Settings). */
 export function RequireSuper() {
   const session = useSession();
+  // Wait while the profile is still loading — redirecting now would bounce a super admin to the dashboard.
+  if (session.status === "loading")
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
   if (session.status !== "ready" || !isSuper(session.profile)) return <Navigate to="/" replace />;
   return <Outlet />;
 }

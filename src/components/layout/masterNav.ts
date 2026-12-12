@@ -10,6 +10,10 @@ import {
   Gavel,
   HandCoins,
   Landmark,
+  Megaphone,
+  Newspaper,
+  Share2,
+  SlidersHorizontal,
   LayoutGrid,
   Network,
   UserCog,
@@ -20,6 +24,7 @@ import {
   GitPullRequestArrow,
   History,
   PlugZap,
+  Table2,
   Radar,
   KeyRound,
   LayoutDashboard,
@@ -39,6 +44,8 @@ import type { MsgKey } from "@/i18n";
 export interface MasterNavItem {
   to: string;
   label: MsgKey;
+  /** Small second line under the label (optional). */
+  sublabel?: MsgKey;
   icon: LucideIcon;
   /** Fakt super admin la. */
   superOnly?: boolean;
@@ -69,6 +76,7 @@ export const MASTER_NAV: MasterNavItem[] = [
       { to: "/registry", label: "reg.nav.dashboard", icon: LayoutDashboard, end: true },
       { to: "/registry/projects", label: "reg.nav.projects", icon: FolderKanban },
       { to: "/registry/pending", label: "reg.nav.pending", icon: GitPullRequestArrow },
+      { to: "/registry/report", label: "reg.nav.report", icon: Table2 },
       { to: "/registry/integrations", label: "reg.nav.integrations", icon: PlugZap },
       { to: "/registry/history", label: "reg.nav.history", icon: History },
     ],
@@ -76,7 +84,19 @@ export const MASTER_NAV: MasterNavItem[] = [
   // Sagle Core Users (project users core madhe nastat).
   { to: "/chat", label: "master.nav.chat", icon: MessagesSquare },
   { to: "/notifications", label: "master.nav.notifications", icon: BellRing, superOnly: true },
-  { to: "/ceo", label: "master.nav.ceo", icon: Bot, superOnly: true },
+  { to: "/ceo", label: "master.nav.ceo", sublabel: "master.nav.ceo.sub", icon: Bot, superOnly: true },
+  // Marketing (phase 1: screens + settings only, no real posting).
+  {
+    to: "/marketing",
+    label: "master.nav.marketing",
+    icon: Megaphone,
+    superOnly: true,
+    children: [
+      { to: "/marketing/accounts", label: "mkt.nav.accounts", icon: Share2 },
+      { to: "/marketing/settings", label: "mkt.nav.settings", icon: SlidersHorizontal },
+      { to: "/marketing/posts", label: "mkt.nav.posts", icon: Newspaper },
+    ],
+  },
   // Confidential — fakt super admin (server `corp*` callables pan `requireSuper`).
   {
     to: "/corporate",

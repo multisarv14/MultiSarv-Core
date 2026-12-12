@@ -9,7 +9,9 @@ import '../../data/ticket_repository.dart';
 import '../../services/push_service.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
+import '../ceo/ceo_view.dart';
 import '../corporate/corporate_home_view.dart';
+import '../registry/registry_home_view.dart';
 import '../test/test_mode_view.dart';
 import '../../core/env.dart';
 
@@ -170,6 +172,14 @@ class _ProfileViewState extends State<ProfileView> {
                   onTap: () => homeTab.value = 2,
                 ),
               ],
+              // Module Access "projectRegistry: view" (super admin always) — same rule as the web sidebar.
+              if (me.can('projectRegistry', 'view'))
+                _Tile(
+                  icon: Icons.radar_rounded,
+                  title: 'Project Registry',
+                  subtitle: 'Cloud, code and store picture of every project',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegistryHomeView())),
+                ),
             ],
           ),
           // Confidential — fakt super admin (server `corp*` callables pan tapastat).
@@ -183,6 +193,12 @@ class _ProfileViewState extends State<ProfileView> {
                   title: 'Corporate Affairs',
                   subtitle: 'Company, directors, shareholders, investors, compliance',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CorporateHomeView())),
+                ),
+                _Tile(
+                  icon: Icons.smart_toy_outlined,
+                  title: 'Sarvi',
+                  subtitle: 'Your AI CEO — tell Sarvi what to change — preview, then deploy',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView())),
                 ),
                 // Vegla test database — live data la haat nahi.
                 _Tile(

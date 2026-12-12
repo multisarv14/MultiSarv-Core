@@ -181,7 +181,8 @@ export const useReceipts = () => useQuery(q<Receipt[]>(["receipts"], "finReceipt
 export const usePlans = () => useQuery(q<Plan[]>(["plans"], "finPlans"));
 export const useAccounts = () => useQuery(q<Account[]>(["accounts"], "finAccounts"));
 export const useEntries = () => useQuery(q<Entry[]>(["entries"], "finEntries"));
-export const useSummary = (from?: string, to?: string) => useQuery(q<Summary>(["summary", from, to], "finSummary", { from, to }));
+export const useSummary = (from?: string, to?: string, enabled = true) =>
+  useQuery({ ...q<Summary>(["summary", from, to], "finSummary", { from, to }), enabled });
 
 /** Kuthlahi badal → sagle finance reads tazya (invoice ↔ receipt ↔ accounts jodlele). */
 export function useFinRefresh() {

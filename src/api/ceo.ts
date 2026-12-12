@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { toDate } from "@/context/session";
-import { callCore, core, errorMessage } from "@/lib/firebase";
+import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
@@ -16,9 +16,11 @@ export type CeoStatus =
   | "releasing"
   | "rejected"
   | "failed"
+  /** Claude usage limit reached — Sarvi restarts by itself after `limitResetAt` (never deploys). */
+  | "waitingLimit"
   | "done";
 
-export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
+export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile";
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];
@@ -39,22 +41,40 @@ export interface CeoTask {
   command: string;
   projectId: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
-  kind: "command" | "addProject" | "newProject";
+  kind: "command" | "addProject" | "newProject" | "learn";
+  /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
+  costUsd: number | null;
   status: CeoStatus;
   /** Cloud job ne ajun uchalli nahi. */
   waiting: boolean;
   match: { confidence: number; reason: string; candidates: string[] } | null;
   previewUrl: string | null;
   apkUrl: string | null;
+  /** Production web / APK release time (set by the runner). */
+  liveAt: Date | null;
+  apkAt: Date | null;
+  /** Merged but not released yet. `null` = old task, unknown. */
+  webPending: boolean | null;
+  apkPending: boolean | null;
   progress: string | null;
-  cost: number;
+  /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
+  limitResetAt: Date | null;
   createdAt: Date | null;
   updatedAt: Date | null;
+}
+
+/** Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`). */
+export interface CeoFile {
+  path: string;
+  name: string;
+  type: string;
+  size: number;
 }
 
 export interface CeoEvent {
   id: string;
   role: "you" | "ceo" | "system";
+  files: CeoFile[];
   text: string | null;
   action: CeoAction | null;
   projectId: string | null;
@@ -70,13 +90,18 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
   status: (d.status as CeoStatus) ?? "routing",
-  kind: d.kind === "addProject" || d.kind === "newProject" ? d.kind : "command",
+  kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
+  costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
   waiting: d.needsRunner === true,
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),
   apkUrl: str(d.apkUrl),
+  liveAt: toDate(d.liveAt),
+  apkAt: toDate(d.apkAt),
+  webPending: typeof d.webPending === "boolean" ? d.webPending : null,
+  apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
   progress: str(d.progress),
-  cost: Number(d.cost ?? 0),
+  limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
   updatedAt: toDate(d.updatedAt),
 });
@@ -111,14 +136,15 @@ export const useCeoProjects = () =>
     [],
   );
 
-export const useCeoTasks = () =>
+/** Newest `max` chats; the chat list raises `max` to load older ones. */
+export const useCeoTasks = (max = 200) =>
   useLive<CeoTask[]>(
     (set) =>
-      onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(100)), (snap) =>
+      onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(max)), (snap) =>
         set(snap.docs.map((d) => toTask(d.id, d.data()))),
         showError,
       ),
-    [],
+    [max],
   );
 
 export const useCeoEvents = (taskId: string) =>
@@ -135,6 +161,7 @@ export const useCeoEvents = (taskId: string) =>
               action: (e.action as CeoAction) ?? null,
               projectId: str(e.projectId),
               link: str(e.link),
+              files: Array.isArray(e.files) ? (e.files as CeoFile[]) : [],
               error: e.error === true,
               at: toDate(e.at),
             };
@@ -145,11 +172,77 @@ export const useCeoEvents = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId });
+/** One changed file of a task. `live` = from the agent's edits while it works; `final` = real git diff (review). */
+export interface CeoChange {
+  path: string;
+  state: "live" | "final";
+  status: "added" | "modified" | "deleted";
+  add: number;
+  del: number;
+  edits: number;
+  binary: boolean;
+  /** Unified diff (`final`) or the last `- old / + new` snippet (`live`). */
+  patch: string;
+}
 
-export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string } = {}) =>
-  callCore("ceoAction", { taskId, action, ...extra });
+export const useCeoChanges = (taskId: string) =>
+  useLive<CeoChange[]>(
+    (set) =>
+      onSnapshot(collection(core().db, "ceoTasks", taskId, "changes"), (snap) =>
+        set(
+          snap.docs
+            .map((d) => {
+              const c = d.data();
+              return {
+                path: String(c.path ?? ""),
+                state: c.state === "final" ? ("final" as const) : ("live" as const),
+                status: c.status === "added" || c.status === "deleted" ? (c.status as CeoChange["status"]) : ("modified" as const),
+                add: Number(c.add) || 0,
+                del: Number(c.del) || 0,
+                edits: Number(c.edits) || 0,
+                binary: c.binary === true,
+                patch: typeof c.patch === "string" ? c.patch : "",
+              };
+            })
+            .sort((a, b) => a.path.localeCompare(b.path)),
+        ),
+        showError,
+      ),
+    [taskId],
+  );
+
+export const sendCeoCommand =(command: string, projectId: string | null, files: CeoFile[] = []) =>
+  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }) });
+
+/** Storage rules sobat same. */
+export const CEO_MAX_FILE = 25 * 1024 * 1024;
+export const CEO_MAX_FILES = 10;
+
+/** Files Storage var (`ceo/{uid}/{batch}/…`) — command / reply sobat path pathavto. */
+export async function uploadCeoFiles(files: File[]): Promise<CeoFile[]> {
+  const uid = core().auth.currentUser?.uid;
+  if (!uid) throw new Error("Not signed in");
+  const batch = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  const { storage, ref, uploadBytes } = await storageFor();
+  return Promise.all(
+    files.map(async (f, i) => {
+      const safe = `${i}-${f.name.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file"}`;
+      const path = `ceo/${uid}/${batch}/${safe}`;
+      const type = f.type || "application/octet-stream";
+      await uploadBytes(ref(storage, path), f, { contentType: type });
+      return { path, name: f.name, type, size: f.size };
+    }),
+  );
+}
+
+/** Jodleli file ughadnyasathi link. */
+export async function ceoFileUrl(path: string) {
+  const { storage, ref, getDownloadURL } = await storageFor();
+  return getDownloadURL(ref(storage, path));
+}
+
+export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[] } = {}) =>
+  callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {
@@ -167,6 +260,39 @@ export const useCeoClaude = () =>
       onSnapshot(doc(core().db, "ceoSettings", "claude"), (snap) => {
         const d = snap.data() ?? {};
         set({ hasKey: d.hasKey === true, kind: d.mode === "subscription" ? "subscription" : "apiKey", last4: str(d.last4), setByName: str(d.setByName), setAt: toDate(d.setAt) });
+      }, showError),
+    [],
+  );
+
+/** Claude plan chi 5-hour / weekly limit — runner ne Claude kadun milavleli (`ceoSettings/usage`). Nasleli value `null`. */
+export interface CeoUsageWindow {
+  /** 0–1, Claude ne dilyas. */
+  utilization: number | null;
+  resetsAt: Date | null;
+  status: string | null;
+  /** Runner ne ha value Claude kadun keva ghetla. */
+  seenAt: Date | null;
+  /** Claude ne pathavleli field nave (values nahit). */
+  fields: string[];
+}
+export interface CeoUsage {
+  fiveHour: CeoUsageWindow | null;
+  sevenDay: CeoUsageWindow | null;
+  updatedAt: Date | null;
+}
+
+const usageWindow = (v: unknown): CeoUsageWindow | null => {
+  if (!v || typeof v !== "object") return null;
+  const d = v as Record<string, unknown>;
+  return { utilization: typeof d.utilization === "number" ? d.utilization : null, resetsAt: toDate(d.resetsAt), status: str(d.status), seenAt: toDate(d.seenAt), fields: Array.isArray(d.fields) ? d.fields.filter((x): x is string => typeof x === "string") : [] };
+};
+
+export const useCeoUsage = () =>
+  useLive<CeoUsage>(
+    (set) =>
+      onSnapshot(doc(core().db, "ceoSettings", "usage"), (snap) => {
+        const d = snap.data() ?? {};
+        set({ fiveHour: usageWindow(d.fiveHour), sevenDay: usageWindow(d.sevenDay), updatedAt: toDate(d.updatedAt) });
       }, showError),
     [],
   );
@@ -196,13 +322,27 @@ export const newCeoProject = (name: string, kind: CeoNewKind, idea: string) => c
 
 // ── Shiklele niyam ───────────────────────────────────────────────────
 
+export type CeoKind = "lesson" | "fact" | "rule";
+
 export interface CeoLesson {
   id: string;
   text: string;
+  kind: CeoKind;
+  /** Checklist topic (`ceoLearned.ts`), when the lesson is a fact about one. */
+  topic: string | null;
   /** `manual` = tumhi lihilela; nahitar konta task. */
   source: string | null;
   createdAt: Date | null;
 }
+
+const toLesson = (d: { id: string; get: (f: string) => unknown }): CeoLesson => ({
+  id: d.id,
+  text: String(d.get("text") ?? ""),
+  kind: d.get("kind") === "fact" || d.get("kind") === "rule" ? (d.get("kind") as CeoKind) : "lesson",
+  topic: str(d.get("topic")),
+  source: str(d.get("source")),
+  createdAt: toDate(d.get("createdAt")),
+});
 
 /** `projectId` null = sagalya projects che (`ceoLessons`). */
 export const useCeoLessons = (projectId: string | null) =>
@@ -210,11 +350,101 @@ export const useCeoLessons = (projectId: string | null) =>
     (set) =>
       onSnapshot(
         query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(100)),
-        (snap) => set(snap.docs.map((d) => ({ id: d.id, text: String(d.get("text") ?? ""), source: str(d.get("source")), createdAt: toDate(d.get("createdAt")) }))),
+        (snap) => set(snap.docs.map(toLesson)),
         showError,
       ),
     [projectId],
   );
 
-export const addCeoLesson = (projectId: string | null, text: string) => callCore("ceoLesson", { action: "add", projectId, text });
+/** "Learn now" — Sarvi reads the project's repo (read-only) and records facts for these gap topics. Returns the chat id. */
+export const learnCeoNow = (projectId: string, topics: string[]) => callCore<{ id: string }>("ceoLearnNow", { projectId, topics });
+
+export const addCeoLesson =(projectId: string | null, text: string, kind: CeoKind = "lesson", topic: string | null = null) =>
+  callCore("ceoLesson", { action: "add", projectId, text, kind, topic });
+export const editCeoLesson = (projectId: string | null, id: string, text: string, kind: CeoKind, topic: string | null) =>
+  callCore("ceoLesson", { action: "edit", projectId, id, text, kind, topic });
 export const deleteCeoLesson = (projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
+
+// ── Checklist overrides + About you / About MultiSarv ─────────────────
+
+export type TopicStatus = "known" | "partial" | "unknown";
+
+/** `ceoProjects/{id}/knowledge/{topic}` — what the CEO set by hand. */
+export interface CeoTopicNote {
+  topic: string;
+  status: TopicStatus;
+  note: string | null;
+  nextStep: string | null;
+  needs: string | null;
+}
+
+export interface CeoMemory {
+  id: string;
+  about: "you" | "company";
+  text: string;
+  source: string | null;
+  createdAt: Date | null;
+}
+
+/** All projects' lessons + checklist overrides in one place (the Learned page). */
+export function useCeoLearning(projectIds: string[]) {
+  const key = projectIds.join("|");
+  const [lessons, setLessons] = useState<Record<string, CeoLesson[]>>({});
+  const [notes, setNotes] = useState<Record<string, CeoTopicNote[]>>({});
+  useEffect(() => {
+    setLessons({});
+    setNotes({});
+    const off = projectIds.flatMap((id) => [
+      onSnapshot(
+        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(100)),
+        (snap) => setLessons((m) => ({ ...m, [id]: snap.docs.map(toLesson) })),
+        showError,
+      ),
+      onSnapshot(
+        collection(core().db, "ceoProjects", id, "knowledge"),
+        (snap) =>
+          setNotes((m) => ({
+            ...m,
+            [id]: snap.docs.map((d) => ({
+              topic: d.id,
+              status: d.get("status") === "known" || d.get("status") === "partial" ? (d.get("status") as TopicStatus) : "unknown",
+              note: str(d.get("note")),
+              nextStep: str(d.get("nextStep")),
+              needs: str(d.get("needs")),
+            })),
+          })),
+        showError,
+      ),
+    ]);
+    return () => off.forEach((f) => f());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { lessons, notes, ready: projectIds.every((id) => lessons[id] && notes[id]) };
+}
+
+export const useCeoMemory = () =>
+  useLive<CeoMemory[]>(
+    (set) =>
+      onSnapshot(
+        query(collection(core().db, "ceoMemory"), orderBy("createdAt", "desc"), limit(200)),
+        (snap) =>
+          set(
+            snap.docs.map((d) => ({
+              id: d.id,
+              about: d.get("about") === "company" ? "company" : "you",
+              text: String(d.get("text") ?? ""),
+              source: str(d.get("source")),
+              createdAt: toDate(d.get("createdAt")),
+            })),
+          ),
+        showError,
+      ),
+    [],
+  );
+
+export const addCeoMemory = (about: "you" | "company", text: string) => callCore("ceoKnow", { action: "add", about, text });
+export const editCeoMemory = (about: "you" | "company", id: string, text: string) => callCore("ceoKnow", { action: "edit", about, id, text });
+export const deleteCeoMemory = (about: "you" | "company", id: string) => callCore("ceoKnow", { action: "delete", about, id });
+export const setCeoTopic = (projectId: string, topic: string, v: { status: TopicStatus; note: string; nextStep: string; needs: string }) =>
+  callCore("ceoKnow", { action: "setTopic", projectId, topic, ...v });
+export const clearCeoTopic = (projectId: string, topic: string) => callCore("ceoKnow", { action: "clearTopic", projectId, topic });

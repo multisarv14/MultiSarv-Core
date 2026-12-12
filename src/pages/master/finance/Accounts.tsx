@@ -1,5 +1,6 @@
 import { ArrowDownLeft, ArrowUpRight, Download, Landmark, Pencil, Plus, Scale, Trash2, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -37,6 +38,7 @@ export function Accounts() {
   const setTab = (t: Tab) => setParams(t === "overview" ? {} : { tab: t }, { replace: true });
   const [entry, setEntry] = useState<Entry | "income" | "expense" | null>(null);
   const [account, setAccount] = useState<Account | "new" | null>(null);
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
 
   return (
     <>
@@ -60,17 +62,20 @@ export function Accounts() {
           )
         }
       />
-      <Segmented
-        className="mb-4"
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: "overview", label: "Profit & loss" },
-          { value: "ledger", label: "Ledger" },
-          { value: "accounts", label: "Bank & cash" },
-        ]}
-      />
-      {tab === "overview" ? <Overview /> : tab === "ledger" ? <Ledger onEdit={setEntry} /> : <AccountList onEdit={setAccount} />}
+      {/* Tabs ani (P&L madhe) period ekach olit. */}
+      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Segmented
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "overview", label: "Profit & loss" },
+            { value: "ledger", label: "Ledger" },
+            { value: "accounts", label: "Bank & cash" },
+          ]}
+        />
+        <div ref={setToolbar} className="ml-auto flex flex-wrap items-center gap-2 empty:hidden" />
+      </div>
+      {tab === "overview" ? <Overview toolbar={toolbar} /> : tab === "ledger" ? <Ledger onEdit={setEntry} /> : <AccountList onEdit={setAccount} />}
       <EntryModal entry={typeof entry === "object" ? entry : null} type={typeof entry === "string" ? entry : undefined} open={!!entry} onClose={() => setEntry(null)} />
       <AccountModal account={account === "new" ? null : account} open={!!account} onClose={() => setAccount(null)} />
     </>
@@ -79,7 +84,7 @@ export function Accounts() {
 
 // ── Profit & loss ────────────────────────────────────────────────────
 
-function Overview() {
+function Overview({ toolbar }: { toolbar: HTMLElement | null }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const s = useSummary(from || undefined, to || undefined);
@@ -100,28 +105,29 @@ function Overview() {
   if (s.error) return <ErrorState error={s.error} onRetry={() => s.refetch()} />;
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span>Period</span>
-        <Input type="date" className="w-38" value={from || d?.from || ""} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-        <span>–</span>
-        <Input type="date" className="w-38" value={to || d?.to || ""} onChange={(e) => setTo(e.target.value)} aria-label="To" />
-        <span>(default: this financial year)</span>
-        {d && (
-          <Button
-            size="sm"
-            className="ml-auto"
-            icon={<Download className="size-3.5" />}
-            onClick={() =>
-              downloadCsv(
-                `pnl-${d.from}-to-${d.to}.csv`,
-                d.months.map((m) => ({ month: m.month, income: m.income, expense: m.expense, net: m.net })),
-              )
-            }
-          >
-            Monthly CSV
-          </Button>
+      {toolbar &&
+        createPortal(
+          <>
+            <Input type="date" className="w-36" value={from || d?.from || ""} onChange={(e) => setFrom(e.target.value)} aria-label="From" title="From (default: start of this financial year)" />
+            <span className="text-xs text-muted">–</span>
+            <Input type="date" className="w-36" value={to || d?.to || ""} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (default: today)" />
+            {d && (
+              <Button
+                size="icon"
+                title="Monthly CSV"
+                aria-label="Monthly CSV"
+                icon={<Download className="size-4" />}
+                onClick={() =>
+                  downloadCsv(
+                    `pnl-${d.from}-to-${d.to}.csv`,
+                    d.months.map((m) => ({ month: m.month, income: m.income, expense: m.expense, net: m.net })),
+                  )
+                }
+              />
+            )}
+          </>,
+          toolbar,
         )}
-      </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard index={0} tone="green" label="Income" value={inr(totals.income)} icon={<ArrowDownLeft className="size-4" />} loading={s.isLoading} />

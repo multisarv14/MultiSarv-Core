@@ -13,31 +13,42 @@ import { randomUUID } from "node:crypto";
 
 import type { DocumentReference } from "firebase-admin/firestore";
 
+import { attachFiles, type CeoFile } from "./attachments.ts";
 import { claudeLabel } from "./auth.ts";
+import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
-import { learn, lessonsFor, lessonsPrompt } from "./lessons.ts";
-import { loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
+import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
+import { istDateTime } from "./ist.ts";
+import { learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
+import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { run, sh } from "./sh.ts";
 
-type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live";
+type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "discardFile";
 
 interface Task {
   command: string;
   /** `command` (default) · `addProject` (juna GitHub repo) · `newProject`. */
-  kind?: "command" | "addProject" | "newProject";
+  kind?: "command" | "addProject" | "newProject" | "learn";
   /** addProject: `{ github, branch }` · newProject: `NewSpec`. */
   spec?: Record<string, unknown>;
   projectId: string | null;
   status: string;
-  pending: { action: Action; text: string | null; projectId: string | null } | null;
+  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[] } | null;
+  /** Pahilya command sobat jodleli files. */
+  files?: CeoFile[];
   sessionId?: string;
-  cost?: number;
+  /** Set by the scheduler (`ceoResumeWaiting`) when the Claude limit has reset — continue where it stopped. */
+  resumeFromLimit?: boolean;
+  /** How many times this task already waited for a limit reset. */
+  limitWaits?: number;
+  /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
+  webPending?: boolean;
+  apkPending?: boolean;
 }
 
 if (!TASK_ID) {
@@ -48,15 +59,31 @@ console.log(`🤖 Claude: ${await claudeLabel()} · task ${TASK_ID}`);
 const projects = await loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
 
+/** The agent stopped because the Claude plan's usage limit was reached. `resetsAt` = what Claude reported (or null). */
+class LimitError extends Error {
+  readonly resetsAt: Date | null;
+  constructor(resetsAt: Date | null) {
+    super("Claude usage limit reached");
+    this.resetsAt = resetsAt;
+  }
+}
+
 class Ctx {
+  /** This run continues a task that waited for a limit reset. */
+  resumed = false;
+  /** The "continue where you stopped" note was already sent to the agent. */
+  continued = false;
   private lines: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** File-wise changes shown live in the chat. */
+  readonly live: LiveChanges;
   readonly ref: DocumentReference;
   readonly task: Task;
 
   constructor(ref: DocumentReference, task: Task) {
     this.ref = ref;
     this.task = task;
+    this.live = new LiveChanges(ref);
   }
 
   get id() {
@@ -104,10 +131,15 @@ async function handle(ref: DocumentReference) {
   const ctx = new Ctx(ref, task);
   console.log(`▶ ${ref.id} ${task.pending?.action ?? task.kind ?? "command"} (${task.projectId ?? "?"})`);
   try {
+    if (task.resumeFromLimit) {
+      ctx.resumed = true;
+      await ctx.set({ resumeFromLimit: false, limitResetAt: null });
+    }
     await dispatch(ctx);
   } catch (err) {
     console.error(err);
     ctx.stopLog();
+    if (err instanceof LimitError) return onLimit(ctx, err);
     const releasing = ctx.task.pending?.action === "apk" || ctx.task.pending?.action === "live";
     await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null });
     await ctx.say("system", `✘ ${err instanceof Error ? err.message : String(err)}`.slice(0, 4000), { error: true });
@@ -122,16 +154,17 @@ async function dispatch(ctx: Ctx) {
   if (!action) {
     if (task.kind === "addProject") return addProject(ctx);
     if (task.kind === "newProject") return newProject(ctx);
+    if (task.kind === "learn") return learnNow(ctx);
     if (!task.projectId && !(await route(ctx))) return;
-    return work(ctx, task.command);
+    return work(ctx, task.command, task.files);
   }
   switch (action) {
     case "pick":
-      return work(ctx, task.command);
+      return work(ctx, task.command, task.files);
     case "changes":
-      // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam.
-      await study(ctx, "changes");
-      return work(ctx, task.pending!.text ?? "");
+      // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam. (Not again on a limit restart.)
+      if (!ctx.resumed) await study(ctx, "changes");
+      return work(ctx, task.pending!.text ?? "", task.pending!.files);
     case "approve":
       return approve(ctx);
     case "reject":
@@ -140,7 +173,40 @@ async function dispatch(ctx: Ctx) {
       return apk(ctx);
     case "live":
       return live(ctx);
+    case "discardFile":
+      return discardFile(ctx);
   }
+}
+
+/** Reset time Claude itself reported earlier (`ceoSettings/usage`) — only a future one; never a guess. */
+async function reportedReset(): Promise<Date | null> {
+  const d = (await db.collection("ceoSettings").doc("usage").get()).data() ?? {};
+  const times = [d.fiveHour?.resetsAt, d.sevenDay?.resetsAt].map((t) => t?.toDate?.() as Date | undefined).filter((t): t is Date => !!t && t.getTime() > Date.now());
+  return times.sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+}
+
+/**
+ * Claude limit hit mid-task. Work / change tasks wait for the reset and the scheduler (`ceoResumeWaiting`)
+ * restarts them from the saved branch + session — up to the preview only. Deploy / release actions are never
+ * resumed by themselves: they go back to the status they came from.
+ */
+async function onLimit(ctx: Ctx, err: LimitError) {
+  const action = ctx.task.pending?.action;
+  const waits = (ctx.task.limitWaits ?? 0) + 1;
+  const at = err.resetsAt ? new Date(Math.max(err.resetsAt.getTime(), Date.now() + 60_000)) : await reportedReset();
+  const release = action === "approve" || action === "apk" || action === "live";
+  if (release || !at || waits > 6) {
+    const why = release
+      ? "Deploy and release steps never restart by themselves — press the button again after the limit resets."
+      : !at
+        ? "Claude did not report when the limit resets, so Sarvi will not retry on its own. Send a change request to continue."
+        : "The limit was hit too many times in a row. Send a change request to continue.";
+    await ctx.set({ status: release ? (action === "approve" ? "preview" : "deployed") : "failed", progress: null, pending: null, resumeAfterLimit: false });
+    await ctx.say("system", `⏳ Claude usage limit reached. Nothing was deployed. ${why}${at ? ` Limit resets ${istDateTime(at)}.` : ""}`, { error: true });
+    return;
+  }
+  await ctx.set({ status: "waitingLimit", progress: null, pending: ctx.task.pending ?? null, limitResetAt: at, resumeAfterLimit: true, limitWaits: waits });
+  await ctx.say("system", `⏳ Claude usage limit reached. Waiting for the reset at ${istDateTime(at)} — Sarvi will then continue automatically from where it stopped. Nothing will be deployed without your approval.`);
 }
 
 // ── Project olkha ─────────────────────────────────────────────────────
@@ -179,7 +245,7 @@ async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
 function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string) {
   const mine = history.filter((h) => h.projectId === p.id).slice(0, 8);
   return [
-    `You are the Multisarv "CEO" coding agent. This task belongs ONLY to this project:`,
+    `You are Sarvi, the Multisarv "CEO" coding agent (the CEO's AI assistant; when asked who you are, introduce yourself as Sarvi). This task belongs ONLY to this project:`,
     `Project: ${p.name} (id ${p.id}, ${p.type}); working tree is a fresh branch off ${p.branch}.`,
     `Context: ${p.context}`,
     mine.length ? `Recent CEO work on this project (newest first):\n${mine.map((h) => `- [${h.status}] ${h.command.slice(0, 200)}`).join("\n")}` : "",
@@ -203,13 +269,16 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
   const resume = !!had && (await restoreSession(ctx.id, had));
   const sessionId = resume ? had! : randomUUID();
-  const input = had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt;
+  // After a Claude-limit wait: tell the agent to carry on, not start over (once per run).
+  const cont = ctx.resumed && !ctx.continued ? "You were interrupted by the Claude usage limit. Continue exactly from where you stopped — your earlier edits are already on this branch; do not redo finished work.\n\n" : "";
+  ctx.continued = true;
+  const input = cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
   }
-  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log });
-  if (!res.ok && resume && !res.text) {
+  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onEdit: ctx.live.add });
+  if (!res.ok && resume && !res.text && !res.limit) {
     // Juna session ya Mac var nahi — navin session, mool command sobat.
     const fresh = randomUUID();
     ctx.task.sessionId = fresh;
@@ -221,19 +290,29 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       sessionId: fresh,
       resume: false,
       onProgress: ctx.log,
+      onEdit: ctx.live.add,
     });
   }
+  await ctx.live.flush();
   await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
-  await ctx.set({ cost: (ctx.task.cost = (ctx.task.cost ?? 0) + res.cost) });
+  if (res.limit) {
+    // Cloud jobs are throw-away machines: keep the half-done work on the task branch (not production) so the restart finds it.
+    await commitAll(dir, "ceo: work in progress (Claude limit)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    throw new LimitError(res.limit.resetsAt);
+  }
   if (!res.ok) throw new Error(`Agent atakla: ${res.text || "uttar nahi"}`);
   return res;
 }
 
-async function work(ctx: Ctx, instruction: string) {
+async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
   await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null });
+  // New round → the live list starts empty (the final diff of the earlier round is replaced below).
+  await clearChanges(ctx.ref).catch(() => {});
   const dir = await taskWorktree(p, ctx.id, ctx.log);
-  let res = await agent(ctx, p, dir, instruction);
+  const attached = await attachFiles(dir, attachments, ctx.log);
+  let res = await agent(ctx, p, dir, instruction + attached);
 
   let failed = await runChecks(p, dir, ctx.log);
   for (let i = 0; failed && i < 2; i++) {
@@ -251,6 +330,8 @@ async function work(ctx: Ctx, instruction: string) {
     await ctx.say("ceo", `${res.text}\n\n(Code madhe kahich badal nahit.)`);
     return;
   }
+
+  await publishChanges(p, dir, ctx.ref).catch((e) => ctx.log(`⚠ changes list: ${e.message}`));
 
   const files = await changedFiles(p, dir);
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
@@ -294,10 +375,15 @@ async function approve(ctx: Ctx) {
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir);
   const ran = await deployBackend(p, dir, files, ctx.log);
+  // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
+  const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
+  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when));
+  const webPending = ctx.task.webPending === true || (!!p.web && files.some((f) => !inMobile(f) && !isBackend(f)));
+  const apkPending = ctx.task.apkPending === true || (!!p.mobile && files.some(inMobile));
   const head = (await run("git rev-parse --short HEAD", dir)).trim();
 
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, deployedCommit: head, deployedAt: now() });
+  await ctx.set({ status: "deployed", progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending });
   await ctx.say(
     "ceo",
     [
@@ -309,6 +395,26 @@ async function approve(ctx: Ctx) {
       .join("\n\n"),
   );
   await study(ctx, "approved");
+}
+
+/** Review: throw away ONE file's changes (back to production's version). The rest of the task stays. */
+async function discardFile(ctx: Ctx) {
+  const p = ctx.project();
+  const file = ctx.task.pending?.text ?? "";
+  await ctx.set({ status: "working", pending: null, progress: null });
+  const dir = await taskWorktree(p, ctx.id, ctx.log);
+  const had = await discardPath(p, dir, file);
+  if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id);
+  await publishChanges(p, dir, ctx.ref);
+  const left = (await changedFiles(p, dir)).length;
+  ctx.stopLog();
+  await ctx.set({ status: left ? "preview" : "failed", progress: null });
+  await ctx.say(
+    "system",
+    had
+      ? `↩ Discarded ${file}. ${left ? `${left} file${left > 1 ? "s" : ""} still changed. The preview link / APK still show the earlier build — send a change request to rebuild it.` : "Nothing is left to deploy."}`
+      : `${file} has no changes to discard.`,
+  );
 }
 
 async function reject(ctx: Ctx) {
@@ -364,6 +470,33 @@ async function newProject(ctx: Ctx) {
   await work(ctx, firstCommand(spec));
 }
 
+// ── Learn now (read-only) ────────────────────────────────────────────
+
+/** Read the repo and record facts for the gap topics. No branch, no preview, no deploy. */
+async function learnNow(ctx: Ctx) {
+  const p = ctx.project();
+  const topics = Array.isArray(ctx.task.spec?.topics) ? (ctx.task.spec!.topics as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  await ctx.set({ status: "working", progress: null });
+  await ensureRepo(p, ctx.log);
+  await run(`git fetch ${p.remotes[0]} ${p.branch} && git checkout -f --detach ${p.remotes[0]}/${p.branch}`, p.root).catch((e) => ctx.log(`⚠ fetch: ${e.message}`));
+  ctx.log("🧠 reading the repo");
+  const meta: { costUsd?: number } = {};
+  const r = await studyProject(p.id, topics, ctx.id, p.root, meta);
+  ctx.stopLog();
+  // Cost only when Claude reported it; otherwise null ("Not reported").
+  await ctx.set({ status: r ? "done" : "failed", progress: null, costUsd: meta.costUsd ?? null });
+  if (!r) return void (await ctx.say("system", "✘ Sarvi could not read the repo (Claude gave no answer — maybe the usage limit). Try Learn now again later.", { error: true }));
+  await ctx.say(
+    "ceo",
+    [
+      r.saved.length ? `Learned ${r.saved.length} new fact${r.saved.length > 1 ? "s" : ""} about ${p.name}:\n${r.saved.map((s) => `• ${s}`).join("\n")}` : `Nothing new could be learned from the repo for: ${topics.join(", ")}.`,
+      r.missing.length ? `Sarvi still needs your answer on:\n${r.missing.map((m) => `• ${m}`).join("\n")}\nUse "Answer" on the What Sarvi learned page.` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
+}
+
 // ── Release (production branch varun) ────────────────────────────────
 
 async function apk(ctx: Ctx) {
@@ -373,7 +506,7 @@ async function apk(ctx: Ctx) {
   const dir = await releaseWorktree(p, ctx.log);
   const url = await buildApk(p, dir, ctx.id, "release", ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, apkUrl: url });
+  await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false });
   await ctx.say("ceo", `📦 Production APK tayar (${p.branch}).`, { link: url });
 }
 
@@ -384,7 +517,7 @@ async function live(ctx: Ctx) {
   const dir = await releaseWorktree(p, ctx.log);
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, liveAt: now() });
+  await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
   await ctx.say("ceo", `🌍 ${p.name} live zala (${p.branch}).`);
 }
 

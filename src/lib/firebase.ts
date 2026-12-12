@@ -2,7 +2,6 @@ import { getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth";
 import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from "firebase/functions";
-import { connectStorageEmulator, getStorage, type FirebaseStorage } from "firebase/storage";
 
 import { CORE, type ProjectDef } from "@/config/projects";
 import { TEST_MODE } from "@/lib/env";
@@ -12,7 +11,6 @@ export interface ProjectServices {
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
-  storage: FirebaseStorage;
   functions: Functions;
 }
 
@@ -35,7 +33,6 @@ export function services(project: ProjectDef): ProjectServices {
     auth: getAuth(app),
     // Named database (SocietySarv) — nasel tar `(default)`, NOAI sathi jasa hota tasach.
     db: project.databaseId ? getFirestore(app, project.databaseId) : getFirestore(app),
-    storage: getStorage(app),
     functions: getFunctions(app, project.region),
   };
   // Local test: `VITE_USE_EMULATORS=true` — noai cha `firebase emulators:start` vaparto.
@@ -43,7 +40,6 @@ export function services(project: ProjectDef): ProjectServices {
     const host = import.meta.env.VITE_EMULATOR_HOST || "127.0.0.1";
     connectAuthEmulator(s.auth, `http://${host}:9099`, { disableWarnings: true });
     connectFirestoreEmulator(s.db, host, 8080);
-    connectStorageEmulator(s.storage, host, 9199);
     connectFunctionsEmulator(s.functions, host, 5001);
   }
   cache.set(project.id, s);
@@ -55,8 +51,6 @@ export interface CoreServices {
   auth: Auth;
   db: Firestore;
   functions: Functions;
-  /** Internal Chat attachments. */
-  storage: FirebaseStorage;
 }
 
 let coreCache: CoreServices | null = null;
@@ -69,8 +63,24 @@ export function core(): CoreServices {
   if (coreCache) return coreCache;
   if (!CORE.firebase) throw new Error("Core Firebase config missing");
   const app = getApps().find((a) => a.name === "core") ?? initializeApp(CORE.firebase, "core");
-  coreCache = { app, auth: getAuth(app), db: TEST_MODE ? getFirestore(app, "test") : getFirestore(app), functions: getFunctions(app, CORE.region), storage: getStorage(app) };
+  coreCache = { app, auth: getAuth(app), db: TEST_MODE ? getFirestore(app, "test") : getFirestore(app), functions: getFunctions(app, CORE.region) };
   return coreCache;
+}
+
+const storageEmulated = new Set<string>();
+
+/**
+ * Firebase Storage — garaj padlyavarach load (upload / attachment / KYC photo), pahilya load cha
+ * bundle halka rahto. `project` nasel tar core (Internal Chat, Corporate files).
+ */
+export async function storageFor(project?: ProjectDef) {
+  const m = await import("firebase/storage");
+  const storage = m.getStorage(project ? services(project).app : core().app);
+  if (project && import.meta.env.VITE_USE_EMULATORS === "true" && !storageEmulated.has(project.id)) {
+    m.connectStorageEmulator(storage, import.meta.env.VITE_EMULATOR_HOST || "127.0.0.1", 9199);
+    storageEmulated.add(project.id);
+  }
+  return { ...m, storage };
 }
 
 /** Core callable (createAdmin, getProjectToken …). */

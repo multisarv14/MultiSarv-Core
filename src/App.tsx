@@ -74,6 +74,7 @@ const RegistryDashboard = page(() => import("./pages/master/registry/Dashboard")
 const RegistryProjects = page(() => import("./pages/master/registry/Projects"), "RegistryProjects");
 const RegistryProject = page(() => import("./pages/master/registry/Project360"), "RegistryProject");
 const RegistryPending = page(() => import("./pages/master/registry/Pending"), "RegistryPending");
+const RegistryReport = page(() => import("./pages/master/registry/Report"), "RegistryReport");
 const RegistryIntegrations = page(() => import("./pages/master/registry/Integrations"), "RegistryIntegrations");
 const RegistryHistory = page(() => import("./pages/master/registry/History"), "RegistryHistory");
 const InvoicePrint = page(() => import("./pages/master/finance/Print"), "InvoicePrint");
@@ -84,7 +85,11 @@ const Chat = page(() => import("./pages/master/Chat"), "Chat");
 const Roles = page(() => import("./pages/master/Roles"), "Roles");
 const CoreNotifications = page(() => import("./pages/master/Notifications"), "Notifications");
 const Ceo = page(() => import("./pages/master/Ceo"), "Ceo");
-const CorporateOverview = page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
+const CeoLearned = page(() => import("./pages/master/CeoLearned"), "CeoLearned");
+const MarketingAccounts = page(() => import("./pages/master/marketing/Accounts"), "MarketingAccounts");
+const MarketingSettings = page(() => import("./pages/master/marketing/Settings"), "MarketingSettingsPage");
+const MarketingPosts = page(() => import("./pages/master/marketing/Posts"), "MarketingPosts");
+const CorporateOverview= page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
 const CorporateSection = page(() => import("./pages/master/corporate/Section"), "CorporateSection");
 const ModuleAccess = page(() => import("./pages/master/ModuleAccess"), "ModuleAccess");
 const ClientTickets = page(() => import("./pages/master/tickets/TicketList"), "ClientTickets");
@@ -128,6 +133,7 @@ const router = createBrowserRouter([
               { path: "/registry/projects", element: <RegistryProjects /> },
               { path: "/registry/projects/:id", element: <RegistryProject /> },
               { path: "/registry/pending", element: <RegistryPending /> },
+              { path: "/registry/report", element: <RegistryReport /> },
               { path: "/registry/integrations", element: <RegistryIntegrations /> },
               { path: "/registry/history", element: <RegistryHistory /> },
             ],
@@ -146,6 +152,11 @@ const router = createBrowserRouter([
               { path: "/settings/roles", element: <Roles /> },
               { path: "/notifications", element: <CoreNotifications /> },
               { path: "/ceo", element: <Ceo /> },
+              { path: "/ceo/learned", element: <CeoLearned /> },
+              { path: "/marketing", element: <Navigate to="/marketing/posts" replace /> },
+              { path: "/marketing/accounts", element: <MarketingAccounts /> },
+              { path: "/marketing/settings", element: <MarketingSettings /> },
+              { path: "/marketing/posts", element: <MarketingPosts /> },
               { path: "/corporate", element: <CorporateOverview /> },
               { path: "/corporate/:section", element: <CorporateSection /> },
             ],

@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/chat_repository.dart';
 import '../../data/models.dart';
 import '../../services/session_service.dart';
@@ -276,7 +276,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
       });
     final mode = g.notifyFor(me);
     final starred = (_msgs ?? const <ChatMessage>[]).where((m) => m.starred && !m.deleted).toList().reversed.toList();
-    final fmt = DateFormat('d MMM y, h:mm a');
+    String fmt(DateTime d) => istDateTime(d);
 
     return Scaffold(
       appBar: AppBar(
@@ -358,7 +358,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
                 ),
               ),
               _Info('Created by', _name(g.createdBy)),
-              _Info('Created on', g.createdAt == null ? '—' : fmt.format(g.createdAt!)),
+              _Info('Created on', g.createdAt == null ? '—' : fmt(g.createdAt!)),
               _Info('Admins', g.admins.where(g.members.contains).map(_name).join(', ')),
               const SizedBox(height: 8),
             ],
@@ -550,7 +550,7 @@ class _SharedSectionState extends State<_SharedSection> {
       'links' => links.length,
       _ => media.length,
     };
-    final fmt = DateFormat('d MMM, h:mm a');
+    String fmt(DateTime d) => istDateTime(d);
 
     return _Section(
       title: 'MEDIA, FILES AND LINKS',
@@ -606,7 +606,7 @@ class _SharedSectionState extends State<_SharedSection> {
             ListTile(
               leading: const Icon(Icons.insert_drive_file_rounded, color: Wa.accent),
               title: Text(m.attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${m.by == widget.me ? 'You' : m.byName} · ${m.at == null ? '' : fmt.format(m.at!)}'),
+              subtitle: Text('${m.by == widget.me ? 'You' : m.byName} · ${m.at == null ? '' : fmt(m.at!)}'),
               onTap: () async {
                 final url = await locator<ChatRepository>().attachmentUrl(m.attachment!.path);
                 await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
@@ -617,7 +617,7 @@ class _SharedSectionState extends State<_SharedSection> {
             ListTile(
               leading: const Icon(Icons.link_rounded, color: Wa.accent),
               title: Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Wa.accent)),
-              subtitle: Text('${l.m.by == widget.me ? 'You' : l.m.byName} · ${l.m.at == null ? '' : fmt.format(l.m.at!)}'),
+              subtitle: Text('${l.m.by == widget.me ? 'You' : l.m.byName} · ${l.m.at == null ? '' : fmt(l.m.at!)}'),
               onTap: () => launchUrl(Uri.parse(l.url.startsWith('http') ? l.url : 'https://${l.url}'), mode: LaunchMode.externalApplication),
               onLongPress: () => widget.onJump(l.m.id),
             ),

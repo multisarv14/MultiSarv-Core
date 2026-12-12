@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
@@ -312,7 +312,7 @@ class TicketTile extends StatelessWidget {
                       ),
                     if (t.createdAt != null) ...[
                       const SizedBox(width: 10),
-                      Text(DateFormat('dd MMM').format(t.createdAt!), style: TextStyle(fontSize: 12, color: muted)),
+                      Text(istDayMonth(t.createdAt!), style: TextStyle(fontSize: 12, color: muted)),
                     ],
                   ],
                 ),

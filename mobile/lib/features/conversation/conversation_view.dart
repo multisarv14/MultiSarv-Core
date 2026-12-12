@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stacked/stacked.dart';
@@ -14,6 +13,7 @@ import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/backend.dart';
+import '../../core/ist.dart';
 import '../../data/chat_repository.dart';
 import '../../data/call_repository.dart';
 import '../../data/models.dart';
@@ -403,7 +403,7 @@ class _ConversationViewState extends State<ConversationView> {
               : () {
                   final text = live.length == 1
                       ? live.first.text
-                      : live.map((m) => '[${m.at == null ? '' : DateFormat('d MMM, h:mm a').format(m.at!)}] ${m.by == vm.me ? 'You' : m.byName}: ${m.text}').join('\n');
+                      : live.map((m) => '[${m.at == null ? '' : istDateTime(m.at!)}] ${m.by == vm.me ? 'You' : m.byName}: ${m.text}').join('\n');
                   Clipboard.setData(ClipboardData(text: text));
                   vm.clearSelection();
                   _toast('Copied');
@@ -664,9 +664,8 @@ class _DayChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = at ?? DateTime.now();
-    final now = DateTime.now();
-    final days = DateTime(now.year, now.month, now.day).difference(DateTime(d.year, d.month, d.day)).inDays;
-    final label = days == 0 ? 'Today' : (days == 1 ? 'Yesterday' : (days < 7 ? DateFormat.EEEE().format(d) : DateFormat('d MMM y').format(d)));
+    final days = istDaysAgo(d);
+    final label = days == 0 ? 'Today' : (days == 1 ? 'Yesterday' : (days < 7 ? istWeekday(d) : istDate(d)));
     return Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 6),
       child: Container(
@@ -919,7 +918,7 @@ class _CallEntry extends StatelessWidget {
     };
     final fg = mine ? Wa.accentFg : Wa.text(context);
     final sub = mine ? Wa.accentFg.withValues(alpha: .75) : Wa.muted(context);
-    final time = m.at == null ? '' : DateFormat.jm().format(m.at!);
+    final time = m.at == null ? '' : istTime(m.at!);
     final dur = c.outcome == 'completed' && c.duration > 0 ? ' · ${c.duration ~/ 60}:${(c.duration % 60).toString().padLeft(2, '0')}' : '';
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
