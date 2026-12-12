@@ -10,6 +10,10 @@ import {
   Gavel,
   HandCoins,
   Landmark,
+  Megaphone,
+  Newspaper,
+  Share2,
+  SlidersHorizontal,
   LayoutGrid,
   Network,
   UserCog,
@@ -81,6 +85,18 @@ export const MASTER_NAV: MasterNavItem[] = [
   { to: "/chat", label: "master.nav.chat", icon: MessagesSquare },
   { to: "/notifications", label: "master.nav.notifications", icon: BellRing, superOnly: true },
   { to: "/ceo", label: "master.nav.ceo", sublabel: "master.nav.ceo.sub", icon: Bot, superOnly: true },
+  // Marketing (phase 1: screens + settings only, no real posting).
+  {
+    to: "/marketing",
+    label: "master.nav.marketing",
+    icon: Megaphone,
+    superOnly: true,
+    children: [
+      { to: "/marketing/accounts", label: "mkt.nav.accounts", icon: Share2 },
+      { to: "/marketing/settings", label: "mkt.nav.settings", icon: SlidersHorizontal },
+      { to: "/marketing/posts", label: "mkt.nav.posts", icon: Newspaper },
+    ],
+  },
   // Confidential — fakt super admin (server `corp*` callables pan `requireSuper`).
   {
     to: "/corporate",

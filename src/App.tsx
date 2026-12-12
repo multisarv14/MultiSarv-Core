@@ -68,7 +68,10 @@ const Roles = page(() => import("./pages/master/Roles"), "Roles");
 const CoreNotifications = page(() => import("./pages/master/Notifications"), "Notifications");
 const Ceo = page(() => import("./pages/master/Ceo"), "Ceo");
 const CeoLearned = page(() => import("./pages/master/CeoLearned"), "CeoLearned");
-const CorporateOverview = page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
+const MarketingAccounts = page(() => import("./pages/master/marketing/Accounts"), "MarketingAccounts");
+const MarketingSettings = page(() => import("./pages/master/marketing/Settings"), "MarketingSettingsPage");
+const MarketingPosts = page(() => import("./pages/master/marketing/Posts"), "MarketingPosts");
+const CorporateOverview= page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
 const CorporateSection = page(() => import("./pages/master/corporate/Section"), "CorporateSection");
 const ModuleAccess = page(() => import("./pages/master/ModuleAccess"), "ModuleAccess");
 const ClientTickets = page(() => import("./pages/master/tickets/TicketList"), "ClientTickets");
@@ -132,6 +135,10 @@ const router = createBrowserRouter([
               { path: "/notifications", element: <CoreNotifications /> },
               { path: "/ceo", element: <Ceo /> },
               { path: "/ceo/learned", element: <CeoLearned /> },
+              { path: "/marketing", element: <Navigate to="/marketing/posts" replace /> },
+              { path: "/marketing/accounts", element: <MarketingAccounts /> },
+              { path: "/marketing/settings", element: <MarketingSettings /> },
+              { path: "/marketing/posts", element: <MarketingPosts /> },
               { path: "/corporate", element: <CorporateOverview /> },
               { path: "/corporate/:section", element: <CorporateSection /> },
             ],
