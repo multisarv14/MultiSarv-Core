@@ -87,13 +87,77 @@ const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status)
 
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 
+// ── Chat list filters ──
+type StatusFilter = "all" | "pending" | "working" | "preview" | "attention" | "webNotLive" | "deployed" | "rejected";
+type Bucket = Exclude<StatusFilter, "all" | "pending">;
+const STATUS_FILTERS: StatusFilter[] = ["all", "pending", "working", "preview", "attention", "webNotLive", "deployed", "rejected"];
+const NO_PROJECT = "__none";
+const FILTER_KEY = "sarvi.chatFilters";
+
+/** One bucket per chat. `done` (project added) has none — it shows under "All" only. */
+function bucketOf(task: CeoTask, projects: CeoProject[]): Bucket | null {
+  switch (task.status) {
+    case "rejected":
+      return "rejected";
+    case "failed":
+    case "needsProject":
+      return "attention";
+    case "preview":
+      return "preview";
+    case "routing":
+    case "working":
+    case "deploying":
+    case "releasing":
+      return "working";
+    case "deployed": {
+      const web = projects.find((p) => p.id === task.projectId)?.web;
+      return web && (task.webPending ?? !task.liveAt) ? "webNotLive" : "deployed";
+    }
+    default:
+      return null;
+  }
+}
+
+/** "Pending" = still needs an action from you. */
+const PENDING: Bucket[] = ["attention", "preview", "webNotLive"];
+const matchesStatus = (b: Bucket | null, f: StatusFilter) => f === "all" || (b !== null && (f === "pending" ? PENDING.includes(b) : b === f));
+
+const NEXT_KEY: Record<Bucket, MsgKey> = {
+  attention: "ceo.next.fix",
+  preview: "ceo.next.review",
+  webNotLive: "ceo.next.live",
+  working: "ceo.next.wait",
+  deployed: "ceo.next.none",
+  rejected: "ceo.next.none",
+};
+
+/** Backend allows discard only from these statuses (core ALLOWED.reject). */
+const canDiscard = (task: CeoTask) => ["needsProject", "preview", "failed"].includes(task.status) && !task.waiting;
+
+function loadFilters(): { project: string; status: StatusFilter } {
+  try {
+    const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}");
+    return { project: typeof v.project === "string" ? v.project : "", status: STATUS_FILTERS.includes(v.status) ? v.status : "all" };
+  } catch {
+    return { project: "", status: "all" };
+  }
+}
+
 /**
  * Super Admin → CEO agent — ChatGPT sarkha: davikade chats (commands), madhe chat, khali message box.
  * New project / Add repo / shiklele niyam header madhe; Claude key Settings madhe (samor nahi).
  */
 export function Ceo() {
   const projects = useCeoProjects();
-  const tasks = useCeoTasks();
+  const [max, setMax] = useState(200);
+  const tasks = useCeoTasks(max);
+  const [filters, setFilters] = useState(loadFilters);
+  const setFilter = (patch: Partial<typeof filters>) =>
+    setFilters((f) => {
+      const next = { ...f, ...patch };
+      localStorage.setItem(FILTER_KEY, JSON.stringify(next));
+      return next;
+    });
   const claude = useCeoClaude();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
@@ -175,8 +239,16 @@ export function Ceo() {
               <X className="size-4" />
             </Button>
           </div>
-          <p className="px-4 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{t("ceo.chats")}</p>
-          <ChatList tasks={tasks} projects={projects ?? []} selectedId={selectedId} onSelect={select} />
+          <ChatList
+            tasks={tasks}
+            projects={projects ?? []}
+            selectedId={selectedId}
+            onSelect={select}
+            filters={filters}
+            onFilter={setFilter}
+            canMore={!!tasks && tasks.length >= max}
+            onMore={() => setMax((m) => m + 300)}
+          />
           {claude?.hasKey && claude.kind === "apiKey" && (tasks ?? []).some((x) => x.cost > 0) && (
             <p className="border-t border-border px-4 py-2.5 text-[11px] text-muted">
               {t("ceo.claude.spent", { amount: usd((tasks ?? []).reduce((n, x) => n + x.cost, 0)), n: tasks?.length ?? 0 })}
@@ -195,6 +267,7 @@ export function Ceo() {
           ) : (
             <NewChat
               projects={projects ?? []}
+              defaultProject={filters.project && filters.project !== NO_PROJECT ? filters.project : ""}
               noKey={noKey}
               onSent={select}
               onHistory={() => setHistory(true)}
@@ -858,6 +931,7 @@ function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void
 /** Navin chat — swagat ani khali message box (project nivad kinva auto). Pathavtana lagech tumcha message disto. */
 function NewChat({
   projects,
+  defaultProject,
   noKey,
   onSent,
   onHistory,
@@ -865,6 +939,7 @@ function NewChat({
   more,
 }: {
   projects: CeoProject[];
+  defaultProject: string;
   noKey: boolean;
   onSent: (id: string) => void;
   onHistory: () => void;
@@ -872,7 +947,9 @@ function NewChat({
   more?: ReactNode;
 }) {
   const [command, setCommand] = useState("");
-  const [projectId, setProjectId] = useState("");
+  const [projectId, setProjectId] = useState(defaultProject);
+  // "New chat" keeps the project picked in the list filter.
+  useEffect(() => setProjectId(defaultProject), [defaultProject]);
   const [sending, setSending] = useState<string | null>(null);
   const drafts = useDrafts();
 
@@ -973,12 +1050,23 @@ function ChatList({
   projects,
   selectedId,
   onSelect,
+  filters,
+  onFilter,
+  canMore,
+  onMore,
 }: {
   tasks: CeoTask[] | null;
   projects: CeoProject[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  filters: { project: string; status: StatusFilter };
+  onFilter: (patch: Partial<{ project: string; status: StatusFilter }>) => void;
+  canMore: boolean;
+  onMore: () => void;
 }) {
+  const [discard, setDiscard] = useState<CeoTask | null>(null);
+  const [discarding, setDiscarding] = useState(false);
+
   if (!tasks)
     return (
       <div className="space-y-1.5 p-3">
@@ -987,27 +1075,111 @@ function ChatList({
         ))}
       </div>
     );
-  if (!tasks.length) return <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>;
+
+  const rows = tasks.map((task) => ({ task, bucket: bucketOf(task, projects) }));
+  const inProject = (task: CeoTask) => !filters.project || (filters.project === NO_PROJECT ? !task.projectId : task.projectId === filters.project);
+  // Counts of one filter respect the other, so the numbers match what the list will show.
+  const statusCount = (f: StatusFilter) => rows.filter((r) => inProject(r.task) && matchesStatus(r.bucket, f)).length;
+  const projectCount = (id: string) =>
+    rows.filter((r) => matchesStatus(r.bucket, filters.status) && (!id || (id === NO_PROJECT ? !r.task.projectId : r.task.projectId === id))).length;
+  const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
+  const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
+  if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
+  const shown = rows.filter((r) => inProject(r.task) && matchesStatus(r.bucket, filters.status));
+
+  const confirmDiscard = async () => {
+    if (!discard) return;
+    setDiscarding(true);
+    try {
+      await ceoAction(discard.id, "reject");
+      setDiscard(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  const selectCls =
+    "h-9 w-full cursor-pointer rounded-lg border border-border bg-surface px-2.5 text-xs font-medium outline-none focus:border-accent pointer-coarse:h-10 pointer-coarse:text-sm";
   return (
-    <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-      {tasks.map((task) => (
-        <li key={task.id}>
-          <button
-            className={cn("group w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-surface", task.id === selectedId ? "bg-surface shadow-card" : "")}
-            onClick={() => onSelect(task.id)}
-            title={task.command}
-          >
-            <p className="truncate text-sm">{task.command}</p>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
-              <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
-              <span className="truncate">{t(`ceo.status.${task.status}` as MsgKey)}</span>
-              {task.projectId && <span className="truncate">· {projectName(projects, task.projectId)}</span>}
-              <span className="ml-auto shrink-0">{ago(task.createdAt)}</span>
-            </p>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <div className="space-y-1.5 px-3 pb-2">
+        <select value={filters.project} onChange={(e) => onFilter({ project: e.target.value })} aria-label={t("ceo.f.project")} className={selectCls}>
+          <option value="">
+            {t("ceo.f.allProjects")} ({projectCount("")})
+          </option>
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name} ({projectCount(o.id)})
+            </option>
+          ))}
+        </select>
+        <select value={filters.status} onChange={(e) => onFilter({ status: e.target.value as StatusFilter })} aria-label={t("ceo.f.status")} className={selectCls}>
+          {STATUS_FILTERS.map((f) => (
+            <option key={f} value={f}>
+              {t(`ceo.f.${f}` as MsgKey)} ({statusCount(f)})
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="px-4 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{t("ceo.chats")}</p>
+      {!tasks.length ? (
+        <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
+      ) : (
+        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+          {!shown.length && <li className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</li>}
+          {shown.map(({ task, bucket }) => (
+            <li key={task.id} className="group relative">
+              <button
+                className={cn("w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-surface", task.id === selectedId ? "bg-surface shadow-card" : "", canDiscard(task) && "pr-9")}
+                onClick={() => onSelect(task.id)}
+                title={task.command}
+              >
+                <p className="truncate text-sm">{task.command}</p>
+                <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
+                  <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
+                  <span className="truncate">{t(`ceo.status.${task.status}` as MsgKey)}</span>
+                  {task.projectId && <span className="truncate">· {projectName(projects, task.projectId)}</span>}
+                  <span className="ml-auto shrink-0">{ago(task.createdAt)}</span>
+                </p>
+                {bucket && PENDING.concat("working").includes(bucket) && (
+                  <p className="mt-0.5 truncate text-[11px] font-medium text-accent">→ {t(NEXT_KEY[bucket])}</p>
+                )}
+              </button>
+              {canDiscard(task) && (
+                <button
+                  type="button"
+                  title={t("ceo.reject")}
+                  aria-label={t("ceo.reject")}
+                  onClick={() => setDiscard(task)}
+                  className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md text-muted hover:bg-rose-500/10 hover:text-rose-600 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              )}
+            </li>
+          ))}
+          {canMore && (
+            <li className="p-1">
+              <Button size="sm" variant="ghost" className="w-full" onClick={onMore}>
+                {t("ceo.f.older")}
+              </Button>
+            </li>
+          )}
+        </ul>
+      )}
+      <ConfirmDialog
+        open={!!discard}
+        onClose={() => setDiscard(null)}
+        onConfirm={confirmDiscard}
+        title={t("ceo.reject")}
+        description={t("ceo.rejectBody")}
+        confirmLabel={t("ceo.reject")}
+        tone="danger"
+        loading={discarding}
+      />
+    </>
   );
 }
 

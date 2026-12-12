@@ -130,14 +130,15 @@ export const useCeoProjects = () =>
     [],
   );
 
-export const useCeoTasks = () =>
+/** Newest `max` chats; the chat list raises `max` to load older ones. */
+export const useCeoTasks = (max = 200) =>
   useLive<CeoTask[]>(
     (set) =>
-      onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(100)), (snap) =>
+      onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(max)), (snap) =>
         set(snap.docs.map((d) => toTask(d.id, d.data()))),
         showError,
       ),
-    [],
+    [max],
   );
 
 export const useCeoEvents = (taskId: string) =>
