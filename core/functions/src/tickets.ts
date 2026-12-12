@@ -447,7 +447,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       return;
   }
   if (to) {
-    await ref.update({ status: to, updatedAt: now() });
+    await ref.update({ status: to, updatedBy: CEO_PERSON, updatedAt: now() });
     await log(ref, CEO_PERSON, { type: "status", from: t.status, to });
   }
   await ceoSay(ref, text);
@@ -554,7 +554,7 @@ export const updateTicket = callable<{
       ...(req.data.priority !== undefined && { priority: priorityOf(req.data.priority) }),
       ...(req.data.module !== undefined && { module: await moduleOf(projectId, req.data.module) }),
     };
-    await ref.update({ ...patch, updatedAt: now() });
+    await ref.update({ ...patch, updatedBy: by, updatedAt: now() });
     await log(ref, by, { type: "edit" });
 
     // Kay badalla — notification sathi.
@@ -586,7 +586,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   }
   // CEO kadun kadhla — tyacha preview / adaklela kaam radd (kaam chalu asel tar adhi sampu dya).
   if (prev === CEO_UID) await stopCeo(data, me, "reassign");
-  await ref.update({ assignedTo: next, updatedAt: now() });
+  await ref.update({ assignedTo: next, updatedBy: by, updatedAt: now() });
   const before = data.assignedTo as Person | null;
   await log(ref, by, { type: "assign", from: before?.name, to: next?.name });
   const line = !next
@@ -625,7 +625,7 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
     if (!NEXT[cur]?.includes(to)) fail("failed-precondition", "badStatusMove");
-    tx.update(ref, { status: to, updatedAt: now() });
+    tx.update(ref, { status: to, updatedBy: by, updatedAt: now() });
     return cur;
   });
   await log(ref, by, { type: "status", from, to });
@@ -643,13 +643,28 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
   return { ok: true };
 }, [GITHUB_TOKEN]);
 
+/** Comment attachments — Storage `tickets/{ticketId}/{uid}/{batch}/{file}`, max 5 (storage.rules sobat same). */
+function commentFiles(v: unknown, ticketId: string, uid: string) {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > 5) fail("invalid-argument", "badComment");
+  const prefix = `tickets/${ticketId}/${uid}/`;
+  return (v as unknown[]).map((f) => {
+    const x = (f ?? {}) as Record<string, unknown>;
+    const path = String(x.path ?? "");
+    if (!path.startsWith(prefix) || !/^[A-Za-z0-9]{6,40}\/[^/]{1,200}$/.test(path.slice(prefix.length))) fail("invalid-argument", "badComment");
+    return { path, name: String(x.name ?? path.split("/").pop()).slice(0, 200), type: String(x.type ?? "").slice(0, 100), size: Math.max(0, Number(x.size) || 0) };
+  });
+}
+
 /**
  * Comment save zalyavar: assignee ne comment kela ani ticket ajun Open asel tar
  * apoaap In Process (kaam suru). UAT / Closed / Hold / In Process la haat lavat nahi.
  */
-export const addTicketComment = callable<{ id?: string; text?: string; mentions?: string[] }>(async (req) => {
+export const addTicketComment = callable<{ id?: string; text?: string; mentions?: string[]; files?: unknown }>(async (req) => {
   const { ref, uid, by, kind, data, me } = await ticketFor(req, req.data.id, "view");
-  const text = str(req.data.text, "badComment", 1, 2000);
+  const files = commentFiles(req.data.files, ref.id, uid);
+  // Text is optional when files are attached.
+  const text = files.length && !String(req.data.text ?? "").trim() ? "" : str(req.data.text, "badComment", 1, 2000);
   // Mention — fakt ha ticket pahu shaknare (itar gal).
   const wanted = Array.isArray(req.data.mentions)
     ? [...new Set(req.data.mentions.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 128))].slice(0, 20)
@@ -658,17 +673,17 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
   const mentions = people
     .filter((d) => d.exists && d.id !== uid && d.get("active") === true && canSee(d.id, d.data() as AdminDoc, kind, data))
     .map((d) => ({ uid: d.id, name: String(d.get("name") ?? "") }));
-  await ref.collection("comments").add({ type: "comment", text, mentions, by, at: now() });
+  await ref.collection("comments").add({ type: "comment", text, mentions, ...(files.length && { files }), by, at: now() });
 
   const started = await db.runTransaction(async (tx) => {
     const cur = await tx.get(ref);
     const auto = cur.get("status") === "open" && (cur.get("assignedTo") as Person | null)?.uid === uid;
-    tx.update(ref, auto ? { status: "inProcess" satisfies Status, updatedAt: now() } : { updatedAt: now() });
+    tx.update(ref, auto ? { status: "inProcess" satisfies Status, updatedBy: by, updatedAt: now() } : { updatedAt: now() });
     return auto;
   });
   if (started) await log(ref, by, { type: "status", from: "open", to: "inProcess" });
 
-  const quote = `"${text.length > 120 ? `${text.slice(0, 120)}…` : text}"`;
+  const quote = text ? `"${text.length > 120 ? `${text.slice(0, 120)}…` : text}"` : `${files.length} attachment(s)`;
   await notifyTicket({
     kind,
     id: ref.id,

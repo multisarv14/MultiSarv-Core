@@ -62,6 +62,19 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
+    // Ticket attachments — tickets/{ticketId}/{uid}/{batch}/{file}. Active Core user, swatahchya folder madhe,
+    // ticket asel tarach, 10 MB paryant (functions `addTicketComment` path tapasto). Vachne active Core user.
+    match /tickets/{ticketId}/{uid}/{batch}/{fileName} {
+      allow read: if isCoreUser();
+      allow create: if isCoreUser()
+        && request.auth.uid == uid
+        && firestore.exists(/databases/(default)/documents/tickets/$(ticketId))
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpe?g|gif|webp)|application/pdf|text/(plain|csv)|video/(mp4|quicktime|webm)|application/(zip|x-zip-compressed)|application/(msword|vnd[.]openxmlformats-officedocument[.](wordprocessingml[.]document|spreadsheetml[.]sheet)|vnd[.]ms-excel)');
+      allow update, delete: if false;
+    }
+
     // Test mode (fakt super admin claim) — test/{chat|corporate}/… . Live paths la yacha sambandh nahi.
     match /test/{allPaths=**} {
       allow read: if request.auth != null && request.auth.token.get('superAdmin', false) == true;
