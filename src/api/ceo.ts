@@ -46,6 +46,12 @@ export interface CeoTask {
   match: { confidence: number; reason: string; candidates: string[] } | null;
   previewUrl: string | null;
   apkUrl: string | null;
+  /** Production web / APK release time (set by the runner). */
+  liveAt: Date | null;
+  apkAt: Date | null;
+  /** Merged but not released yet. `null` = old task, unknown. */
+  webPending: boolean | null;
+  apkPending: boolean | null;
   progress: string | null;
   cost: number;
   createdAt: Date | null;
@@ -84,6 +90,10 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),
   apkUrl: str(d.apkUrl),
+  liveAt: toDate(d.liveAt),
+  apkAt: toDate(d.apkAt),
+  webPending: typeof d.webPending === "boolean" ? d.webPending : null,
+  apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
   progress: str(d.progress),
   cost: Number(d.cost ?? 0),
   createdAt: toDate(d.createdAt),

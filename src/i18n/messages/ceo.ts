@@ -52,6 +52,13 @@ export const ceoMsgs = defineMessages({
     gu: "હાલની {branch} પ્રોડક્શન વેબસાઇટ પર ડિપ્લૉય થશે.",
   },
   "ceo.apk": { en: "Production APK", hi: "प्रोडक्शन APK", mr: "प्रोडक्शन APK", gu: "પ્રોડક્શન APK" },
+  "ceo.webIsLive": { en: "Web is live · {time}", hi: "वेब लाइव है · {time}", mr: "वेब लाइव्ह आहे · {time}", gu: "વેબ લાઇવ છે · {time}" },
+  "ceo.apkIsReady": {
+    en: "Production APK ready · {time}",
+    hi: "प्रोडक्शन APK तैयार · {time}",
+    mr: "प्रोडक्शन APK तयार · {time}",
+    gu: "પ્રોડક્શન APK તૈયાર · {time}",
+  },
 
   "ceo.act.pick": { en: "Project: {name}", hi: "प्रोजेक्ट: {name}", mr: "प्रोजेक्ट: {name}", gu: "પ્રોજેક્ટ: {name}" },
   "ceo.act.approve": { en: "Approved — deploy", hi: "मंज़ूर — डिप्लॉय", mr: "होकार — डिप्लॉय", gu: "મંજૂર — ડિપ્લૉય" },

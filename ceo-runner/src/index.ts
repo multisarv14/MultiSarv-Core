@@ -41,6 +41,9 @@ interface Task {
   files?: CeoFile[];
   sessionId?: string;
   cost?: number;
+  /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
+  webPending?: boolean;
+  apkPending?: boolean;
 }
 
 if (!TASK_ID) {
@@ -298,10 +301,15 @@ async function approve(ctx: Ctx) {
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir);
   const ran = await deployBackend(p, dir, files, ctx.log);
+  // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
+  const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
+  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when));
+  const webPending = ctx.task.webPending === true || (!!p.web && files.some((f) => !inMobile(f) && !isBackend(f)));
+  const apkPending = ctx.task.apkPending === true || (!!p.mobile && files.some(inMobile));
   const head = (await run("git rev-parse --short HEAD", dir)).trim();
 
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, deployedCommit: head, deployedAt: now() });
+  await ctx.set({ status: "deployed", progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending });
   await ctx.say(
     "ceo",
     [
@@ -377,7 +385,7 @@ async function apk(ctx: Ctx) {
   const dir = await releaseWorktree(p, ctx.log);
   const url = await buildApk(p, dir, ctx.id, "release", ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, apkUrl: url });
+  await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false });
   await ctx.say("ceo", `📦 Production APK tayar (${p.branch}).`, { link: url });
 }
 
@@ -388,7 +396,7 @@ async function live(ctx: Ctx) {
   const dir = await releaseWorktree(p, ctx.log);
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, liveAt: now() });
+  await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
   await ctx.say("ceo", `🌍 ${p.name} live zala (${p.branch}).`);
 }
 

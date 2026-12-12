@@ -1143,13 +1143,25 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const canChange = !busy && ["preview", "failed", "deployed"].includes(task.status);
   const branch = project?.branch ?? "main";
   const showLinks = (task.previewUrl || task.apkUrl) && ["preview", "deployed"].includes(task.status);
+  // Release buttons only while there is something not released yet; otherwise show a status line.
+  // Old tasks (no pending flag) fall back to "not released yet" = no liveAt / apkAt.
+  const deployed = task.status === "deployed";
+  const webPending = task.webPending ?? !task.liveAt;
+  const apkPending = task.apkPending ?? !task.apkAt;
+  const showLiveBtn = deployed && !!project?.web && webPending;
+  const showApkBtn = deployed && !!project?.mobile && apkPending;
+  const webLiveAt = deployed && project?.web && !webPending ? task.liveAt : null;
+  const apkReadyAt = deployed && project?.mobile && !apkPending ? task.apkAt : null;
   const hasActions =
     !busy &&
     (task.status === "needsProject" ||
       showLinks ||
       task.status === "preview" ||
       task.status === "failed" ||
-      (task.status === "deployed" && (project?.web || project?.mobile)));
+      showLiveBtn ||
+      showApkBtn ||
+      !!webLiveAt ||
+      !!apkReadyAt);
 
   return (
     <>
@@ -1261,15 +1273,25 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 {t("ceo.reject")}
               </Button>
             )}
-            {task.status === "deployed" && project?.web && (
+            {showLiveBtn && (
               <Button variant="primary" icon={<Globe className="size-4" />} onClick={() => setConfirm("live")}>
                 {t("ceo.live")}
               </Button>
             )}
-            {task.status === "deployed" && project?.mobile && (
+            {webLiveAt && (
+              <Badge tone="green">
+                <Globe className="mr-1 size-3.5" /> {t("ceo.webIsLive", { time: dateTime(webLiveAt) })}
+              </Badge>
+            )}
+            {showApkBtn && (
               <Button icon={<Smartphone className="size-4" />} loading={acting === "apk"} onClick={() => act("apk")}>
                 {t("ceo.apk")}
               </Button>
+            )}
+            {apkReadyAt && (
+              <Badge tone="green">
+                <Smartphone className="mr-1 size-3.5" /> {t("ceo.apkIsReady", { time: dateTime(apkReadyAt) })}
+              </Badge>
             )}
           </div>
         </div>
