@@ -320,7 +320,7 @@ export function Login() {
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-8" />
-            <span className="text-sm font-semibold tracking-tight">Multisarv</span>
+            <span className="text-sm font-semibold tracking-tight">MultiSarv Core</span>
           </div>
           <div className="flex items-center gap-2">
             <LanguagePicker />

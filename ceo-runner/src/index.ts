@@ -40,7 +40,6 @@ interface Task {
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
   sessionId?: string;
-  cost?: number;
   /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
   webPending?: boolean;
   apkPending?: boolean;
@@ -230,7 +229,6 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     });
   }
   await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
-  await ctx.set({ cost: (ctx.task.cost = (ctx.task.cost ?? 0) + res.cost) });
   if (!res.ok) throw new Error(`Agent atakla: ${res.text || "uttar nahi"}`);
   return res;
 }

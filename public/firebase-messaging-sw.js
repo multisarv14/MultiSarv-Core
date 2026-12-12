@@ -12,11 +12,11 @@ self.addEventListener("push", (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch (e) {
-    payload = { notification: { title: "Multisarv", body: event.data ? event.data.text() : "" } };
+    payload = { notification: { title: "MultiSarv Core", body: event.data ? event.data.text() : "" } };
   }
   const n = payload.notification || {};
   const data = payload.data || {};
-  const title = n.title || data.title || "Multisarv";
+  const title = n.title || data.title || "MultiSarv Core";
   const link = (payload.fcmOptions && payload.fcmOptions.link) || data.link || "/";
 
   event.waitUntil(

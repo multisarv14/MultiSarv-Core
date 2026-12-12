@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
 
 import { App } from "./App";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { I18nProvider } from "./i18n";
 import "./index.css";
 
@@ -24,6 +25,7 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
         <App />
+        <UpdatePrompt />
       </I18nProvider>
       {/* Khali ujvikade Messaging dock — toasts tyachya var. */}
       <Toaster position="bottom-right" richColors closeButton theme="system" offset={{ bottom: 64, right: 16 }} mobileOffset={{ bottom: 80 }} />

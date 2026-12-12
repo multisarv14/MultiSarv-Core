@@ -252,14 +252,14 @@ class TicketRepository {
       .get()
       .then(
         (s) => [
-          const ProjectOption(multisarvId, 'Multisarv'),
+          const ProjectOption(multisarvId, 'MultiSarv Core'),
           const ProjectOption('noai', 'NOAI'),
           ...s.docs.where((d) => d.id != 'noai').map((d) => ProjectOption(d.id, '${d.data()['name'] ?? d.id}')),
         ],
       )
       .catchError((Object _) {
         _projects = null;
-        return const [ProjectOption(multisarvId, 'Multisarv'), ProjectOption('noai', 'NOAI')];
+        return const [ProjectOption(multisarvId, 'MultiSarv Core'), ProjectOption('noai', 'NOAI')];
       });
 
   Future<List<Person>> assignees(TicketKind kind, String projectId) =>

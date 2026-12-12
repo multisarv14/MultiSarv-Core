@@ -24,6 +24,8 @@ export const common = defineMessages({
   "shell.theme": { en: "Theme", hi: "थीम", mr: "थीम", gu: "થીમ" },
   "shell.language": { en: "Language", hi: "भाषा", mr: "भाषा", gu: "ભાષા" },
   "shell.signOut": { en: "Sign out", hi: "साइन आउट", mr: "साइन आउट", gu: "સાઇન આઉટ" },
+  "app.update.available": { en: "New version available", hi: "नया वर्जन उपलब्ध है", mr: "नवीन आवृत्ती उपलब्ध आहे", gu: "નવું વર્ઝન ઉપલબ્ધ છે" },
+  "app.update.reload": { en: "Reload", hi: "रीलोड करें", mr: "रीलोड करा", gu: "રીલોડ કરો" },
   "shell.admin": { en: "Admin", hi: "एडमिन", mr: "ॲडमिन", gu: "એડમિન" },
   "shell.projects": { en: "Projects", hi: "प्रोजेक्ट", mr: "प्रोजेक्ट", gu: "પ્રોજેક્ટ" },
   "shell.allProjects": { en: "All projects", hi: "सभी प्रोजेक्ट", mr: "सर्व प्रोजेक्ट", gu: "બધા પ્રોજેક્ટ" },

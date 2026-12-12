@@ -78,7 +78,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const company = useCompany();
   const canTest = useCanTest(me);
   const nav = MASTER_NAV.filter((n) => (n.module ? canModule(me, n.module, "view") : !n.superOnly || isSuper(me)));
-  const brand = company?.name || "Multisarv";
+  const brand = company?.name || "MultiSarv Core";
   const { pathname } = useLocation();
   const activeGroup = nav.find((n) => n.children && pathname.startsWith(n.to))?.to ?? null;
   const [openGroup, setOpenGroup] = useState<string | null>(activeGroup);
@@ -172,7 +172,7 @@ export function MasterShell() {
             <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
               <Menu className="size-5" />
             </Button>
-            <HeaderTitle fallback={pageLabel ? t(pageLabel) : company?.name || "Multisarv"} />
+            <HeaderTitle fallback={pageLabel ? t(pageLabel) : company?.name || "MultiSarv Core"} />
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <MessagesButton />
             <LanguageMenu />

@@ -204,13 +204,13 @@ export const ceoMsgs = defineMessages({
     mr: "Key सेव्ह झाली — नवीन कमांड हिच्याने चालतील",
     gu: "Key સેવ થઈ — નવા કમાન્ડ આનાથી ચાલશે",
   },
-  "ceo.claude.spent": {
-    en: "Claude cost, last {n} commands: {amount}",
-    hi: "Claude खर्च, पिछले {n} कमांड: {amount}",
-    mr: "Claude खर्च, शेवटचे {n} कमांड: {amount}",
-    gu: "Claude ખર્ચ, છેલ્લા {n} કમાન્ડ: {amount}",
-  },
-  "ceo.claude.taskCost": { en: "Claude cost for this command", hi: "इस कमांड का Claude खर्च", mr: "या कमांडचा Claude खर्च", gu: "આ કમાન્ડનો Claude ખર્ચ" },
+  "ceo.usage.title": { en: "Claude usage", hi: "Claude उपयोग", mr: "Claude वापर", gu: "Claude વપરાશ" },
+  "ceo.usage.fiveHour": { en: "5-hour limit", hi: "5-घंटे की सीमा", mr: "५-तास मर्यादा", gu: "5-કલાક મર્યાદા" },
+  "ceo.usage.weekly": { en: "Weekly limit", hi: "साप्ताहिक सीमा", mr: "साप्ताहिक मर्यादा", gu: "સાપ્તાહિક મર્યાદા" },
+  "ceo.usage.used": { en: "{pct}% used", hi: "{pct}% उपयोग", mr: "{pct}% वापरले", gu: "{pct}% વપરાયું" },
+  "ceo.usage.notReported": { en: "Not reported yet", hi: "अभी रिपोर्ट नहीं हुआ", mr: "अजून कळवले नाही", gu: "હજી જણાવ્યું નથી" },
+  "ceo.usage.resets": { en: "resets {when}", hi: "रीसेट {when}", mr: "रीसेट {when}", gu: "રીસેટ {when}" },
+  "ceo.usage.resetUnknown": { en: "reset time not reported", hi: "रीसेट समय रिपोर्ट नहीं", mr: "रीसेट वेळ कळवली नाही", gu: "રીસેટ સમય જણાવ્યો નથી" },
 
   "core.err.ceoKeyFormat": {
     en: "That doesn't look like a Claude API key or subscription token (both start with sk-ant-).",

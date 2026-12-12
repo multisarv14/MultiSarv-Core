@@ -1,4 +1,4 @@
-# Multisarv Admin
+# MultiSarv Core
 
 Sagle Multisarv projects (NOAI ani same Firebase structure che pudhche projects) sathi ek master admin panel.
 Ekda email + password ne login (Multisarv core), mag access aslele sagle projects OTP shivay ughadtat.

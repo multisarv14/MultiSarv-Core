@@ -1,6 +1,6 @@
 {
-  "name": "Multisarv Admin",
-  "short_name": "Multisarv",
+  "name": "MultiSarv Core",
+  "short_name": "MultiSarv Core",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f6f7fb",

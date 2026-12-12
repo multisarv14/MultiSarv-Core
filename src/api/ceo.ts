@@ -53,7 +53,6 @@ export interface CeoTask {
   webPending: boolean | null;
   apkPending: boolean | null;
   progress: string | null;
-  cost: number;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
@@ -95,7 +94,6 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   webPending: typeof d.webPending === "boolean" ? d.webPending : null,
   apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
   progress: str(d.progress),
-  cost: Number(d.cost ?? 0),
   createdAt: toDate(d.createdAt),
   updatedAt: toDate(d.updatedAt),
 });
@@ -215,6 +213,34 @@ export const useCeoClaude = () =>
       onSnapshot(doc(core().db, "ceoSettings", "claude"), (snap) => {
         const d = snap.data() ?? {};
         set({ hasKey: d.hasKey === true, kind: d.mode === "subscription" ? "subscription" : "apiKey", last4: str(d.last4), setByName: str(d.setByName), setAt: toDate(d.setAt) });
+      }, showError),
+    [],
+  );
+
+/** Claude plan chi 5-hour / weekly limit — runner ne Claude kadun milavleli (`ceoSettings/usage`). Nasleli value `null`. */
+export interface CeoUsageWindow {
+  /** 0–1, Claude ne dilyas. */
+  utilization: number | null;
+  resetsAt: Date | null;
+  status: string | null;
+}
+export interface CeoUsage {
+  fiveHour: CeoUsageWindow | null;
+  sevenDay: CeoUsageWindow | null;
+}
+
+const usageWindow = (v: unknown): CeoUsageWindow | null => {
+  if (!v || typeof v !== "object") return null;
+  const d = v as Record<string, unknown>;
+  return { utilization: typeof d.utilization === "number" ? d.utilization : null, resetsAt: toDate(d.resetsAt), status: str(d.status) };
+};
+
+export const useCeoUsage = () =>
+  useLive<CeoUsage>(
+    (set) =>
+      onSnapshot(doc(core().db, "ceoSettings", "usage"), (snap) => {
+        const d = snap.data() ?? {};
+        set({ fiveHour: usageWindow(d.fiveHour), sevenDay: usageWindow(d.sevenDay) });
       }, showError),
     [],
   );

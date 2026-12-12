@@ -103,7 +103,7 @@ class _RaiseTicketViewState extends State<RaiseTicketView> {
               initialValue: _project,
               decoration: const InputDecoration(labelText: 'Project'),
               items: [
-                for (final p in _projects ?? const [ProjectOption(multisarvId, 'Multisarv')]) DropdownMenuItem(value: p.id, child: Text(p.name)),
+                for (final p in _projects ?? const [ProjectOption(multisarvId, 'MultiSarv Core')]) DropdownMenuItem(value: p.id, child: Text(p.name)),
               ],
               onChanged: (v) => setState(() {
                 _project = v ?? multisarvId;

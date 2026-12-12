@@ -29,10 +29,10 @@ export const access = defineMessages({
     gu: "એક લૉગિન. દરેક પ્રોજેક્ટ.",
   },
   "access.hero.subtitle": {
-    en: "The Multisarv control center for NOAI and every project that comes next.",
-    hi: "NOAI और आने वाले हर प्रोजेक्ट के लिए Multisarv कंट्रोल सेंटर।",
-    mr: "NOAI आणि पुढे येणाऱ्या प्रत्येक प्रोजेक्टसाठी Multisarv कंट्रोल सेंटर.",
-    gu: "NOAI અને આવનારા દરેક પ્રોજેક્ટ માટે Multisarv કંટ્રોલ સેન્ટર.",
+    en: "MultiSarv Core — the control center for NOAI and every project that comes next.",
+    hi: "MultiSarv Core — NOAI और आने वाले हर प्रोजेक्ट के लिए कंट्रोल सेंटर।",
+    mr: "MultiSarv Core — NOAI आणि पुढे येणाऱ्या प्रत्येक प्रोजेक्टसाठी कंट्रोल सेंटर.",
+    gu: "MultiSarv Core — NOAI અને આવનારા દરેક પ્રોજેક્ટ માટે કંટ્રોલ સેન્ટર.",
   },
   "access.hero.point1": {
     en: "Email & password — no OTP per project",
@@ -87,10 +87,10 @@ export const access = defineMessages({
     gu: "આ એડમિન એકાઉન્ટ નથી",
   },
   "access.noProfile.desc": {
-    en: "{email} isn't registered as a Multisarv admin. Ask your super admin to add you.",
-    hi: "{email} Multisarv एडमिन के रूप में रजिस्टर नहीं है। सुपर एडमिन से जोड़ने को कहें।",
-    mr: "{email} Multisarv ॲडमिन म्हणून नोंदलेले नाही. सुपर ॲडमिनला ॲड करायला सांगा.",
-    gu: "{email} Multisarv એડમિન તરીકે નોંધાયેલ નથી. સુપર એડમિનને ઉમેરવા કહો.",
+    en: "{email} isn't registered for MultiSarv Core. Ask your super admin to add you.",
+    hi: "{email} MultiSarv Core के लिए रजिस्टर नहीं है। सुपर एडमिन से जोड़ने को कहें।",
+    mr: "{email} MultiSarv Core साठी नोंदलेले नाही. सुपर ॲडमिनला ॲड करायला सांगा.",
+    gu: "{email} MultiSarv Core માટે નોંધાયેલ નથી. સુપર એડમિનને ઉમેરવા કહો.",
   },
 
   // ── Home / gate ──
@@ -281,10 +281,10 @@ export const access = defineMessages({
   },
   "core.err.unknownProject": { en: "Unknown project.", hi: "अज्ञात प्रोजेक्ट।", mr: "अनोळखी प्रोजेक्ट.", gu: "અજાણ્યો પ્રોજેક્ટ." },
   "core.err.noProfile": {
-    en: "This account isn't a Multisarv admin.",
-    hi: "यह अकाउंट Multisarv एडमिन नहीं है।",
-    mr: "हे अकाउंट Multisarv ॲडमिन नाही.",
-    gu: "આ એકાઉન્ટ Multisarv એડમિન નથી.",
+    en: "This account doesn't have access to MultiSarv Core.",
+    hi: "इस अकाउंट के पास MultiSarv Core का एक्सेस नहीं है।",
+    mr: "या अकाउंटला MultiSarv Core चा ॲक्सेस नाही.",
+    gu: "આ એકાઉન્ટને MultiSarv Core ની ઍક્સેસ નથી.",
   },
   "core.err.disabled": {
     en: "This admin account is disabled.",

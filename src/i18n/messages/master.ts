@@ -2,7 +2,7 @@ import { defineMessages } from "../define";
 
 /** Master panel (projects chya baher): sidebar, Dashboard, Settings, finance menus. */
 export const master = defineMessages({
-  "master.tagline": { en: "Master admin", hi: "मास्टर एडमिन", mr: "मास्टर ॲडमिन", gu: "માસ્ટર એડમિન" },
+  "master.tagline": { en: "MultiSarv Core", hi: "MultiSarv Core", mr: "MultiSarv Core", gu: "MultiSarv Core" },
 
   // ── Sidebar ──
   "master.nav.dashboard": { en: "Dashboard", hi: "डैशबोर्ड", mr: "डॅशबोर्ड", gu: "ડૅશબોર્ડ" },

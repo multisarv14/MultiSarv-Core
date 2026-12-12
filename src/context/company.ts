@@ -60,8 +60,8 @@ export function useCompanyFavicon() {
       l.dataset.default ??= l.href;
       l.href = company?.logo || l.dataset.default;
     });
-    if (company?.name) document.title = `${company.name} · Admin`;
-  }, [company?.logo, company?.name]);
+    document.title = "MultiSarv Core";
+  }, [company?.logo]);
 }
 
 /** Fakt super admin (core rules). */

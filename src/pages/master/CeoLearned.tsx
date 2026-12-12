@@ -487,7 +487,7 @@ function AboutTab({ about, all }: { about: "you" | "company"; all?: ProjectLearn
             if (text.trim().length >= 3) act("add", () => addCeoMemory(about, text.trim()), () => setText(""));
           }}
         >
-          <Input value={text} maxLength={300} placeholder={you ? "e.g. I prefer short replies in Marathi" : "e.g. Core is the master admin for all projects"} onChange={(e) => setText(e.target.value)} />
+          <Input value={text} maxLength={300} placeholder={you ? "e.g. I prefer short replies in Marathi" : "e.g. MultiSarv Core manages access for all projects"} onChange={(e) => setText(e.target.value)} />
           <Button type="submit" variant="secondary" loading={busy === "add"} disabled={text.trim().length < 3} icon={<Plus className="size-4" />}>
             Add
           </Button>

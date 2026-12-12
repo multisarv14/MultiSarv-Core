@@ -1,11 +1,11 @@
 [
   {
     "id": "multisarv",
-    "name": "Multisarv Admin",
+    "name": "MultiSarv Core",
     "github": "multisarv14/MultiSarv-Core",
     "branch": "main",
     "type": "webMobile",
-    "context": "Multisarv master admin panel (React 19 + Vite + Tailwind, src/) — admins, project access, Client/Dev tickets, internal chat, calls, notifications, CEO agent. NOAI (/p), SocietySarv (/s), EverMind (/e) che admin pages pan ithech. Core Firebase backend core/functions (multisarv-core). mobile/ = Multisarv Core Flutter app (chat, tickets, notifications).",
+    "context": "MultiSarv Core web app (React 19 + Vite + Tailwind, src/) — admins, project access, Client/Dev tickets, internal chat, calls, notifications, CEO agent. NOAI (/p), SocietySarv (/s), EverMind (/e) che admin pages pan ithech. Core Firebase backend core/functions (multisarv-core). mobile/ = Multisarv Core Flutter app (chat, tickets, notifications).",
     "keywords": ["multisarv", "admin panel", "master panel", "panel", "core", "tickets", "internal chat", "multisarv app"],
     "link": ["node_modules", "core/functions/node_modules"],
     "copy": [".env.local", "mobile/android/key.properties"],

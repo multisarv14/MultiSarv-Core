@@ -4,8 +4,21 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+/** Prati build cha unique id — `version.json` madhe jato, app madhe compile hoto; ughadlelya tab la navin version olkhayla. */
+const BUILD_ID = `${Date.now().toString(36)}-${process.env.GITHUB_SHA?.slice(0, 7) ?? "local"}`;
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  define: { "import.meta.env.VITE_BUILD_ID": JSON.stringify(BUILD_ID) },
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "emit-version-json",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ id: BUILD_ID }) });
+      },
+    },
+  ],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

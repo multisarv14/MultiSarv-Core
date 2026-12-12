@@ -152,7 +152,7 @@ async function finish(ref: FirebaseFirestore.DocumentReference, decide: (c: Call
   if (done?.missed) {
     await pushTo(done.c.callee, {
       kind: "chat",
-      title: done.c.names[done.c.caller] ?? "MultiSarv",
+      title: done.c.names[done.c.caller] ?? "MultiSarv Core",
       body: done.text,
       link: `/chat?with=${encodeURIComponent(done.c.caller)}`,
       tag: `call-${ref.id}`,

@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 
 import { claudeEnv } from "./auth.ts";
+import { db, now } from "./firebase.ts";
 
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.CEO_MODEL; // nasel tar Claude Code cha default
@@ -55,10 +56,28 @@ async function spawnClaude(args: string[], cwd: string, input: string, onLine: (
   });
 }
 
+/** `rate_limit_event` jo Claude Code stream madhe deto — plan chi 5-hour / weekly limit. Nasleli value anuman karat nahi. */
+interface RateLimitInfo {
+  rateLimitType?: string;
+  status?: string;
+  utilization?: number;
+  resetsAt?: number;
+}
+
+/** Panel che "Claude usage" — `ceoSettings/usage`. Fakt Claude ne dilelya values; nasleli field lihit nahi. */
+async function saveUsage(i: RateLimitInfo) {
+  const key = i.rateLimitType === "five_hour" ? "fiveHour" : i.rateLimitType === "seven_day" ? "sevenDay" : null;
+  if (!key) return;
+  const win: Record<string, unknown> = { seenAt: now() };
+  if (typeof i.utilization === "number") win.utilization = i.utilization;
+  if (typeof i.resetsAt === "number") win.resetsAt = new Date(i.resetsAt * 1000);
+  if (typeof i.status === "string") win.status = i.status;
+  await db.collection("ceoSettings").doc("usage").set({ [key]: win, updatedAt: now() }, { merge: true }).catch(() => {});
+}
+
 export interface AgentResult {
   text: string;
   ok: boolean;
-  cost: number;
 }
 
 /** Ek tool call → ek chhoti line (panel var "kay chalu ahe"). */
@@ -106,9 +125,9 @@ export async function runAgent(opts: {
     ...(opts.resume ? ["--resume", opts.sessionId] : ["--session-id", opts.sessionId]),
     ...(MODEL ? ["--model", MODEL] : []),
   ];
-  let result: AgentResult = { text: "", ok: false, cost: 0 };
+  let result: AgentResult = { text: "", ok: false };
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
-    let ev: { type?: string; message?: { content?: unknown[] }; result?: string; is_error?: boolean; total_cost_usd?: number };
+    let ev: { type?: string; message?: { content?: unknown[] }; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
     try {
       ev = JSON.parse(line);
     } catch {
@@ -120,7 +139,9 @@ export async function runAgent(opts: {
         if (d) opts.onProgress(d);
       }
     } else if (ev.type === "result") {
-      result = { text: ev.result ?? "", ok: !ev.is_error, cost: ev.total_cost_usd ?? 0 };
+      result = { text: ev.result ?? "", ok: !ev.is_error };
+    } else if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
+      void saveUsage(ev.rate_limit_info);
     }
   });
   if (code !== 0 && result.ok) result.ok = false;

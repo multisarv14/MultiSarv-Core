@@ -44,12 +44,15 @@ import {
   useCeoEvents,
   useCeoProjects,
   useCeoTasks,
+  useCeoUsage,
   type CeoAction,
   type CeoEvent,
   type CeoNewKind,
   type CeoProject,
   type CeoRepo,
   type CeoStatus,
+  type CeoUsage,
+  type CeoUsageWindow,
   type CeoTask,
 } from "@/api/ceo";
 import { useWide } from "@/components/layout/PageTitle";
@@ -82,7 +85,26 @@ const StatusBadge = ({ status }: { status: CeoStatus }) => (
 
 const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status);
 
-const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
+/** Claude plan usage — 5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
+function UsageRows({ usage }: { usage: CeoUsage | null }) {
+  const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => (
+    <div className="flex items-baseline justify-between gap-3">
+      <span>{t(label)}</span>
+      <span className="text-right">
+        {w?.utilization != null ? <b className="font-semibold text-fg">{t("ceo.usage.used", { pct: Math.round(w.utilization * 100) })}</b> : <span>{t("ceo.usage.notReported")}</span>}
+        {" · "}
+        {w?.resetsAt ? <span title={dateTime(w.resetsAt)}>{t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span> : <span>{t("ceo.usage.resetUnknown")}</span>}
+      </span>
+    </div>
+  );
+  if (!usage) return <p className="text-xs text-muted">{t("ceo.usage.notReported")}</p>;
+  return (
+    <div className="space-y-1 text-[11px] text-muted">
+      {row("ceo.usage.fiveHour", usage.fiveHour)}
+      {row("ceo.usage.weekly", usage.sevenDay)}
+    </div>
+  );
+}
 
 // ── Chat list filters ──
 type StatusFilter = "all" | "pending" | "working" | "preview" | "attention" | "webNotLive" | "deployed" | "rejected";
@@ -156,6 +178,7 @@ export function Ceo() {
       return next;
     });
   const claude = useCeoClaude();
+  const usage = useCeoUsage();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
   const selected = tasks?.find((x) => x.id === selectedId) ?? null;
@@ -247,11 +270,10 @@ export function Ceo() {
             canMore={!!tasks && tasks.length >= max}
             onMore={() => setMax((m) => m + 300)}
           />
-          {claude?.hasKey && claude.kind === "apiKey" && (tasks ?? []).some((x) => x.cost > 0) && (
-            <p className="border-t border-border px-4 py-2.5 text-[11px] text-muted">
-              {t("ceo.claude.spent", { amount: usd((tasks ?? []).reduce((n, x) => n + x.cost, 0)), n: tasks?.length ?? 0 })}
-            </p>
-          )}
+          <div className="border-t border-border px-4 py-2.5">
+            <p className="mb-1 text-[11px] font-semibold">{t("ceo.usage.title")}</p>
+            <UsageRows usage={usage ?? null} />
+          </div>
         </aside>
         <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
 
@@ -278,7 +300,7 @@ export function Ceo() {
 
       {open === "add" && <AddProjectModal onClose={close} onSent={sent} />}
       {open === "new" && <NewProjectModal onClose={close} onSent={sent} />}
-      {open === "settings" && <SettingsModal tasks={tasks} claude={claude} onClose={close} />}
+      {open === "settings" && <SettingsModal claude={claude} usage={usage} onClose={close} />}
     </>
   );
 }
@@ -323,12 +345,11 @@ function MoreMenu({ items, dot }: { items: { icon: ReactNode; label: string; onC
 }
 
 /** Settings — agent cha Claude account (API key kinva subscription token). Lihita yete, parat disat nahi. */
-function SettingsModal({ tasks, claude, onClose }: { tasks: CeoTask[] | null; claude: ReturnType<typeof useCeoClaude>; onClose: () => void }) {
+function SettingsModal({ claude, usage, onClose }: { claude: ReturnType<typeof useCeoClaude>; usage: CeoUsage | null; onClose: () => void }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState<"key" | "remove" | null>(null);
-  const spent = (tasks ?? []).reduce((sum, x) => sum + x.cost, 0);
 
   const run = async (kind: "key" | "remove", fn: () => Promise<unknown>, done?: () => void) => {
     setBusy(kind);
@@ -393,9 +414,10 @@ function SettingsModal({ tasks, claude, onClose }: { tasks: CeoTask[] | null; cl
                   {t("ceo.claude.add")}
                 </Button>
               )}
-              {spent > 0 && claude.kind === "apiKey" && (
-                <p className="text-xs text-muted">{t("ceo.claude.spent", { amount: usd(spent), n: tasks?.length ?? 0 })}</p>
-              )}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold">{t("ceo.usage.title")}</p>
+                <UsageRows usage={usage ?? null} />
+              </div>
             </div>
           )}
         </div>
@@ -1268,11 +1290,6 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
             <StatusBadge status={task.status} />
-            {task.cost > 0 && (
-              <span title={t("ceo.claude.taskCost")} className="hidden sm:inline">
-                <Badge>{usd(task.cost)}</Badge>
-              </span>
-            )}
           </span>
         </div>
       </ChatTop>
