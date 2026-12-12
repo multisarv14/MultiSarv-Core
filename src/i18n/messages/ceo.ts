@@ -276,7 +276,14 @@ export const ceoMsgs = defineMessages({
   "ceo.attach": { en: "Attach files", hi: "फ़ाइलें जोड़ें", mr: "फाइल्स जोडा", gu: "ફાઇલો જોડો" },
   "ceo.dropHere": { en: "Drop files to attach", hi: "जोड़ने के लिए फ़ाइलें यहाँ छोड़ें", mr: "जोडायला फाइल्स इथे सोडा", gu: "જોડવા ફાઇલો અહીં મૂકો" },
   "ceo.newChat": { en: "New chat", hi: "नई चैट", mr: "नवीन चॅट", gu: "નવી ચેટ" },
-  // ── Chat list filters (UI in English) ──
+  // ── Chat list groups (UI in English) ──
+  "ceo.f.searchProjects": { en: "Search projects", hi: "Search projects", mr: "Search projects", gu: "Search projects" },
+  "ceo.g.needs": { en: "Needs you", hi: "Needs you", mr: "Needs you", gu: "Needs you" },
+  "ceo.g.working": { en: "Working", hi: "Working", mr: "Working", gu: "Working" },
+  "ceo.g.done": { en: "Done", hi: "Done", mr: "Done", gu: "Done" },
+  "ceo.g.discarded": { en: "Discarded", hi: "Discarded", mr: "Discarded", gu: "Discarded" },
+  "ceo.g.waitLimit": { en: "Waiting for reset", hi: "Waiting for reset", mr: "Waiting for reset", gu: "Waiting for reset" },
+  "ceo.act.review": { en: "Review", hi: "Review", mr: "Review", gu: "Review" },
   "ceo.f.project": { en: "Project", hi: "Project", mr: "Project", gu: "Project" },
   "ceo.f.status": { en: "Status", hi: "Status", mr: "Status", gu: "Status" },
   "ceo.f.allProjects": { en: "All projects", hi: "All projects", mr: "All projects", gu: "All projects" },

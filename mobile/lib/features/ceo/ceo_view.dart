@@ -127,20 +127,24 @@ String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
   _ => null,
 };
 
-const _statusChips = [
-  ('all', 'All'),
-  ('pending', 'Pending'),
-  ('working', 'Working'),
-  ('waiting', 'Waiting for limit'),
-  ('preview', 'Ready for review'),
-  ('attention', 'Needs attention'),
-  ('webNotLive', 'Deployed, web not live'),
-  ('deployed', 'Deployed'),
-  ('rejected', 'Discarded'),
-];
+/// Chat list groups, in display order — what the CEO must do.
+const _groups = [('needs', 'NEEDS YOU'), ('working', 'WORKING'), ('done', 'DONE'), ('discarded', 'DISCARDED')];
 
-/// "Pending" = still needs an action from you.
-const _pendingBuckets = {'attention', 'preview', 'webNotLive'};
+String _groupOf(String? b) => switch (b) {
+  'attention' || 'preview' || 'webNotLive' => 'needs',
+  'working' || 'waiting' => 'working',
+  'rejected' => 'discarded',
+  _ => 'done',
+};
+
+/// The one action shown on the right of a row (it opens the chat, where the action lives).
+String? _rowAction(CeoTask t, String? b) => switch (b) {
+  'preview' => 'Review',
+  'webNotLive' => 'Make web live',
+  'attention' => t.status == 'needsProject' ? 'Choose project' : 'Fix error',
+  _ => null,
+};
+
 const _noProject = '__none';
 
 class _ChatList extends StatefulWidget {
@@ -155,55 +159,177 @@ class _ChatList extends StatefulWidget {
 }
 
 class _ChatListState extends State<_ChatList> {
-  String _status = 'all';
   String _project = '';
   String _q = '';
+  // DONE and DISCARDED start collapsed.
+  final Map<String, bool> _open = {'needs': true, 'working': true, 'done': false, 'discarded': false};
 
   List<CeoProject> get projects => widget.projects;
   String? get selected => widget.selected;
   void Function(String? id) get onSelect => widget.onSelect;
 
-  bool _inStatus(String? b, String f) => f == 'all' || (b != null && (f == 'pending' ? _pendingBuckets.contains(b) : b == f));
   bool _inProject(CeoTask t, String p) => p.isEmpty || (p == _noProject ? t.projectId == null : t.projectId == p);
   bool _inSearch(CeoTask t) {
     final q = _q.trim().toLowerCase();
     return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
   }
 
-  Widget _chip(String label, int n, bool on, VoidCallback tap) => Padding(
-    padding: const EdgeInsets.only(right: 6),
-    child: ChoiceChip(
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      label: Text('$label $n', style: const TextStyle(fontSize: 12)),
-      selected: on,
-      onSelected: (_) => tap(),
+  /// Searchable project list with counts (bottom sheet).
+  Future<void> _pickProject(List<(String, String)> options, int Function(String) count) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        var q = '';
+        return StatefulBuilder(
+          builder: (ctx, setS) {
+            final list = [for (final o in options) if (q.isEmpty || o.$2.toLowerCase().contains(q)) o];
+            return Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.6,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: TextField(
+                        autofocus: true,
+                        onChanged: (v) => setS(() => q = v.trim().toLowerCase()),
+                        decoration: InputDecoration(
+                          hintText: 'Search projects',
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          isDense: true,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final o in list)
+                            ListTile(
+                              dense: true,
+                              selected: o.$1 == _project,
+                              title: Text(o.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              trailing: Text('${count(o.$1)}'),
+                              onTap: () => Navigator.pop(ctx, o.$1),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (picked != null) setState(() => _project = picked);
+  }
+
+  Widget _groupHeader(String key, String label, int n, bool open) => InkWell(
+    onTap: () => setState(() => _open[key] = !(_open[key] ?? false)),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Row(
+        children: [
+          Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: Wa.muted(context)),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6, color: key == 'needs' ? Theme.of(context).colorScheme.primary : Wa.muted(context))),
+          const SizedBox(width: 6),
+          Text('$n', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Wa.muted(context))),
+        ],
+      ),
     ),
   );
+
+  Widget _row(CeoTask x, String? bucket) {
+    final on = x.id == selected;
+    final action = _rowAction(x, bucket);
+    final cs = Theme.of(context).colorScheme;
+    final danger = bucket == 'attention';
+    return Material(
+      color: on ? Wa.surface(context) : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => onSelect(x.id),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(x.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(color: _statusColor(x.status), shape: BoxShape.circle),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: Wa.muted(context)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (action != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: (danger ? Colors.red : cs.primary).withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(action, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: danger ? Colors.red : cs.primary)),
+                )
+              else if (bucket == 'waiting')
+                Text('Waiting for reset', style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
     final rows = [for (final t in all ?? const <CeoTask>[]) (task: t, bucket: _bucketOf(t, projects))];
-    // Each count respects the other filter and the search, so it matches what the list will show.
-    int statusCount(String f) => rows.where((r) => _inProject(r.task, _project) && _inSearch(r.task) && _inStatus(r.bucket, f)).length;
-    int projectCount(String p) => rows.where((r) => _inSearch(r.task) && _inStatus(r.bucket, _status) && _inProject(r.task, p)).length;
+    // Project counts respect the search, so they match what the list will show.
+    int projectCount(String p) => rows.where((r) => _inSearch(r.task) && _inProject(r.task, p)).length;
     final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
     final projectChips = [
       ('', 'All projects'),
       for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
-    final list = all == null ? null : [for (final r in rows) if (_inProject(r.task, _project) && _inSearch(r.task) && _inStatus(r.bucket, _status)) r.task];
+    final shown = all == null ? null : [for (final r in rows) if (_inProject(r.task, _project) && _inSearch(r.task)) r];
+    final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
+    final searching = _q.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               backgroundColor: Wa.surface(context),
             ),
             onPressed: () => onSelect(null),
@@ -211,97 +337,66 @@ class _ChatListState extends State<_ChatList> {
             label: const Text('New chat'),
           ),
         ),
-        // Filters sit between "New chat" and the chat list.
+        // One row: search box + small project button (opens a searchable list with counts).
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-          child: TextField(
-            onChanged: (v) => setState(() => _q = v),
-            decoration: InputDecoration(
-              hintText: 'Search chats',
-              prefixIcon: const Icon(Icons.search, size: 18),
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
           child: Row(
             children: [
-              for (final c in _statusChips)
-                // Hide empty status chips (except "All" and the selected one) to keep the row short.
-                if (c.$1 == 'all' || c.$1 == _status || statusCount(c.$1) > 0) _chip(c.$2, statusCount(c.$1), _status == c.$1, () => setState(() => _status = c.$1)),
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _q = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search chats',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 120),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                    minimumSize: const Size(0, 38),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => _pickProject(projectChips, projectCount),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                      const Icon(Icons.expand_more, size: 16),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
-          child: Row(
-            children: [for (final c in projectChips) _chip(c.$2, projectCount(c.$1), _project == c.$1, () => setState(() => _project = c.$1))],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Text(
-            'CHATS',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: Wa.muted(context)),
-          ),
-        ),
         Expanded(
-          child: list == null
+          child: shown == null
               ? const Center(child: CircularProgressIndicator())
-              : list.isEmpty
+              : shown.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(all!.isEmpty ? 'No commands yet' : 'No chats match these filters', style: TextStyle(color: Wa.muted(context))),
                 )
-              : ListView.builder(
+              : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  itemCount: list.length,
-                  itemBuilder: (_, i) {
-                    final x = list[i];
-                    final on = x.id == selected;
-                    return Material(
-                      color: on ? Wa.surface(context) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => onSelect(x.id),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(x.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(color: _statusColor(x.status), shape: BoxShape.circle),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      [ceoStatusLabel[x.status] ?? x.status, if (x.projectId != null) _projectName(projects, x.projectId)].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 11, color: Wa.muted(context)),
-                                    ),
-                                  ),
-                                  Text(_ago(x.createdAt), style: TextStyle(fontSize: 11, color: Wa.muted(context))),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+                  children: [
+                    for (final g in _groups)
+                      ...() {
+                        final items = [for (final r in shown) if (_groupOf(r.bucket) == g.$1) r];
+                        if (items.isEmpty) return <Widget>[];
+                        // A search opens every group, so a match is never hidden in a collapsed one.
+                        final open = (_open[g.$1] ?? false) || searching;
+                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) for (final r in items) _row(r.task, r.bucket)];
+                      }(),
+                  ],
                 ),
         ),
       ],

@@ -2,6 +2,8 @@ import {
   ArrowUp,
   Bot,
   Brain,
+  ChevronDown,
+  ChevronRight,
   Download,
   ExternalLink,
   FileText,
@@ -108,10 +110,10 @@ function UsageRows({ usage }: { usage: CeoUsage | null }) {
   );
 }
 
-// ── Chat list filters ──
-type StatusFilter = "all" | "pending" | "working" | "waiting" | "preview" | "attention" | "webNotLive" | "deployed" | "rejected";
-type Bucket = Exclude<StatusFilter, "all" | "pending">;
-const STATUS_FILTERS: StatusFilter[] = ["all", "pending", "working", "waiting", "preview", "attention", "webNotLive", "deployed", "rejected"];
+// ── Chat list: grouped by what the CEO must do ──
+type Bucket = "attention" | "preview" | "webNotLive" | "working" | "waiting" | "deployed" | "rejected";
+type Group = "needs" | "working" | "done" | "discarded";
+const GROUPS: Group[] = ["needs", "working", "done", "discarded"];
 const NO_PROJECT = "__none";
 const FILTER_KEY = "sarvi.chatFilters";
 
@@ -142,29 +144,26 @@ function bucketOf(task: CeoTask, projects: CeoProject[]): Bucket | null {
   }
 }
 
-/** "Pending" = still needs an action from you. */
-const PENDING: Bucket[] = ["attention", "preview", "webNotLive"];
-const matchesStatus = (b: Bucket | null, f: StatusFilter) => f === "all" || (b !== null && (f === "pending" ? PENDING.includes(b) : b === f));
+const groupOf = (b: Bucket | null): Group =>
+  b === "attention" || b === "preview" || b === "webNotLive" ? "needs" : b === "working" || b === "waiting" ? "working" : b === "rejected" ? "discarded" : "done";
 
-const NEXT_KEY: Record<Bucket, MsgKey> = {
-  attention: "ceo.next.fix",
-  preview: "ceo.next.review",
-  webNotLive: "ceo.next.live",
-  working: "ceo.next.wait",
-  waiting: "ceo.next.waitLimit",
-  deployed: "ceo.next.none",
-  rejected: "ceo.next.none",
-};
+/** The one action shown on the right of a row (opens the chat, where the action lives). */
+function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
+  if (b === "preview") return "ceo.act.review";
+  if (b === "webNotLive") return "ceo.next.live";
+  if (b === "attention") return task.status === "needsProject" ? "ceo.next.choose" : "ceo.next.fix";
+  return null;
+}
 
 /** Backend allows discard only from these statuses (core ALLOWED.reject). */
 const canDiscard = (task: CeoTask) => ["needsProject", "preview", "failed"].includes(task.status) && !task.waiting;
 
-function loadFilters(): { project: string; status: StatusFilter } {
+function loadFilters(): { project: string } {
   try {
     const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}");
-    return { project: typeof v.project === "string" ? v.project : "", status: STATUS_FILTERS.includes(v.status) ? v.status : "all" };
+    return { project: typeof v.project === "string" ? v.project : "" };
   } catch {
-    return { project: "", status: "all" };
+    return { project: "" };
   }
 }
 
@@ -1010,14 +1009,27 @@ function ChatList({
   projects: CeoProject[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  filters: { project: string; status: StatusFilter };
-  onFilter: (patch: Partial<{ project: string; status: StatusFilter }>) => void;
+  filters: { project: string };
+  onFilter: (patch: Partial<{ project: string }>) => void;
   canMore: boolean;
   onMore: () => void;
 }) {
   const [discard, setDiscard] = useState<CeoTask | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [search, setSearch] = useState("");
+  const [pickOpen, setPickOpen] = useState(false);
+  const [pickQ, setPickQ] = useState("");
+  const [expanded, setExpanded] = useState<Record<Group, boolean>>({ needs: true, working: true, done: false, discarded: false });
+  const pickRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pickOpen) return;
+    const off = (e: MouseEvent) => {
+      if (!pickRef.current?.contains(e.target as Node)) setPickOpen(false);
+    };
+    document.addEventListener("mousedown", off);
+    return () => document.removeEventListener("mousedown", off);
+  }, [pickOpen]);
 
   if (!tasks)
     return (
@@ -1029,17 +1041,18 @@ function ChatList({
     );
 
   const rows = tasks.map((task) => ({ task, bucket: bucketOf(task, projects) }));
-  const inProject = (task: CeoTask) => !filters.project || (filters.project === NO_PROJECT ? !task.projectId : task.projectId === filters.project);
+  const inProject = (task: CeoTask, id: string) => !id || (id === NO_PROJECT ? !task.projectId : task.projectId === id);
   const q = search.trim().toLowerCase();
   const matchesSearch = (task: CeoTask) => !q || task.command.toLowerCase().includes(q) || (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
-  // Counts of one filter respect the other filter and the search, so the numbers match what the list will show.
-  const statusCount = (f: StatusFilter) => rows.filter((r) => inProject(r.task) && matchesSearch(r.task) && matchesStatus(r.bucket, f)).length;
-  const projectCount = (id: string) =>
-    rows.filter((r) => matchesSearch(r.task) && matchesStatus(r.bucket, filters.status) && (!id || (id === NO_PROJECT ? !r.task.projectId : r.task.projectId === id))).length;
+  // Project counts respect the search, so the numbers match what the list will show.
+  const projectCount = (id: string) => rows.filter((r) => matchesSearch(r.task) && inProject(r.task, id)).length;
   const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
   const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
-  const shown = rows.filter((r) => inProject(r.task) && matchesSearch(r.task) && matchesStatus(r.bucket, filters.status));
+  const allOptions = [{ id: "", name: t("ceo.f.allProjects") }, ...options];
+  const current = allOptions.find((o) => o.id === filters.project) ?? allOptions[0];
+  const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
+  const shown = rows.filter((r) => inProject(r.task, filters.project) && matchesSearch(r.task));
 
   const confirmDiscard = async () => {
     if (!discard) return;
@@ -1054,98 +1067,147 @@ function ChatList({
     }
   };
 
-  const chip = (on: boolean) =>
-    cn(
-      "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium whitespace-nowrap transition pointer-coarse:h-8 pointer-coarse:text-xs",
-      on ? "border-accent bg-accent text-white" : "border-border bg-surface text-fg hover:border-accent/60",
+  const renderRow = ({ task, bucket }: (typeof rows)[number]) => {
+    const act = rowAction(task, bucket);
+    return (
+      <li key={task.id} className="group relative flex items-center">
+        <button
+          className={cn("min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface", task.id === selectedId && "bg-surface shadow-card")}
+          onClick={() => onSelect(task.id)}
+          title={task.command}
+        >
+          <p className="truncate text-[13px] leading-snug">{task.command}</p>
+          <p className="flex items-center gap-1 text-[11px] leading-snug text-muted">
+            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
+            <span className="truncate">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</span>
+            <span className="shrink-0">· {ago(task.createdAt)}</span>
+          </p>
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
+          {canDiscard(task) && (
+            <button
+              type="button"
+              title={t("ceo.reject")}
+              aria-label={t("ceo.reject")}
+              onClick={() => setDiscard(task)}
+              className="flex size-6 items-center justify-center rounded-md text-muted hover:bg-rose-500/10 hover:text-rose-600 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
+          {act ? (
+            <button
+              type="button"
+              onClick={() => onSelect(task.id)}
+              className={cn(
+                "h-6 rounded-md px-2 text-[11px] font-semibold whitespace-nowrap transition",
+                bucket === "attention" ? "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20" : "bg-accent/10 text-accent hover:bg-accent/20",
+              )}
+            >
+              {t(act)}
+            </button>
+          ) : bucket === "waiting" ? (
+            <span className="text-[11px] whitespace-nowrap text-muted">{t("ceo.g.waitLimit")}</span>
+          ) : null}
+        </div>
+      </li>
     );
-  const count = (on: boolean, n: number) => <span className={cn("tabular-nums", on ? "text-white/80" : "text-muted")}>{n}</span>;
+  };
+
   return (
     <>
-      <div className="space-y-2 px-3 pb-2">
+      <div className="relative flex items-center gap-1.5 px-3 pb-2" ref={pickRef}>
         <Input
           icon={<Search className="size-4" />}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={t("ceo.f.search")}
           aria-label={t("ceo.f.search")}
-          className="h-9"
+          className="h-8"
         />
-        <div className="space-y-1">
-          <p className="text-[10px] font-semibold tracking-wide text-muted uppercase">{t("ceo.f.status")}</p>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("ceo.f.status")}>
-            {STATUS_FILTERS.map((f) => {
-              const on = filters.status === f;
-              const n = statusCount(f);
-              // Hide empty status chips (except the selected one and "All") to keep the list short.
-              if (!on && f !== "all" && n === 0) return null;
-              return (
-                <button key={f} type="button" aria-pressed={on} className={chip(on)} onClick={() => onFilter({ status: f })}>
-                  {t(`ceo.f.${f}` as MsgKey)} {count(on, n)}
-                </button>
-              );
-            })}
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={pickOpen}
+          title={current.name}
+          onClick={() => setPickOpen((o) => !o)}
+          className={cn(
+            "inline-flex h-8 max-w-[44%] shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition",
+            filters.project ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface text-fg hover:border-accent/60",
+          )}
+        >
+          <span className="truncate">{current.name}</span>
+          <ChevronDown className="size-3.5 shrink-0" />
+        </button>
+        {pickOpen && (
+          <div className="absolute top-9 right-3 z-30 w-60 rounded-xl border border-border bg-surface p-2 shadow-pop">
+            <Input
+              icon={<Search className="size-4" />}
+              value={pickQ}
+              onChange={(e) => setPickQ(e.target.value)}
+              placeholder={t("ceo.f.searchProjects")}
+              aria-label={t("ceo.f.searchProjects")}
+              className="h-8"
+              autoFocus
+            />
+            <ul className="mt-1.5 max-h-64 space-y-0.5 overflow-y-auto" role="listbox">
+              {pickList.map((o) => (
+                <li key={o.id || "all"}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={filters.project === o.id}
+                    onClick={() => {
+                      onFilter({ project: o.id });
+                      setPickOpen(false);
+                      setPickQ("");
+                    }}
+                    className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2", filters.project === o.id && "bg-accent/10 font-semibold text-accent")}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                    <span className="tabular-nums text-muted">{projectCount(o.id)}</span>
+                  </button>
+                </li>
+              ))}
+              {!pickList.length && <li className="px-2 py-2 text-xs text-muted">{t("ceo.f.noMatch")}</li>}
+            </ul>
           </div>
-        </div>
-        <div className="space-y-1">
-          <p className="text-[10px] font-semibold tracking-wide text-muted uppercase">{t("ceo.f.project")}</p>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("ceo.f.project")}>
-            {[{ id: "", name: t("ceo.f.allProjects") }, ...options].map((o) => {
-              const on = filters.project === o.id;
-              return (
-                <button key={o.id || "all"} type="button" aria-pressed={on} className={chip(on)} onClick={() => onFilter({ project: o.id })}>
-                  {o.name} {count(on, projectCount(o.id))}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        )}
       </div>
-      <p className="px-4 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{t("ceo.chats")}</p>
       {!tasks.length ? (
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
-        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-          {!shown.length && <li className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</li>}
-          {shown.map(({ task, bucket }) => (
-            <li key={task.id} className="group relative">
-              <button
-                className={cn("w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-surface", task.id === selectedId ? "bg-surface shadow-card" : "", canDiscard(task) && "pr-9")}
-                onClick={() => onSelect(task.id)}
-                title={task.command}
-              >
-                <p className="truncate text-sm">{task.command}</p>
-                <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
-                  <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
-                  <span className="truncate">{t(`ceo.status.${task.status}` as MsgKey)}</span>
-                  {task.projectId && <span className="truncate">· {projectName(projects, task.projectId)}</span>}
-                  <span className="ml-auto shrink-0">{ago(task.createdAt)}</span>
-                </p>
-                {bucket && PENDING.concat("working", "waiting").includes(bucket) && (
-                  <p className="mt-0.5 truncate text-[11px] font-medium text-accent">→ {t(NEXT_KEY[bucket])}</p>
-                )}
-              </button>
-              {canDiscard(task) && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {!shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
+          {GROUPS.map((g) => {
+            const items = shown.filter((r) => groupOf(r.bucket) === g);
+            if (!items.length) return null;
+            // A search always opens every group, so a match is never hidden in a collapsed one.
+            const open = expanded[g] || !!q;
+            return (
+              <section key={g} className="mb-1">
                 <button
                   type="button"
-                  title={t("ceo.reject")}
-                  aria-label={t("ceo.reject")}
-                  onClick={() => setDiscard(task)}
-                  className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md text-muted hover:bg-rose-500/10 hover:text-rose-600 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                  aria-expanded={open}
+                  onClick={() => setExpanded((e) => ({ ...e, [g]: !e[g] }))}
+                  className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
                 >
-                  <Trash2 className="size-4" />
+                  {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                  <span className={cn(g === "needs" && "text-accent")}>{t(`ceo.g.${g}` as MsgKey)}</span>
+                  <span className="tabular-nums">{items.length}</span>
                 </button>
-              )}
-            </li>
-          ))}
+                {open && <ul className="space-y-0.5">{items.map(renderRow)}</ul>}
+              </section>
+            );
+          })}
           {canMore && (
-            <li className="p-1">
+            <div className="p-1">
               <Button size="sm" variant="ghost" className="w-full" onClick={onMore}>
                 {t("ceo.f.older")}
               </Button>
-            </li>
+            </div>
           )}
-        </ul>
+        </div>
       )}
       <ConfirmDialog
         open={!!discard}
