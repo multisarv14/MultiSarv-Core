@@ -12,7 +12,6 @@
  */
 import { logger } from "firebase-functions";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
-import { defineString } from "firebase-functions/params";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { Timestamp } from "firebase-admin/firestore";
 import nodemailer from "nodemailer";
@@ -23,7 +22,7 @@ import { db, TEST } from "./shared.js";
 export const ACTIVITY_TO = "ceomultisarv@gmail.com";
 export const ACTIVITY_CC = ["r@multisarv.com", "m@multisarv.com"];
 /** Only a sender override with a default — no new required setting (deploy must not block). */
-const FROM = defineString("ACTIVITY_MAIL_FROM", { default: "Multisarv Core <noreply@multisarv.com>" });
+const FROM = "Multisarv Core <noreply@multisarv.com>";
 const CORE_URL = "https://core.multisarv.com";
 
 /**
@@ -307,7 +306,7 @@ export const sendActivityDigest = onSchedule(
     const items = docs.map((d) => ({ ...(d.data() as Queued), at: (d.get("at") as Timestamp).toDate() }));
     try {
       const { subject, text, html } = renderDigest(items, items[0].at, new Date());
-      await nodemailer.createTransport(SMTP_URL.value()).sendMail({ from: FROM.value(), to: ACTIVITY_TO, cc: ACTIVITY_CC, subject, text, html });
+      await nodemailer.createTransport(SMTP_URL.value()).sendMail({ from: FROM, to: ACTIVITY_TO, cc: ACTIVITY_CC, subject, text, html });
       await setAll("sent", { sentAt: Timestamp.now() });
     } catch (err) {
       logger.error("activity digest failed — items stay queued for the next digest", { count: docs.length, err: cut(String((err as Error)?.message ?? err), 400) });
