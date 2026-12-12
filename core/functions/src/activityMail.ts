@@ -271,7 +271,7 @@ export function renderDigest(items: (Mail & { at: Date })[], from: Date, to: Dat
 
 /**
  * Queue one activity. Doc id = Firestore event id, so a retry / duplicate delivery never queues twice.
- * Throws on a write failure so the platform retries the trigger.
+ * A write failure is logged, not thrown (trigger retry is off).
  */
 async function deliver(eventId: string, mail: Mail) {
   if (TEST) return; // test backend never mails
@@ -279,7 +279,9 @@ async function deliver(eventId: string, mail: Mail) {
   try {
     await db.collection("activityQueue").doc(eventId).create(row);
   } catch (err) {
-    if ((err as { code?: number }).code !== 6) throw err; // 6 = ALREADY_EXISTS → duplicate delivery, ignore
+    if ((err as { code?: number }).code === 6) return; // 6 = ALREADY_EXISTS → duplicate delivery, ignore
+    // Retry is off for the triggers: log the failure, never throw.
+    logger.error("activity queue write failed", { eventId, err: cut(String((err as Error)?.message ?? err), 400) });
   }
 }
 
@@ -316,7 +318,7 @@ export const sendActivityDigest = onSchedule(
 );
 
 /** Every top-level document: tickets (all events) and every other module. */
-export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}", retry: true },async (event) => {
+export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}" }, async (event) => {
   const { col, id } = event.params;
   if (SKIP.has(col)) return;
   const before = event.data?.before.exists ? (event.data.before.data() as Doc) : undefined;
@@ -352,7 +354,7 @@ export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}", retr
 });
 
 /** New ticket comment (status / assign / edit entries in the thread are already covered by the ticket diff). */
-export const mailTicketComment = onDocumentCreated({ document: "tickets/{tid}/comments/{cid}", retry: true }, async (event) => {
+export const mailTicketComment = onDocumentCreated({ document: "tickets/{tid}/comments/{cid}" }, async (event) => {
   const c = event.data?.data() as Doc | undefined;
   if (!c || c.type !== "comment") return;
   const { tid } = event.params;
