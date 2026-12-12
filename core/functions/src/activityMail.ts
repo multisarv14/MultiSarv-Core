@@ -289,6 +289,7 @@ async function deliver(eventId: string, mail: Mail) {
  * Every 3 hours (IST clock): ONE email with everything queued since the last digest.
  * Nothing queued → no email. Send fails → items go back to "queued" and go out in the next digest.
  */
+// Deploying scheduled functions needs the Cloud Scheduler Admin role on the deploy service account.
 export const sendActivityDigest = onSchedule(
   { schedule: "0 */3 * * *", timeZone: "Asia/Kolkata", region: "asia-south1", secrets: [SMTP_URL], timeoutSeconds: 300 },
   async () => {
