@@ -58,15 +58,11 @@ export const fail = (code: FunctionsErrorCode, key: string): never => {
   throw new HttpsError(code, `core.err.${key}`);
 };
 
-/**
- * `warm` — ek instance nehami chalu (`minInstances: 1`): cold start (~2.5 s) nahi. Fakt panel roj / pratyek
- * load la vaparto ashya functions la; pratyek warm function cha lahan monthly kharch ahe.
- */
+/** No minInstances anywhere: a warm instance adds a minimum monthly bill and blocks non-interactive deploys. */
 export const callable = <T>(
   handler: (req: CallableRequest<T>) => Promise<unknown>,
   secrets: SecretParam[] = [],
-  opts: { warm?: boolean } = {},
-) => onCall<T>({ invoker: "public", secrets, ...(opts.warm ? { minInstances: 1 } : {}) }, handler);
+) => onCall<T>({ invoker: "public", secrets }, handler);
 
 export async function loadAdmin(uid: string): Promise<AdminDoc | null> {
   const snap = await db.collection("admins").doc(uid).get();

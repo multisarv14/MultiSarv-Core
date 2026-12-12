@@ -141,7 +141,7 @@ export const getProjectToken = baseCallable<{ projectId?: string }>(async (req) 
   });
   await db.collection("admins").doc(uid!).set({ lastSeenAt: now() }, { merge: true });
   return { token, menus };
-}, PROJECT_SECRETS, { warm: true });
+}, PROJECT_SECRETS);
 
 // ── Admins (fakt super admin) ────────────────────────────────────────
 

@@ -301,7 +301,7 @@ export const sendChatMessage = callable<{
 
   const id = await post(target, uid, me, { text, attachment, replyTo, mentions });
   return { id, chatId };
-}, [], { warm: true });
+}, []);
 
 // ── Forward ──────────────────────────────────────────────────────────
 
