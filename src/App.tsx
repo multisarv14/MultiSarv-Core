@@ -67,6 +67,7 @@ const Chat = page(() => import("./pages/master/Chat"), "Chat");
 const Roles = page(() => import("./pages/master/Roles"), "Roles");
 const CoreNotifications = page(() => import("./pages/master/Notifications"), "Notifications");
 const Ceo = page(() => import("./pages/master/Ceo"), "Ceo");
+const CeoLearned = page(() => import("./pages/master/CeoLearned"), "CeoLearned");
 const CorporateOverview = page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
 const CorporateSection = page(() => import("./pages/master/corporate/Section"), "CorporateSection");
 const ModuleAccess = page(() => import("./pages/master/ModuleAccess"), "ModuleAccess");
@@ -130,6 +131,7 @@ const router = createBrowserRouter([
               { path: "/settings/roles", element: <Roles /> },
               { path: "/notifications", element: <CoreNotifications /> },
               { path: "/ceo", element: <Ceo /> },
+              { path: "/ceo/learned", element: <CeoLearned /> },
               { path: "/corporate", element: <CorporateOverview /> },
               { path: "/corporate/:section", element: <CorporateSection /> },
             ],

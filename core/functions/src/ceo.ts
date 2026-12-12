@@ -201,8 +201,30 @@ export const ceoRepos = callable(async (req) => {
   };
 }, [GITHUB_TOKEN]);
 
-/** Agent ne shiklela niyam kadha kinva swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
-export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string }>(async (req) => {
+/** Checklist topics per project (same ids as `src/api/ceoLearned.ts`). */
+export const TOPICS = ["purpose", "users", "features", "code", "database", "deploy", "rules", "pending"] as const;
+const LESSON_KINDS = ["lesson", "fact", "rule"] as const;
+const STATUSES = ["known", "partial", "unknown"] as const;
+
+/** Passwords, keys, tokens — Sarvi never stores these (every super admin can read this page). */
+const SECRET = [
+  /\b(pass(word|wd)?|pwd|secret|api[_ -]?key|token|private[_ -]?key|credential)s?\b\s*(is|=|:)/i,
+  /\bAIza[\w-]{20,}/,
+  /\bsk-[\w-]{16,}/,
+  /\b(ghp|gho|ghs|github_pat)_\w{16,}/,
+  /-----BEGIN [A-Z ]*KEY/,
+  /\b[A-Za-z0-9+/_=-]{40,}\b/,
+];
+export const looksSecret = (text: string) => SECRET.some((r) => r.test(text));
+const safeText = (v: unknown, min: number, max: number) => {
+  const text = str(v, "ceoBadCommand", min, max);
+  if (looksSecret(text)) fail("invalid-argument", "ceoSecret");
+  return text;
+};
+const oneOf = <T extends string>(v: unknown, list: readonly T[], fallback: T | null = null): T | null => (list.includes(v as T) ? (v as T) : fallback);
+
+/** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
+export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
@@ -210,9 +232,66 @@ export const ceoLesson = callable<{ action?: string; projectId?: string | null; 
     await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
     return { ok: true };
   }
+  const kind = oneOf(req.data.kind, LESSON_KINDS, "lesson");
+  const topic = oneOf(req.data.topic, TOPICS);
+  if (req.data.action === "edit") {
+    const ref = col.doc(str(req.data.id, "ceoBadAction", 1, 64));
+    if (!(await ref.get()).exists) fail("not-found", "ceoBadAction");
+    await ref.update({ text: safeText(req.data.text, 3, 300), kind, topic, editedBy: by.me.name, updatedAt: now() });
+    return { ok: true };
+  }
   if (req.data.action !== "add") fail("invalid-argument", "ceoBadAction");
-  const text = str(req.data.text, "ceoBadCommand", 3, 300);
-  const ref = await col.add({ text, source: "manual", byName: by.me.name, createdAt: now() });
+  const ref = await col.add({ text: safeText(req.data.text, 3, 300), kind, topic, source: "manual", byName: by.me.name, createdAt: now() });
+  return { id: ref.id };
+});
+
+/**
+ * "About you" / "About MultiSarv" notes (`ceoMemory`) and per-project checklist overrides
+ * (`ceoProjects/{id}/knowledge/{topic}`). Reads are direct (super admin rules); writes only here.
+ */
+export const ceoKnow = callable<{
+  action?: string;
+  about?: string;
+  id?: string;
+  text?: string;
+  projectId?: string;
+  topic?: string;
+  status?: string;
+  note?: string;
+  nextStep?: string;
+  needs?: string;
+}>(async (req) => {
+  const by = await requireSuper(req);
+  const action = req.data.action;
+  if (action === "setTopic" || action === "clearTopic") {
+    const topic = oneOf(req.data.topic, TOPICS);
+    if (!topic) fail("invalid-argument", "ceoBadAction");
+    const ref = db.collection("ceoProjects").doc(projectId(req.data.projectId)).collection("knowledge").doc(topic!);
+    if (action === "clearTopic") {
+      await ref.delete();
+      return { ok: true };
+    }
+    const status = oneOf(req.data.status, STATUSES);
+    if (!status) fail("invalid-argument", "ceoBadAction");
+    const opt = (v: unknown) => (typeof v === "string" && v.trim() ? safeText(v, 1, 300) : null);
+    await ref.set({ status, note: opt(req.data.note), nextStep: opt(req.data.nextStep), needs: opt(req.data.needs), source: "manual", byName: by.me.name, updatedAt: now() });
+    return { ok: true };
+  }
+  const about = oneOf(req.data.about, ["you", "company"] as const);
+  if (!about) fail("invalid-argument", "ceoBadAction");
+  const col = db.collection("ceoMemory");
+  if (action === "delete") {
+    await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
+    return { ok: true };
+  }
+  if (action === "edit") {
+    const ref = col.doc(str(req.data.id, "ceoBadAction", 1, 64));
+    if (!(await ref.get()).exists) fail("not-found", "ceoBadAction");
+    await ref.update({ text: safeText(req.data.text, 3, 300), editedBy: by.me.name, updatedAt: now() });
+    return { ok: true };
+  }
+  if (action !== "add") fail("invalid-argument", "ceoBadAction");
+  const ref = await col.add({ about, text: safeText(req.data.text, 3, 300), source: "manual", byName: by.me.name, createdAt: now() });
   return { id: ref.id };
 });
 

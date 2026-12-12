@@ -45,6 +45,8 @@ const SKIP = new Set([
   "reg_webhooks",
   "reg_resources",
   "ceoTasks",
+  // Private notes about the CEO and the company — never mailed.
+  "ceoMemory",
 ]);
 
 /** Fields that change by themselves (device tokens, timestamps) — alone they are not an activity. */

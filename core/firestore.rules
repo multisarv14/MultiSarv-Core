@@ -170,6 +170,16 @@ service cloud.firestore {
         allow read: if isSuper();
         allow write: if false;
       }
+      // Checklist status / next step per topic (written by `ceoKnow`).
+      match /knowledge/{topic} {
+        allow read: if isSuper();
+        allow write: if false;
+      }
+    }
+    // Notes about the CEO ("you") and the company (written by `ceoKnow`).
+    match /ceoMemory/{id} {
+      allow read: if isSuper();
+      allow write: if false;
     }
     // Sagalya projects la lagu niyam.
     match /ceoLessons/{lessonId} {

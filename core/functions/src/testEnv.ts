@@ -47,6 +47,7 @@ export const LIVE_ONLY = new Set([
   "ceoAction",
   "ceoAddProject",
   "ceoCommand",
+  "ceoKnow",
   "ceoLesson",
   "ceoNewProject",
   "ceoRemoveClaudeKey",

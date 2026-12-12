@@ -244,13 +244,27 @@ export const newCeoProject = (name: string, kind: CeoNewKind, idea: string) => c
 
 // ── Shiklele niyam ───────────────────────────────────────────────────
 
+export type CeoKind = "lesson" | "fact" | "rule";
+
 export interface CeoLesson {
   id: string;
   text: string;
+  kind: CeoKind;
+  /** Checklist topic (`ceoLearned.ts`), when the lesson is a fact about one. */
+  topic: string | null;
   /** `manual` = tumhi lihilela; nahitar konta task. */
   source: string | null;
   createdAt: Date | null;
 }
+
+const toLesson = (d: { id: string; get: (f: string) => unknown }): CeoLesson => ({
+  id: d.id,
+  text: String(d.get("text") ?? ""),
+  kind: d.get("kind") === "fact" || d.get("kind") === "rule" ? (d.get("kind") as CeoKind) : "lesson",
+  topic: str(d.get("topic")),
+  source: str(d.get("source")),
+  createdAt: toDate(d.get("createdAt")),
+});
 
 /** `projectId` null = sagalya projects che (`ceoLessons`). */
 export const useCeoLessons = (projectId: string | null) =>
@@ -258,11 +272,98 @@ export const useCeoLessons = (projectId: string | null) =>
     (set) =>
       onSnapshot(
         query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(100)),
-        (snap) => set(snap.docs.map((d) => ({ id: d.id, text: String(d.get("text") ?? ""), source: str(d.get("source")), createdAt: toDate(d.get("createdAt")) }))),
+        (snap) => set(snap.docs.map(toLesson)),
         showError,
       ),
     [projectId],
   );
 
-export const addCeoLesson = (projectId: string | null, text: string) => callCore("ceoLesson", { action: "add", projectId, text });
+export const addCeoLesson = (projectId: string | null, text: string, kind: CeoKind = "lesson", topic: string | null = null) =>
+  callCore("ceoLesson", { action: "add", projectId, text, kind, topic });
+export const editCeoLesson = (projectId: string | null, id: string, text: string, kind: CeoKind, topic: string | null) =>
+  callCore("ceoLesson", { action: "edit", projectId, id, text, kind, topic });
 export const deleteCeoLesson = (projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
+
+// ── Checklist overrides + About you / About MultiSarv ─────────────────
+
+export type TopicStatus = "known" | "partial" | "unknown";
+
+/** `ceoProjects/{id}/knowledge/{topic}` — what the CEO set by hand. */
+export interface CeoTopicNote {
+  topic: string;
+  status: TopicStatus;
+  note: string | null;
+  nextStep: string | null;
+  needs: string | null;
+}
+
+export interface CeoMemory {
+  id: string;
+  about: "you" | "company";
+  text: string;
+  source: string | null;
+  createdAt: Date | null;
+}
+
+/** All projects' lessons + checklist overrides in one place (the Learned page). */
+export function useCeoLearning(projectIds: string[]) {
+  const key = projectIds.join("|");
+  const [lessons, setLessons] = useState<Record<string, CeoLesson[]>>({});
+  const [notes, setNotes] = useState<Record<string, CeoTopicNote[]>>({});
+  useEffect(() => {
+    setLessons({});
+    setNotes({});
+    const off = projectIds.flatMap((id) => [
+      onSnapshot(
+        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(100)),
+        (snap) => setLessons((m) => ({ ...m, [id]: snap.docs.map(toLesson) })),
+        showError,
+      ),
+      onSnapshot(
+        collection(core().db, "ceoProjects", id, "knowledge"),
+        (snap) =>
+          setNotes((m) => ({
+            ...m,
+            [id]: snap.docs.map((d) => ({
+              topic: d.id,
+              status: d.get("status") === "known" || d.get("status") === "partial" ? (d.get("status") as TopicStatus) : "unknown",
+              note: str(d.get("note")),
+              nextStep: str(d.get("nextStep")),
+              needs: str(d.get("needs")),
+            })),
+          })),
+        showError,
+      ),
+    ]);
+    return () => off.forEach((f) => f());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { lessons, notes, ready: projectIds.every((id) => lessons[id] && notes[id]) };
+}
+
+export const useCeoMemory = () =>
+  useLive<CeoMemory[]>(
+    (set) =>
+      onSnapshot(
+        query(collection(core().db, "ceoMemory"), orderBy("createdAt", "desc"), limit(200)),
+        (snap) =>
+          set(
+            snap.docs.map((d) => ({
+              id: d.id,
+              about: d.get("about") === "company" ? "company" : "you",
+              text: String(d.get("text") ?? ""),
+              source: str(d.get("source")),
+              createdAt: toDate(d.get("createdAt")),
+            })),
+          ),
+        showError,
+      ),
+    [],
+  );
+
+export const addCeoMemory = (about: "you" | "company", text: string) => callCore("ceoKnow", { action: "add", about, text });
+export const editCeoMemory = (about: "you" | "company", id: string, text: string) => callCore("ceoKnow", { action: "edit", about, id, text });
+export const deleteCeoMemory = (about: "you" | "company", id: string) => callCore("ceoKnow", { action: "delete", about, id });
+export const setCeoTopic = (projectId: string, topic: string, v: { status: TopicStatus; note: string; nextStep: string; needs: string }) =>
+  callCore("ceoKnow", { action: "setTopic", projectId, topic, ...v });
+export const clearCeoTopic = (projectId: string, topic: string) => callCore("ceoKnow", { action: "clearTopic", projectId, topic });

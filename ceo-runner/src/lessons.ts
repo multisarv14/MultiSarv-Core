@@ -17,6 +17,17 @@ export interface Lesson {
 }
 
 const MAX = 40;
+const TOPICS = ["purpose", "users", "features", "code", "database", "deploy", "rules", "pending"];
+
+/** Never store passwords / keys / tokens (same patterns as core/functions/src/ceo.ts). */
+const SECRET = [
+  /\b(pass(word|wd)?|pwd|secret|api[_ -]?key|token|private[_ -]?key|credential)s?\b\s*(is|=|:)/i,
+  /\bAIza[\w-]{20,}/,
+  /\bsk-[\w-]{16,}/,
+  /\b(ghp|gho|ghs|github_pat)_\w{16,}/,
+  /-----BEGIN [A-Z ]*KEY/,
+  /\b[A-Za-z0-9+/_=-]{40,}\b/,
+];
 
 const projectCol = (projectId: string) => db.collection("ceoProjects").doc(projectId).collection("lessons");
 const globalCol = () => db.collection("ceoLessons");
@@ -53,8 +64,10 @@ const SCHEMA = {
         properties: {
           text: { type: "string", description: "One imperative rule, max 200 characters, in English" },
           scope: { type: "string", enum: ["project", "global"] },
+          kind: { type: "string", enum: ["lesson", "fact", "rule"], description: "fact = true about the project; rule = how to work; lesson = a correction" },
+          topic: { type: "string", enum: [...TOPICS, "none"], description: "Project checklist topic this belongs to, or none" },
         },
-        required: ["text", "scope"],
+        required: ["text", "scope", "kind", "topic"],
       },
     },
   },
@@ -79,18 +92,26 @@ export async function learn(task: DocumentReference, projectId: string | null, o
     `The conversation below just ended with: ${outcome === "changes" ? "the human asking for corrections" : outcome === "approved" ? "the human approving and deploying the work" : "the human discarding the work"}.`,
     "Extract at most 3 NEW rules that would make the agent's NEXT, different task on this project better.",
     "Only keep what generalises: preferences, conventions, things the human corrected or rejected, facts about the project.",
+    "Never record passwords, keys, tokens or other secrets.",
     "Do not record the task itself, one-off details, or anything already in the known rules. Return an empty list if nothing new.",
     'scope "project" = only this project; "global" = how the human wants all work done.',
     known.length ? `\nKnown rules:\n${known.map((l) => `- (${l.scope}) ${l.text}`).join("\n")}` : "",
     `\nConversation:\n${talk.slice(-12000)}`,
   ].join("\n");
-  const r = await askJson<{ lessons: { text: string; scope: Lesson["scope"] }[] }>(prompt, SCHEMA, cwd);
+  const r = await askJson<{ lessons: { text: string; scope: Lesson["scope"]; kind?: string; topic?: string }[] }>(prompt, SCHEMA, cwd);
   const seen = new Set(known.map((l) => l.text.toLowerCase()));
   for (const l of (r?.lessons ?? []).slice(0, 3)) {
     const text = l.text?.trim().slice(0, 300);
-    if (!text || seen.has(text.toLowerCase())) continue;
+    if (!text || seen.has(text.toLowerCase()) || SECRET.some((r) => r.test(text))) continue;
     const scope = l.scope === "global" || !projectId ? "global" : "project";
-    await (scope === "project" ? projectCol(projectId!) : globalCol()).add({ text, source: task.id, outcome, createdAt: now() });
+    await (scope === "project" ? projectCol(projectId!) : globalCol()).add({
+      text,
+      kind: ["lesson", "fact", "rule"].includes(l.kind ?? "") ? l.kind : "lesson",
+      topic: TOPICS.includes(l.topic ?? "") ? l.topic : null,
+      source: task.id,
+      outcome,
+      createdAt: now(),
+    });
     await task.collection("events").add({ role: "system", text: `🧠 Shikla: ${text}`, at: now() });
   }
 }

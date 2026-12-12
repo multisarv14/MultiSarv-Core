@@ -251,6 +251,12 @@ export const ceoMsgs = defineMessages({
     mr: "कमांड लिहा (3–4000 अक्षरे).",
     gu: "કમાન્ડ લખો (3–4000 અક્ષર).",
   },
+  "core.err.ceoSecret": {
+    en: "This looks like a password or key. Sarvi never stores those — remove it and try again.",
+    hi: "यह पासवर्ड या key जैसा लगता है। Sarvi इन्हें कभी स्टोर नहीं करता — हटाकर फिर कोशिश करें।",
+    mr: "हे पासवर्ड किंवा key सारखे दिसते. Sarvi ते कधीच साठवत नाही — काढून पुन्हा प्रयत्न करा.",
+    gu: "આ પાસવર્ડ અથવા key જેવું લાગે છે. Sarvi તેને ક્યારેય સ્ટોર કરતું નથી — કાઢીને ફરી પ્રયત્ન કરો.",
+  },
   "core.err.ceoBadProject": { en: "Unknown project.", hi: "अज्ञात प्रोजेक्ट।", mr: "अनोळखी प्रोजेक्ट.", gu: "અજાણ્યો પ્રોજેક્ટ." },
   "core.err.ceoBadTask": { en: "Command not found.", hi: "कमांड नहीं मिला।", mr: "कमांड सापडला नाही.", gu: "કમાન્ડ મળ્યો નહીં." },
   "core.err.ceoBadAction": {

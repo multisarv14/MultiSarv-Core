@@ -24,18 +24,16 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
-  addCeoLesson,
   addCeoProject,
   CEO_BUSY,
   CEO_MAX_FILE,
   CEO_MAX_FILES,
   ceoAction,
   ceoFileUrl,
-  deleteCeoLesson,
   listCeoRepos,
   newCeoProject,
   removeCeoClaudeKey,
@@ -44,7 +42,6 @@ import {
   uploadCeoFiles,
   useCeoClaude,
   useCeoEvents,
-  useCeoLessons,
   useCeoProjects,
   useCeoTasks,
   type CeoAction,
@@ -162,7 +159,8 @@ export function Ceo() {
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
   const selected = tasks?.find((x) => x.id === selectedId) ?? null;
-  const [open, setOpen] = useState<"add" | "new" | "lessons" | "settings" | null>(null);
+  const navigate = useNavigate();
+  const [open, setOpen] = useState<"add" | "new" | "settings" | null>(null);
   const [history, setHistory] = useState(false);
   const select = (id: string | null) => {
     setHistory(false);
@@ -178,7 +176,7 @@ export function Ceo() {
   const wide = useWide();
   const menu = (
     <>
-      <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => setOpen("lessons")}>
+      <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
         <Brain className="size-4" />
       </Button>
       <Button icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
@@ -200,7 +198,7 @@ export function Ceo() {
       items={[
         { icon: <Sparkles className="size-4" />, label: t("ceo.projects.new"), onClick: () => setOpen("new") },
         { icon: <Plus className="size-4" />, label: t("ceo.projects.add"), onClick: () => setOpen("add") },
-        { icon: <Brain className="size-4" />, label: t("ceo.lessons.title"), onClick: () => setOpen("lessons") },
+        { icon: <Brain className="size-4" />, label: t("ceo.lessons.title"), onClick: () => navigate("/ceo/learned") },
         { icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => setOpen("settings"), dot: noKey },
       ]}
     />
@@ -280,7 +278,6 @@ export function Ceo() {
 
       {open === "add" && <AddProjectModal onClose={close} onSent={sent} />}
       {open === "new" && <NewProjectModal onClose={close} onSent={sent} />}
-      {open === "lessons" && <LessonsModal projects={projects ?? []} onClose={close} />}
       {open === "settings" && <SettingsModal tasks={tasks} claude={claude} onClose={close} />}
     </>
   );
@@ -608,80 +605,6 @@ function NewProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id
           {t("ceo.projects.idea")}
           <Textarea rows={5} value={idea} maxLength={4000} placeholder={t("ceo.projects.ideaPlaceholder")} onChange={(e) => setIdea(e.target.value)} />
         </label>
-      </div>
-    </Modal>
-  );
-}
-
-function LessonsModal({ projects, onClose }: { projects: CeoProject[]; onClose: () => void }) {
-  const [scope, setScope] = useState("");
-  const pid = scope || null;
-  const lessons = useCeoLessons(pid);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-
-  const act = async (id: string, fn: () => Promise<unknown>) => {
-    setBusy(id);
-    try {
-      await fn();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <Modal open onClose={onClose} title={t("ceo.lessons.title")} description={t("ceo.lessons.body")}>
-      <div className="space-y-3">
-        <Select value={scope} onChange={(e) => setScope(e.target.value)}>
-          <option value="">{t("ceo.lessons.all")}</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-        {!lessons ? (
-          <Skeleton className="h-16" />
-        ) : !lessons.length ? (
-          <p className="text-sm text-muted">{t("ceo.lessons.empty")}</p>
-        ) : (
-          <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border">
-            {lessons.map((l) => (
-              <li key={l.id} className="flex items-start gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">
-                  {l.text}
-                  <span className="block text-xs text-muted">
-                    {l.source === "manual" ? t("ceo.lessons.manual") : t("ceo.lessons.learned")} · {ago(l.createdAt)}
-                  </span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t("ceo.lessons.delete")}
-                  title={t("ceo.lessons.delete")}
-                  loading={busy === l.id}
-                  onClick={() => act(l.id, () => deleteCeoLesson(pid, l.id))}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (text.trim().length >= 3) act("add", () => addCeoLesson(pid, text.trim()).then(() => setText("")));
-          }}
-        >
-          <Input value={text} maxLength={300} placeholder={t("ceo.lessons.addPlaceholder")} onChange={(e) => setText(e.target.value)} />
-          <Button type="submit" variant="secondary" loading={busy === "add"} disabled={text.trim().length < 3} aria-label={t("ceo.lessons.add")}>
-            <Plus className="size-4" />
-          </Button>
-        </form>
       </div>
     </Modal>
   );
