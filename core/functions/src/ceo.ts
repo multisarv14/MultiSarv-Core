@@ -6,6 +6,7 @@
  * Merge / push / deploy nehmi `approve` nantarch — runner swatahun karat nahi.
  * `ceoProjects/{id}/lessons` ani `ceoLessons` = agent ne feedback madhun shiklele niyam.
  */
+import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -115,9 +116,20 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   const files = ceoFiles(req.data.files, by.uid);
   // Project nivadla nasel tar runner command cha context baghun olkhto.
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
-  if (pid && !(await db.collection("ceoProjects").doc(pid).get()).exists) fail("not-found", "ceoBadProject");
+  if (!pid) fail("failed-precondition", "ceoNeedProject");
+  if (!(await db.collection("ceoProjects").doc(pid!).get()).exists) fail("not-found", "ceoBadProject");
   await requireKey();
-  return { id: await newTask(who(by), command, { projectId: pid, files }) };
+  const owner = who(by);
+  const id = await createTask(owner, command, { projectId: pid, files });
+  // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
+  try {
+    const { raiseTicketForCommand } = await import("./tickets.js");
+    await raiseTicketForCommand(owner, command, pid!, id);
+  } catch (err) {
+    logger.warn("auto dev ticket failed", { id, err });
+  }
+  await dispatchCloud(id, true);
+  return { id };
 }, [GITHUB_TOKEN]);
 
 /** Task kona sathi (push) — super admin kinva ticket CEO la denara. */

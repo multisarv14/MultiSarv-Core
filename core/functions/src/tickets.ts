@@ -340,6 +340,62 @@ async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person) {
   await dispatchCloud(taskId, true);
 }
 
+/**
+ * Sarvi command → Dev ticket (auto). Ticket CEO la assign + In Process, task shi jodlela, tyamule
+ * `onCeoTaskTicket` pudhche status ticket var pathavto. Task dispatch hoyachya adhi ha call karaycha.
+ * Ticket cha project = ceoProjects.ticketProjectId (nasel tar CEO project id). Project ticket sathi
+ * olkhla nahi tar null (task chalto, ticket banat nahi).
+ */
+export async function raiseTicketForCommand(
+  by: { uid: string; name: string },
+  command: string,
+  ceoProjectId: string,
+  taskId: string,
+): Promise<string | null> {
+  const mapped = (await db.collection("ceoProjects").doc(ceoProjectId).get()).get("ticketProjectId");
+  const projectId = typeof mapped === "string" && mapped ? mapped : ceoProjectId;
+  if (projectId !== MULTISARV_ID && !(await getProject(projectId))) return null;
+  const raiser: Person = { uid: by.uid, name: by.name, email: "" };
+  const firstLine = command.trim().split("\n")[0].trim();
+  const title = (firstLine.length > 150 ? `${firstLine.slice(0, 147)}...` : firstLine).padEnd(3, ".");
+  const counter = db.collection("counters").doc("devTickets");
+  const id = await db.runTransaction(async (tx) => {
+    const n = ((await tx.get(counter)).get("next") as number | undefined) ?? 1;
+    const code = `${KINDS.dev.prefix}-${String(n).padStart(6, "0")}`;
+    tx.set(counter, { next: n + 1 }, { merge: true });
+    tx.create(db.collection("tickets").doc(code), {
+      kind: "dev",
+      number: n,
+      title,
+      description: command.slice(0, DESCRIPTION_MAX),
+      projectId,
+      priority: "medium" satisfies Priority,
+      module: null,
+      status: "inProcess" satisfies Status,
+      raisedBy: raiser,
+      assignedTo: CEO_PERSON,
+      ceoTaskId: taskId,
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    return code;
+  });
+  const ref = db.collection("tickets").doc(id);
+  await db.collection("ceoTasks").doc(taskId).update({ ticketId: id });
+  await log(ref, raiser, { type: "created" });
+  await log(ref, raiser, { type: "assign", to: CEO_PERSON.name });
+  await ceoSay(ref, "🤖 Started working on this ticket. A preview will be posted here when it is ready for UAT.");
+  await notifyTicket({
+    kind: "dev",
+    id,
+    ticket: await readTicket(ref),
+    by: raiser,
+    headline: "New Ticket Created",
+    line: `${raiser.name} gave Sarvi a task`,
+  });
+  return id;
+}
+
 /** Hold / dusryala assign — preview kinva adaklela kaam radd (branch kadhto). Kaam chalu asel tar thamba. */
 async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "hold" | "reassign") {
   const task = await ceoTaskOf(t);

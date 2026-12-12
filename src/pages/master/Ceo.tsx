@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  CheckCircle2,
   FolderKanban,
   Globe,
   ImageIcon,
@@ -93,13 +94,13 @@ const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status)
 
 /** Claude plan usage — 5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
 function UsageRows({ usage }: { usage: CeoUsage | null }) {
+  // One short line per window: "5h  99% · resets 9:30 pm IST". Missing values stay "Not reported".
   const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
       <span>{t(label)}</span>
-      <span className="text-right">
-        {w?.utilization != null ? <b className="font-semibold text-fg">{t("ceo.usage.used", { pct: Math.round(w.utilization * 100) })}</b> : <span>{t("ceo.usage.notReported")}</span>}
-        {" · "}
-        {w?.resetsAt ? <span title={dateTime(w.resetsAt)}>{t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span> : <span>{t("ceo.usage.resetUnknown")}</span>}
+      <span className="min-w-0 truncate text-right">
+        {w?.utilization != null ? <b className="font-semibold text-fg">{Math.round(w.utilization * 100)}%</b> : <span>{t("ceo.usage.notReported")}</span>}
+        {w?.resetsAt && <span title={dateTime(w.resetsAt)}> · {t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span>}
       </span>
     </div>
   );
@@ -727,7 +728,10 @@ function ChatInput({
   left,
   drafts,
   autoFocus,
+  blocked,
 }: {
+  /** Cannot send yet (e.g. no project chosen). */
+  blocked?: boolean;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -741,7 +745,7 @@ function ChatInput({
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
-  const ok = !disabled && value.trim().length >= 3;
+  const ok = !disabled && !blocked && value.trim().length >= 3;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -798,7 +802,8 @@ function ChatInput({
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            // Touch keyboards: Enter is a new line, the send button sends.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
               e.preventDefault();
               if (ok && !sending) onSend();
             }
@@ -958,15 +963,22 @@ function NewChat({
         sending={!!sending}
         drafts={drafts}
         autoFocus
+        blocked={!projectId}
         placeholder={t("ceo.placeholder")}
         left={
           <select
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             aria-label={t("ceo.projects.title")}
-            className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
+            required
+            className={cn(
+              "h-8 max-w-full cursor-pointer truncate rounded-full border bg-surface-2/60 pr-7 pl-3 text-xs font-medium transition outline-none focus:border-accent",
+              projectId ? "border-border text-muted hover:text-text" : "border-amber-500/60 text-amber-700 dark:text-amber-300",
+            )}
           >
-            <option value="">{t("ceo.selectProject")}</option>
+            <option value="" disabled>
+              {t("ceo.selectProject")}
+            </option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -1012,7 +1024,11 @@ function ChatList({
   canMore: boolean;
   onMore: () => void;
 }) {
-  const [showDiscarded, setShowDiscarded] = useState(false);
+  const [view, setView] = useState<"active" | "done" | "discarded">("active");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [pendingOpen, setPendingOpen] = useState(true);
+  const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
+  const [releasing, setReleasing] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
@@ -1050,6 +1066,33 @@ function ChatList({
   const current = allOptions.find((o) => o.id === filters.project) ?? allOptions[0];
   const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
   const shown = rows.filter((r) => inProject(r.task, filters.project) && matchesSearch(r.task));
+
+  // Deployed tasks whose web / APK release is still pending, per project. Each task is released on its own.
+  const pending = tasks
+    .filter((x) => x.status === "deployed" && inProject(x, filters.project))
+    .map((task) => {
+      const p = projects.find((pr) => pr.id === task.projectId);
+      return { task, web: !!p?.web && (task.webPending ?? !task.liveAt), apk: !!p?.mobile && (task.apkPending ?? !task.apkAt) };
+    })
+    .filter((x) => x.web || x.apk);
+  const byName = new Map<string, typeof pending>();
+  for (const x of pending) {
+    const name = projectName(projects, x.task.projectId) ?? t("ceo.f.noProject");
+    byName.set(name, [...(byName.get(name) ?? []), x]);
+  }
+  const pendingByProject = [...byName].sort((a, b) => a[0].localeCompare(b[0]));
+
+  const release = async (task: CeoTask, action: "live" | "apk") => {
+    setReleasing(`${task.id}:${action}`);
+    try {
+      await ceoAction(task.id, action);
+      setLiveTask(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setReleasing(null);
+    }
+  };
 
   const renderRow = ({ task, bucket }: (typeof rows)[number]) => {
     const act = rowAction(task, bucket);
@@ -1099,24 +1142,36 @@ function ChatList({
         >
           <SquarePen className="size-4" />
         </button>
-        <Input
-          icon={<Search className="size-4" />}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t("ceo.f.search")}
+        <button
+          type="button"
+          title={t("ceo.f.search")}
           aria-label={t("ceo.f.search")}
-          className="h-8"
-        />
+          aria-pressed={searchOpen}
+          onClick={() => {
+            if (searchOpen) setSearch("");
+            setSearchOpen((o) => !o);
+          }}
+          className={cn(iconBtn, searchOpen || q ? "border-accent bg-accent/10 text-accent" : idleBtn)}
+        >
+          <Search className="size-4" />
+        </button>
+        <button
+          type="button"
+          title={t("ceo.g.done")}
+          aria-label={t("ceo.g.done")}
+          aria-pressed={view === "done"}
+          onClick={() => setView((v) => (v === "done" ? "active" : "done"))}
+          className={cn(iconBtn, view === "done" ? "border-emerald-500 bg-emerald-500/10 text-emerald-600" : idleBtn)}
+        >
+          <CheckCircle2 className={cn("size-4", view !== "done" && "text-emerald-600")} />
+        </button>
         <button
           type="button"
           title={t("ceo.g.discarded")}
           aria-label={t("ceo.g.discarded")}
-          aria-pressed={showDiscarded}
-          onClick={() => setShowDiscarded((v) => !v)}
-          className={cn(
-            "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition",
-            showDiscarded ? "border-rose-500 bg-rose-500/10 text-rose-600" : "border-border bg-surface text-fg hover:border-accent/60",
-          )}
+          aria-pressed={view === "discarded"}
+          onClick={() => setView((v) => (v === "discarded" ? "active" : "discarded"))}
+          className={cn(iconBtn, view === "discarded" ? "border-rose-500 bg-rose-500/10 text-rose-600" : idleBtn)}
         >
           <Trash2 className="size-4" />
         </button>
@@ -1127,10 +1182,7 @@ function ChatList({
           title={current.name}
           aria-label={current.name}
           onClick={() => setPickOpen((o) => !o)}
-          className={cn(
-            "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition",
-            filters.project ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface text-fg hover:border-accent/60",
-          )}
+          className={cn(iconBtn, filters.project ? "border-accent bg-accent/10 text-accent" : idleBtn)}
         >
           <FolderKanban className="size-4" />
         </button>
@@ -1172,16 +1224,79 @@ function ChatList({
           </div>
         )}
       </div>
+      {searchOpen && (
+        <div className="px-3 pb-2">
+          <Input
+            icon={<Search className="size-4" />}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("ceo.f.search")}
+            aria-label={t("ceo.f.search")}
+            className="h-8"
+            autoFocus
+          />
+        </div>
+      )}
       {!tasks.length ? (
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {pending.length > 0 && !q && view === "active" && (
+            <section className="mb-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-1.5">
+              <button
+                type="button"
+                aria-expanded={pendingOpen}
+                onClick={() => setPendingOpen((o) => !o)}
+                className="flex w-full items-center gap-1 px-1.5 py-1 text-left text-[11px] font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-400"
+              >
+                {pendingOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                <Rocket className="size-3.5" />
+                <span>{t("ceo.pd.title")}</span>
+                <span className="tabular-nums">{pending.length}</span>
+              </button>
+              {pendingOpen &&
+                pendingByProject.map(([name, list]) => (
+                  <div key={name} className="mt-1">
+                    <p className="truncate px-1.5 text-[11px] font-semibold text-fg">{name}</p>
+                    <ul className="space-y-0.5">
+                      {list.map((p) => (
+                        <li key={p.task.id} className="flex items-center gap-1 rounded-lg px-1.5 py-1 hover:bg-surface">
+                          <button type="button" className="min-w-0 flex-1 truncate text-left text-xs" title={p.task.command} onClick={() => onSelect(p.task.id)}>
+                            {p.task.command}
+                          </button>
+                          {p.web && (
+                            <button
+                              type="button"
+                              disabled={!!releasing}
+                              onClick={() => setLiveTask(p.task)}
+                              className="h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50"
+                            >
+                              {releasing === `${p.task.id}:live` ? "…" : t("ceo.pd.web")}
+                            </button>
+                          )}
+                          {p.apk && (
+                            <button
+                              type="button"
+                              disabled={!!releasing}
+                              onClick={() => release(p.task, "apk")}
+                              className="h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50"
+                            >
+                              {releasing === `${p.task.id}:apk` ? "…" : t("ceo.pd.apk")}
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+            </section>
+          )}
           {!shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
-          {GROUPS.filter((g) => (g === "discarded") === showDiscarded).map((g) => {
+          {GROUPS.filter((g) => q || (view === "active" ? g === "needs" || g === "working" : g === view)).map((g) => {
             const items = shown.filter((r) => groupOf(r.bucket) === g);
             if (!items.length) return null;
             // A search always opens every group, so a match is never hidden in a collapsed one.
-            const open = expanded[g] || !!q || showDiscarded;
+            const open = expanded[g] || !!q || view !== "active";
             return (
               <section key={g} className="mb-1">
                 <button
@@ -1207,9 +1322,21 @@ function ChatList({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={!!liveTask}
+        onClose={() => setLiveTask(null)}
+        onConfirm={() => liveTask && release(liveTask, "live")}
+        title={t("ceo.live")}
+        description={t("ceo.liveBody", { branch: projects.find((p) => p.id === liveTask?.projectId)?.branch ?? "main" })}
+        confirmLabel={t("ceo.live")}
+        loading={!!releasing}
+      />
     </>
   );
 }
+
+const iconBtn = "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition";
+const idleBtn = "border-border bg-surface text-fg hover:border-accent/60";
 
 const DOT: Record<Tone, string> = {
   neutral: "bg-muted",
