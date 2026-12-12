@@ -415,8 +415,11 @@ class _Composer extends StatefulWidget {
     required this.drafts,
     required this.onDrafts,
     this.enabled = true,
+    this.blocked = false,
     this.leading,
   });
+  /// Cannot send yet (e.g. no project chosen).
+  final bool blocked;
   final TextEditingController controller;
   final VoidCallback onSend;
   final bool sending;
@@ -532,7 +535,7 @@ class _ComposerState extends State<_Composer> {
                 ValueListenableBuilder(
                   valueListenable: widget.controller,
                   builder: (_, v, _) {
-                    final ok = widget.enabled && !widget.sending && v.text.trim().length >= 3;
+                    final ok = widget.enabled && !widget.blocked && !widget.sending && v.text.trim().length >= 3;
                     return AnimatedScale(
                       scale: ok || widget.sending ? 1 : .92,
                       duration: const Duration(milliseconds: 180),
@@ -791,6 +794,7 @@ class _NewChatState extends State<_NewChat> {
         _Composer(
           controller: _text,
           onSend: _send,
+          blocked: _project == null,
           sending: sending != null,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
@@ -806,7 +810,7 @@ class _NewChatState extends State<_NewChat> {
                   isDense: true,
                   style: TextStyle(fontSize: 12, color: Wa.text(context)),
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('Select project')),
+                    const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
                     for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
                   ],
                   onChanged: (v) => setState(() => _project = v),
