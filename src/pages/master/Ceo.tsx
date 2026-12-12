@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FolderKanban,
   Globe,
   ImageIcon,
   KeyRound,
@@ -258,15 +259,9 @@ export function Ceo() {
             history ? "translate-x-0 shadow-pop" : "-translate-x-full",
           )}
         >
-          <div className="flex items-center gap-2 p-3">
-            <Button className="flex-1 justify-start" icon={<SquarePen className="size-4" />} onClick={() => select(null)}>
-              {t("ceo.newChat")}
-            </Button>
-            <Button variant="ghost" size="icon" className="md:hidden" aria-label={t("act.close")} onClick={() => setHistory(false)}>
-              <X className="size-4" />
-            </Button>
-          </div>
           <ChatList
+            onNew={() => select(null)}
+            onClose={() => setHistory(false)}
             tasks={tasks}
             projects={projects ?? []}
             selectedId={selectedId}
@@ -1005,7 +1000,11 @@ function ChatList({
   onFilter,
   canMore,
   onMore,
+  onNew,
+  onClose,
 }: {
+  onNew: () => void;
+  onClose: () => void;
   tasks: CeoTask[] | null;
   projects: CeoProject[];
   selectedId: string | null;
@@ -1117,7 +1116,16 @@ function ChatList({
 
   return (
     <>
-      <div className="relative flex items-center gap-1.5 px-3 pb-2" ref={pickRef}>
+      <div className="relative flex items-center gap-1.5 p-3 pb-2" ref={pickRef}>
+        <button
+          type="button"
+          title={t("ceo.newChat")}
+          aria-label={t("ceo.newChat")}
+          onClick={onNew}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition hover:opacity-90"
+        >
+          <SquarePen className="size-4" />
+        </button>
         <Input
           icon={<Search className="size-4" />}
           value={search}
@@ -1131,17 +1139,20 @@ function ChatList({
           aria-haspopup="listbox"
           aria-expanded={pickOpen}
           title={current.name}
+          aria-label={current.name}
           onClick={() => setPickOpen((o) => !o)}
           className={cn(
-            "inline-flex h-8 max-w-[44%] shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition",
+            "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition",
             filters.project ? "border-accent bg-accent/10 text-accent" : "border-border bg-surface text-fg hover:border-accent/60",
           )}
         >
-          <span className="truncate">{current.name}</span>
-          <ChevronDown className="size-3.5 shrink-0" />
+          <FolderKanban className="size-4" />
         </button>
+        <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" aria-label={t("act.close")} onClick={onClose}>
+          <X className="size-4" />
+        </Button>
         {pickOpen && (
-          <div className="absolute top-9 right-3 z-30 w-60 rounded-xl border border-border bg-surface p-2 shadow-pop">
+          <div className="absolute top-[3.25rem] right-3 z-30 w-60 rounded-xl border border-border bg-surface p-2 shadow-pop">
             <Input
               icon={<Search className="size-4" />}
               value={pickQ}
