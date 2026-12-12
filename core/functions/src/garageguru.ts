@@ -11,14 +11,14 @@
 import type { App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
-import { defineSecret, defineString } from "firebase-functions/params";
+import { defineSecret } from "firebase-functions/params";
 import nodemailer from "nodemailer";
 
 import { appForFirebaseProject, KEYS_SECRET } from "./projects.js";
 import { callable, db, fail, now } from "./shared.js";
 
 export const SMTP_URL = defineSecret("SMTP_URL");
-const MAIL_FROM = defineString("GARAGEGURU_MAIL_FROM", { default: "Garage Guru <no-reply@multisarv.com>" });
+const MAIL_FROM = "Garage Guru <no-reply@multisarv.com>";
 
 const FIREBASE_PROJECT = "multisarv-mobileapps";
 /** Ekach number la punha link — itke seconds thamba. */
@@ -71,7 +71,7 @@ export async function mailResetLink(app: App, loginEmail: string, label: string)
   const name = String(admin.name || "there");
 
   await nodemailer.createTransport(SMTP_URL.value()).sendMail({
-    from: MAIL_FROM.value(),
+    from: MAIL_FROM,
     to,
     subject: "Reset your Garage Guru password",
     text:

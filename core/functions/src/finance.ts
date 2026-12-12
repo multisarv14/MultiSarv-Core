@@ -13,7 +13,6 @@
  *   fin_entries   income / expense (manual, kinva receipt madhun aapoaap)
  *   fin_counters  number series: `${series}-${fy}` (INV/2026-27/0001)
  */
-import { defineString } from "firebase-functions/params";
 import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
@@ -35,7 +34,7 @@ const C = {
 };
 const LOAD = 5000;
 /** Invoice mail cha sender address (naav = Company Profile cha naav). */
-const FROM_ADDR = defineString("FIN_MAIL_FROM", { default: "no-reply@multisarv.com" });
+const FROM_ADDR = "no-reply@multisarv.com";
 
 // ── Validation ───────────────────────────────────────────────────────
 
@@ -358,7 +357,7 @@ export const finInvoiceAction = callable<{ id?: string; action?: string; to?: st
   const s = await seller();
   if (TEST) await testOutbox("email", { to, subject: `Invoice ${number}`, invoiceId: id });
   else await nodemailer.createTransport(SMTP_URL.value()).sendMail({
-    from: `"${(s.name || "Multisarv").replace(/["<>]/g, "")}" <${FROM_ADDR.value()}>`,
+    from: `"${(s.name || "Multisarv").replace(/["<>]/g, "")}" <${FROM_ADDR}>`,
     replyTo: s.email || undefined,
     to,
     subject: `Invoice ${inv.number} from ${s.name || "Multisarv"} – ${inr(inv.total)}`,
