@@ -39,6 +39,9 @@ export const MODULES: Record<string, readonly string[]> = {
   devTickets: ["view", "raise", "edit", "assign", "status"],
   // Pahne fakt; integrations / mappings badal fakt super admin (server `requireSuper`).
   projectRegistry: ["view"],
+  // Company group: separate View / Edit. Default = none; super admin always has both.
+  companyProfile: ["view", "edit"],
+  directors: ["view", "edit"],
 };
 export type Modules = Record<string, string[]>;
 

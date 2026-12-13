@@ -1,5 +1,5 @@
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { ChevronRight, Network, Ticket, Wrench } from "lucide-react";
+import { Briefcase, ChevronRight, Network, Ticket, UserRound, Wrench } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 
 import { navFor, type MenuKey } from "@/components/layout/nav";
@@ -163,7 +163,12 @@ const MODULE_META: Record<ModuleKey, { label: MsgKey; icon: typeof Ticket }> = {
   clientTickets: { label: "master.nav.clientTickets", icon: Ticket },
   devTickets: { label: "master.nav.devTickets", icon: Wrench },
   projectRegistry: { label: "master.nav.registry", icon: Network },
+  companyProfile: { label: "corp.s.company", icon: Briefcase },
+  directors: { label: "corp.s.directors", icon: UserRound },
 };
+
+/** First module of the Company group: a group row is drawn above it. */
+const COMPANY_GROUP: ModuleKey = "companyProfile";
 
 /** Master modules (Client / Dev Tickets) × permissions. Dusri permission dili ki View apoaap. */
 export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m: Modules) => void }) {
@@ -203,8 +208,16 @@ export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m
             const allowed = PERMS_OF[m];
             const Icon = MODULE_META[m].icon;
             return (
-              <tr key={m}>
-                <td className="px-3 py-2.5">
+              <Fragment key={m}>
+                {m === COMPANY_GROUP && (
+                  <tr className="bg-surface-2/40">
+                    <td colSpan={MODULE_PERMS.length + 2} className="px-3 py-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                      {t("master.nav.companyGroup")}
+                    </td>
+                  </tr>
+                )}
+              <tr>
+                <td className={cn("px-3 py-2.5", m === "companyProfile" || m === "directors" ? "pl-6" : "")}>
                   <span className="flex items-center gap-2 font-medium whitespace-nowrap">
                     <Icon className="size-4 text-muted" />
                     {t(MODULE_META[m].label)}
@@ -225,6 +238,7 @@ export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m
                   </button>
                 </td>
               </tr>
+              </Fragment>
             );
           })}
         </tbody>

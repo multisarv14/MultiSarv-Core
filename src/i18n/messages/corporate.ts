@@ -447,10 +447,10 @@ export const corporateMsgs = defineMessages({
   // ── Company ──
   "corp.company.empty": m("Company profile not set up", "कंपनी प्रोफ़ाइल सेट नहीं", "कंपनी प्रोफाइल सेट केलेले नाही", "કંપની પ્રોફાઇલ સેટ નથી"),
   "corp.company.emptyHint": m(
-    "Add CIN, PAN, GST, registered office and capital. Basic details are pre-filled from Settings → Company Profile.",
-    "CIN, PAN, GST, पंजीकृत कार्यालय और पूंजी जोड़ें। मूल विवरण सेटिंग्स → कंपनी प्रोफ़ाइल से भरे जाते हैं।",
-    "CIN, PAN, GST, नोंदणीकृत कार्यालय आणि भांडवल जोडा. मूळ तपशील सेटिंग्ज → कंपनी प्रोफाइलमधून भरले जातात.",
-    "CIN, PAN, GST, નોંધાયેલ ઓફિસ અને મૂડી ઉમેરો. મૂળ વિગતો સેટિંગ્સ → કંપની પ્રોફાઇલમાંથી ભરાય છે.",
+    "Add CIN, PAN, GST, registered office and capital. Basic details are pre-filled from Settings → Company.",
+    "CIN, PAN, GST, पंजीकृत कार्यालय और पूंजी जोड़ें। मूल विवरण सेटिंग्स → कंपनी से भरे जाते हैं।",
+    "CIN, PAN, GST, नोंदणीकृत कार्यालय आणि भांडवल जोडा. मूळ तपशील सेटिंग्ज → कंपनीमधून भरले जातात.",
+    "CIN, PAN, GST, નોંધાયેલ ઓફિસ અને મૂડી ઉમેરો. મૂળ વિગતો સેટિંગ્સ → કંપનીમાંથી ભરાય છે.",
   ),
   "corp.company.setup": m("Set up company profile", "कंपनी प्रोफ़ाइल सेट करें", "कंपनी प्रोफाइल सेट करा", "કંપની પ્રોફાઇલ સેટ કરો"),
   "corp.company.historyHint": m("Every change to company details", "कंपनी विवरण का हर बदलाव", "कंपनी तपशीलातील प्रत्येक बदल", "કંપની વિગતોનો દરેક ફેરફાર"),

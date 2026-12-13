@@ -1,12 +1,24 @@
 import {
   Bot,
   Briefcase,
+  Building2,
+  CreditCard,
+  FileText,
   Home,
+  Landmark,
   Megaphone,
+  Network,
+  Newspaper,
+  ReceiptText,
   Settings,
+  Share2,
+  SlidersHorizontal,
   Ticket,
   FolderKanban,
+  UserRound,
+  Users,
   Wallet,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 
@@ -17,10 +29,14 @@ import type { MsgKey } from "@/i18n";
 export interface NavTab {
   to: string;
   label: MsgKey;
+  /** Small icon shown in the section tab. */
+  icon?: LucideIcon;
   /** Fakt super admin la. */
   superOnly?: boolean;
   /** Ya module cha "view" asel tar disto (Module Access). */
   module?: ModuleKey;
+  /** Other path prefixes that keep this tab selected (defaults to `to`). */
+  match?: string[];
   /** Only this exact path is active. */
   end?: boolean;
   /** Second tab row, shown while inside this tab (Registry pages). */
@@ -54,10 +70,11 @@ export const MASTER_NAV: MasterNavItem[] = [
     icon: FolderKanban,
     match: ["/projects", "/registry"],
     tabs: [
-      { to: "/projects", label: "master.nav.projects" },
+      { to: "/projects", label: "master.nav.projects", icon: FolderKanban },
       {
         to: "/registry",
         label: "master.nav.registry",
+        icon: Network,
         module: "projectRegistry",
         children: [
           { to: "/registry", label: "reg.nav.dashboard", end: true },
@@ -77,8 +94,8 @@ export const MASTER_NAV: MasterNavItem[] = [
     anyModule: ["clientTickets", "devTickets"],
     match: ["/client-tickets", "/dev-tickets"],
     tabs: [
-      { to: "/client-tickets", label: "master.nav.clientTickets", module: "clientTickets" },
-      { to: "/dev-tickets", label: "master.nav.devTickets", module: "devTickets" },
+      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Ticket, module: "clientTickets" },
+      { to: "/dev-tickets", label: "master.nav.devTickets", icon: Wrench, module: "devTickets" },
     ],
   },
   {
@@ -88,10 +105,10 @@ export const MASTER_NAV: MasterNavItem[] = [
     superOnly: true,
     match: ["/billing", "/invoicing", "/receipts", "/accounts"],
     tabs: [
-      { to: "/billing", label: "master.nav.billing", superOnly: true },
-      { to: "/invoicing", label: "master.nav.invoicing", superOnly: true },
-      { to: "/receipts", label: "master.nav.receipts", superOnly: true },
-      { to: "/accounts", label: "master.nav.accounts", superOnly: true },
+      { to: "/billing", label: "master.nav.billing", icon: CreditCard, superOnly: true },
+      { to: "/invoicing", label: "master.nav.invoicing", icon: FileText, superOnly: true },
+      { to: "/receipts", label: "master.nav.receipts", icon: ReceiptText, superOnly: true },
+      { to: "/accounts", label: "master.nav.accounts", icon: Landmark, superOnly: true },
     ],
   },
   // Marketing (phase 1: screens + settings only, no real posting).
@@ -102,9 +119,9 @@ export const MASTER_NAV: MasterNavItem[] = [
     superOnly: true,
     match: ["/marketing"],
     tabs: [
-      { to: "/marketing/posts", label: "mkt.nav.posts" },
-      { to: "/marketing/accounts", label: "mkt.nav.accounts" },
-      { to: "/marketing/settings", label: "mkt.nav.settings" },
+      { to: "/marketing/posts", label: "mkt.nav.posts", icon: Newspaper },
+      { to: "/marketing/accounts", label: "mkt.nav.accounts", icon: Share2 },
+      { to: "/marketing/settings", label: "mkt.nav.settings", icon: Settings },
     ],
   },
   // Confidential — fakt super admin (server `corp*` callables pan `requireSuper`).
@@ -115,24 +132,38 @@ export const MASTER_NAV: MasterNavItem[] = [
     to: "/corporate/company",
     label: "master.nav.companyGroup",
     icon: Briefcase,
-    superOnly: true,
+    // Visible to super admin, or to a user who has View on Company Profile and/or Directors (Module Access → Company).
+    anyModule: ["companyProfile", "directors"],
     match: ["/corporate"],
     tabs: [
-      { to: "/corporate/company", label: "corp.s.company" },
-      { to: "/corporate/directors", label: "corp.s.directors" },
+      { to: "/corporate/company", label: "corp.s.company", icon: Building2, module: "companyProfile" },
+      { to: "/corporate/directors", label: "corp.s.directors", icon: UserRound, module: "directors" },
     ],
   },
   {
-    to: "/settings/users",
+    to: "/settings/general",
     label: "master.nav.settings",
     icon: Settings,
     superOnly: true,
     match: ["/settings"],
+    // One Settings area, module wise. Tickets and Finance have no settings in the app yet, so they have no tab.
     tabs: [
-      { to: "/settings/users", label: "master.nav.users" },
-      { to: "/settings/roles", label: "master.nav.roles" },
-      { to: "/settings/access", label: "master.nav.access" },
-      { to: "/settings/company", label: "master.nav.brand" },
+      { to: "/settings/general", label: "master.nav.general", icon: SlidersHorizontal },
+      { to: "/settings/company", label: "master.nav.companyGroup", icon: Building2 },
+      {
+        to: "/settings/users",
+        label: "master.nav.usersAccess",
+        icon: Users,
+        match: ["/settings/users", "/settings/roles", "/settings/access"],
+        // Users, Roles and Module Access stay under one tab (Registry-style second row).
+        children: [
+          { to: "/settings/users", label: "master.nav.users" },
+          { to: "/settings/roles", label: "master.nav.roles" },
+          { to: "/settings/access", label: "master.nav.access" },
+        ],
+      },
+      { to: "/settings/sarvi", label: "master.nav.ceo", icon: Bot },
+      { to: "/settings/marketing", label: "master.nav.marketing", icon: Megaphone },
     ],
   },
 ];

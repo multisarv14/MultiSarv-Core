@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, LayoutDashboard, LayoutGrid, LayoutPanelTop, List, Lock, Plug, Plus } from "lucide-react";
 import { useState, type MouseEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { navFor } from "@/components/layout/nav";
 import { fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
@@ -16,6 +16,7 @@ import { getProjects, MULTISARV_PROJECT } from "@/context/projects";
 import { isSuper, useAdmin, useVisibleProjects } from "@/context/session";
 import { t } from "@/i18n";
 
+import { AddProjectModal } from "./Ceo";
 import { NoProjects } from "./Dashboard";
 import { ProjectStatusBadge } from "./projects/meta";
 import { ProjectDetailsDrawer } from "./projects/ProjectDetailsDrawer";
@@ -305,6 +306,8 @@ export function Projects() {
   const sup = isSuper(me);
   const projects = useVisibleProjects(me);
   const [adding, setAdding] = useState(false);
+  const [repo, setRepo] = useState(false);
+  const navigate = useNavigate();
   const [connecting, setConnecting] = useState<ProjectDef | null>(null);
   const [view, setView] = useState<View>(readView);
 
@@ -334,13 +337,20 @@ export function Projects() {
               ]}
             />
             {sup && (
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
-                {t("projects.add")}
-              </Button>
+              <>
+                {/* Moved here from the Sarvi page: Sarvi checks the repo and adds it as a project. */}
+                <Button icon={<Plus className="size-4" />} onClick={() => setRepo(true)}>
+                  {t("ceo.projects.add")}
+                </Button>
+                <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
+                  {t("projects.add")}
+                </Button>
+              </>
             )}
           </>
         }
       />
+      {repo && <AddProjectModal onClose={() => setRepo(false)} onSent={(id) => navigate(`/ceo?task=${id}`)} />}
       {view === "list" ? (
         <Card className="divide-y divide-border overflow-hidden">
           <MultisarvRow index={0} />

@@ -41,7 +41,7 @@ function Chip({ icon, mono, children }: { icon: ReactNode; mono?: boolean; child
   );
 }
 
-/** Settings → Company Profile: naav, logo, patta, samparka, GST / PAN. */
+/** Settings → Company: name, logo, address, contact, GST / PAN (brand details, not the legal Company Profile). */
 export function CompanyProfile() {
   const me = useAdmin();
   const saved = useCompany();
@@ -91,7 +91,7 @@ export function CompanyProfile() {
   if (!saved) {
     return (
       <>
-        <PageHeader title={t("master.nav.company")} description={t("master.company.subtitle")} />
+        <PageHeader title={t("master.nav.companyGroup")} description={t("master.company.subtitle")} />
         <Skeleton className="h-96 rounded-2xl" />
       </>
     );
@@ -99,7 +99,7 @@ export function CompanyProfile() {
 
   return (
     <>
-      <PageHeader title={t("master.nav.company")} description={t("master.company.subtitle")} />
+      <PageHeader title={t("master.nav.companyGroup")} description={t("master.company.subtitle")} />
 
       <Card className="animate-rise mb-4 overflow-hidden">
         <div className="h-24 bg-gradient-to-r from-accent/30 via-accent/10 to-transparent sm:h-28" />

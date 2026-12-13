@@ -17,7 +17,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { KIND_MAP, KINDS, PATTERNS, SECTIONS, type Field, type Kind, type KindDef } from "./corporateSchema.js";
-import { callable, db, fail, now, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
+import { callable, db, fail, hasModule, loadAdmin, now, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 type By = { uid: string; me: AdminDoc };
 type Data = Record<string, unknown>;
@@ -29,6 +29,24 @@ const MAX_FILES = 50;
 const MAX_FILE_MB = 25;
 /** Ek kind che kamal records ekdach vachto (filter / search / report memory madhe). */
 const LOAD_LIMIT = 5000;
+
+/**
+ * Company group of Module Access: only these two kinds can be opened by a non-super user,
+ * each with its own View / Edit. Every other kind, history and reports stay super admin only.
+ */
+const CORP_MODULE: Partial<Record<string, string>> = { company: "companyProfile", directors: "directors" };
+
+/** Super admin: always. Others: active admin with the kind's module permission (default: none). */
+async function requireCorp(req: Parameters<typeof requireSuper>[0], kind: unknown, perm: "view" | "edit"): Promise<By> {
+  const uid = req.auth?.uid;
+  if (!uid) fail("unauthenticated", "signIn");
+  const me = await loadAdmin(uid!);
+  if (!me?.active) fail("permission-denied", "superOnly");
+  if (me!.role === "superAdmin") return requireSuper(req);
+  const mod = typeof kind === "string" ? CORP_MODULE[kind] : undefined;
+  if (!mod || !hasModule(me, mod, perm)) fail("permission-denied", "superOnly");
+  return { uid: uid!, me: me! };
+}
 
 const col = (kind: Kind) => db.collection(`corp_${kind}`);
 const history = db.collection("corp_history");
@@ -386,8 +404,19 @@ const serializeHistory = (d: FirebaseFirestore.QueryDocumentSnapshot) => {
 
 /** Forms / tables sathi schema (web ani phone app). */
 export const corpSchema = callable(async (req) => {
-  await requireSuper(req);
-  return { sections: SECTIONS, kinds: KINDS, patterns: PATTERNS };
+  const uid = req.auth?.uid;
+  if (!uid) fail("unauthenticated", "signIn");
+  const me = await loadAdmin(uid!);
+  if (!me?.active) fail("permission-denied", "superOnly");
+  if (me!.role === "superAdmin") {
+    await requireSuper(req);
+    return { sections: SECTIONS, kinds: KINDS, patterns: PATTERNS };
+  }
+  // Non-super: only the kinds this user may view (Company group).
+  const kinds = KINDS.filter((k) => CORP_MODULE[k.kind] && hasModule(me, CORP_MODULE[k.kind]!, "view"));
+  if (!kinds.length) fail("permission-denied", "superOnly");
+  const sections = SECTIONS.map((s) => ({ ...s, kinds: s.kinds.filter((k) => kinds.some((x) => x.kind === k)) })).filter((s) => s.kinds.length);
+  return { sections, kinds, patterns: PATTERNS };
 });
 
 async function loadAll(def: KindDef, archived: boolean): Promise<Row[]> {
@@ -414,7 +443,7 @@ export const corpList = callable<{
   limit?: number;
   all?: boolean;
 }>(async (req) => {
-  await requireSuper(req);
+  await requireCorp(req, req.data.kind, "view");
   const def = kindOf(req.data.kind);
   let rows = await decorate(def, await loadAll(def, req.data.archived === true));
 
@@ -479,7 +508,7 @@ export const corpList = callable<{
 
 /** Ref dropdown — active records che id + naav. */
 export const corpOptions = callable<{ kind?: string }>(async (req) => {
-  await requireSuper(req);
+  await requireCorp(req, req.data.kind, "view");
   const def = kindOf(req.data.kind);
   const snap = await col(def.kind).where("archived", "==", false).limit(LOAD_LIMIT).get();
   return snap.docs.map((d) => ({ id: d.id, title: titleOf(def, d.data()) })).sort((a, b) => a.title.localeCompare(b.title));
@@ -487,7 +516,7 @@ export const corpOptions = callable<{ kind?: string }>(async (req) => {
 
 /** Ek record + tyacha itihas + tyala jodlele records (shareholder → transactions …). */
 export const corpGet = callable<{ kind?: string; id?: string }>(async (req) => {
-  await requireSuper(req);
+  const by = await requireCorp(req, req.data.kind, "view");
   const def = kindOf(req.data.kind);
   const id = def.singleton ? SINGLETON_ID : idOf(req.data.id);
   const snap = await col(def.kind).doc(id).get();
@@ -510,12 +539,14 @@ export const corpGet = callable<{ kind?: string; id?: string }>(async (req) => {
       return { kind: k.kind, field: f.key, rows: await decorate(k, rows) };
     }),
   );
-  return { record, history: items, related: related.filter((r) => r.rows.length) };
+  // Related rows of other kinds (shareholders …) only for users who may view that kind.
+  const canSee = (k: string) => by.me.role === "superAdmin" || (!!CORP_MODULE[k] && hasModule(by.me, CORP_MODULE[k]!, "view"));
+  return { record, history: items, related: related.filter((r) => r.rows.length && canSee(r.kind)) };
 });
 
 /** Navin / edit. Company Profile = ekach record. */
 export const corpSave = callable<{ kind?: string; id?: string | null; data?: unknown }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireCorp(req, req.data.kind, "edit");
   const def = kindOf(req.data.kind);
   const data = parseData(def, req.data.data);
   const id = def.singleton ? SINGLETON_ID : req.data.id ? idOf(req.data.id) : null;
@@ -568,7 +599,7 @@ export const corpSave = callable<{ kind?: string; id?: string | null; data?: unk
 
 /** Archive (delete aivaji) / restore — itihas tikto. Vapar chalu asel tar archive nahi. */
 export const corpArchive = callable<{ kind?: string; id?: string; archived?: boolean; reason?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireCorp(req, req.data.kind, "edit");
   const def = kindOf(req.data.kind);
   if (def.singleton) fail("failed-precondition", "corpNotPossible");
   const id = idOf(req.data.id);
@@ -641,7 +672,7 @@ export const corpHistory = callable<{
 
 /** Client ne upload kelela file record la jodto (path / size server tapasto). */
 export const corpAttach = callable<{ kind?: string; id?: string; path?: string; name?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireCorp(req, req.data.kind, "edit");
   const def = kindOf(req.data.kind);
   const id = def.singleton ? SINGLETON_ID : idOf(req.data.id);
   const path = typeof req.data.path === "string" ? req.data.path : "";
@@ -669,7 +700,7 @@ export const corpAttach = callable<{ kind?: string; id?: string; path?: string; 
 });
 
 export const corpDetach = callable<{ kind?: string; id?: string; fileId?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireCorp(req, req.data.kind, "edit");
   const def = kindOf(req.data.kind);
   const id = def.singleton ? SINGLETON_ID : idOf(req.data.id);
   const ref = col(def.kind).doc(id);
@@ -692,7 +723,7 @@ export const corpDetach = callable<{ kind?: string; id?: string; fileId?: string
 
 /** File ughadnyaadhi — kon kevha pahila te audit madhe; client mag Storage (rules: super admin) madhun vachto. */
 export const corpFileOpen = callable<{ kind?: string; id?: string; fileId?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireCorp(req, req.data.kind, "view");
   const def = kindOf(req.data.kind);
   const id = def.singleton ? SINGLETON_ID : idOf(req.data.id);
   const snap = await col(def.kind).doc(id).get();

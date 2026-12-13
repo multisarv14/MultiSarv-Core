@@ -1,12 +1,13 @@
-import { LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { Languages, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
+import { useCorpList } from "@/api/corporate";
 import { useCompany } from "@/context/company";
 import { canModule, isSuper, signOutAll, useAdmin, useCanTest, type AdminProfile } from "@/context/session";
 import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
-import { t } from "@/i18n";
+import { LANGUAGES, t, useLang } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { MessagesButton } from "../chat/MessagesButton";
 import { Backdrop } from "./Backdrop";
@@ -15,7 +16,6 @@ import { Avatar, Button, Spinner } from "../ui/primitives";
 import { ChatDock } from "../chat/lazy";
 import { CallLayer } from "../chat/lazy";
 import { CoreNotificationBell } from "./CoreNotificationBell";
-import { LanguageMenu } from "./LanguageMenu";
 import { HEADER_PAGES, MASTER_NAV, type MasterNavItem, type NavTab } from "./masterNav";
 import { HeaderTitle, matchNav, TitleSlotProvider } from "./PageTitle";
 
@@ -77,6 +77,12 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** "(2)" next to the Directors tab. Active directors only; shows nothing until the count is loaded. */
+function DirectorsCount() {
+  const { data } = useCorpList({ kind: "directors", limit: 1 });
+  return data ? <span className="text-xs text-muted tabular">({data.total})</span> : null;
+}
+
 /** Tabs of the current menu item (and a second row for sub-pages, e.g. Registry). Hidden when there is only one tab. */
 function TabBar() {
   const me = useAdmin();
@@ -84,48 +90,55 @@ function TabBar() {
   const item = MASTER_NAV.find((n) => n.tabs && allowed(me, n) && itemActive(n, pathname));
   const tabs = useMemo(() => (item?.tabs ?? []).filter((tab) => allowed(me, tab)), [item, me]);
   if (!item || tabs.length < 2) return null;
-  const current = tabs.find((tab) => under(pathname, tab.to));
-  const row = (list: NavTab[], small?: boolean) => (
-    <div className={cn("table-scroll -mx-1 flex gap-1 overflow-x-auto px-1", small ? "mt-2" : "")} role="tablist">
-      {list.map((tab) => (
-        <NavLink
-          key={tab.to}
-          to={tab.to}
-          end={tab.end}
-          className={({ isActive }) =>
-            cn(
-              "shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap transition",
-              small ? "text-xs" : "",
-              isActive ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
-            )
-          }
-        >
-          {t(tab.label)}
-        </NavLink>
-      ))}
+  const current = tabs.find((tab) => (tab.match ?? [tab.to]).some((m) => under(pathname, m)));
+  // Inner tabs: a small button group (one pill container, the selected one is filled).
+  const row = (list: NavTab[]) => (
+    <div className="table-scroll mt-3 max-w-full overflow-x-auto" role="tablist">
+      <div className="inline-flex gap-0.5 rounded-lg bg-surface-2 p-0.5">
+        {list.map((tab) => (
+          <NavLink
+            key={tab.to}
+            to={tab.to}
+            end={tab.end}
+            className={({ isActive }) =>
+              cn(
+                "shrink-0 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition",
+                isActive ? "bg-surface text-accent shadow-card" : "text-muted hover:text-text",
+              )
+            }
+          >
+            {t(tab.label)}
+          </NavLink>
+        ))}
+      </div>
     </div>
   );
   return (
-    <div className="mb-5 border-b border-border pb-2">
-      {/* The parent tab (e.g. Registry) stays highlighted on all of its sub-pages. */}
-      <div className="table-scroll -mx-1 flex gap-1 overflow-x-auto px-1" role="tablist">
+    <div className="mb-5">
+      {/* Section tabs: icon + label, a clear line under the selected one. The parent tab (e.g. Registry) stays selected on its sub-pages. */}
+      <div className="table-scroll flex gap-1 overflow-x-auto border-b border-border" role="tablist">
         {tabs.map((tab) => {
           const on = tab === current;
+          const Icon = tab.icon;
           return (
             <NavLink
               key={tab.to}
               to={tab.to}
+              role="tab"
+              aria-selected={on}
               className={cn(
-                "shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap transition",
-                on ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
+                "-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition",
+                on ? "border-accent text-accent" : "border-transparent text-muted hover:text-text",
               )}
             >
+              {Icon && <Icon className="size-4" />}
               {t(tab.label)}
+              {tab.to === "/corporate/directors" && <DirectorsCount />}
             </NavLink>
           );
         })}
       </div>
-      {current?.children && row(current.children, true)}
+      {current?.children && row(current.children)}
     </div>
   );
 }
@@ -134,6 +147,8 @@ function TabBar() {
 function ProfileMenu() {
   const me = useAdmin();
   const canTest = useCanTest(me);
+  const [lang, setLang] = useLang();
+  const { theme, toggle } = useTheme();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -163,6 +178,32 @@ function ProfileMenu() {
               <p className="truncate text-xs text-muted">{me.email}</p>
             </div>
           </div>
+          {/* Language and theme live here, so the header keeps only chat, bell and profile. */}
+          <div>
+            <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">
+              <Languages className="size-3.5" /> {t("shell.language")}
+            </p>
+            <div className="grid grid-cols-4 gap-1">
+              {LANGUAGES.map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  title={l.label}
+                  aria-pressed={l.code === lang}
+                  onClick={() => setLang(l.code)}
+                  className={cn(
+                    "rounded-lg border px-1 py-1.5 text-xs font-semibold transition",
+                    l.code === lang ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:bg-surface-2 hover:text-text",
+                  )}
+                >
+                  {l.short}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Button variant="secondary" className="w-full" icon={theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />} onClick={toggle}>
+            {t("shell.theme")}
+          </Button>
           {canTest && <TestModeSwitch />}
           <Button variant="secondary" className="w-full" icon={<LogOut className="size-4" />} onClick={() => signOutAll()}>
             {t("shell.signOut")}
@@ -176,7 +217,6 @@ function ProfileMenu() {
 /** Master panel layout — project shell (AppShell) sarkhach, pan Multisarv level che menus. */
 export function MasterShell() {
   const company = useCompany();
-  const { theme, toggle } = useTheme();
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
   const pageLabel = matchNav(FLAT_NAV, location.pathname)?.label;
@@ -212,10 +252,6 @@ export function MasterShell() {
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <MessagesButton />
               <CoreNotificationBell />
-              <LanguageMenu />
-              <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
-                {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-              </Button>
               <ProfileMenu />
             </div>
           </header>

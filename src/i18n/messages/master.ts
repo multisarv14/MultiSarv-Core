@@ -9,6 +9,8 @@ export const master = defineMessages({
   "master.nav.tickets": { en: "Tickets", hi: "टिकट", mr: "तिकिटे", gu: "ટિકિટ" },
   "master.nav.finance": { en: "Finance", hi: "फ़ाइनेंस", mr: "फायनान्स", gu: "ફાઇનાન્સ" },
   "master.nav.companyGroup": { en: "Company", hi: "कंपनी", mr: "कंपनी", gu: "કંપની" },
+  "master.nav.general": { en: "General", hi: "सामान्य", mr: "सर्वसाधारण", gu: "સામાન્ય" },
+  "master.nav.usersAccess": { en: "Users & Access", hi: "यूज़र्स और एक्सेस", mr: "युजर्स आणि ॲक्सेस", gu: "યુઝર્સ અને ઍક્સેસ" },
   "master.nav.brand": { en: "Brand & Logo", hi: "ब्रांड और लोगो", mr: "ब्रँड आणि लोगो", gu: "બ્રાન્ડ અને લોગો" },
   "master.profile": { en: "Profile", hi: "प्रोफ़ाइल", mr: "प्रोफाइल", gu: "પ્રોફાઇલ" },
   "master.sendNotice": { en: "Send a notification", hi: "नोटिफ़िकेशन भेजें", mr: "नोटिफिकेशन पाठवा", gu: "નોટિફિકેશન મોકલો" },

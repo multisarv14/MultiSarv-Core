@@ -85,6 +85,8 @@ const Chat = page(() => import("./pages/master/Chat"), "Chat");
 const Roles = page(() => import("./pages/master/Roles"), "Roles");
 const CoreNotifications = page(() => import("./pages/master/Notifications"), "Notifications");
 const Ceo = page(() => import("./pages/master/Ceo"), "Ceo");
+const SarviSettings = page(() => import("./pages/master/Ceo"), "SarviSettings");
+const GeneralSettings = page(() => import("./pages/master/GeneralSettings"), "GeneralSettings");
 const CeoLearned = page(() => import("./pages/master/CeoLearned"), "CeoLearned");
 const MarketingAccounts = page(() => import("./pages/master/marketing/Accounts"), "MarketingAccounts");
 const MarketingSettings = page(() => import("./pages/master/marketing/Settings"), "MarketingSettingsPage");
@@ -119,6 +121,15 @@ const router = createBrowserRouter([
               { path: "/client-tickets/:ticketId", element: <ClientTicketDetail /> },
             ],
           },
+          // Company group — direct URL is checked too (server callables check again).
+          {
+            element: <RequireModule module="companyProfile" />,
+            children: [{ path: "/corporate/company", element: <CorporateSection /> }],
+          },
+          {
+            element: <RequireModule module="directors" />,
+            children: [{ path: "/corporate/directors", element: <CorporateSection /> }],
+          },
           {
             element: <RequireModule module="devTickets" />,
             children: [
@@ -145,7 +156,10 @@ const router = createBrowserRouter([
               { path: "/invoicing", element: <Invoicing /> },
               { path: "/receipts", element: <Receipts /> },
               { path: "/accounts", element: <Accounts /> },
-              { path: "/settings", element: <Navigate to="/settings/company" replace /> },
+              { path: "/settings", element: <Navigate to="/settings/general" replace /> },
+              { path: "/settings/general", element: <GeneralSettings /> },
+              { path: "/settings/sarvi", element: <SarviSettings /> },
+              { path: "/settings/marketing", element: <MarketingSettings /> },
               { path: "/settings/company", element: <CompanyProfile /> },
               { path: "/settings/users", element: <AdminUsers /> },
               { path: "/settings/access", element: <ModuleAccess /> },

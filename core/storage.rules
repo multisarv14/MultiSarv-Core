@@ -40,9 +40,19 @@ service firebase.storage {
     // Corporate Affairs — corporate/{kind}/{recordId}/{file}: record asel tarach upload,
     // 25 MB paryant (functions `MAX_FILE_MB`), documents / images. Record la jodne
     // (`corpAttach`), kadhne (`corpDetach`) ani pratyek ughadne (`corpFileOpen`) audit hote.
+    // Company group (Module Access): only the kinds company -> companyProfile and directors -> directors
+    // can be opened by a non-super user; default is no access. All other kinds stay super admin only.
+    function corpModulePerm(kind, perm) {
+      let me = firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
+      return request.auth != null
+        && me.get('active', false) == true
+        && ((kind == 'company' && me.get('modules', {}).get('companyProfile', []).hasAny([perm]))
+          || (kind == 'directors' && me.get('modules', {}).get('directors', []).hasAny([perm])));
+    }
+
     match /corporate/{kind}/{recordId}/{fileName} {
-      allow read: if isSuper();
-      allow create: if isSuper()
+      allow read: if isSuper() || corpModulePerm(kind, 'view');
+      allow create: if (isSuper() || corpModulePerm(kind, 'edit'))
         && firestore.exists(/databases/(default)/documents/$('corp_' + kind)/$(recordId))
         && request.resource.size > 0
         && request.resource.size <= 25 * 1024 * 1024

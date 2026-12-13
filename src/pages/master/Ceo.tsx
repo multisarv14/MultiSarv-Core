@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   ArrowUp,
   Bot,
   Brain,
@@ -15,9 +16,7 @@ import {
   Layers,
   Monitor,
   MoreHorizontal,
-  PanelLeft,
   Paperclip,
-  Plus,
   Rocket,
   Search,
   Send,
@@ -29,7 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -66,7 +65,7 @@ import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
-import { Badge, Button, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
+import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -94,8 +93,21 @@ const StatusBadge = ({ status }: { status: CeoStatus }) => (
 
 const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status);
 
-/** Claude plan usage — 5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
-function UsageRows({ usage }: { usage: CeoUsage | null }) {
+/** Phone width (below Tailwind `md`, same breakpoint as the chat drawer classes). */
+function usePhone() {
+  return useSyncExternalStore(
+    (cb) => {
+      const m = matchMedia("(max-width: 767px)");
+      m.addEventListener("change", cb);
+      return () => m.removeEventListener("change", cb);
+    },
+    () => matchMedia("(max-width: 767px)").matches,
+    () => false,
+  );
+}
+
+/** Claude plan usage —5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
+function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude?: ReturnType<typeof useCeoClaude>; detailed?: boolean }) {
   // One short line per window: "5h  99% · resets 9:30 pm IST". Missing values stay "Not reported".
   const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => {
     // The reset time already passed → the percentage belongs to a finished window, so mark it as an old reading.
@@ -117,8 +129,19 @@ function UsageRows({ usage }: { usage: CeoUsage | null }) {
   if (!usage) return <p className="text-xs text-muted">{t("ceo.usage.notReported")}</p>;
   return (
     <div className="space-y-1 text-[11px] text-muted">
+      {detailed && (
+        <div className="flex items-baseline justify-between gap-2">
+          <span>{t("ceo.usage.account")}</span>
+          {/* Claude does not report an account name; show only what we really know (type + last 4 of the saved key). */}
+          <span className="min-w-0 truncate text-right">
+            {claude?.hasKey ? `${t(claude.kind === "subscription" ? "ceo.claude.kindSubscription" : "ceo.claude.kindApiKey")} …${claude.last4}` : t("ceo.usage.accountNone")}
+          </span>
+        </div>
+      )}
       {row("ceo.usage.fiveHour", usage.fiveHour)}
       {row("ceo.usage.weekly", usage.sevenDay)}
+      <p>{usage.updatedAt ? t("ceo.usage.updated", { when: dateTime(usage.updatedAt) }) : t("ceo.usage.neverUpdated")}</p>
+      {detailed && <p>{t("ceo.usage.noRefresh")}</p>}
     </div>
   );
 }
@@ -199,11 +222,21 @@ export function Ceo() {
   const selectedId = params.get("task");
   const selected = tasks?.find((x) => x.id === selectedId) ?? null;
   const navigate = useNavigate();
-  const [open, setOpen] = useState<"add" | "new" | "settings" | null>(null);
+  const [open, setOpen] = useState<"new" | null>(null);
   const [history, setHistory] = useState(false);
+  // Phone: the task list is the first screen; a task (or a new chat) opens on tap and "Back" returns to the list.
+  const phone = usePhone();
+  const [composing, setComposing] = useState(false);
+  const listFirst = phone && !selectedId && !composing;
   const select = (id: string | null) => {
     setHistory(false);
+    setComposing(false);
     setParams(id ? { task: id } : {}, { replace: !id });
+  };
+  const backToList = () => {
+    setComposing(false);
+    setHistory(false);
+    setParams({});
   };
   const close = () => setOpen(null);
   const sent = (id: string) => {
@@ -218,16 +251,7 @@ export function Ceo() {
       <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
         <Brain className="size-4" />
       </Button>
-      <Button icon={<Plus className="size-4" />} onClick={() => setOpen("add")}>
-        {t("ceo.projects.add")}
-      </Button>
-      <Button variant="primary" icon={<Sparkles className="size-4" />} onClick={() => setOpen("new")}>
-        {t("ceo.projects.new")}
-      </Button>
-      <Button variant="ghost" size="icon" title={t("ceo.settings")} aria-label={t("ceo.settings")} onClick={() => setOpen("settings")} className="relative">
-        <Settings className="size-4" />
-        {noKey && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500" />}
-      </Button>
+      {/* "New project" is removed from here and "Add existing repo" lives in Projects. Settings → Sarvi holds the Claude account. */}
     </>
   );
   // Phone var header madhe jaga nahi — chat chya patti madhe "⋯" menu.
@@ -235,10 +259,8 @@ export function Ceo() {
     <MoreMenu
       dot={noKey}
       items={[
-        { icon: <Sparkles className="size-4" />, label: t("ceo.projects.new"), onClick: () => setOpen("new") },
-        { icon: <Plus className="size-4" />, label: t("ceo.projects.add"), onClick: () => setOpen("add") },
         { icon: <Brain className="size-4" />, label: t("ceo.lessons.title"), onClick: () => navigate("/ceo/learned") },
-        { icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => setOpen("settings"), dot: noKey },
+        { icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => navigate("/settings/sarvi"), dot: noKey },
       ]}
     />
   );
@@ -265,12 +287,16 @@ export function Ceo() {
         <aside
           className={cn(
             "absolute inset-y-0 left-0 z-20 flex w-72 max-w-[85%] flex-col border-r border-border bg-surface-2 transition-transform duration-300 ease-out md:static md:translate-x-0 md:bg-surface-2/50",
-            history ? "translate-x-0 shadow-pop" : "-translate-x-full",
+            listFirst && "w-full max-w-full",
+            history || listFirst ? "translate-x-0 shadow-pop" : "-translate-x-full",
           )}
         >
           <ChatList
-            onNew={() => select(null)}
-            onClose={() => setHistory(false)}
+            onNew={() => {
+              select(null);
+              setComposing(true);
+            }}
+            onClose={backToList}
             tasks={tasks}
             projects={projects ?? []}
             selectedId={selectedId}
@@ -287,9 +313,9 @@ export function Ceo() {
         </aside>
         <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
 
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section className={cn("flex min-w-0 flex-1 flex-col", listFirst && "hidden")}>
           {selected ? (
-            <TaskChat key={selected.id} task={selected} projects={projects ?? []} onHistory={() => setHistory(true)} more={more} />
+            <TaskChat key={selected.id} task={selected} projects={projects ?? []} onHistory={backToList} more={more} />
           ) : selectedId && !tasks ? (
             <div className="flex flex-1 items-center justify-center">
               <Spinner />
@@ -300,19 +326,24 @@ export function Ceo() {
               defaultProject={filters.project && filters.project !== NO_PROJECT ? filters.project : ""}
               noKey={noKey}
               onSent={select}
-              onHistory={() => setHistory(true)}
-              onSettings={() => setOpen("settings")}
+              onHistory={backToList}
+              onSettings={() => navigate("/settings/sarvi")}
               more={more}
             />
           )}
         </section>
       </div>
 
-      {open === "add" && <AddProjectModal onClose={close} onSent={sent} />}
       {open === "new" && <NewProjectModal onClose={close} onSent={sent} />}
-      {open === "settings" && <SettingsModal claude={claude} usage={usage} onClose={close} />}
     </>
   );
+}
+
+/** Settings → Sarvi: Claude account, key and usage (moved here from the gear on the Sarvi page). */
+export function SarviSettings() {
+  const claude = useCeoClaude();
+  const usage = useCeoUsage();
+  return <SettingsModal claude={claude} usage={usage} onClose={() => {}} inline />;
 }
 
 /** Phone var "⋯" — New project, Add repo, niyam, Settings. */
@@ -355,7 +386,7 @@ function MoreMenu({ items, dot }: { items: { icon: ReactNode; label: string; onC
 }
 
 /** Settings — agent cha Claude account (API key kinva subscription token). Lihita yete, parat disat nahi. */
-function SettingsModal({ claude, usage, onClose }: { claude: ReturnType<typeof useCeoClaude>; usage: CeoUsage | null; onClose: () => void }) {
+function SettingsModal({ claude, usage, onClose, inline }: { claude: ReturnType<typeof useCeoClaude>; usage: CeoUsage | null; onClose: () => void; inline?: boolean }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [key, setKey] = useState("");
@@ -387,9 +418,18 @@ function SettingsModal({ claude, usage, onClose }: { claude: ReturnType<typeof u
       },
     );
 
+  const Shell = ({ children }: { children: ReactNode }) =>
+    inline ? (
+      <Card className="p-5">{children}</Card>
+    ) : (
+      <Modal open={!keyOpen && !removeOpen} onClose={onClose} title={t("ceo.settings")} description={t("ceo.settingsBody")}>
+        {children}
+      </Modal>
+    );
+
   return (
     <>
-      <Modal open={!keyOpen && !removeOpen} onClose={onClose} title={t("ceo.settings")} description={t("ceo.settingsBody")}>
+      <Shell>
         <div className="space-y-3">
           <p className="flex items-center gap-2 text-sm font-semibold">
             <KeyRound className="size-4 text-muted" /> {t("ceo.claude.title")}
@@ -426,12 +466,12 @@ function SettingsModal({ claude, usage, onClose }: { claude: ReturnType<typeof u
               )}
               <div className="space-y-1">
                 <p className="text-xs font-semibold">{t("ceo.usage.title")}</p>
-                <UsageRows usage={usage ?? null} />
+                <UsageRows usage={usage ?? null} claude={claude} detailed />
               </div>
             </div>
           )}
         </div>
-      </Modal>
+      </Shell>
 
       <Modal
         open={keyOpen}
@@ -498,7 +538,7 @@ const KIND_ICON: Record<CeoNewKind, ReactNode> = {
   webMobile: <Layers className="size-5" />,
 };
 
-function AddProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id: string) => void }) {
+export function AddProjectModal({ onClose, onSent }: { onClose: () => void; onSent: (id: string) => void }) {
   const [repos, setRepos] = useState<CeoRepo[] | null>(null);
   const [github, setGithub] = useState("");
   const [branch, setBranch] = useState("");
@@ -904,8 +944,8 @@ function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void
         !desktop && !more && "md:hidden",
       )}
     >
-      <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t("ceo.chats")} onClick={onHistory}>
-        <PanelLeft className="size-4" />
+      <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t("ceo.backToList")} title={t("ceo.backToList")} onClick={onHistory}>
+        <ArrowLeft className="size-4" />
       </Button>
       <div className="min-w-0 flex-1">{children}</div>
       {more}
@@ -1141,11 +1181,12 @@ function ChatList({
           onClick={() => onSelect(task.id)}
           title={task.command}
         >
-          <p className="truncate text-[13px] leading-snug">{task.command}</p>
-          <p className="flex items-center gap-1 text-[11px] leading-snug text-muted">
+          <p className="line-clamp-2 text-[13px] leading-snug break-words">{task.command}</p>
+          <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
+          <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
-            <span className="truncate">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</span>
-            <span className="shrink-0">· {ago(task.createdAt)}</span>
+            <span className={cn("truncate font-medium", TEXT[STATUS_TONE[task.status]])}>{t(`ceo.status.${task.status}` as MsgKey)}</span>
+            <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>
         <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
@@ -1375,6 +1416,17 @@ function ChatList({
 
 const iconBtn = "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition";
 const idleBtn = "border-border bg-surface text-fg hover:border-accent/60";
+
+const TEXT: Record<Tone, string> = {
+  neutral: "text-muted",
+  accent: "text-accent",
+  green: "text-emerald-600",
+  amber: "text-amber-600",
+  red: "text-rose-600",
+  blue: "text-sky-600",
+  violet: "text-violet-600",
+  cyan: "text-cyan-600",
+};
 
 const DOT: Record<Tone, string> = {
   neutral: "bg-muted",
