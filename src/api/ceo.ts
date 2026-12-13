@@ -20,7 +20,23 @@ export type CeoStatus =
   | "waitingLimit"
   | "done";
 
-export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile";
+export type CeoAction = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+
+/** Models / effort levels Sarvi accepts (server + runner use the same lists). `null` = Claude Code's own default. */
+export const CEO_MODELS = [
+  { id: "sonnet", label: "Sonnet" },
+  { id: "opus", label: "Opus" },
+  { id: "fable", label: "Fable" },
+] as const;
+export const CEO_EFFORTS = [
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+] as const;
+export interface CeoPick {
+  model: string | null;
+  effort: string | null;
+}
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];
@@ -44,6 +60,13 @@ export interface CeoTask {
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
   costUsd: number | null;
+  /** Panel choices for the run (`null` = default). */
+  model: string | null;
+  effort: string | null;
+  /** Model name Claude reported for the last run (display only; may be null). */
+  modelUsed: string | null;
+  /** Stop button pressed, the runner has not ended the run yet. */
+  stopRequested: boolean;
   status: CeoStatus;
   /** Cloud job ne ajun uchalli nahi. */
   waiting: boolean;
@@ -92,6 +115,10 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
+  model: str(d.model),
+  effort: str(d.effort),
+  modelUsed: str(d.modelUsed),
+  stopRequested: d.stopRequested === true,
   waiting: d.needsRunner === true,
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),
@@ -211,8 +238,8 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand =(command: string, projectId: string | null, files: CeoFile[] = []) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }) });
+export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick) =>
+  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;
@@ -241,7 +268,7 @@ export async function ceoFileUrl(path: string) {
   return getDownloadURL(ref(storage, path));
 }
 
-export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[] } = {}) =>
+export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */

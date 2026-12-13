@@ -14,6 +14,7 @@ import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
+import 'pick_chips.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
 /// Web `src/pages/master/Ceo.tsx` sarkhech. Claude key ani navin project web Settings madhun.
@@ -417,7 +418,22 @@ class _Composer extends StatefulWidget {
     this.enabled = true,
     this.blocked = false,
     this.leading,
+    this.tools,
+    this.onStop,
+    this.stopping = false,
+    this.queueMode = false,
   });
+
+  /// Model + effort chips, shown on their own row under the text so a phone never overlaps.
+  final Widget? tools;
+
+  /// Set while Sarvi works: shows a real Stop button.
+  final VoidCallback? onStop;
+  final bool stopping;
+
+  /// Sarvi is busy: the send arrow queues the message and it goes out when the run ends.
+  final bool queueMode;
+
   /// Cannot send yet (e.g. no project chosen).
   final bool blocked;
   final TextEditingController controller;
@@ -532,6 +548,23 @@ class _ComposerState extends State<_Composer> {
                 ),
                 MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
                 Expanded(child: widget.leading ?? const SizedBox()),
+                if (widget.onStop != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: SizedBox(
+                      width: 38,
+                      height: 38,
+                      child: IconButton.filled(
+                        tooltip: 'Stop',
+                        padding: EdgeInsets.zero,
+                        style: IconButton.styleFrom(backgroundColor: Colors.red, disabledBackgroundColor: Colors.red.withValues(alpha: .4)),
+                        onPressed: widget.stopping ? null : widget.onStop,
+                        icon: widget.stopping
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.stop_rounded, size: 20, color: Colors.white),
+                      ),
+                    ),
+                  ),
                 ValueListenableBuilder(
                   valueListenable: widget.controller,
                   builder: (_, v, _) {
@@ -548,7 +581,7 @@ class _ComposerState extends State<_Composer> {
                           onPressed: ok ? widget.onSend : null,
                           icon: widget.sending
                               ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : Icon(Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
+                              : Icon(widget.queueMode ? Icons.schedule_send_rounded : Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
                         ),
                       ),
                     );
@@ -556,6 +589,11 @@ class _ComposerState extends State<_Composer> {
                 ),
               ],
             ),
+            if (widget.tools != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 0, 0),
+                child: Align(alignment: Alignment.centerLeft, child: widget.tools),
+              ),
           ],
         ),
       ),
@@ -700,6 +738,7 @@ class _NewChat extends StatefulWidget {
 
 class _NewChatState extends State<_NewChat> {
   final _text = TextEditingController();
+  final _pick = CeoPick();
   String? _project;
   String? _sending;
   List<CeoDraft> _drafts = const [];
@@ -707,6 +746,7 @@ class _NewChatState extends State<_NewChat> {
   @override
   void dispose() {
     _text.dispose();
+    _pick.dispose();
     super.dispose();
   }
 
@@ -714,7 +754,7 @@ class _NewChatState extends State<_NewChat> {
     setState(() => _sending = _text.text.trim());
     try {
       final files = await widget.repo.upload(_drafts);
-      final id = await widget.repo.send(_text.text.trim(), _project, files: files);
+      final id = await widget.repo.send(_text.text.trim(), _project, files: files, model: _pick.model, effort: _pick.effort);
       _text.clear();
       _drafts = const [];
       widget.onSent(id);
@@ -799,6 +839,7 @@ class _NewChatState extends State<_NewChat> {
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
+          tools: PickChips(pick: _pick, enabled: sending == null),
           leading: Align(
             alignment: Alignment.centerLeft,
             child: Container(
@@ -843,6 +884,11 @@ class _TaskChatState extends State<_TaskChat> {
   List<CeoChange> _changes = const [];
   String? _acting;
   List<CeoDraft> _drafts = const [];
+  final _pick = CeoPick();
+
+  /// Message typed while Sarvi works. Held on this screen only; it goes out when the run ends.
+  String? _queued;
+  List<CeoDraft> _queuedDrafts = const [];
 
   @override
   void initState() {
@@ -860,6 +906,26 @@ class _TaskChatState extends State<_TaskChat> {
   void didUpdateWidget(_TaskChat old) {
     super.didUpdateWidget(old);
     if (old.task.progress != widget.task.progress) _toEnd();
+    _flushQueue();
+  }
+
+  /// Run finished and changes are allowed again: send the queued message now.
+  void _flushQueue() {
+    final q = _queued;
+    if (q == null || _acting != null || !widget.task.canChange) return;
+    _queued = null;
+    _drafts = _queuedDrafts;
+    _queuedDrafts = const [];
+    _act('changes', text: q);
+  }
+
+  void _queueMessage() {
+    setState(() {
+      _queued = _text.text.trim();
+      _queuedDrafts = _drafts;
+      _text.clear();
+      _drafts = const [];
+    });
   }
 
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -872,6 +938,7 @@ class _TaskChatState extends State<_TaskChat> {
     _changesSub?.cancel();
     _text.dispose();
     _scroll.dispose();
+    _pick.dispose();
     super.dispose();
   }
 
@@ -881,7 +948,15 @@ class _TaskChatState extends State<_TaskChat> {
     setState(() => _acting = action);
     try {
       final files = action == 'changes' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
-      await widget.repo.action(widget.task.id, action, text: text, projectId: projectId, files: files);
+      await widget.repo.action(
+        widget.task.id,
+        action,
+        text: text,
+        projectId: projectId,
+        files: files,
+        model: action == 'changes' ? _pick.model : null,
+        effort: action == 'changes' ? _pick.effort : null,
+      );
       if (action == 'changes') {
         _text.clear();
         _drafts = const [];
@@ -1086,17 +1161,43 @@ class _TaskChatState extends State<_TaskChat> {
               child: Wrap(spacing: 8, runSpacing: 8, children: actions),
             ),
           ),
+        if (_queued != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Row(
+              children: [
+                const Icon(Icons.schedule_send_rounded, size: 16),
+                const SizedBox(width: 6),
+                Expanded(child: Text('Queued: $_queued', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                IconButton(
+                  tooltip: 'Remove queued message',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    _text.text = _queued ?? '';
+                    _drafts = _queuedDrafts;
+                    _queued = null;
+                    _queuedDrafts = const [];
+                  }),
+                  icon: const Icon(Icons.close, size: 16),
+                ),
+              ],
+            ),
+          ),
         _Composer(
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: task.canChange,
+          enabled: (task.canChange || task.busy) && _queued == null,
+          queueMode: !task.canChange,
           sending: _acting == 'changes',
-          onSend: () => _act('changes', text: _text.text.trim()),
+          tools: PickChips(pick: _pick, usedModel: task.modelUsed),
+          onStop: task.stoppable ? () => _act('stop') : null,
+          stopping: _acting == 'stop' || task.stopRequested,
+          onSend: task.canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage,
           hint: task.canChange
               ? 'What else should change?'
               : task.busy
-              ? 'Sarvi is working…'
+              ? 'Sarvi is working… type your next message'
               : task.status == 'needsProject'
               ? 'Choose a project above'
               : task.status == 'waitingLimit'

@@ -30,10 +30,20 @@ const ALLOWED = [
 ];
 const DENIED = ["Bash(git push:*)", "Bash(git commit:*)", "Bash(git merge:*)", "Bash(firebase:*)", "Bash(rm -rf:*)"];
 
-async function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void) {
+/** Model aliases the panel may choose (`claude --help` lists the aliases fable / opus / sonnet). Anything else is ignored. */
+export const MODELS = ["sonnet", "opus", "fable"] as const;
+/** Effort levels offered in the panel; the CLI also knows xhigh / max (`claude --effort`). */
+export const EFFORTS = ["low", "medium", "high"] as const;
+const pick = <T extends string>(v: unknown, list: readonly T[]): T | undefined => (list.includes(v as T) ? (v as T) : undefined);
+
+async function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void, signal?: AbortSignal) {
   const env = await claudeEnv();
   return new Promise<number>((resolve) => {
     const p = spawn(CLAUDE, args, { cwd, env });
+    // Stop button: kill the process; the caller sees `signal.aborted`.
+    const stop = () => p.kill("SIGTERM");
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
     let buf = "";
     let err = "";
     p.stdout.on("data", (chunk: Buffer) => {
@@ -48,6 +58,7 @@ async function spawnClaude(args: string[], cwd: string, input: string, onLine: (
       resolve(127);
     });
     p.on("close", (code) => {
+      signal?.removeEventListener("abort", stop);
       if (buf.trim()) onLine(buf);
       if (code && err) console.error(err);
       resolve(code ?? 1);
@@ -82,6 +93,10 @@ export interface AgentResult {
   ok: boolean;
   /** Claude stopped because the plan's usage limit was reached. `resetsAt` only if Claude reported it (never guessed). */
   limit?: { resetsAt: Date | null };
+  /** The Stop button killed this run. */
+  stopped?: boolean;
+  /** Model name Claude reported in its `system`/`init` event (field name unverified — `null` if not seen). */
+  model?: string | null;
 }
 
 /**
@@ -156,7 +171,14 @@ export async function runAgent(opts: {
   onProgress: (line: string) => void;
   /** Every Edit / Write the agent makes — the panel shows these live ("which file, how many lines"). */
   onEdit?: (e: AgentEdit) => void;
+  /** Panel choices (model alias / effort). Unknown values are ignored → Claude Code's own default. */
+  model?: string | null;
+  effort?: string | null;
+  /** Aborted by the Stop button. */
+  signal?: AbortSignal;
 }): Promise<AgentResult> {
+  const model = pick(opts.model, MODELS) ?? MODEL;
+  const effort = pick(opts.effort, EFFORTS);
   const args = [
     "-p",
     "--output-format", "stream-json",
@@ -166,17 +188,20 @@ export async function runAgent(opts: {
     "--disallowedTools", DENIED.join(","),
     "--append-system-prompt", opts.system,
     ...(opts.resume ? ["--resume", opts.sessionId] : ["--session-id", opts.sessionId]),
-    ...(MODEL ? ["--model", MODEL] : []),
+    ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
   ];
   let result: AgentResult = { text: "", ok: false };
   let rejected: RateLimitInfo | null = null;
+  let seenModel: string | null = null;
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
-    let ev: { type?: string; message?: { content?: unknown[] }; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
+    let ev: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown[] }; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
     try {
       ev = JSON.parse(line);
     } catch {
       return;
     }
+    if (ev.type === "system" && ev.subtype === "init" && typeof ev.model === "string") seenModel = ev.model;
     if (ev.type === "assistant") {
       for (const b of (ev.message?.content ?? []) as Parameters<typeof describe>[0][]) {
         const d = describe(b, opts.cwd);
@@ -189,8 +214,13 @@ export async function runAgent(opts: {
       void saveUsage(ev.rate_limit_info);
       if (ev.rate_limit_info.status === "rejected") rejected = ev.rate_limit_info;
     }
-  });
+  }, opts.signal);
   if (code !== 0 && result.ok) result.ok = false;
+  result.model = seenModel;
+  if (opts.signal?.aborted) {
+    result.stopped = true;
+    return result;
+  }
   result.limit = limitFrom(rejected, result.text, result.ok);
   return result;
 }

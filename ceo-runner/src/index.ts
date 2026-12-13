@@ -38,7 +38,11 @@ interface Task {
   spec?: Record<string, unknown>;
   projectId: string | null;
   status: string;
-  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[] } | null;
+  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[]; model?: string | null; effort?: string | null } | null;
+  /** Panel choices for the first run (follow-ups carry their own in `pending`). */
+  model?: string | null;
+  effort?: string | null;
+  stopRequested?: boolean;
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
   sessionId?: string;
@@ -68,7 +72,20 @@ class LimitError extends Error {
   }
 }
 
+/** The Stop button was pressed — the run ends cleanly, nothing is deployed. */
+class StopError extends Error {
+  constructor() {
+    super("Stopped");
+  }
+}
+
 class Ctx {
+  /** Aborted when the panel sets `stopRequested` (Stop button). */
+  readonly abort = new AbortController();
+  /** Throw if Stop was pressed (called between the steps of a run). */
+  checkStop() {
+    if (this.abort.signal.aborted) throw new StopError();
+  }
   /** This run continues a task that waited for a limit reset. */
   resumed = false;
   /** The "continue where you stopped" note was already sent to the agent. */
@@ -130,20 +147,31 @@ async function handle(ref: DocumentReference) {
   if (!task) return;
   const ctx = new Ctx(ref, task);
   console.log(`▶ ${ref.id} ${task.pending?.action ?? task.kind ?? "command"} (${task.projectId ?? "?"})`);
+  // Stop button: the panel sets `stopRequested`; watch the task and kill the running Claude process.
+  if (task.stopRequested === true) ctx.abort.abort();
+  const unwatch = ref.onSnapshot((s) => s.get("stopRequested") === true && ctx.abort.abort(), () => {});
   try {
     if (task.resumeFromLimit) {
       ctx.resumed = true;
       await ctx.set({ resumeFromLimit: false, limitResetAt: null });
     }
+    ctx.checkStop();
     await dispatch(ctx);
   } catch (err) {
     console.error(err);
     ctx.stopLog();
+    if (err instanceof StopError) {
+      // Stopped by you: back to "failed" (so "Send changes" works), no alert, nothing deployed.
+      await ctx.set({ status: "failed", stopped: true, stopRequested: false, progress: null, pending: null });
+      await ctx.say("system", "■ Stopped by you. Nothing was deployed. Your files so far are kept on the task branch — send a message to continue.");
+      return;
+    }
     if (err instanceof LimitError) return onLimit(ctx, err);
     const releasing = ctx.task.pending?.action === "apk" || ctx.task.pending?.action === "live";
     await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null });
     await ctx.say("system", `✘ ${err instanceof Error ? err.message : String(err)}`.slice(0, 4000), { error: true });
   } finally {
+    unwatch();
     ctx.stopLog();
   }
 }
@@ -277,8 +305,13 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
   }
-  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onEdit: ctx.live.add });
-  if (!res.ok && resume && !res.text && !res.limit) {
+  // Panel choices: a follow-up message carries its own model / effort, the first run uses the task's.
+  const model = ctx.task.pending?.model ?? ctx.task.model ?? null;
+  const effort = ctx.task.pending?.effort ?? ctx.task.effort ?? null;
+  const common = { model, effort, signal: ctx.abort.signal };
+  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onEdit: ctx.live.add, ...common });
+  if (res.model) await ctx.set({ modelUsed: res.model }).catch(() => {});
+  if (!res.ok && resume && !res.text && !res.limit && !res.stopped) {
     // Juna session ya Mac var nahi — navin session, mool command sobat.
     const fresh = randomUUID();
     ctx.task.sessionId = fresh;
@@ -291,10 +324,17 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       resume: false,
       onProgress: ctx.log,
       onEdit: ctx.live.add,
+      ...common,
     });
   }
   await ctx.live.flush();
   await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
+  if (res.stopped) {
+    // Keep the half-done work on the task branch (not production), like a limit stop, then end cleanly.
+    await commitAll(dir, "ceo: work in progress (stopped)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    throw new StopError();
+  }
   if (res.limit) {
     // Cloud jobs are throw-away machines: keep the half-done work on the task branch (not production) so the restart finds it.
     await commitAll(dir, "ceo: work in progress (Claude limit)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
@@ -307,19 +347,23 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
 
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
-  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null });
+  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false });
   // New round → the live list starts empty (the final diff of the earlier round is replaced below).
   await clearChanges(ctx.ref).catch(() => {});
   const dir = await taskWorktree(p, ctx.id, ctx.log);
   const attached = await attachFiles(dir, attachments, ctx.log);
   let res = await agent(ctx, p, dir, instruction + attached);
 
+  ctx.checkStop();
   let failed = await runChecks(p, dir, ctx.log);
   for (let i = 0; failed && i < 2; i++) {
+    ctx.checkStop();
     ctx.log("🔁 checks fail — agent sodvat ahe");
     res = await agent(ctx, p, dir, `The checks failed. Fix the cause (do not disable checks):\n\n${failed}`);
+    ctx.checkStop();
     failed = await runChecks(p, dir, ctx.log);
   }
+  ctx.checkStop();
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
 
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);

@@ -24,6 +24,7 @@ import {
   Settings,
   Smartphone,
   Sparkles,
+  Square,
   SquarePen,
   Trash2,
   X,
@@ -64,6 +65,7 @@ import { useWide } from "@/components/layout/PageTitle";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
+import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
 import { Badge, Button, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
@@ -737,7 +739,18 @@ function ChatInput({
   drafts,
   autoFocus,
   blocked,
+  tools,
+  onStop,
+  stopping,
+  queueMode,
 }: {
+  /** Model + effort chips (second line on a phone). */
+  tools?: ReactNode;
+  /** Sarvi is working: shows the Stop button. */
+  onStop?: () => void;
+  stopping?: boolean;
+  /** Sarvi is working: the arrow queues the message instead of sending it now. */
+  queueMode?: boolean;
   /** Cannot send yet (e.g. no project chosen). */
   blocked?: boolean;
   value: string;
@@ -818,7 +831,7 @@ function ChatInput({
           }}
           className="block max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
         />
-        <div className="flex items-center gap-1.5 px-2.5 pb-2.5">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-2.5 pb-2.5">
           <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
           <button
             type="button"
@@ -831,10 +844,25 @@ function ChatInput({
             <Paperclip className="size-4" />
           </button>
           <div className="min-w-0 flex-1">{left}</div>
+          {tools && <div className="order-last w-full min-w-0 sm:order-none sm:w-auto">{tools}</div>}
+          <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
+          {onStop && (
+            <button
+              type="button"
+              aria-label={t("ceo.stop")}
+              title={stopping ? t("ceo.stopping") : t("ceo.stop")}
+              disabled={stopping}
+              onClick={onStop}
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 dark:text-rose-400"
+            >
+              {stopping ? <Spinner className="size-3.5 text-current" /> : <Square className="size-3 fill-current" />}
+              {stopping ? t("ceo.stopping") : t("ceo.stop")}
+            </button>
+          )}
           <button
             type="button"
-            aria-label={t("ceo.send")}
-            title={t("ceo.send")}
+            aria-label={queueMode ? t("ceo.queue") : t("ceo.send")}
+            title={queueMode ? t("ceo.queue") : t("ceo.send")}
             disabled={!ok || sending}
             onClick={onSend}
             className={cn(
@@ -909,13 +937,14 @@ function NewChat({
   useEffect(() => setProjectId(defaultProject), [defaultProject]);
   const [sending, setSending] = useState<string | null>(null);
   const drafts = useDrafts();
+  const [pick, setPick] = usePick();
 
   const send = async () => {
     const text = command.trim();
     setSending(text);
     try {
       const files = drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
-      const r = await sendCeoCommand(text, projectId || null, files);
+      const r = await sendCeoCommand(text, projectId || null, files, pick);
       setCommand("");
       drafts.clear();
       onSent(r.id);
@@ -973,6 +1002,7 @@ function NewChat({
         autoFocus
         blocked={!projectId}
         placeholder={t("ceo.placeholder")}
+        tools={<PickChips pick={pick} onChange={setPick} />}
         left={
           <select
             value={projectId}
@@ -1452,19 +1482,27 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
   const drafts = useDrafts();
+  const [pick, setPick] = usePick();
+  // Next message typed while Sarvi works — kept here (this tab) and sent when the run finishes.
+  const [queued, setQueued] = useState<{ text: string; files: File[] } | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [events?.length, task.progress]);
 
-  const act = async (action: CeoAction, extra: { text?: string; projectId?: string } = {}) => {
+  const act = async (action: CeoAction, extra: { text?: string; projectId?: string } = {}, queuedFiles?: File[]) => {
     setActing(action);
     try {
-      const files = action === "changes" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
-      await ceoAction(task.id, action, { ...extra, ...(files.length && { files }) });
+      const picked = queuedFiles ?? drafts.drafts.map((d) => d.file);
+      const files = action === "changes" && picked.length ? await uploadCeoFiles(picked) : [];
+      await ceoAction(task.id, action, {
+        ...extra,
+        ...(files.length && { files }),
+        ...(action === "changes" && { ...(pick.model && { model: pick.model }), ...(pick.effort && { effort: pick.effort }) }),
+      });
       setConfirm(null);
-      if (action === "changes") {
+      if (action === "changes" && !queuedFiles) {
         setChanges("");
         drafts.clear();
       }
@@ -1475,7 +1513,25 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     }
   };
 
+  // Stop only exists for a normal command that is routing / working (the server checks the same).
+  const stoppable = task.kind === "command" && ["routing", "working"].includes(task.status);
+  const typing = stoppable || (!busy && ["preview", "failed", "deployed"].includes(task.status));
+  const queue = () => {
+    setQueued({ text: changes.trim(), files: drafts.drafts.map((d) => d.file) });
+    setChanges("");
+    drafts.clear();
+  };
+
   const canChange = !busy && ["preview", "failed", "deployed"].includes(task.status);
+
+  // Run finished → send the queued message once.
+  useEffect(() => {
+    if (!queued || !canChange || acting) return;
+    const q = queued;
+    setQueued(null);
+    void act("changes", { text: q.text }, q.files);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued, canChange, acting]);
   const branch = project?.branch ?? "main";
   const showLinks = (task.previewUrl || task.apkUrl) && ["preview", "deployed"].includes(task.status);
   // Release buttons only while there is something not released yet; otherwise show a status line.
@@ -1651,16 +1707,41 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         </div>
       )}
 
+      {queued && (
+        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-3 pb-2 text-xs sm:px-4">
+          <span className="min-w-0 flex-1 truncate rounded-full border border-border bg-surface-2/60 px-3 py-1.5 text-muted" title={queued.text}>
+            <span className="font-semibold text-text">{t("ceo.queued")}:</span> {queued.text}
+          </span>
+          <button type="button" onClick={() => setQueued(null)} aria-label={t("ceo.queueCancel")} title={t("ceo.queueCancel")} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
       <ChatInput
         value={changes}
         onChange={setChanges}
-        onSend={() => act("changes", { text: changes.trim() })}
+        onSend={() => (canChange ? act("changes", { text: changes.trim() }) : queue())}
         sending={acting === "changes"}
         drafts={drafts}
         autoFocus
-        disabled={!canChange}
+        disabled={!typing}
+        queueMode={!canChange}
+        tools={<PickChips pick={pick} onChange={setPick} usedModel={task.modelUsed} />}
+        onStop={stoppable ? () => act("stop") : undefined}
+        stopping={acting === "stop" || task.stopRequested}
         placeholder={
-          canChange ? t("ceo.changesPlaceholder") : busy ? t("ceo.busyHint") : task.status === "waitingLimit" ? t("ceo.waitLimit.hint") : task.status === "needsProject" ? t("ceo.pickProject") : t("ceo.closedHint")
+          canChange
+            ? t("ceo.changesPlaceholder")
+            : stoppable
+              ? t("ceo.busyQueueHint")
+              : busy
+                ? t("ceo.busyHint")
+                : task.status === "waitingLimit"
+                  ? t("ceo.waitLimit.hint")
+                  : task.status === "needsProject"
+                    ? t("ceo.pickProject")
+                    : t("ceo.closedHint")
         }
       />
 

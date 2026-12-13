@@ -1,0 +1,121 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../app/theme.dart';
+
+/// Models and effort levels Sarvi can pass to the run. Same allow-list as the web box
+/// and the Functions check (core/functions/src/ceo.ts). null = Default (the runner's own).
+const ceoModels = <({String id, String label})>[
+  (id: 'sonnet', label: 'Sonnet'),
+  (id: 'opus', label: 'Opus'),
+  (id: 'fable', label: 'Fable'),
+];
+const ceoEfforts = <({String id, String label})>[
+  (id: 'low', label: 'Low'),
+  (id: 'medium', label: 'Medium'),
+  (id: 'high', label: 'High'),
+];
+
+/// The picked model and effort, kept on the phone between launches.
+class CeoPick extends ChangeNotifier {
+  CeoPick() {
+    _load();
+  }
+  String? model;
+  String? effort;
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    final m = p.getString('sarvi.model');
+    final e = p.getString('sarvi.effort');
+    model = ceoModels.any((x) => x.id == m) ? m : null;
+    effort = ceoEfforts.any((x) => x.id == e) ? e : null;
+    notifyListeners();
+  }
+
+  Future<void> set({String? model, String? effort, bool clearModel = false, bool clearEffort = false}) async {
+    if (model != null || clearModel) this.model = model;
+    if (effort != null || clearEffort) this.effort = effort;
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    this.model == null ? await p.remove('sarvi.model') : await p.setString('sarvi.model', this.model!);
+    this.effort == null ? await p.remove('sarvi.effort') : await p.setString('sarvi.effort', this.effort!);
+  }
+}
+
+/// Two small chips (model, effort). Each opens a menu; "Default" clears the choice.
+class PickChips extends StatelessWidget {
+  const PickChips({super.key, required this.pick, this.usedModel, this.enabled = true});
+  final CeoPick pick;
+  final String? usedModel;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: pick,
+      builder: (context, _) {
+        final m = ceoModels.where((x) => x.id == pick.model).firstOrNull;
+        final e = ceoEfforts.where((x) => x.id == pick.effort).firstOrNull;
+        return Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            _Chip(
+              icon: Icons.memory_rounded,
+              label: m?.label ?? (usedModel ?? 'Default model'),
+              enabled: enabled,
+              options: [for (final x in ceoModels) (id: x.id, label: x.label)],
+              selected: pick.model,
+              onPick: (id) => pick.set(model: id, clearModel: id == null),
+            ),
+            _Chip(
+              icon: Icons.speed_rounded,
+              label: e?.label ?? 'Default effort',
+              enabled: enabled,
+              options: [for (final x in ceoEfforts) (id: x.id, label: x.label)],
+              selected: pick.effort,
+              onPick: (id) => pick.set(effort: id, clearEffort: id == null),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.icon, required this.label, required this.options, required this.selected, required this.onPick, required this.enabled});
+  final IconData icon;
+  final String label;
+  final List<({String id, String label})> options;
+  final String? selected;
+  final ValueChanged<String?> onPick;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      enabled: enabled,
+      tooltip: label,
+      onSelected: (v) => onPick(v == '' ? null : v),
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem(value: '', checked: selected == null, child: const Text('Default')),
+        for (final o in options) CheckedPopupMenuItem(value: o.id, checked: selected == o.id, child: Text(o.label)),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: Wa.muted(context)),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 12, color: Wa.text(context))),
+            Icon(Icons.expand_more_rounded, size: 14, color: Wa.muted(context)),
+          ],
+        ),
+      ),
+    );
+  }
+}

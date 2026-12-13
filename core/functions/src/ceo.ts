@@ -29,7 +29,13 @@ export type CeoStatus =
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile";
+export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+
+/** Model aliases and effort levels the panel may pick (same lists as `ceo-runner/src/claude.ts`; `claude --help` shows the aliases). */
+export const CEO_MODELS = ["sonnet", "opus", "fable"] as const;
+export const CEO_EFFORTS = ["low", "medium", "high"] as const;
+/** Anything not on the list (or empty = "Default") is stored as null → the runner uses Claude Code's own default. */
+const choice = <T extends string>(v: unknown, list: readonly T[]): T | null => (list.includes(v as T) ? (v as T) : null);
 
 /** Konti action kontya status madhun chalte (runner pan hech tapasto). */
 export const ALLOWED: Record<Action, CeoStatus[]> = {
@@ -40,6 +46,8 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   apk: ["deployed"],
   live: ["deployed"],
   cancel: ["waitingLimit"],
+  /** Stop button — only while the agent is working on a normal command. */
+  stop: ["routing", "working"],
   /** Review: put one changed file back to production's version. */
   discardFile: ["preview"],
 };
@@ -110,7 +118,7 @@ function ceoFiles(v: unknown, uid: string): CeoFile[] {
   });
 }
 
-export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown }>(async (req) => {
+export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string }>(async (req) => {
   const by = await requireSuper(req);
   const command = str(req.data.command, "ceoBadCommand", 3, 4000);
   const files = ceoFiles(req.data.files, by.uid);
@@ -120,7 +128,7 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   if (!(await db.collection("ceoProjects").doc(pid!).get()).exists) fail("not-found", "ceoBadProject");
   await requireKey();
   const owner = who(by);
-  const id = await createTask(owner, command, { projectId: pid, files });
+  const id = await createTask(owner, command, { projectId: pid, files, model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS) });
   // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
   try {
     const { raiseTicketForCommand } = await import("./tickets.js");
@@ -153,7 +161,7 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[] },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null },
 ) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
@@ -164,6 +172,9 @@ export async function createTask(
     projectId: extra.projectId ?? null,
     ticketId: extra.ticketId ?? null,
     files: extra.files ?? [],
+    model: extra.model ?? null,
+    effort: extra.effort ?? null,
+    stopRequested: false,
     runner: "cloud",
     status: (extra.kind && extra.kind !== "command" ? "working" : "routing") satisfies CeoStatus,
     ...(extra.kind === "learn" && { costUsd: null }),
@@ -330,7 +341,7 @@ export const ceoKnow = callable<{
   return { id: ref.id };
 });
 
-export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown }>(async (req) => {
+export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown; model?: string; effort?: string }>(async (req) => {
   const by = await requireSuper(req);
   const taskId = str(req.data.taskId, "ceoBadTask", 1, 64);
   const action = req.data.action as Action;
@@ -343,9 +354,31 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     await cancelWait(taskId, by.me.name);
     return { ok: true };
   }
-  await taskAction(taskId, action, text, pid, undefined, files);
+  if (action === "stop") {
+    await requestStop(taskId, by.me.name);
+    return { ok: true };
+  }
+  await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS) } : undefined);
   return { ok: true };
 }, [GITHUB_TOKEN]);
+
+/**
+ * Stop button: ask the runner to kill the running Claude process. The runner watches `stopRequested`, keeps the work
+ * so far on the task branch, and ends the run as "failed" (so a new message can continue). Nothing is deployed.
+ */
+async function requestStop(taskId: string, byName: string) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("not-found", "ceoBadTask");
+    const t = snap.data()!;
+    // Only a normal command that is running; learn / project-setup runs are not stoppable.
+    if (!ALLOWED.stop.includes(t.status) || (t.kind && t.kind !== "command") || t.pending?.action === "approve") fail("failed-precondition", "ceoBadAction");
+    if (t.stopRequested === true) return;
+    tx.update(ref, { stopRequested: true, progress: "■ Stopping…", updatedAt: now() });
+    tx.set(ref.collection("events").doc(), { role: "system", text: `Stop requested by ${byName}.`, at: now() });
+  });
+}
 
 /** Cancel "Waiting for limit reset" — no automatic restart; the chat stays open for "changes". */
 async function cancelWait(taskId: string, byName: string) {
@@ -405,7 +438,15 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
  * Task la action (CEO page kinva ticket varun). Runner kaam karat asel tar `ceoBusy`, status la chalat
  * nasel tar `ceoBadAction`. `byName` — ticket varun ali tar sambhashanat kon.
  */
-export async function taskAction(taskId: string, action: Action, text: string | null, pid: string | null = null, byName?: string, files: CeoFile[] = []) {
+export async function taskAction(
+  taskId: string,
+  action: Action,
+  text: string | null,
+  pid: string | null = null,
+  byName?: string,
+  files: CeoFile[] = [],
+  pick?: { model: string | null; effort: string | null },
+) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await requireKey();
   await db.runTransaction(async (tx) => {
@@ -416,7 +457,8 @@ export async function taskAction(taskId: string, action: Action, text: string | 
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
     if (!ALLOWED[action].includes(t.status)) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, {
-      pending: { action, text, projectId: pid, files },
+      pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort }) },
+      stopRequested: false,
       needsRunner: true,
       runner: "cloud",
       ...(pid && { projectId: pid }),
@@ -456,6 +498,8 @@ export const onCeoTaskUpdated = onDocumentUpdated("ceoTasks/{id}", async (event)
   if (!before || !after) return;
   // "Cancel" on a waiting task also lands on `failed` — the CEO did it, no alert needed.
   if (after.cancelled === true && after.status === "failed" && before.status === "waitingLimit") return;
+  // Stop button — also done by the CEO, no alert.
+  if (after.stopped === true && after.status === "failed" && before.status !== "failed") return;
   // APK / Web live nantar status parat "deployed" — fail zala tar apkUrl / liveAt badalat nahit.
   const released = before.status === "releasing" && after.status === "deployed";
   const wentLive = !!after.liveAt && !(before.liveAt && after.liveAt.isEqual(before.liveAt));

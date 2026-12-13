@@ -63,10 +63,18 @@ class CeoTask {
         final bool b => b,
         _ => null,
       },
+      kind = '${d.data()?['kind'] ?? 'command'}',
+      modelUsed = _str(d.data()?['modelUsed']),
+      stopRequested = d.data()?['stopRequested'] == true,
       createdAt = _when(d.data()?['createdAt']);
 
   final String id;
   final String command;
+  final String kind;
+
+  /// Model name the runner reported (shown only when Default is picked). null = not reported.
+  final String? modelUsed;
+  final bool stopRequested;
   final String? projectId;
   final String status;
   final bool waiting;
@@ -84,6 +92,7 @@ class CeoTask {
   final DateTime? createdAt;
 
   bool get busy => waiting || ceoBusy.contains(status);
+  bool get stoppable => kind == 'command' && const {'routing', 'working'}.contains(status);
   bool get canChange => !busy && const {'preview', 'failed', 'deployed'}.contains(status);
 }
 
@@ -203,20 +212,24 @@ class CeoRepository {
 
   Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
 
-  Future<String> send(String command, String? projectId, {List<CeoFile> files = const []}) async {
+  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoCommand', {
       'command': command,
       'projectId': projectId,
+      'model': ?model,
+      'effort': ?effort,
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
     });
     return '${r['id']}';
   }
 
-  Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const []}) => callCore<Object?>('ceoAction', {
+  Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,
     'action': action,
     'text': ?text,
     'projectId': ?projectId,
+    'model': ?model,
+    'effort': ?effort,
     if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
   });
 }
