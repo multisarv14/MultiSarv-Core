@@ -2,7 +2,7 @@ import { Loader2 } from "lucide-react";
 import { forwardRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
-import { initials } from "@/lib/format";
+import { fmtIsoDate, initials } from "@/lib/format";
 
 // ── Button ────────────────────────────────────────────────────────────
 
@@ -136,6 +136,23 @@ const fieldFor = (className?: string) => (/(^|\s)w-/.test(className ?? "") ? fie
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { icon?: ReactNode }>(
   function Input({ className, icon, ...rest }, ref) {
+    // Date fields: the browser prints dates in its own locale (12/13/2026). Hide that text and show "13 Dec 2026" instead;
+    // clicking anywhere opens the native picker, and the value stays the same yyyy-mm-dd string.
+    if (rest.type === "date" && !icon) {
+      const v = typeof rest.value === "string" ? rest.value : "";
+      const shown = /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtIsoDate(v) : "";
+      return (
+        <div className={cn("relative", className)}>
+          <input
+            ref={ref}
+            className={cn(field, "h-9 w-full pointer-coarse:h-10 [&::-webkit-datetime-edit]:opacity-0")}
+            onClick={(e) => (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.()}
+            {...rest}
+          />
+          <span className={cn("pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm", shown ? "" : "text-muted")}>{shown || "dd Mmm yyyy"}</span>
+        </div>
+      );
+    }
     if (!icon) return <input ref={ref} className={cn(fieldFor(className), "h-9 pointer-coarse:h-10", className)} {...rest} />;
     return (
       <div className="relative">

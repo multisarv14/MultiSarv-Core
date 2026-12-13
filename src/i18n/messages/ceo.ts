@@ -218,6 +218,7 @@ export const ceoMsgs = defineMessages({
   "core.err.ceoNeedProject": { en: "Choose a project before sending.", hi: "भेजने से पहले प्रोजेक्ट चुनें।", mr: "पाठवण्यापूर्वी प्रोजेक्ट निवडा.", gu: "મોકલતા પહેલાં પ્રોજેક્ટ પસંદ કરો." },
   "ceo.usage.used": { en: "{pct}% used", hi: "{pct}% उपयोग", mr: "{pct}% वापरले", gu: "{pct}% વપરાયું" },
   "ceo.usage.notReported": { en: "Not reported yet", hi: "अभी रिपोर्ट नहीं हुआ", mr: "अजून कळवले नाही", gu: "હજી જણાવ્યું નથી" },
+  "ceo.usage.old": { en: "old reading — resets on next run", hi: "पुरानी रीडिंग — अगले रन पर रीसेट", mr: "जुनी नोंद — पुढच्या रनवर रीसेट", gu: "જૂની નોંધ — આગલા રન પર રીસેટ" },
   "ceo.usage.resets": { en: "resets {when}", hi: "रीसेट {when}", mr: "रीसेट {when}", gu: "રીસેટ {when}" },
   "ceo.usage.resetUnknown": { en: "reset time not reported", hi: "रीसेट समय रिपोर्ट नहीं", mr: "रीसेट वेळ कळवली नाही", gu: "રીસેટ સમય જણાવ્યો નથી" },
 

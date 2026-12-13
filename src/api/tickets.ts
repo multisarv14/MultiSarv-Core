@@ -34,6 +34,10 @@ export const KIND_META: Record<TicketKind, { module: ModuleKey; path: string }> 
   dev: { module: "devTickets", path: "/dev-tickets" },
 };
 
+/** Older tickets stored the agent as "CEO Agent" — display label only, stored data is not changed. */
+const sarviLabel = <T extends { uid?: string; name?: string } | null>(p: T): T =>
+  p && p.uid === "ceo-agent" && p.name !== "Sarvi" ? { ...p, name: "Sarvi" } : p;
+
 export interface Person {
   uid: string;
   name: string;
@@ -92,7 +96,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
   raisedBy: d.raisedBy as Person,
-  assignedTo: (d.assignedTo as Person | null) ?? null,
+  assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),
   updatedAt: when(d.updatedAt),
 });
@@ -178,7 +182,7 @@ export function useTicketComments(id: string | undefined): TicketComment[] | nul
               to: x.to,
               mentions: Array.isArray(x.mentions) ? x.mentions : [],
               files: Array.isArray(x.files) ? (x.files as TicketFile[]) : [],
-              by: x.by as Person,
+              by: sarviLabel(x.by as Person)!,
               at: toDate(x.at),
             };
           }),

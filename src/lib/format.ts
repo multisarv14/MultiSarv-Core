@@ -43,11 +43,18 @@ export const num = (n: number | null | undefined) => (n ?? 0).toLocaleString(int
 
 // Every Core date / time is shown in Indian Standard Time (IST), never UTC or the browser's zone.
 const IST = "Asia/Kolkata";
-const dateFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "numeric", month: "short", year: "numeric" }));
+// One date format everywhere: "13 Dec 2026" (2-digit day, short month, full year).
+const dateFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "2-digit", month: "short", year: "numeric" }));
 const dateTimeFmt = memo(
-  (l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }),
+  (l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }),
 );
-const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "numeric", month: "short" }));
+const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "2-digit", month: "short" }));
+
+/** "2026-12-13" (date input / stored day) → "13 Dec 2026". Pure calendar date, no time-zone shift. */
+export const fmtIsoDate = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return dateFmt().format(new Date(Date.UTC(y, m - 1, d, 12)));
+};
 
 export const date = (d: Date | null | undefined) => (d ? dateFmt().format(d) : "—");
 export const dateTime = (d: Date | null | undefined) => (d ? `${dateTimeFmt().format(d)} IST` : "—");

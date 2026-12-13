@@ -33,7 +33,7 @@ import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Label, Segmented, Select, Skeleton, Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
 import { useAdmin, type AdminProfile, type AdminRole } from "@/context/session";
-import { getLang, t, type MsgKey } from "@/i18n";
+import { getLang, t, tMaybe } from "@/i18n";
 import { ago, dateTime, num } from "@/lib/format";
 import { callCore, core, errorMessage } from "@/lib/firebase";
 import { cn, copyText } from "@/lib/utils";
@@ -378,6 +378,9 @@ function ResetPasswordDialog({ target, onClose }: { target: AdminProfile | null;
   );
 }
 
+/** Unknown audit action → readable words ("regMapping" → "reg mapping"), never the raw key. */
+const humanizeAction = (a: string) => a.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+
 function ActivityList({ rows }: { rows: AuditRow[] | null }) {
   if (!rows) return <Skeleton className="h-64 rounded-2xl" />;
   if (rows.length === 0) {
@@ -400,7 +403,7 @@ function ActivityList({ rows }: { rows: AuditRow[] | null }) {
               <div className="min-w-0 flex-1 text-sm">
                 <p>
                   <span className="font-medium">{r.byEmail}</span>{" "}
-                  <span className="text-muted">{t(`access.activity.${r.action}` as MsgKey)}</span>{" "}
+                  <span className="text-muted">{tMaybe(`access.activity.${r.action}`, humanizeAction(r.action))}</span>{" "}
                   <span className="font-medium">{r.targetEmail ?? "—"}</span>
                 </p>
                 <p className="text-[11px] text-muted" title={dateTime(r.at)}>

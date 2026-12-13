@@ -273,6 +273,13 @@ export const projectsMsgs = defineMessages({
   "access.activity.projectConnect": { en: "connected project", hi: "ने प्रोजेक्ट कनेक्ट किया", mr: "यांनी प्रोजेक्ट कनेक्ट केला", gu: "એ પ્રોજેક્ટ કનેક્ટ કર્યો" },
   "access.activity.projectRemove": { en: "removed project", hi: "ने प्रोजेक्ट हटाया", mr: "यांनी प्रोजेक्ट काढला", gu: "એ પ્રોજેક્ટ દૂર કર્યો" },
 
+  "access.activity.regMapping": { en: "changed a registry mapping for", hi: "ने रजिस्ट्री मैपिंग बदली", mr: "यांनी रजिस्ट्री मॅपिंग बदलले", gu: "એ રજિસ્ટ્રી મેપિંગ બદલ્યું" },
+  "access.activity.regTestFailed": { en: "ran a failed integration test for", hi: "का इंटीग्रेशन टेस्ट फेल हुआ", mr: "यांचा इंटिग्रेशन टेस्ट फेल झाला", gu: "નો ઇન્ટિગ્રેશન ટેસ્ટ નિષ્ફળ ગયો" },
+  "access.activity.regDisconnect": { en: "disconnected an integration:", hi: "ने इंटीग्रेशन डिस्कनेक्ट किया", mr: "यांनी इंटिग्रेशन डिस्कनेक्ट केले", gu: "એ ઇન્ટિગ્રેશન ડિસ્કનેક્ટ કર્યું" },
+  "access.activity.regWebhookSecret": { en: "changed a webhook secret for", hi: "ने वेबहुक सीक्रेट बदला", mr: "यांनी वेबहुक सीक्रेट बदलले", gu: "એ વેબહુક સીક્રેટ બદલ્યું" },
+  "access.activity.ggContactEmail": { en: "changed the Garage Guru contact email for", hi: "ने गैराज गुरु संपर्क ईमेल बदला", mr: "यांनी गॅरेज गुरू संपर्क ईमेल बदलला", gu: "એ ગેરેજ ગુરુ સંપર્ક ઇમેઇલ બદલ્યો" },
+  "access.activity.ggResetLink": { en: "sent a Garage Guru password reset link to", hi: "ने गैराज गुरु पासवर्ड रीसेट लिंक भेजा", mr: "यांनी गॅरेज गुरू पासवर्ड रीसेट लिंक पाठवली", gu: "એ ગેરેજ ગુરુ પાસવર્ડ રીસેટ લિંક મોકલી" },
+
   // ── Server errors ──
   "core.err.badProjectName": { en: "Project name must be 2–40 characters.", hi: "प्रोजेक्ट नाम 2–40 अक्षर का हो।", mr: "प्रोजेक्ट नाव 2–40 अक्षरांचे हवे.", gu: "પ્રોજેક્ટ નામ 2–40 અક્ષરનું હોવું જોઈએ." },
   "core.err.badProjectId": {

@@ -757,7 +757,11 @@ export const regOverview = callable(async (req) => {
       namingMismatches: projects.filter((p) => mismatches(p.id, resources).length).length,
       inactiveRepos: resources.filter((r) => r.type === "repo" && String((r.metadata.lastCommit as { date?: string } | null)?.date ?? r.metadata.pushedAt ?? "") < cutoff).length,
       failedSyncs: failedRuns.length,
-      integrationErrors: Object.values(integrations).filter((s) => s === "error" || s === "permissionDenied").length,
+      // Same rule as the Integrations page: a failed status OR a last run that could not read some parts (lastError set).
+      integrationErrors: PROVIDERS.filter((p) => {
+        const s = integrations[p];
+        return s === "error" || s === "permissionDenied" || !!intSnap.docs.find((x) => x.id === p)?.get("lastError");
+      }).length,
       expiringDomains: resources.filter((r) => r.provider === "rdap" && r.metadata.expiry && String(r.metadata.expiry) < soon).length,
     },
     integrations: PROVIDERS.map((p) => {

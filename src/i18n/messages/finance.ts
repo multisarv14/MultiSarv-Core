@@ -91,13 +91,13 @@ export const finance = defineMessages({
     gu: "સર્વિસ કૅટલોગ — ઍપમાં ગ્રાહકોને દેખાતી યાદી",
   },
   "finance.catalog.readOnly": {
-    en: "Categories are read-only (client writes are blocked in Firestore rules). To change them, edit {file} and run {cmd}.",
-    hi: "कैटेगरी केवल पढ़ने के लिए हैं (Firestore rules में client write बंद)। बदलने के लिए {file} एडिट करके {cmd} चलाएँ।",
-    mr: "कॅटेगरी फक्त वाचण्यासाठी आहेत (Firestore rules मध्ये client write बंद). बदल करायला {file} एडिट करून {cmd} चालवा.",
-    gu: "કૅટેગરી ફક્ત વાંચવા માટે છે (Firestore rules માં client write બંધ). બદલવા માટે {file} એડિટ કરીને {cmd} ચલાવો.",
+    en: "Categories are view-only here. To add or change a category, ask the development team.",
+    hi: "कैटेगरी यहाँ केवल देखने के लिए हैं। कैटेगरी जोड़ने या बदलने के लिए डेवलपमेंट टीम से कहें।",
+    mr: "कॅटेगरी इथे फक्त पाहण्यासाठी आहेत. कॅटेगरी जोडायला किंवा बदलायला डेव्हलपमेंट टीमला सांगा.",
+    gu: "કૅટેગરી અહીં ફક્ત જોવા માટે છે. કૅટેગરી ઉમેરવા કે બદલવા માટે ડેવલપમેન્ટ ટીમને કહો.",
   },
   "finance.catalog.empty": { en: "No categories", hi: "कोई कैटेगरी नहीं", mr: "कॅटेगरी नाहीत", gu: "કોઈ કૅટેગરી નથી" },
-  "finance.catalog.emptyHint": { en: "Run {cmd}.", hi: "{cmd} चलाएँ।", mr: "{cmd} चालवा.", gu: "{cmd} ચલાવો." },
+  "finance.catalog.emptyHint": { en: "No categories have been added yet. Ask the development team to add them.", hi: "अभी कोई कैटेगरी नहीं जोड़ी गई। डेवलपमेंट टीम से जुड़वाएँ।", mr: "अजून कॅटेगरी जोडलेल्या नाहीत. डेव्हलपमेंट टीमला जोडायला सांगा.", gu: "હજી કોઈ કૅટેગરી ઉમેરાઈ નથી. ડેવલપમેન્ટ ટીમને ઉમેરવા કહો." },
   "finance.catalog.from": { en: "from", hi: "शुरुआत", mr: "पासून", gu: "થી શરૂ" },
 
   // ── Billing / Invoicing / Receipts / Accounts (core `fin*` errors) ──

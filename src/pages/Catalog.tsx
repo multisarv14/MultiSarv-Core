@@ -1,5 +1,4 @@
 import { Info, LayoutGrid } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
 
 import { ErrorState, PageHeader } from "@/components/ui/data";
 import { Badge, Card, EmptyState, Skeleton } from "@/components/ui/primitives";
@@ -10,12 +9,6 @@ import { money } from "@/lib/format";
 /** Flutter `Color.value` (ARGB int) → CSS hex. */
 const argb = (v?: number) => (v ? `#${(v & 0xffffff).toString(16).padStart(6, "0")}` : "var(--accent)");
 
-const Code = ({ children }: { children: ReactNode }) => <code className="rounded bg-surface-2 px-1">{children}</code>;
-
-/** Translated vakyat `{name}` jagi code snippet (JSX) bhara. */
-const fill = (text: string, nodes: Record<string, ReactNode>) =>
-  text.split(/\{(\w+)\}/).map((part, i) => <Fragment key={i}>{i % 2 ? nodes[part] : part}</Fragment>);
-
 export function Catalog() {
   const { data, isLoading, error, refetch } = useCategories();
 
@@ -24,12 +17,7 @@ export function Catalog() {
       <PageHeader title={t("nav.catalog")} description={t("finance.catalog.desc")} />
       <div className="mb-4 flex items-start gap-2 rounded-xl border border-border bg-surface p-3 text-xs text-muted">
         <Info className="mt-px size-4 shrink-0 text-accent" />
-        <span>
-          {fill(t("finance.catalog.readOnly"), {
-            file: <Code>functions/scripts/categories.json</Code>,
-            cmd: <Code>npm run seed</Code>,
-          })}
-        </span>
+        <span>{t("finance.catalog.readOnly")}</span>
       </div>
       {error ? (
         <ErrorState error={error} onRetry={refetch} />
@@ -44,7 +32,7 @@ export function Catalog() {
           <EmptyState
             icon={<LayoutGrid className="size-5" />}
             title={t("finance.catalog.empty")}
-            description={t("finance.catalog.emptyHint", { cmd: "npm run seed" })}
+            description={t("finance.catalog.emptyHint")}
           />
         </Card>
       ) : (

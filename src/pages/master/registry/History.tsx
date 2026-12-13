@@ -7,7 +7,11 @@ import { Badge, Input, Select } from "@/components/ui/primitives";
 
 const TYPES = ["commit", "pullRequest", "actionsRun", "deploy", "storeRelease", "mapping", "integration", "sync", "error"];
 
-/** PR-21 — sagla itihas (provider ani system), filters sobat. */
+/** Titles written with an internal project id ("… linked to k3x9a2") show the project's name instead. */
+const readableTitle = (a: Activity, names: Map<string, string>) =>
+  a.projectId && names.get(a.projectId) ? a.title.split(a.projectId).join(names.get(a.projectId)!) : a.title;
+
+/** PR-21 —sagla itihas (provider ani system), filters sobat. */
 export function RegistryHistory() {
   const [f, setF] = useState<Record<string, string>>({});
   const set = (k: string) => (e: { target: { value: string } }) =>
@@ -28,7 +32,7 @@ export function RegistryHistory() {
       header: "What",
       cell: (a) => (
         <span className="inline-flex items-center gap-1.5">
-          {a.title}
+          {readableTitle(a, names)}
           {a.url && (
             <a href={a.url} target="_blank" rel="noreferrer" className="text-muted hover:text-text" onClick={(e) => e.stopPropagation()}>
               <ExternalLink className="size-3.5" />

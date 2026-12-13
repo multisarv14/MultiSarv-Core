@@ -15,6 +15,12 @@ import { useAdmins } from "./admins";
 
 type Kind = NoticeAudience["kind"];
 
+const recipientsLabel = (n: number) => (n === 1 ? t("cn.recipient") : t("cn.recipients", { n }));
+
+/** `**bold**` markers → real bold text (never show the raw asterisks). */
+const renderBold = (text: string): ReactNode[] =>
+  text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i} className="font-semibold">{part}</strong> : part));
+
 /** Super Admin → Notifications: fakt Core Users na (master panel cha bell). */
 export function Notifications() {
   const { admins } = useAdmins();
@@ -105,7 +111,7 @@ export function Notifications() {
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
               <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-                <UsersIcon className="size-3.5" /> {t("cn.recipients", { n: recipients })}
+                <UsersIcon className="size-3.5" /> {recipientsLabel(recipients)}
               </span>
               <Button variant="primary" icon={<Send className="size-4" />} loading={sending} disabled={!canSend} onClick={send}>
                 {t("cn.send")}
@@ -129,12 +135,12 @@ export function Notifications() {
               {history.map((n) => (
                 <li key={n.id} className="px-3 py-3">
                   <div className="flex items-start justify-between gap-3">
-                    <p className="min-w-0 text-sm font-semibold break-words">{n.title}</p>
+                    <p className="min-w-0 text-sm font-semibold break-words">{renderBold(n.title)}</p>
                     <Badge tone="blue" className="shrink-0">
-                      {t("cn.recipients", { n: n.targeted })}
+                      {recipientsLabel(n.targeted)}
                     </Badge>
                   </div>
-                  <p className="mt-0.5 text-xs break-words whitespace-pre-line text-muted">{n.body}</p>
+                  <p className="mt-0.5 text-xs break-words whitespace-pre-line text-muted">{renderBold(n.body)}</p>
                   <p className="mt-1 text-[11px] text-muted/80" title={dateTime(n.createdAt)}>
                     {audienceLabel(n.audience)} · {t("cn.by", { name: n.byName })} · {ago(n.createdAt)}
                   </p>

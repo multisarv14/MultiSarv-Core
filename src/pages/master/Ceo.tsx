@@ -95,15 +95,23 @@ const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status)
 /** Claude plan usage — 5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
 function UsageRows({ usage }: { usage: CeoUsage | null }) {
   // One short line per window: "5h  99% · resets 9:30 pm IST". Missing values stay "Not reported".
-  const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => (
-    <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
-      <span>{t(label)}</span>
-      <span className="min-w-0 truncate text-right">
-        {w?.utilization != null ? <b className="font-semibold text-fg">{Math.round(w.utilization * 100)}%</b> : <span>{t("ceo.usage.notReported")}</span>}
-        {w?.resetsAt && <span title={dateTime(w.resetsAt)}> · {t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span>}
-      </span>
-    </div>
-  );
+  const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => {
+    // The reset time already passed → the percentage belongs to a finished window, so mark it as an old reading.
+    const old = !!w?.resetsAt && w.resetsAt.getTime() < Date.now();
+    return (
+      <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
+        <span>{t(label)}</span>
+        <span className="min-w-0 truncate text-right">
+          {w?.utilization != null ? <b className={old ? "font-semibold text-muted line-through" : "font-semibold text-fg"}>{Math.round(w.utilization * 100)}%</b> : <span>{t("ceo.usage.notReported")}</span>}
+          {old ? (
+            <span title={dateTime(w!.resetsAt)}> · {t("ceo.usage.old")}</span>
+          ) : (
+            w?.resetsAt && <span title={dateTime(w.resetsAt)}> · {t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span>
+          )}
+        </span>
+      </div>
+    );
+  };
   if (!usage) return <p className="text-xs text-muted">{t("ceo.usage.notReported")}</p>;
   return (
     <div className="space-y-1 text-[11px] text-muted">

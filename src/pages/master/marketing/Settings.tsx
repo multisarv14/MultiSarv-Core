@@ -38,9 +38,11 @@ export function MarketingSettingsPage() {
     }
   };
 
+  const onCount = Number(s.autoPost) + PLATFORMS.filter((p) => s.platforms[p]).length;
+
   return (
     <>
-      <PageHeader title="Marketing settings" description="All switches are OFF until you turn them on. Phase 1 has no posting engine, so nothing is sent yet." />
+      <PageHeader title="Marketing settings" description={`${onCount === 0 ? "All switches are OFF" : `${onCount} switch${onCount === 1 ? " is" : "es are"} ON`} — nothing is posted unless Auto Post is running. Phase 1 has no posting engine, so nothing is sent yet.`} />
 
       <div className="space-y-4">
         <Card className="animate-rise p-5">

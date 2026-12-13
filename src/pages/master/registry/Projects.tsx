@@ -6,19 +6,20 @@ import { useRegProjects, type ProjectRow } from "@/api/registry";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Badge, Input, Select } from "@/components/ui/primitives";
 
-import { ago, DataBadge, Platforms } from "./shared";
+import { ago, DataBadge, Platforms, useFirebaseProjectId } from "./shared";
 
 /** PR-18 — sagle Core projects, pratyek column sobat tyacha data status. Row → 360° view. */
 export function RegistryProjects() {
   const { data, isLoading, error, refetch } = useRegProjects();
   const nav = useNavigate();
+  const fbId = useFirebaseProjectId();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     return (data?.projects ?? []).filter(
       (p) =>
-        (!s || p.name.toLowerCase().includes(s) || p.id.includes(s) || (p.firebaseProjectId ?? "").includes(s)) &&
+        (!s || p.name.toLowerCase().includes(s) || p.id.includes(s) || (fbId(p.id, p.firebaseProjectId) ?? "").includes(s)) &&
         (filter === "all" ||
           (filter === "warnings" && p.warnings.length > 0) ||
           (filter === "unmapped" && !p.counts.cloud && !p.counts.repos) ||
@@ -42,7 +43,7 @@ export function RegistryProjects() {
               </span>
             )}
           </p>
-          <p className="text-[11px] text-muted">{p.firebaseProjectId ?? "No Firebase project linked"}</p>
+          <p className="text-[11px] text-muted">{fbId(p.id, p.firebaseProjectId) ?? "No Firebase project linked"}</p>
         </div>
       ),
     },

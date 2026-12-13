@@ -88,6 +88,9 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
             <Badge>{t("home.checking")}</Badge>
           ) : auth.status === "error" ? (
             <Badge tone="amber">{t("access.home.offline")}</Badge>
+          ) : !project.builtIn && !project.firebase ? (
+            // Same rule as the Projects page — a project with no Firebase connection is "Not connected", not an access problem.
+            <Badge tone="amber">{t("projects.notConnected")}</Badge>
           ) : (
             <Badge tone="red">{t("home.noAdmin")}</Badge>
           )}

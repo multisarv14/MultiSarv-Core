@@ -5,7 +5,7 @@ import { dayDate, shortDate, TYPE_LABEL, useRegProject, type Resource, type Reso
 import { ErrorState } from "@/components/ui/data";
 import { Badge, Card, CardHeader, EmptyState, KV, Skeleton } from "@/components/ui/primitives";
 
-import { ago, DataBadge, Platforms } from "./shared";
+import { ago, DataBadge, Platforms, useFirebaseProjectId } from "./shared";
 
 const ORDER: ResourceType[] = ["gcpProject", "firebaseApp", "hostingSite", "database", "repo", "playApp", "iosApp", "domain"];
 
@@ -38,6 +38,7 @@ function detail(r: Resource): string {
 export function RegistryProject() {
   const { id } = useParams();
   const { data, isLoading, error, refetch } = useRegProject(id);
+  const fbId = useFirebaseProjectId();
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (isLoading || !data) return <Skeleton className="h-96" />;
   const { project: p, resources, deployments, domains, activities } = data;
@@ -72,7 +73,7 @@ export function RegistryProject() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-5">
           <div className="space-y-3 text-sm">
-            <KV label="Firebase project">{p.firebaseProjectId ?? "—"}</KV>
+            <KV label="Firebase project">{fbId(p.id, p.firebaseProjectId) ?? "—"}</KV>
             <KV label="Last commit">{p.lastCommit?.date ? `${shortDate(p.lastCommit.date)} · ${p.lastCommit.author}` : "—"}</KV>
             <KV label="Last deploy">{p.lastDeploy?.time ? `${shortDate(p.lastDeploy.time)} · ${p.lastDeploy.site}` : "—"}</KV>
             <KV label="Google Play">{p.play ? (p.play.live ? `Live ${p.play.version ?? ""}` : "Not live") : "—"}</KV>

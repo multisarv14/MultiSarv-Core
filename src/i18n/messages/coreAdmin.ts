@@ -185,6 +185,7 @@ export const coreAdmin = defineMessages({
   "cn.aud.all": { en: "All Core Users", hi: "सभी Core Users", mr: "सर्व Core Users", gu: "બધા Core Users" },
   "cn.aud.roles": { en: "By role", hi: "रोल के हिसाब से", mr: "रोलनुसार", gu: "રોલ મુજબ" },
   "cn.aud.users": { en: "Selected users", hi: "चुने हुए यूज़र", mr: "निवडलेले युजर्स", gu: "પસંદ કરેલા યુઝર" },
+  "cn.recipient": { en: "1 recipient", hi: "1 प्राप्तकर्ता", mr: "1 जणाला जाईल", gu: "1 પ્રાપ્તકર્તા" },
   "cn.recipients": { en: "{n} recipients", hi: "{n} प्राप्तकर्ता", mr: "{n} जणांना जाईल", gu: "{n} પ્રાપ્તકર્તા" },
   "cn.send": { en: "Send", hi: "भेजें", mr: "पाठवा", gu: "મોકલો" },
   "cn.sent": { en: "Sent to {n} users", hi: "{n} यूज़र्स को भेजा", mr: "{n} युजर्सना पाठवले", gu: "{n} યુઝર્સને મોકલ્યું" },

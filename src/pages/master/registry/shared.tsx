@@ -3,6 +3,16 @@ import type { ReactNode } from "react";
 
 import { shortDate, type DataStatus, type IntegrationStatus } from "@/api/registry";
 import { Badge, type Tone } from "@/components/ui/primitives";
+import { useProjects } from "@/context/projects";
+
+/**
+ * Firebase project of a Core project. The Registry copy can be empty for built-in projects (e.g. NOAI),
+ * so fall back to the panel's own connection config — the same source the Projects page uses.
+ */
+export function useFirebaseProjectId() {
+  const projects = useProjects();
+  return (id: string, registryValue: string | null | undefined) => registryValue || projects.find((x) => x.id === id)?.firebase?.projectId || null;
+}
 
 /**
  * Data status (PR-06) — pratyek akdya sobat to kitpat vishwasarh ahe. Tooltip madhe kadhi milala /
