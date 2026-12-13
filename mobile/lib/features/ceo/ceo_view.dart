@@ -99,12 +99,12 @@ class _CeoViewState extends State<CeoView> {
 
 String _projectName(List<CeoProject> ps, String? id) => id == null ? '' : (ps.where((p) => p.id == id).firstOrNull?.name ?? id);
 
-Color _statusColor(String s) => switch (s) {
-  'preview' => Colors.deepPurple,
-  'deployed' || 'done' => Colors.green,
-  'failed' => Colors.red,
-  'needsProject' || 'waitingLimit' => Colors.orange,
-  'rejected' => Colors.grey,
+/// Same colours as the ticket statuses on web (Open blue, In Process amber, UAT cyan, Closed green, Hold violet).
+Color _statusColor(String s) => switch (ceoTicketStatus[s]) {
+  'inProcess' => Colors.amber,
+  'uat' => Colors.cyan,
+  'closed' => Colors.green,
+  'hold' => Colors.deepPurple,
   _ => Colors.blue,
 };
 
@@ -1088,7 +1088,7 @@ class _TaskChatState extends State<_TaskChat> {
                     for (final e in events) _Message(e: e, youText: _youText(e), onOpen: (f) => _openFile(f)),
                     if (task.busy || _acting == 'changes')
                       _Thinking(
-                        label: ceoStatusLabel[task.busy ? task.status : 'working'] ?? task.status,
+                        label: ceoStatusText(task.busy ? task.status : 'working'),
                         text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),

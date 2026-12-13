@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { toDate } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
+import type { TicketStatus } from "./tickets";
+
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
   | "routing"
@@ -37,6 +39,25 @@ export interface CeoPick {
   model: string | null;
   effort: string | null;
 }
+
+/**
+ * Sarvi task status → the ticket status shown for it. Dev / Client tickets and Sarvi tasks share one
+ * status vocabulary (Open, In Process, UAT, Closed, Hold). Display only — the stored `status` is unchanged.
+ * Keep in sync with `ceoTicketStatus` in mobile/lib/data/ceo_repository.dart.
+ */
+export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
+  routing: "open",
+  needsProject: "open",
+  working: "inProcess",
+  deploying: "inProcess",
+  releasing: "inProcess",
+  preview: "uat",
+  deployed: "closed",
+  done: "closed",
+  rejected: "closed",
+  failed: "hold",
+  waitingLimit: "hold",
+};
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];

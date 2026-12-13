@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import {
   addCeoProject,
   CEO_BUSY,
+  CEO_TICKET_STATUS,
   CEO_MAX_FILE,
   CEO_MAX_FILES,
   ceoAction,
@@ -63,6 +64,7 @@ import {
 import { useWide } from "@/components/layout/PageTitle";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
+import { StatusBadge as TicketStatusBadge, statusLabel as ticketStatusLabel, statusTone as ticketStatusTone } from "@/pages/master/tickets/shared";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
 import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
@@ -73,25 +75,11 @@ import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
-const STATUS_TONE: Record<CeoStatus, Tone> = {
-  routing: "blue",
-  needsProject: "amber",
-  working: "blue",
-  preview: "violet",
-  deploying: "blue",
-  deployed: "green",
-  releasing: "blue",
-  rejected: "neutral",
-  failed: "red",
-  waitingLimit: "amber",
-  done: "green",
-};
+/** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
+const statusTone = (s: CeoStatus): Tone => ticketStatusTone(CEO_TICKET_STATUS[s]);
+const statusText = (s: CeoStatus) => ticketStatusLabel(CEO_TICKET_STATUS[s]);
 
-const StatusBadge = ({ status }: { status: CeoStatus }) => (
-  <Badge tone={STATUS_TONE[status]} dot>
-    {t(`ceo.status.${status}` as MsgKey)}
-  </Badge>
-);
+const StatusBadge = ({ status }: { status: CeoStatus }) => <TicketStatusBadge status={CEO_TICKET_STATUS[status]} />;
 
 const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status);
 
@@ -1212,8 +1200,8 @@ function ChatList({
           <p className="line-clamp-2 text-[13px] leading-snug break-words">{task.command}</p>
           <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
-            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[STATUS_TONE[task.status]])} />
-            <span className={cn("truncate font-medium", TEXT[STATUS_TONE[task.status]])}>{t(`ceo.status.${task.status}` as MsgKey)}</span>
+            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
+            <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>{statusText(task.status)}</span>
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>
@@ -1737,7 +1725,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               <CeoAvatar busy />
               <div className="min-w-0 flex-1 pt-1.5">
                 <p className="flex items-center gap-2 text-sm font-medium">
-                  <span className="text-shine">{t(`ceo.status.${busy ? task.status : "working"}` as MsgKey)}</span>
+                  <span className="text-shine">{statusText(busy ? task.status : "working")}</span>
                   <Typing />
                 </p>
                 {(task.progress || task.waiting) && busy && (

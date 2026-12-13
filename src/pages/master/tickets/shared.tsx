@@ -44,6 +44,7 @@ const STATUS_META: Record<TicketStatus, { label: MsgKey; tone: Tone }> = {
 };
 
 export const statusLabel = (s: TicketStatus) => t(STATUS_META[s].label);
+export const statusTone = (s: TicketStatus): Tone => STATUS_META[s].tone;
 
 export function StatusBadge({ status }: { status: TicketStatus }) {
   return (

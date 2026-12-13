@@ -14,6 +14,27 @@ import '../core/env.dart';
 
 const ceoBusy = {'routing', 'working', 'deploying', 'releasing'};
 
+/// Sarvi task status -> ticket status (Open / In Process / UAT / Closed / Hold). Same as web
+/// `CEO_TICKET_STATUS` in src/api/ceo.ts. Display only; the stored status is unchanged.
+const ceoTicketStatus = {
+  'routing': 'open',
+  'needsProject': 'open',
+  'working': 'inProcess',
+  'deploying': 'inProcess',
+  'releasing': 'inProcess',
+  'preview': 'uat',
+  'deployed': 'closed',
+  'done': 'closed',
+  'rejected': 'closed',
+  'failed': 'hold',
+  'waitingLimit': 'hold',
+};
+
+const _ticketStatusText = {'open': 'Open', 'inProcess': 'In Process', 'uat': 'UAT', 'closed': 'Closed', 'hold': 'Hold'};
+
+/// Label shown for a Sarvi task status — the ticket wording.
+String ceoStatusText(String status) => _ticketStatusText[ceoTicketStatus[status]] ?? status;
+
 const ceoStatusLabel = {
   'routing': 'Finding project',
   'needsProject': 'Choose project',
