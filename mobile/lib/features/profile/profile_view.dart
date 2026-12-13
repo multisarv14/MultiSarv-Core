@@ -169,7 +169,7 @@ class _ProfileViewState extends State<ProfileView> {
                   icon: Icons.folder_copy_outlined,
                   title: 'Projects',
                   subtitle: me.projects.isEmpty ? 'None assigned' : '${me.projects.length} project(s)',
-                  onTap: () => homeTab.value = 2,
+                  onTap: () => homeTab.value = tabProjects,
                 ),
               ],
               // Module Access "projectRegistry: view" (super admin always) — same rule as the web sidebar.

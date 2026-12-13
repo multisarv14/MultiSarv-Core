@@ -115,7 +115,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
           children: [
             Logo(size: 28),
             SizedBox(width: 10),
-            Text('Dashboard', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22, letterSpacing: -.5)),
+            Text('Home', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22, letterSpacing: -.5)),
           ],
         ),
         actions: const [NotificationBell(), ThemeToggle(), SizedBox(width: 8)],
@@ -153,7 +153,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                 color: Wa.accent,
                 label: 'Assigned to me',
                 value: _kinds.isEmpty || (_ticketError != null && !_ticketsLoaded) ? '—' : (_ticketsLoaded ? '${mine.length}' : null),
-                onTap: () => homeTab.value = 1,
+                onTap: () => homeTab.value = tabTickets,
               ),
               _Stat(
                 index: 2,
@@ -161,7 +161,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                 color: const Color(0xFFF59E0B),
                 label: 'Raised by me',
                 value: _kinds.isEmpty || (_ticketError != null && !_ticketsLoaded) ? '—' : (_ticketsLoaded ? '$raised' : null),
-                onTap: () => homeTab.value = 1,
+                onTap: () => homeTab.value = tabTickets,
               ),
               _Stat(
                 index: 3,
@@ -169,7 +169,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                 color: const Color(0xFF10B981),
                 label: 'Unread chats',
                 value: unread?.toString(),
-                onTap: () => homeTab.value = 0,
+                onTap: () => homeTab.value = tabChats,
               ),
               _Stat(
                 index: 4,
@@ -177,7 +177,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                 color: const Color(0xFF0EA5E9),
                 label: 'Projects',
                 value: _projects?.toString(),
-                onTap: () => homeTab.value = 2,
+                onTap: () => homeTab.value = tabProjects,
               ),
             ],
           ),
@@ -204,7 +204,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: Wa.text(context)),
                 ),
                 const Spacer(),
-                TextButton(onPressed: () => homeTab.value = 1, child: const Text('View all')),
+                TextButton(onPressed: () => homeTab.value = tabTickets, child: const Text('View all')),
               ],
             ),
             if (mine.isEmpty)

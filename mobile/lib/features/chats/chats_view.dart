@@ -151,7 +151,7 @@ class ChatsViewModel extends BaseViewModel {
       if (u != null) row = ChatRow(u, null);
     }
     if (row == null) return;
-    homeTab.value = 0;
+    homeTab.value = tabChats;
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
     open(row, messageId: messageId);
   }
@@ -271,7 +271,7 @@ class _Header extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(right: 12, left: 4),
           child: Pressable(
-            onTap: () => homeTab.value = 4,
+            onTap: () => homeTab.value = tabProfile,
             child: Avatar(name: vm.me.name.isEmpty ? vm.me.email : vm.me.name, seed: vm.me.uid, radius: 17),
           ),
         ),

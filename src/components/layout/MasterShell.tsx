@@ -1,9 +1,9 @@
-import { ChevronDown, LogOut, Menu, Moon, Sun, X } from "lucide-react";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useCompany } from "@/context/company";
-import { canModule, isSuper, signOutAll, useAdmin, useCanTest } from "@/context/session";
+import { canModule, isSuper, signOutAll, useAdmin, useCanTest, type AdminProfile } from "@/context/session";
 import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
 import { t } from "@/i18n";
@@ -16,10 +16,21 @@ import { ChatDock } from "../chat/lazy";
 import { CallLayer } from "../chat/lazy";
 import { CoreNotificationBell } from "./CoreNotificationBell";
 import { LanguageMenu } from "./LanguageMenu";
-import { MASTER_NAV, type MasterNavItem } from "./masterNav";
+import { HEADER_PAGES, MASTER_NAV, type MasterNavItem, type NavTab } from "./masterNav";
 import { HeaderTitle, matchNav, TitleSlotProvider } from "./PageTitle";
 
-const FLAT_NAV = MASTER_NAV.flatMap((n) => [n, ...(n.children ?? [])]);
+/** Page title lookup: menu items, their tabs / sub-tabs, and the header-icon pages. */
+const FLAT_NAV = [
+  ...MASTER_NAV.flatMap((n) => [n, ...(n.tabs ?? []).flatMap((tab) => [tab, ...(tab.children ?? [])])]),
+  ...HEADER_PAGES,
+];
+
+/** Same permission rule as before: super-only / module "view" / any of several modules. */
+const allowed = (me: AdminProfile, x: { superOnly?: boolean; module?: NavTab["module"]; anyModule?: MasterNavItem["anyModule"] }) =>
+  x.anyModule ? x.anyModule.some((m) => canModule(me, m, "view")) : x.module ? canModule(me, x.module, "view") : !x.superOnly || isSuper(me);
+
+const under = (path: string, to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
+const itemActive = (item: MasterNavItem, path: string) => (item.to === "/" ? path === "/" : (item.match ?? [item.to]).some((m) => under(path, m)));
 
 const linkCls = (active: boolean) =>
   cn(
@@ -27,72 +38,12 @@ const linkCls = (active: boolean) =>
     active ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
   );
 
-function Item({ item, onNavigate }: { item: MasterNavItem; onNavigate?: () => void }) {
-  return (
-    <NavLink to={item.to} end={item.to === "/" || item.end} onClick={onNavigate} className={({ isActive }) => linkCls(isActive)}>
-      {({ isActive }) => (
-        <>
-          {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-          <item.icon className="size-4 transition-transform group-hover:scale-110" />
-          {item.sublabel ? (
-            <span className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span>{t(item.label)}</span>
-              <span className="truncate text-[10px] font-normal opacity-70">{t(item.sublabel)}</span>
-            </span>
-          ) : (
-            <span className="flex-1">{t(item.label)}</span>
-          )}
-        </>
-      )}
-    </NavLink>
-  );
-}
-
-/** Submenu (Corporate Affairs, Settings) — ekaveli ekach ughda; konta te Sidebar tharavto. */
-function Group({ item, open, onToggle, onNavigate }: { item: MasterNavItem; open: boolean; onToggle: () => void; onNavigate?: () => void }) {
-  const { pathname } = useLocation();
-  const inside = pathname.startsWith(item.to);
-
-  return (
-    <div>
-      <button type="button" onClick={onToggle} aria-expanded={open} className={cn(linkCls(false), "w-full", inside && "text-text")}>
-        <item.icon className="size-4 transition-transform group-hover:scale-110" />
-        <span className="flex-1 text-left">{t(item.label)}</span>
-        <ChevronDown className={cn("size-4 transition-transform duration-200", open && "rotate-180")} />
-      </button>
-      <div className={cn("grid transition-all duration-200", open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
-        <div className="overflow-hidden" inert={!open}>
-          <div className="mt-0.5 ml-5 space-y-0.5 border-l border-border pl-2">
-            {item.children!.filter((c) => !c.hidden).map((c) => (
-              <Item key={c.to} item={c} onNavigate={onNavigate} />
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const me = useAdmin();
   const company = useCompany();
-  const canTest = useCanTest(me);
-  const nav = MASTER_NAV.filter((n) => (n.module ? canModule(me, n.module, "view") : !n.superOnly || isSuper(me)));
-  const brand = company?.name || "MultiSarv Core";
   const { pathname } = useLocation();
-  const activeGroup = nav.find((n) => n.children && pathname.startsWith(n.to))?.to ?? null;
-  const [openGroup, setOpenGroup] = useState<string | null>(activeGroup);
-  // Dusrya group chya page var gela ki toch ughda (baki band).
-  useEffect(() => {
-    if (activeGroup) setOpenGroup(activeGroup);
-  }, [activeGroup]);
-
-  // Active link disat nasel tar tyaparyant scroll (scroll position itar veli tasach rahto).
-  const navRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const id = setTimeout(() => navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" }), 220);
-    return () => clearTimeout(id);
-  }, [pathname]);
+  const nav = MASTER_NAV.filter((n) => allowed(me, n));
+  const brand = company?.name || "MultiSarv Core";
 
   return (
     <div className="flex h-full flex-col gap-4 p-3">
@@ -108,31 +59,116 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       </div>
 
-      <nav ref={navRef} className="min-h-0 flex-1 overscroll-contain space-y-0.5 overflow-y-auto scroll-smooth">
-        {nav.map((n) =>
-          n.children ? (
-            <Group key={n.to} item={n} open={openGroup === n.to} onToggle={() => setOpenGroup((g) => (g === n.to ? null : n.to))} onNavigate={onNavigate} />
-          ) : (
-            <Item key={n.to} item={n} onNavigate={onNavigate} />
-          ),
-        )}
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
+        {nav.map((n) => {
+          const active = itemActive(n, pathname);
+          // Open the first tab this user is allowed to see.
+          const target = n.tabs?.find((tab) => allowed(me, tab))?.to ?? n.to;
+          return (
+            <NavLink key={n.to} to={target} onClick={onNavigate} className={linkCls(active)} aria-current={active ? "page" : undefined}>
+              {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
+              <n.icon className="size-4 transition-transform group-hover:scale-110" />
+              <span className="flex-1">{t(n.label)}</span>
+            </NavLink>
+          );
+        })}
       </nav>
+    </div>
+  );
+}
 
-      {canTest && (
-        <div className="shrink-0">
-          <TestModeSwitch />
+/** Tabs of the current menu item (and a second row for sub-pages, e.g. Registry). Hidden when there is only one tab. */
+function TabBar() {
+  const me = useAdmin();
+  const { pathname } = useLocation();
+  const item = MASTER_NAV.find((n) => n.tabs && allowed(me, n) && itemActive(n, pathname));
+  const tabs = useMemo(() => (item?.tabs ?? []).filter((tab) => allowed(me, tab)), [item, me]);
+  if (!item || tabs.length < 2) return null;
+  const current = tabs.find((tab) => under(pathname, tab.to));
+  const row = (list: NavTab[], small?: boolean) => (
+    <div className={cn("table-scroll -mx-1 flex gap-1 overflow-x-auto px-1", small ? "mt-2" : "")} role="tablist">
+      {list.map((tab) => (
+        <NavLink
+          key={tab.to}
+          to={tab.to}
+          end={tab.end}
+          className={({ isActive }) =>
+            cn(
+              "shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap transition",
+              small ? "text-xs" : "",
+              isActive ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
+            )
+          }
+        >
+          {t(tab.label)}
+        </NavLink>
+      ))}
+    </div>
+  );
+  return (
+    <div className="mb-5 border-b border-border pb-2">
+      {/* The parent tab (e.g. Registry) stays highlighted on all of its sub-pages. */}
+      <div className="table-scroll -mx-1 flex gap-1 overflow-x-auto px-1" role="tablist">
+        {tabs.map((tab) => {
+          const on = tab === current;
+          return (
+            <NavLink
+              key={tab.to}
+              to={tab.to}
+              className={cn(
+                "shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap transition",
+                on ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
+              )}
+            >
+              {t(tab.label)}
+            </NavLink>
+          );
+        })}
+      </div>
+      {current?.children && row(current.children, true)}
+    </div>
+  );
+}
+
+/** Top-right profile menu: name, Test mode switch (super admin / developer) and Sign out. */
+function ProfileMenu() {
+  const me = useAdmin();
+  const canTest = useCanTest(me);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+
+  return (
+    <div ref={box} className="relative">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={t("master.profile")} title={t("master.profile")} className="ml-1 rounded-full ring-accent/40 transition hover:ring-2">
+        <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
+      </button>
+      {open && (
+        <div className="animate-pop absolute top-full right-0 z-40 mt-2 w-[min(18rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-border bg-surface p-3 shadow-pop">
+          <div className="flex items-center gap-2.5">
+            <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">{me.name || t("shell.admin")}</p>
+              <p className="truncate text-xs text-muted">{me.email}</p>
+            </div>
+          </div>
+          {canTest && <TestModeSwitch />}
+          <Button variant="secondary" className="w-full" icon={<LogOut className="size-4" />} onClick={() => signOutAll()}>
+            {t("shell.signOut")}
+          </Button>
         </div>
       )}
-      <div className="flex shrink-0 items-center gap-2.5 rounded-xl border border-border bg-surface p-2.5">
-        <Avatar name={me.name || me.email} seed={me.uid} size="sm" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold">{me.name || t("shell.admin")}</p>
-          <p className="truncate text-[11px] text-muted">{me.email}</p>
-        </div>
-        <Button variant="ghost" size="icon" className="size-8" title={t("shell.signOut")} onClick={() => signOutAll()}>
-          <LogOut className="size-4" />
-        </Button>
-      </div>
     </div>
   );
 }
@@ -175,15 +211,17 @@ export function MasterShell() {
             <HeaderTitle fallback={pageLabel ? t(pageLabel) : company?.name || "MultiSarv Core"} />
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <MessagesButton />
-            <LanguageMenu />
               <CoreNotificationBell />
+              <LanguageMenu />
               <Button variant="ghost" size="icon" title={t("shell.theme")} onClick={toggle}>
                 {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
               </Button>
+              <ProfileMenu />
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-[calc(1.5rem+var(--dock-space,0px))] sm:px-6 lg:px-8">
+          <main className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 pt-6 pb-[calc(1.5rem+var(--dock-space,0px))] sm:px-6 lg:px-8">
+            <TabBar />
             <Suspense
               fallback={
                 <div className="flex h-64 items-center justify-center">

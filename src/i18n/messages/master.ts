@@ -5,6 +5,13 @@ export const master = defineMessages({
   "master.tagline": { en: "MultiSarv Core", hi: "MultiSarv Core", mr: "MultiSarv Core", gu: "MultiSarv Core" },
 
   // ── Sidebar ──
+  "master.nav.home": { en: "Home", hi: "होम", mr: "होम", gu: "હોમ" },
+  "master.nav.tickets": { en: "Tickets", hi: "टिकट", mr: "तिकिटे", gu: "ટિકિટ" },
+  "master.nav.finance": { en: "Finance", hi: "फ़ाइनेंस", mr: "फायनान्स", gu: "ફાઇનાન્સ" },
+  "master.nav.companyGroup": { en: "Company", hi: "कंपनी", mr: "कंपनी", gu: "કંપની" },
+  "master.nav.brand": { en: "Brand & Logo", hi: "ब्रांड और लोगो", mr: "ब्रँड आणि लोगो", gu: "બ્રાન્ડ અને લોગો" },
+  "master.profile": { en: "Profile", hi: "प्रोफ़ाइल", mr: "प्रोफाइल", gu: "પ્રોફાઇલ" },
+  "master.sendNotice": { en: "Send a notification", hi: "नोटिफ़िकेशन भेजें", mr: "नोटिफिकेशन पाठवा", gu: "નોટિફિકેશન મોકલો" },
   "master.nav.dashboard": { en: "Dashboard", hi: "डैशबोर्ड", mr: "डॅशबोर्ड", gu: "ડૅશબોર્ડ" },
   "master.nav.projects": { en: "Projects", hi: "प्रोजेक्ट्स", mr: "प्रोजेक्ट्स", gu: "પ્રોજેક્ટ્સ" },
   "master.nav.billing": { en: "Billing", hi: "बिलिंग", mr: "बिलिंग", gu: "બિલિંગ" },

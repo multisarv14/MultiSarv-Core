@@ -18,6 +18,10 @@ final navigatorKey = GlobalKey<NavigatorState>();
 /// Home tab — 0 Chats, 1 Tickets, 2 Projects, 3 Dashboard, 4 Profile (push tap ne badalto).
 final homeTab = ValueNotifier<int>(0);
 
+/// Bottom-bar tab indexes (same names / order as the web menu: Home, Sarvi, Projects, Tickets, then Chats + Profile).
+/// The Sarvi button sits between Home and Projects and is not a tab.
+const tabHome = 0, tabProjects = 1, tabTickets = 2, tabChats = 3, tabProfile = 4;
+
 void setupLocator() {
   locator
     ..registerLazySingleton(SessionService.new)

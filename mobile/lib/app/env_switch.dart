@@ -88,7 +88,7 @@ class _EnvTransitionHostState extends State<EnvTransitionHost> with TickerProvid
     await locator.resetLazySingleton<CorporateRepository>();
     await locator.resetLazySingleton<CallService>();
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
-    homeTab.value = 0;
+    homeTab.value = tabHome;
     envGeneration.value++;
     // Navin home ek frame madhe ubha rahu de.
     await WidgetsBinding.instance.endOfFrame;

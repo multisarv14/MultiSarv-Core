@@ -38,9 +38,9 @@ function TicketList({ kind }: { kind: TicketKind }) {
   const [project, setProject] = useState("");
   const [who, setWho] = useState<WhoFilter>("all");
   const [q, setQ] = useState("");
-  // Default: juni tickets adhi.
+  // Default: newest tickets first.
   const [sort, setSort] = useState<SortKey>("date");
-  const [dir, setDir] = useState<"asc" | "desc">("asc");
+  const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [raising, setRaising] = useState(false);
   const [editing, setEditing] = useState<Ticket | null>(null);
   const [assigning, setAssigning] = useState<Ticket | null>(null);

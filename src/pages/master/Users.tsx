@@ -37,7 +37,7 @@ import { ago, dateTime, num } from "@/lib/format";
 import { callCore, core, errorMessage } from "@/lib/firebase";
 import { cn, copyText } from "@/lib/utils";
 
-import { useAdmins, useAudit, type AuditRow } from "./admins";
+import { shownName, useAdmins, useAudit, type AuditRow } from "./admins";
 
 type Filter = "all" | "active" | "disabled";
 
@@ -193,8 +193,6 @@ export function Users() {
 /** Online = heartbeat in the last 3 minutes. The signed-in user is online by definition while this page is open. */
 const ONLINE_MS = 3 * 60_000;
 const isOnline = (a: AdminProfile, self: boolean, nowMs: number) => a.active && (self || (!!a.lastSeenAt && nowMs - a.lastSeenAt.getTime() < ONLINE_MS));
-/** Display label only — the stored name is not changed. */
-const shownName = (a: AdminProfile) => (/^ceo[\s-]?agent$/i.test(a.name.trim()) || a.uid === "ceo-agent" ? "Sarvi" : a.name);
 
 interface UsersTableProps {
   list: AdminProfile[];

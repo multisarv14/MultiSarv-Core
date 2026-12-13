@@ -8,7 +8,6 @@ export const ceoMsgs = defineMessages({
   "mkt.nav.settings": { en: "Settings", hi: "Settings", mr: "Settings", gu: "Settings" },
   "mkt.nav.posts": { en: "Posts", hi: "Posts", mr: "Posts", gu: "Posts" },
   "master.nav.ceo": { en: "Sarvi", hi: "Sarvi", mr: "Sarvi", gu: "Sarvi" },
-  "master.nav.ceo.sub": { en: "Your AI CEO", hi: "आपका AI CEO", mr: "तुमचा AI CEO", gu: "તમારો AI CEO" },
   "ceo.beta": { en: "Beta", hi: "बीटा", mr: "बीटा", gu: "બીટા" },
   "ceo.subtitle": {
     en: "Tell Sarvi what to change — it works on a separate branch, shows a preview, and deploys only after you approve",

@@ -85,6 +85,17 @@ export function CoreNotificationBell() {
         <div className="animate-pop absolute top-full right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-pop">
           <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
             <p className="text-sm font-semibold">{t("bell.title")}</p>
+            {me.role === "superAdmin" && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  navigate("/notifications");
+                }}
+                className="text-xs text-accent hover:underline"
+              >
+                {t("master.sendNotice")}
+              </button>
+            )}
             {unread.length > 0 && (
               <button
                 onClick={() => markAllCoreRead(me.uid, unread.map((n) => n.id)).catch(() => {})}

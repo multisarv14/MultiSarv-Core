@@ -1,39 +1,11 @@
 import {
-  BellRing,
   Bot,
   Briefcase,
-  Building2,
-  CalendarCheck,
-  ChartPie,
-  Copyright,
-  FolderLock,
-  Gavel,
-  HandCoins,
-  Landmark,
+  Home,
   Megaphone,
-  Newspaper,
-  Share2,
-  SlidersHorizontal,
-  LayoutGrid,
-  Network,
-  UserCog,
-  Tag,
-  CreditCard,
-  FileText,
-  FolderKanban,
-  GitPullRequestArrow,
-  History,
-  PlugZap,
-  Table2,
-  Radar,
-  KeyRound,
-  LayoutDashboard,
-  MessagesSquare,
-  Receipt,
   Settings,
   Ticket,
-  Users,
-  Wrench,
+  FolderKanban,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -41,95 +13,133 @@ import {
 import type { ModuleKey } from "@/context/session";
 import type { MsgKey } from "@/i18n";
 
-export interface MasterNavItem {
+/** A tab under a menu item (Tickets → Client | Dev, Finance → Billing | …). */
+export interface NavTab {
   to: string;
   label: MsgKey;
-  /** Small second line under the label (optional). */
-  sublabel?: MsgKey;
-  icon: LucideIcon;
   /** Fakt super admin la. */
   superOnly?: boolean;
   /** Ya module cha "view" asel tar disto (Module Access). */
   module?: ModuleKey;
-  /** Fakt ha exact path asel tarach active (group cha "Overview"). */
+  /** Only this exact path is active. */
   end?: boolean;
-  /** Not shown in the menu (page and data stay; remove the flag to turn it on again). */
-  hidden?: boolean;
-  children?: MasterNavItem[];
+  /** Second tab row, shown while inside this tab (Registry pages). */
+  children?: NavTab[];
 }
 
-/** Master panel (projects chya baher) — Dashboard, Projects, finance, Settings. */
+export interface MasterNavItem {
+  to: string;
+  label: MsgKey;
+  icon: LucideIcon;
+  superOnly?: boolean;
+  /** Visible when the user can view ANY of these modules (Tickets: client or dev). */
+  anyModule?: ModuleKey[];
+  /** Path prefixes that keep this item highlighted. Defaults to `to`. */
+  match?: string[];
+  /** Tabs shown at the top of every page of this item. The menu link opens the first tab the user may see. */
+  tabs?: NavTab[];
+}
+
+/**
+ * Master panel menu — ONE flat list, same order as the mobile app:
+ * Home, Sarvi, Projects, Tickets, Finance, Marketing, Company, Settings.
+ * Chat and Notifications live as icons in the header. Permissions are unchanged (same flags as before).
+ */
 export const MASTER_NAV: MasterNavItem[] = [
-  { to: "/", label: "master.nav.dashboard", icon: LayoutDashboard },
-  { to: "/projects", label: "master.nav.projects", icon: FolderKanban },
-  { to: "/billing", label: "master.nav.billing", icon: CreditCard, superOnly: true },
-  { to: "/invoicing", label: "master.nav.invoicing", icon: FileText, superOnly: true },
-  { to: "/receipts", label: "master.nav.receipts", icon: Receipt, superOnly: true },
-  { to: "/accounts", label: "master.nav.accounts", icon: Wallet, superOnly: true },
-  { to: "/client-tickets", label: "master.nav.clientTickets", icon: Ticket, module: "clientTickets" },
-  { to: "/dev-tickets", label: "master.nav.devTickets", icon: Wrench, module: "devTickets" },
-  // Technical chitra (GCP / Firebase / GitHub / Stores) — Module Access "projectRegistry".
+  { to: "/", label: "master.nav.home", icon: Home },
+  { to: "/ceo", label: "master.nav.ceo", icon: Bot, superOnly: true },
   {
-    to: "/registry",
-    label: "master.nav.registry",
-    icon: Radar,
-    module: "projectRegistry",
-    children: [
-      { to: "/registry", label: "reg.nav.dashboard", icon: LayoutDashboard, end: true },
-      { to: "/registry/projects", label: "reg.nav.projects", icon: FolderKanban },
-      { to: "/registry/pending", label: "reg.nav.pending", icon: GitPullRequestArrow },
-      { to: "/registry/report", label: "reg.nav.report", icon: Table2 },
-      { to: "/registry/integrations", label: "reg.nav.integrations", icon: PlugZap },
-      { to: "/registry/history", label: "reg.nav.history", icon: History },
+    to: "/projects",
+    label: "master.nav.projects",
+    icon: FolderKanban,
+    match: ["/projects", "/registry"],
+    tabs: [
+      { to: "/projects", label: "master.nav.projects" },
+      {
+        to: "/registry",
+        label: "master.nav.registry",
+        module: "projectRegistry",
+        children: [
+          { to: "/registry", label: "reg.nav.dashboard", end: true },
+          { to: "/registry/projects", label: "reg.nav.projects" },
+          { to: "/registry/pending", label: "reg.nav.pending" },
+          { to: "/registry/report", label: "reg.nav.report" },
+          { to: "/registry/integrations", label: "reg.nav.integrations" },
+          { to: "/registry/history", label: "reg.nav.history" },
+        ],
+      },
     ],
   },
-  // Sagle Core Users (project users core madhe nastat).
-  { to: "/chat", label: "master.nav.chat", icon: MessagesSquare },
-  { to: "/notifications", label: "master.nav.notifications", icon: BellRing, superOnly: true },
-  { to: "/ceo", label: "master.nav.ceo", sublabel: "master.nav.ceo.sub", icon: Bot, superOnly: true },
+  {
+    to: "/client-tickets",
+    label: "master.nav.tickets",
+    icon: Ticket,
+    anyModule: ["clientTickets", "devTickets"],
+    match: ["/client-tickets", "/dev-tickets"],
+    tabs: [
+      { to: "/client-tickets", label: "master.nav.clientTickets", module: "clientTickets" },
+      { to: "/dev-tickets", label: "master.nav.devTickets", module: "devTickets" },
+    ],
+  },
+  {
+    to: "/billing",
+    label: "master.nav.finance",
+    icon: Wallet,
+    superOnly: true,
+    match: ["/billing", "/invoicing", "/receipts", "/accounts"],
+    tabs: [
+      { to: "/billing", label: "master.nav.billing", superOnly: true },
+      { to: "/invoicing", label: "master.nav.invoicing", superOnly: true },
+      { to: "/receipts", label: "master.nav.receipts", superOnly: true },
+      { to: "/accounts", label: "master.nav.accounts", superOnly: true },
+    ],
+  },
   // Marketing (phase 1: screens + settings only, no real posting).
   {
-    to: "/marketing",
+    to: "/marketing/posts",
     label: "master.nav.marketing",
     icon: Megaphone,
     superOnly: true,
-    children: [
-      { to: "/marketing/accounts", label: "mkt.nav.accounts", icon: Share2 },
-      { to: "/marketing/settings", label: "mkt.nav.settings", icon: SlidersHorizontal },
-      { to: "/marketing/posts", label: "mkt.nav.posts", icon: Newspaper },
+    match: ["/marketing"],
+    tabs: [
+      { to: "/marketing/posts", label: "mkt.nav.posts" },
+      { to: "/marketing/accounts", label: "mkt.nav.accounts" },
+      { to: "/marketing/settings", label: "mkt.nav.settings" },
     ],
   },
   // Confidential — fakt super admin (server `corp*` callables pan `requireSuper`).
+  // New company with 2 directors: only Company Profile + Directors are shown. The other Corporate pages
+  // (Overview, Shareholders, Capital, Investors, Documents, Meetings, Compliance, Assets, Related Parties)
+  // still exist at /corporate/<section>; add a tab here to turn one on again.
   {
-    to: "/corporate",
-    label: "master.nav.corporate",
+    to: "/corporate/company",
+    label: "master.nav.companyGroup",
     icon: Briefcase,
     superOnly: true,
-    children: [
-      // New company, 2 directors: only Company Profile + Directors are shown. Others are hidden (not deleted) — drop `hidden` to turn on.
-      { to: "/corporate", label: "corp.nav.overview", icon: LayoutGrid, end: true, hidden: true },
-      { to: "/corporate/company", label: "corp.s.company", icon: Building2 },
-      { to: "/corporate/directors", label: "corp.s.directors", icon: UserCog },
-      { to: "/corporate/shareholders", label: "corp.s.shareholders", icon: ChartPie, hidden: true },
-      { to: "/corporate/capital", label: "corp.s.capital", icon: Landmark, hidden: true },
-      { to: "/corporate/investors", label: "corp.s.investors", icon: HandCoins, hidden: true },
-      { to: "/corporate/documents", label: "corp.s.documents", icon: FolderLock, hidden: true },
-      { to: "/corporate/meetings", label: "corp.s.meetings", icon: Gavel, hidden: true },
-      { to: "/corporate/compliance", label: "corp.s.compliance", icon: CalendarCheck, hidden: true },
-      { to: "/corporate/assets", label: "corp.s.assets", icon: Copyright, hidden: true },
-      { to: "/corporate/relatedParties", label: "corp.s.relatedParties", icon: Network, hidden: true },
+    match: ["/corporate"],
+    tabs: [
+      { to: "/corporate/company", label: "corp.s.company" },
+      { to: "/corporate/directors", label: "corp.s.directors" },
     ],
   },
   {
-    to: "/settings",
+    to: "/settings/users",
     label: "master.nav.settings",
     icon: Settings,
     superOnly: true,
-    children: [
-      { to: "/settings/company", label: "master.nav.company", icon: Building2 },
-      { to: "/settings/users", label: "master.nav.users", icon: Users },
-      { to: "/settings/roles", label: "master.nav.roles", icon: Tag },
-      { to: "/settings/access", label: "master.nav.access", icon: KeyRound },
+    match: ["/settings"],
+    tabs: [
+      { to: "/settings/users", label: "master.nav.users" },
+      { to: "/settings/roles", label: "master.nav.roles" },
+      { to: "/settings/access", label: "master.nav.access" },
+      { to: "/settings/company", label: "master.nav.brand" },
     ],
   },
+];
+
+/** Pages that are reached from header icons (no menu item) — used for the page title only. */
+export const HEADER_PAGES: { to: string; label: MsgKey }[] = [
+  { to: "/chat", label: "master.nav.chat" },
+  { to: "/notifications", label: "master.nav.notifications" },
+  { to: "/ceo/learned", label: "master.nav.ceo" },
 ];

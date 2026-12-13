@@ -9,7 +9,7 @@ import { t } from "@/i18n";
 import { callCore, errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
-import { AccessMatrix, ModuleMatrix, useAdmins, type Access, type Modules } from "./admins";
+import { AccessMatrix, ModuleMatrix, shownName, useAdmins, type Access, type Modules } from "./admins";
 
 const key = (a: Record<string, string[] | undefined>) =>
   JSON.stringify(
@@ -53,7 +53,7 @@ export function ModuleAccess() {
     setSaving(true);
     try {
       await callCore("updateAdmin", { uid: selected.uid, projects: draft, modules });
-      toast.success(t("access.admins.saved", { name: selected.name }));
+      toast.success(t("access.admins.saved", { name: shownName(selected) }));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -107,7 +107,7 @@ export function ModuleAccess() {
                     >
                       <Avatar name={a.name || a.email} seed={a.uid} size="sm" />
                       <span className="min-w-0 flex-1">
-                        <span className={cn("block truncate text-sm font-medium", active && "text-accent")}>{a.name}</span>
+                        <span className={cn("block truncate text-sm font-medium", active && "text-accent")}>{shownName(a)}</span>
                         <span className="block truncate text-[11px] text-muted">{a.email}</span>
                       </span>
                       {a.role === "superAdmin" ? (
@@ -123,12 +123,12 @@ export function ModuleAccess() {
           </Card>
 
           {selected && (
-            <Card key={selected.uid} className="animate-pop p-5">
+            <div key={selected.uid} className="min-w-0">
               <div className="mb-5 flex flex-wrap items-center gap-3">
                 <Avatar name={selected.name || selected.email} seed={selected.uid} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate font-semibold">{selected.name}</p>
+                    <p className="truncate font-semibold">{shownName(selected)}</p>
                     {selected.role === "superAdmin" ? (
                       <Badge tone="violet">
                         <Crown className="size-3" /> {t("access.role.superAdmin")}
@@ -179,7 +179,7 @@ export function ModuleAccess() {
                   </div>
                 </>
               )}
-            </Card>
+            </div>
           )}
         </div>
       )}

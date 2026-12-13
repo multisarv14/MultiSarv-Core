@@ -14,7 +14,7 @@ import '../projects/projects_view.dart';
 import '../tickets/ticket_detail_view.dart';
 import '../tickets/tickets_view.dart';
 
-/// Login nantar — WhatsApp sarkhe khali tabs: Chats, Tickets (Dev / Client), Projects, Dashboard, Profile.
+/// After login — bottom tabs: Home, (Sarvi), Projects, Tickets (Dev / Client), Chats, Profile.
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
 
@@ -26,14 +26,14 @@ class _HomeViewState extends State<HomeView> {
   @override
   void initState() {
     super.initState();
-    homeTab.value = 0;
+    homeTab.value = tabHome;
     // Calls — incoming aika (native ring), app band astana uchallela call joda.
     locator<CallService>().start(locator<SessionService>().me.uid);
     // Bell (ticket / notice inbox) — sagle tabs ekach listener vachtat.
     locator<InboxRepository>().start(locator<SessionService>().me.uid);
     // Push tap (ticket assign) — Tickets tab + to ticket. Chats `init` push start karnya aadhi set.
     locator<PushService>().onOpenTicket = (id) {
-      homeTab.value = 1;
+      homeTab.value = tabTickets;
       navigatorKey.currentState
         ?..popUntil((r) => r.isFirst)
         ..push(MaterialPageRoute(builder: (_) => TicketDetailView(id: id)));
@@ -47,17 +47,18 @@ class _HomeViewState extends State<HomeView> {
     super.dispose();
   }
 
+  // Same names and order as the web menu: Home, Sarvi, Projects, Tickets. Chats and Profile come last.
   static const _tabs = [
-    (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chats'),
-    (Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, 'Tickets'),
+    (Icons.home_outlined, Icons.home_rounded, 'Home'),
     (Icons.folder_copy_outlined, Icons.folder_copy_rounded, 'Projects'),
-    (Icons.space_dashboard_outlined, Icons.space_dashboard_rounded, 'Dashboard'),
+    (Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, 'Tickets'),
+    (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chats'),
     (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
   ];
 
-  /// Sarvi button sits in the middle of the bar (between Projects and Dashboard) — super admin only,
-  /// same as the Sarvi entry in Profile. One tap = a new, empty Sarvi chat.
-  static const _sarviSlot = 3;
+  /// Sarvi button sits right after Home — super admin only, same as the Sarvi entry in Profile.
+  /// One tap = a new, empty Sarvi chat.
+  static const _sarviSlot = 1;
 
   void _openSarvi() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView()));
 
@@ -68,7 +69,7 @@ class _HomeViewState extends State<HomeView> {
       valueListenable: homeTab,
       builder: (context, tab, _) => Scaffold(
         // Sagle tabs jivant (chat stream, tickets list scroll) — WhatsApp sarkha.
-        body: IndexedStack(index: tab, children: const [ChatsView(), TicketsView(), ProjectsView(), DashboardView(), ProfileView()]),
+        body: IndexedStack(index: tab, children: const [DashboardView(), ProjectsView(), TicketsView(), ChatsView(), ProfileView()]),
         bottomNavigationBar: NavigationBar(
           selectedIndex: sarvi && tab >= _sarviSlot ? tab + 1 : tab,
           backgroundColor: Wa.surface(context),

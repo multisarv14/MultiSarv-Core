@@ -1,12 +1,12 @@
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { Check, Network, Ticket, Wrench } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight, Network, Ticket, Wrench } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
 
 import { navFor, type MenuKey } from "@/components/layout/nav";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
-import { MODULE_KEYS, PERMS_OF, toDate, toProfile, type AdminProfile, type ModuleKey, type ModulePerm } from "@/context/session";
+import { MODULE_KEYS, MODULE_PERMS, PERMS_OF, toDate, toProfile, type AdminProfile, type ModuleKey, type ModulePerm } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { core, errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
@@ -63,6 +63,9 @@ export function useAudit(enabled: boolean) {
   return rows;
 }
 
+/** Display label only — the stored name is not changed ("CEO Agent" shows as "Sarvi"). */
+export const shownName = (a: Pick<AdminProfile, "name" | "uid">) => (/^ceo[\s-]?agent$/i.test(a.name.trim()) || a.uid === "ceo-agent" ? "Sarvi" : a.name);
+
 export type Access = Record<string, MenuKey[]>;
 
 /** Project × menu checkbox grid — Module Access madhe. */
@@ -85,69 +88,71 @@ export function AccessMatrix({ value, onChange }: { value: Access; onChange: (a:
   const keysOf = (id: string) => navFor(projects.find((p) => p.id === id)).map((n) => n.menu);
   const setAll = (id: string, all: boolean) => onChange({ ...value, [id]: all ? keysOf(id) : ["dashboard"] });
 
+  const [open, setOpen] = useState<string | null>(null);
+
   return (
-    <div className="space-y-3">
-      {projects.map((p) => {
-        const menus = value[p.id];
-        const on = !!menus;
-        const nav = navFor(p);
-        return (
-          <div
-            key={p.id}
-            className={cn("overflow-hidden rounded-xl border transition", on ? "border-accent/40 bg-surface" : "border-border bg-surface/50")}
-            style={{ ["--accent" as string]: p.accent }}
-          >
-            <div className="flex items-center gap-3 p-3">
-              <ProjectMark project={p} />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold">{p.name}</p>
-                <p className="text-[11px] text-muted">
-                  {on ? t("access.home.menuCount", { n: menus.length, total: nav.length }) : t("access.editor.noAccess")}
-                </p>
-              </div>
-              {on && (
-                <button
-                  type="button"
-                  className="text-[11px] font-medium text-accent hover:underline"
-                  onClick={() => setAll(p.id, menus.length !== nav.length)}
-                >
-                  {menus.length === nav.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
-                </button>
-              )}
-              <Toggle checked={on} onChange={(v) => toggleProject(p.id, v)} />
-            </div>
-            {on && (
-              <div className="animate-fade grid grid-cols-2 gap-2 border-t border-border bg-surface-2/40 p-3 sm:grid-cols-3">
-                {nav.map((n) => {
-                  const checked = menus.includes(n.menu);
-                  return (
-                    <button
-                      key={n.menu}
-                      type="button"
-                      onClick={() => toggleMenu(p.id, n.menu)}
-                      className={cn(
-                        "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition active:scale-[0.97]",
-                        checked ? "border-accent/50 bg-accent/10 text-accent" : "border-border bg-surface text-muted hover:text-text",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "flex size-4 shrink-0 items-center justify-center rounded border transition",
-                          checked ? "border-accent bg-accent text-white" : "border-border",
-                        )}
-                      >
-                        {checked && <Check className="size-3" />}
-                      </span>
-                      <n.icon className="size-3.5 shrink-0" />
-                      <span className="truncate">{t(n.label)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })}
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border bg-surface-2/60 text-left text-[11px] font-semibold tracking-wide text-muted uppercase">
+            <th className="px-3 py-2">Project</th>
+            <th className="w-24 px-3 py-2 text-center">Access</th>
+            <th className="px-3 py-2">Menus</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {projects.map((p) => {
+            const menus = value[p.id];
+            const on = !!menus;
+            const nav = navFor(p);
+            const expanded = open === p.id && on;
+            return (
+              <Fragment key={p.id}>
+                <tr className={cn(!on && "text-muted")}>
+                  <td className="px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ProjectMark project={p} size="sm" />
+                      <span className="truncate font-medium">{p.name}</span>
+                    </div>
+                  </td>
+                  <td className="px-3 py-2.5 text-center">
+                    <Toggle checked={on} onChange={(v) => toggleProject(p.id, v)} size="sm" />
+                  </td>
+                  <td className="px-3 py-2.5">
+                    {on ? (
+                      <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : p.id)} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+                        <ChevronRight className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
+                        {t("access.home.menuCount", { n: menus.length, total: nav.length })}
+                      </button>
+                    ) : (
+                      <span className="text-xs">{t("access.editor.noAccess")}</span>
+                    )}
+                  </td>
+                </tr>
+                {expanded && (
+                  <tr className="bg-surface-2/40">
+                    <td colSpan={3} className="px-3 py-3">
+                      <div className="mb-2 flex justify-end">
+                        <button type="button" className="text-[11px] font-medium text-accent hover:underline" onClick={() => setAll(p.id, menus.length !== nav.length)}>
+                          {menus.length === nav.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {nav.map((n) => (
+                          <label key={n.menu} className="flex cursor-pointer items-center gap-2 text-xs">
+                            <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={menus.includes(n.menu)} onChange={() => toggleMenu(p.id, n.menu)} />
+                            <span className="truncate">{t(n.label)}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -179,51 +184,51 @@ export function ModuleMatrix({ value, onChange }: { value: Modules; onChange: (m
   };
 
   return (
-    <div className="space-y-3">
-      {MODULE_KEYS.map((m) => {
-        const perms = value[m] ?? [];
-        const MODULE_PERMS = PERMS_OF[m];
-        const Icon = MODULE_META[m].icon;
-        return (
-          <div key={m} className={cn("overflow-hidden rounded-xl border transition", perms.length ? "border-accent/40 bg-surface" : "border-border bg-surface/50")}>
-            <div className="flex items-center gap-3 p-3">
-              <span className="flex size-8 items-center justify-center rounded-lg bg-accent/10 text-accent">
-                <Icon className="size-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold">{t(MODULE_META[m].label)}</p>
-                <p className="text-[11px] text-muted">
-                  {perms.length ? t("master.access.permCount", { n: perms.length, total: MODULE_PERMS.length }) : t("access.editor.noAccess")}
-                </p>
-              </div>
-              <button type="button" className="text-[11px] font-medium text-accent hover:underline" onClick={() => setAll(m, perms.length !== MODULE_PERMS.length)}>
-                {perms.length === MODULE_PERMS.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
-              </button>
-            </div>
-            <div className={cn("grid grid-cols-2 gap-2 border-t border-border bg-surface-2/40 p-3", MODULE_PERMS.length > 1 && "sm:grid-cols-5")}>
-              {MODULE_PERMS.map((p) => {
-                const checked = perms.includes(p);
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => toggle(m, p)}
-                    className={cn(
-                      "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition active:scale-[0.97]",
-                      checked ? "border-accent/50 bg-accent/10 text-accent" : "border-border bg-surface text-muted hover:text-text",
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border bg-surface-2/60 text-left text-[11px] font-semibold tracking-wide text-muted uppercase">
+            <th className="px-3 py-2">Module</th>
+            {MODULE_PERMS.map((p) => (
+              <th key={p} className="px-2 py-2 text-center whitespace-nowrap">
+                {t(`tickets.perm.${p}`)}
+              </th>
+            ))}
+            <th className="px-3 py-2 text-right">All</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {MODULE_KEYS.map((m) => {
+            const perms = value[m] ?? [];
+            const allowed = PERMS_OF[m];
+            const Icon = MODULE_META[m].icon;
+            return (
+              <tr key={m}>
+                <td className="px-3 py-2.5">
+                  <span className="flex items-center gap-2 font-medium whitespace-nowrap">
+                    <Icon className="size-4 text-muted" />
+                    {t(MODULE_META[m].label)}
+                  </span>
+                </td>
+                {MODULE_PERMS.map((p) => (
+                  <td key={p} className="px-2 py-2.5 text-center">
+                    {allowed.includes(p) ? (
+                      <input type="checkbox" className="size-4 accent-[var(--accent)]" aria-label={`${t(MODULE_META[m].label)} — ${t(`tickets.perm.${p}`)}`} checked={perms.includes(p)} onChange={() => toggle(m, p)} />
+                    ) : (
+                      <span className="text-muted/50">–</span>
                     )}
-                  >
-                    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border transition", checked ? "border-accent bg-accent text-white" : "border-border")}>
-                      {checked && <Check className="size-3" />}
-                    </span>
-                    <span className="truncate">{t(`tickets.perm.${p}`)}</span>
+                  </td>
+                ))}
+                <td className="px-3 py-2.5 text-right">
+                  <button type="button" className="text-[11px] font-medium text-accent hover:underline" onClick={() => setAll(m, perms.length !== allowed.length)}>
+                    {perms.length === allowed.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
