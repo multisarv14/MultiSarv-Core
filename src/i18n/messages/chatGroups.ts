@@ -180,6 +180,8 @@ export const chatGroups = defineMessages({
   "call.permMic": { en: "Allow microphone for this site in your browser settings, then try again.", hi: "ब्राउज़र सेटिंग में इस साइट के लिए माइक की अनुमति दें।", mr: "ब्राउझर सेटिंगमध्ये या साइटसाठी माइकची परवानगी द्या.", gu: "બ્રાઉઝર સેટિંગમાં આ સાઇટ માટે માઇકની મંજૂરી આપો." },
   "call.reconnecting": { en: "Reconnecting…", hi: "फिर से जुड़ रहा है…", mr: "पुन्हा जोडत आहे…", gu: "ફરી જોડાઈ રહ્યું છે…" },
   "call.ringing": { en: "Ringing…", hi: "घंटी बज रही है…", mr: "रिंग होत आहे…", gu: "રિંગ વાગે છે…" },
+  "call.speakerOff": { en: "Speaker off", hi: "स्पीकर बंद", mr: "स्पीकर बंद", gu: "સ્પીકર બંધ" },
+  "call.speakerOn": { en: "Speaker on", hi: "स्पीकर चालू", mr: "स्पीकर चालू", gu: "સ્પીકર ચાલુ" },
   "call.startVideo": { en: "Video call", hi: "वीडियो कॉल", mr: "व्हिडिओ कॉल", gu: "વિડિયો કૉલ" },
   "call.startVoice": { en: "Voice call", hi: "वॉइस कॉल", mr: "व्हॉइस कॉल", gu: "વૉઇસ કૉલ" },
   "call.starting": { en: "Starting…", hi: "शुरू हो रहा है…", mr: "सुरू होत आहे…", gu: "શરૂ થઈ રહ્યું છે…" },
