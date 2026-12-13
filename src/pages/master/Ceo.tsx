@@ -65,6 +65,8 @@ import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
+import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
+import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
@@ -151,6 +153,8 @@ type Bucket = "attention" | "preview" | "webNotLive" | "working" | "waiting" | "
 type Group = "needs" | "working" | "done" | "discarded";
 const GROUPS: Group[] = ["needs", "working", "done", "discarded"];
 const NO_PROJECT = "__none";
+/** Stable empty chat for the new-chat screen (voice hook watches `events`). */
+const NO_EVENTS: CeoEvent[] = [];
 const FILTER_KEY = "sarvi.chatFilters";
 
 /** One bucket per chat. `done` (project added) has none — it shows under "All" only. */
@@ -780,10 +784,13 @@ function ChatInput({
   autoFocus,
   blocked,
   tools,
+  voice,
   onStop,
   stopping,
   queueMode,
 }: {
+  /** Voice conversation button + status. */
+  voice?: ReactNode;
   /** Model + effort chips (second line on a phone). */
   tools?: ReactNode;
   /** Sarvi is working: shows the Stop button. */
@@ -885,6 +892,7 @@ function ChatInput({
           </button>
           <div className="min-w-0 flex-1">{left}</div>
           {tools && <div className="order-last w-full min-w-0 sm:order-none sm:w-auto">{tools}</div>}
+          {voice}
           <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
           {onStop && (
             <button
@@ -978,15 +986,34 @@ function NewChat({
   const [sending, setSending] = useState<string | null>(null);
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
+  const voice = useSarviVoice({
+    events: NO_EVENTS,
+    busy: !!sending,
+    onText: (text) => {
+      if (text.length < 3) return;
+      if (!projectId) return voice.say(t("ceo.voice.say.needProject"));
+      setCommand(text);
+      void send(text);
+    },
+    onIntent: (intent) => {
+      if (intent === "run" && command.trim().length >= 3 && projectId) {
+        void send();
+        return null;
+      }
+      return intent === "run" && !projectId ? t("ceo.voice.say.needProject") : t("ceo.voice.say.nothing");
+    },
+  });
 
-  const send = async () => {
-    const text = command.trim();
+  const send = async (spoken?: string) => {
+    const text = (spoken ?? command).trim();
     setSending(text);
     try {
       const files = drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
-      const r = await sendCeoCommand(text, projectId || null, files, pick);
+      const viaVoice = voice.on;
+      const r = await sendCeoCommand(text, projectId || null, files, pick, viaVoice);
       setCommand("");
       drafts.clear();
+      if (viaVoice) markVoiceHandoff();
       onSent(r.id);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -1036,10 +1063,11 @@ function NewChat({
       <ChatInput
         value={command}
         onChange={setCommand}
-        onSend={send}
+        onSend={() => send()}
         sending={!!sending}
         drafts={drafts}
         autoFocus
+        voice={<VoiceControl voice={voice} disabled={!!sending} />}
         blocked={!projectId}
         placeholder={t("ceo.placeholder")}
         tools={<PickChips pick={pick} onChange={setPick} />}
@@ -1536,14 +1564,14 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
   // Next message typed while Sarvi works — kept here (this tab) and sent when the run finishes.
-  const [queued, setQueued] = useState<{ text: string; files: File[] } | null>(null);
+  const [queued, setQueued] = useState<{ text: string; files: File[]; voice?: boolean } | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [events?.length, task.progress]);
 
-  const act = async (action: CeoAction, extra: { text?: string; projectId?: string } = {}, queuedFiles?: File[]) => {
+  const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean } = {}, queuedFiles?: File[]) => {
     setActing(action);
     try {
       const picked = queuedFiles ?? drafts.drafts.map((d) => d.file);
@@ -1581,9 +1609,74 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     if (!queued || !canChange || acting) return;
     const q = queued;
     setQueued(null);
-    void act("changes", { text: q.text }, q.files);
+    void act("changes", { text: q.text, ...(q.voice && { voice: true }) }, q.files);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, canChange, acting]);
+
+  // Voice conversation: spoken messages are normal chat messages; short commands drive the same buttons as taps.
+  const voice = useSarviVoice({
+    events: events ?? undefined,
+    busy,
+    onText: (text) => {
+      if (text.length < 3) return;
+      if (canChange && !acting) void act("changes", { text, voice: true });
+      else if (stoppable) {
+        setQueued({ text, files: [], voice: true });
+        voice.say(t("ceo.voice.say.queued"));
+      } else voice.say(t("ceo.voice.say.nothing"));
+    },
+    onIntent: (intent: VoiceIntent) => {
+      // Destructive actions: the spoken command only opens the confirm dialog; "yes" (or a tap) confirms.
+      if (confirm === "approve" || confirm === "reject") {
+        if (intent === "yes") {
+          void act(confirm);
+          return t("ceo.voice.say.confirmed");
+        }
+        if (intent === "no" || intent === "cancel") {
+          setConfirm(null);
+          return t("ceo.voice.say.cancelled");
+        }
+      }
+      switch (intent) {
+        case "approve":
+          if (task.status !== "preview" || busy) break;
+          setConfirm("approve");
+          return t("ceo.voice.say.confirmApprove");
+        case "reject":
+          if (!["preview", "failed"].includes(task.status) || busy) break;
+          setConfirm("reject");
+          return t("ceo.voice.say.confirmReject");
+        case "run":
+          if (canChange && !acting && changes.trim().length >= 3) {
+            void act("changes", { text: changes.trim(), voice: true });
+            return null;
+          }
+          break;
+        case "stop":
+        case "cancel":
+          if (stoppable) {
+            void act("stop");
+            return t("ceo.voice.say.stopping");
+          }
+          if (task.status === "waitingLimit") {
+            void act("cancel");
+            return t("ceo.voice.say.cancelled");
+          }
+          if (queued) {
+            setQueued(null);
+            return t("ceo.voice.say.cancelled");
+          }
+          break;
+        case "diff": {
+          const el = document.getElementById("sarvi-changes");
+          if (!el) return t("ceo.voice.say.noDiff");
+          el.scrollIntoView({ block: "center", behavior: "smooth" });
+          return t("ceo.voice.say.diff");
+        }
+      }
+      return t("ceo.voice.say.nothing");
+    },
+  });
   const branch = project?.branch ?? "main";
   const showLinks = (task.previewUrl || task.apkUrl) && ["preview", "deployed"].includes(task.status);
   // Release buttons only while there is something not released yet; otherwise show a status line.
@@ -1653,7 +1746,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   </pre>
                 )}
                 {busy && task.status === "working" && (
-                  <div className="mt-3">
+                  <div id="sarvi-changes" className="mt-3">
                     <ChangesPanel taskId={task.id} live canDiscard={false} />
                   </div>
                 )}
@@ -1661,7 +1754,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             </li>
           )}
           {!busy && ["preview", "failed", "deployed"].includes(task.status) && (
-            <li>
+            <li id="sarvi-changes">
               <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} />
             </li>
           )}
@@ -1777,6 +1870,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         sending={acting === "changes"}
         drafts={drafts}
         autoFocus
+        voice={<VoiceControl voice={voice} />}
         disabled={!typing}
         queueMode={!canChange}
         tools={<PickChips pick={pick} onChange={setPick} usedModel={task.modelUsed} />}

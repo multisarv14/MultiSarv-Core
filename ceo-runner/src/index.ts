@@ -38,10 +38,12 @@ interface Task {
   spec?: Record<string, unknown>;
   projectId: string | null;
   status: string;
-  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[]; model?: string | null; effort?: string | null } | null;
+  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean } | null;
   /** Panel choices for the first run (follow-ups carry their own in `pending`). */
   model?: string | null;
   effort?: string | null;
+  /** First command was spoken: short, read-aloud style reply. */
+  voice?: boolean;
   stopRequested?: boolean;
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
@@ -300,7 +302,11 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   // After a Claude-limit wait: tell the agent to carry on, not start over (once per run).
   const cont = ctx.resumed && !ctx.continued ? "You were interrupted by the Claude usage limit. Continue exactly from where you stopped — your earlier edits are already on this branch; do not redo finished work.\n\n" : "";
   ctx.continued = true;
-  const input = cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
+  // Voice mode: the reply is read aloud, so keep it short and plain (details stay on screen).
+  const spoken = (ctx.task.pending ? ctx.task.pending.voice : ctx.task.voice)
+    ? "VOICE MODE: your final reply will be read aloud. Answer in 1-3 short plain sentences, no markdown, no code, no file paths. Put any code, diffs or lists in a fenced block and say only that the details are on screen.\n\n"
+    : "";
+  const input = spoken + cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });

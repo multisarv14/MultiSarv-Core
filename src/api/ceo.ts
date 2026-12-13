@@ -238,8 +238,8 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick, voice = false) =>
+  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(voice && { voice: true }),...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;
@@ -268,7 +268,7 @@ export async function ceoFileUrl(path: string) {
   return getDownloadURL(ref(storage, path));
 }
 
-export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string } = {}) =>
+export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */

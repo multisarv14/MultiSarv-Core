@@ -118,7 +118,7 @@ function ceoFiles(v: unknown, uid: string): CeoFile[] {
   });
 }
 
-export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string }>(async (req) => {
+export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string; voice?: boolean }>(async (req) => {
   const by = await requireSuper(req);
   const command = str(req.data.command, "ceoBadCommand", 3, 4000);
   const files = ceoFiles(req.data.files, by.uid);
@@ -128,7 +128,7 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   if (!(await db.collection("ceoProjects").doc(pid!).get()).exists) fail("not-found", "ceoBadProject");
   await requireKey();
   const owner = who(by);
-  const id = await createTask(owner, command, { projectId: pid, files, model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS) });
+  const id = await createTask(owner, command, { projectId: pid, files, model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true });
   // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
   try {
     const { raiseTicketForCommand } = await import("./tickets.js");
@@ -161,7 +161,7 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean },
 ) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
@@ -174,6 +174,7 @@ export async function createTask(
     files: extra.files ?? [],
     model: extra.model ?? null,
     effort: extra.effort ?? null,
+    ...(extra.voice && { voice: true }),
     stopRequested: false,
     runner: "cloud",
     status: (extra.kind && extra.kind !== "command" ? "working" : "routing") satisfies CeoStatus,
@@ -341,7 +342,7 @@ export const ceoKnow = callable<{
   return { id: ref.id };
 });
 
-export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown; model?: string; effort?: string }>(async (req) => {
+export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown; model?: string; effort?: string; voice?: boolean }>(async (req) => {
   const by = await requireSuper(req);
   const taskId = str(req.data.taskId, "ceoBadTask", 1, 64);
   const action = req.data.action as Action;
@@ -358,7 +359,7 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     await requestStop(taskId, by.me.name);
     return { ok: true };
   }
-  await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS) } : undefined);
+  await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined);
   return { ok: true };
 }, [GITHUB_TOKEN]);
 
@@ -445,7 +446,7 @@ export async function taskAction(
   pid: string | null = null,
   byName?: string,
   files: CeoFile[] = [],
-  pick?: { model: string | null; effort: string | null },
+  pick?: { model: string | null; effort: string | null; voice?: boolean },
 ) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await requireKey();
@@ -457,7 +458,7 @@ export async function taskAction(
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
     if (!ALLOWED[action].includes(t.status)) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, {
-      pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort }) },
+      pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
       needsRunner: true,
       runner: "cloud",
