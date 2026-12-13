@@ -50,11 +50,6 @@ const dateTimeFmt = memo(
 );
 const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "2-digit", month: "short" }));
 
-/** "2026-12-13" (date input / stored day) → "13 Dec 2026". Pure calendar date, no time-zone shift. */
-export const fmtIsoDate = (iso: string) => {
-  const [y, m, d] = iso.split("-").map(Number);
-  return dateFmt().format(new Date(Date.UTC(y, m - 1, d, 12)));
-};
 
 export const date = (d: Date | null | undefined) => (d ? dateFmt().format(d) : "—");
 export const dateTime = (d: Date | null | undefined) => (d ? `${dateTimeFmt().format(d)} IST` : "—");

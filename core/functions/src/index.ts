@@ -143,6 +143,16 @@ export const getProjectToken = baseCallable<{ projectId?: string }>(async (req) 
   return { token, menus };
 }, PROJECT_SECRETS);
 
+/** Heartbeat — the open panel calls this every minute so Users shows who is really online (lastSeenAt). */
+export const adminHeartbeat = baseCallable<Record<string, never>>(async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) fail("unauthenticated", "signIn");
+  const me = await loadAdmin(uid!);
+  if (!me?.active) fail("permission-denied", "disabled");
+  await db.collection("admins").doc(uid!).set({ lastSeenAt: now() }, { merge: true });
+  return { ok: true };
+});
+
 // ── Admins (fakt super admin) ────────────────────────────────────────
 
 export const createAdmin = callable<{

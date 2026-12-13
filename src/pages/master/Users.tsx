@@ -26,9 +26,8 @@ import { toast } from "sonner";
 import { useRoles, type CoreRole } from "@/api/core";
 
 import { navFor } from "@/components/layout/nav";
-import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { CountUp, rise } from "@/components/ui/motion";
-import { PageHeader, StatCard } from "@/components/ui/data";
+import { DataTable, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Label, Segmented, Select, Skeleton, Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
@@ -162,23 +161,17 @@ export function Users() {
           <EmptyState icon={<UsersIcon className="size-5" />} title={t("access.admins.empty")} />
         </Card>
       ) : (
-        <div className="space-y-3">
-          {list.map((a, i) => (
-            <AdminRow
-              key={a.uid}
-              admin={a}
-              roleName={roles?.find((r) => r.id === a.roleId)?.name}
-              index={i}
-              self={a.uid === me.uid}
-              busy={busy === a.uid}
-              onEdit={() => setEditing(a)}
-              onAccess={() => navigate(`/settings/access?admin=${a.uid}`)}
-              onToggle={(v) => setActive(a, v)}
-              onDelete={() => setRemoving(a)}
-              onReset={() => setResetting(a)}
-            />
-          ))}
-        </div>
+        <UsersTable
+          list={list}
+          roles={roles}
+          meUid={me.uid}
+          busy={busy}
+          onEdit={setEditing}
+          onAccess={(a) => navigate(`/settings/access?admin=${a.uid}`)}
+          onToggle={setActive}
+          onDelete={setRemoving}
+          onReset={setResetting}
+        />
       )}
 
       <ResetPasswordDialog target={resetting} onClose={() => setResetting(null)} />
@@ -197,102 +190,146 @@ export function Users() {
   );
 }
 
-function AdminRow({
-  admin: a,
-  roleName,
-  index,
-  self,
-  busy,
-  onEdit,
-  onAccess,
-  onToggle,
-  onDelete,
-  onReset,
-}: {
-  admin: AdminProfile;
-  roleName?: string;
-  index: number;
-  self: boolean;
-  busy: boolean;
-  onEdit: () => void;
-  onAccess: () => void;
-  onToggle: (v: boolean) => void;
-  onDelete: () => void;
-  onReset: () => void;
-}) {
+/** Online = heartbeat in the last 3 minutes. The signed-in user is online by definition while this page is open. */
+const ONLINE_MS = 3 * 60_000;
+const isOnline = (a: AdminProfile, self: boolean, nowMs: number) => a.active && (self || (!!a.lastSeenAt && nowMs - a.lastSeenAt.getTime() < ONLINE_MS));
+/** Display label only — the stored name is not changed. */
+const shownName = (a: AdminProfile) => (/^ceo[\s-]?agent$/i.test(a.name.trim()) || a.uid === "ceo-agent" ? "Sarvi" : a.name);
+
+interface UsersTableProps {
+  list: AdminProfile[];
+  roles: CoreRole[] | null | undefined;
+  meUid: string;
+  busy: string | null;
+  onEdit: (a: AdminProfile) => void;
+  onAccess: (a: AdminProfile) => void;
+  onToggle: (a: AdminProfile, v: boolean) => void;
+  onDelete: (a: AdminProfile) => void;
+  onReset: (a: AdminProfile) => void;
+}
+
+function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDelete, onReset }: UsersTableProps) {
   const all = useProjects();
-  const projects = Object.entries(a.projects).filter(([, m]) => m.length);
-  return (
-    <Card
-      className={cn(
-        "group animate-rise flex flex-col gap-4 p-4 transition hover:border-accent/30 hover:shadow-pop sm:flex-row sm:items-center",
-        !a.active && "opacity-60",
-      )}
-      style={rise(index)}
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div className="relative">
-          <Avatar name={a.name || a.email} seed={a.uid} />
-          <span className={cn("absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-surface", a.active ? "bg-emerald-500" : "bg-zinc-400")} />
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const roleLabel = (a: AdminProfile) => (a.role === "superAdmin" ? t("access.role.superAdmin") : (roles?.find((r) => r.id === a.roleId)?.name ?? t("access.role.admin")));
+
+  const accessCell = (a: AdminProfile) => {
+    if (a.role === "superAdmin")
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <Sparkles className="size-3.5 text-violet-500" /> {t("access.admins.everything")}
+        </span>
+      );
+    const projects = Object.entries(a.projects).filter(([, m]) => m.length);
+    if (projects.length === 0) return <span className="text-xs text-muted">{t("access.admins.noProjects")}</span>;
+    return (
+      <div className="flex max-w-xs flex-wrap gap-1">
+        {projects.map(([id, menus]) => {
+          const p = all.find((x) => x.id === id);
+          return (
+            <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-surface-2/60 px-2 py-0.5 text-[11px]">
+              <span className="truncate font-medium">{p?.name ?? id}</span>
+              <span className="shrink-0 text-muted tabular">
+                {menus.length}/{navFor(p).length}
+              </span>
+            </span>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const nameCell = (a: AdminProfile) => {
+    const self = a.uid === meUid;
+    const on = isOnline(a, self, nowMs);
+    return (
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="relative shrink-0">
+          <Avatar name={shownName(a) || a.email} seed={a.uid} />
+          <span title={on ? "Online" : "Offline"} className={cn("absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-surface", on ? "bg-emerald-500" : "bg-zinc-400")} />
         </div>
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="truncate text-sm font-semibold">{a.name}</p>
-            {a.role === "superAdmin" ? (
-              <Badge tone="violet">
-                <Crown className="size-3" /> {t("access.role.superAdmin")}
-              </Badge>
-            ) : (
-              <Badge tone="blue">{t("access.role.admin")}</Badge>
-            )}
-            {roleName && <Badge tone="cyan">{roleName}</Badge>}
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <span className="truncate">{shownName(a)}</span>
             {self && <Badge tone="accent">{t("access.admins.you")}</Badge>}
-          </div>
-          <p className="truncate text-xs text-muted">
-            {a.email} · {t("access.admins.lastSeen", { time: ago(a.lastSeenAt) })}
           </p>
+          <p className="truncate text-xs text-muted">{a.email}</p>
         </div>
       </div>
+    );
+  };
 
-      <div className="flex flex-wrap items-center gap-1.5 sm:max-w-sm">
-        {a.role === "superAdmin" ? (
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <Sparkles className="size-3.5 text-violet-500" /> {t("access.admins.everything")}
-          </span>
-        ) : projects.length === 0 ? (
-          <span className="text-xs text-muted">{t("access.admins.noProjects")}</span>
-        ) : (
-          projects.map(([id, menus]) => {
-            const p = all.find((x) => x.id === id);
-            return (
-              <span key={id} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-2/60 py-0.5 pr-2 pl-0.5 text-[11px]">
-                {p && <ProjectMark project={p} size="sm" />}
-                <span className="font-medium">{p?.name ?? id}</span>
-                <span className="text-muted tabular">
-                  {menus.length}/{navFor(p).length}
-                </span>
-              </span>
-            );
-          })
-        )}
-      </div>
+  const lastActive = (a: AdminProfile) =>
+    a.uid === meUid ? (
+      <span className="text-xs">just now</span>
+    ) : (
+      <span className="text-xs whitespace-nowrap text-muted" title={dateTime(a.lastSeenAt)}>
+        {a.lastSeenAt ? ago(a.lastSeenAt) : "Never"}
+      </span>
+    );
 
-      <div className="flex items-center gap-2 sm:justify-end">
-        <Toggle checked={a.active} disabled={self || busy} onChange={onToggle} size="sm" />
-        <Button size="sm" icon={<KeyRound className="size-3.5" />} onClick={onAccess}>
-          {t("master.nav.access")}
-        </Button>
-        <Button size="icon" variant="ghost" className="size-8" title={t("reset.title")} aria-label={t("reset.title")} disabled={!a.active} onClick={onReset}>
-          <LockKeyhole className="size-4" />
-        </Button>
-        <Button size="icon" variant="ghost" className="size-8" title={t("master.users.edit")} onClick={onEdit}>
-          <Pencil className="size-4" />
-        </Button>
-        <Button size="icon" variant="ghost" className="size-8 text-rose-500 hover:text-rose-600" disabled={self} title={t("access.admins.delete")} onClick={onDelete}>
-          <Trash2 className="size-4" />
-        </Button>
-      </div>
-    </Card>
+  const actions = (a: AdminProfile) => (
+    <div className="flex items-center justify-end gap-1">
+      <Button size="sm" icon={<KeyRound className="size-3.5" />} onClick={() => onAccess(a)}>
+        {t("master.nav.access")}
+      </Button>
+      <Button size="icon" variant="ghost" className="size-8" title={t("reset.title")} aria-label={t("reset.title")} disabled={!a.active} onClick={() => onReset(a)}>
+        <LockKeyhole className="size-4" />
+      </Button>
+      <Button size="icon" variant="ghost" className="size-8" title={t("master.users.edit")} aria-label={t("master.users.edit")} onClick={() => onEdit(a)}>
+        <Pencil className="size-4" />
+      </Button>
+      <Button size="icon" variant="ghost" className="size-8 text-rose-500 hover:text-rose-600" disabled={a.uid === meUid} title={t("access.admins.delete")} aria-label={t("access.admins.delete")} onClick={() => onDelete(a)}>
+        <Trash2 className="size-4" />
+      </Button>
+    </div>
+  );
+
+  const toggle = (a: AdminProfile) => <Toggle checked={a.active} disabled={a.uid === meUid || busy === a.uid} onChange={(v) => onToggle(a, v)} size="sm" />;
+
+  const columns: Column<AdminProfile>[] = [
+    { key: "name", header: "Name", cell: nameCell, className: "min-w-56" },
+    {
+      key: "role",
+      header: "Role",
+      cell: (a) => (
+        <Badge tone={a.role === "superAdmin" ? "violet" : "blue"}>
+          {a.role === "superAdmin" && <Crown className="size-3" />} {roleLabel(a)}
+        </Badge>
+      ),
+    },
+    { key: "access", header: "Access", cell: accessCell },
+    { key: "last", header: "Last active", cell: lastActive, hideSm: true },
+    { key: "active", header: "Active", cell: toggle },
+    { key: "actions", header: <span className="block text-right">Actions</span>, cell: actions },
+  ];
+
+  return (
+    <DataTable
+      columns={columns}
+      rows={list}
+      rowKey={(a) => a.uid}
+      rowClass={(a) => (a.active ? undefined : "opacity-60")}
+      card={(a) => (
+        <div className="space-y-3">
+          {nameCell(a)}
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={a.role === "superAdmin" ? "violet" : "blue"}>{roleLabel(a)}</Badge>
+            {lastActive(a)}
+          </div>
+          {accessCell(a)}
+          <div className="flex items-center justify-between">
+            {toggle(a)}
+            {actions(a)}
+          </div>
+        </div>
+      )}
+    />
   );
 }
 

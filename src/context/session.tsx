@@ -12,7 +12,7 @@ import type { MenuKey } from "@/components/layout/nav";
 import { CORE } from "@/config/projects";
 import { getLang } from "@/i18n";
 import { setTestMode, TEST_MODE } from "@/lib/env";
-import { core, services } from "@/lib/firebase";
+import { callCore, core, services } from "@/lib/firebase";
 
 import { getProjects, resetProjects, startProjects, useProjects } from "./projects";
 
@@ -139,6 +139,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       resetProjects();
     };
   }, [uid]);
+
+  // Heartbeat while the app is open and visible: keeps "last active" fresh and drives the green online dot on Users.
+  const ready = session.status === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    const beat = () => {
+      if (document.visibilityState === "visible") callCore("adminHeartbeat", {}).catch(() => {});
+    };
+    beat();
+    const id = setInterval(beat, 60_000);
+    document.addEventListener("visibilitychange", beat);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", beat);
+    };
+  }, [ready]);
 
   // Admin disable / access kadhla ki project sessions pan band.
   useEffect(() => {
