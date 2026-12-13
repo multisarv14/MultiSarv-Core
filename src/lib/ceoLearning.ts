@@ -65,10 +65,10 @@ export const TOPICS: Topic[] = [
   {
     id: "deploy",
     label: "Deploy",
-    hint: "How it goes live (web, APK, functions)",
-    why: "A wrong deploy target can break production.",
+    hint: "How it goes live: ticket Closed → merge → backend deploy → Web live → production APK",
+    why: "A wrong deploy target can break production, and Sarvi must release in the right order.",
     next: "Read the deploy scripts and the Firebase / hosting config.",
-    needs: "Confirm which Firebase project and targets are production.",
+    needs: "Confirm which Firebase project and targets are production, and which release steps this project has.",
   },
   {
     id: "rules",
