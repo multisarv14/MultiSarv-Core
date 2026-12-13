@@ -1,10 +1,9 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Eye, Pencil, Plus, Search, UserPlus } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_STATUSES, useTickets, type Ticket, type TicketKind, type TicketStatus } from "@/api/tickets";
+import { KIND_META, TICKET_PRIORITIES, TICKET_STATUSES, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
-import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
 import { isSuper, useAdmin } from "@/context/session";
@@ -24,27 +23,33 @@ import {
   TicketFormModal,
   useTicketPerms,
 } from "./shared";
-import { SORT_KEYS, SORT_LABEL, sortTickets, type SortKey } from "./sort";
+import { SORT_KEYS, SORT_LABEL, type SortKey } from "./sort";
+import { applyView, loadView, saveView, type TicketView } from "./view";
 
-type StatusFilter = "all" | TicketStatus;
-type WhoFilter = "all" | "mine" | "raisedByMe" | "unassigned";
-/** Client Tickets / Dev Tickets — sopi list, search, filter ani actions. */
+type StatusFilter = TicketView["status"];
+const PAGE = 25;
+
+/** Client Tickets / Dev Tickets — list, search, visible filters and actions. */
 function TicketList({ kind }: { kind: TicketKind }) {
   const me = useAdmin();
   const navigate = useNavigate();
   const perms = useTicketPerms(kind);
   const { data, error } = useTickets(kind, !isSuper(me));
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [project, setProject] = useState("");
-  const [who, setWho] = useState<WhoFilter>("all");
+  // The last choice is remembered per ticket kind and also drives Next / Previous on the ticket page.
+  const [view, setView] = useState<TicketView>(() => loadView(kind));
   const [q, setQ] = useState("");
-  // Default: newest tickets first.
-  const [sort, setSort] = useState<SortKey>("date");
-  const [dir, setDir] = useState<"asc" | "desc">("desc");
+  const [shown, setShown] = useState(PAGE);
   const [raising, setRaising] = useState(false);
   const [editing, setEditing] = useState<Ticket | null>(null);
   const [assigning, setAssigning] = useState<Ticket | null>(null);
   const base = KIND_META[kind].path;
+
+  const change = (patch: Partial<TicketView>) => {
+    const v = { ...view, ...patch };
+    setView(v);
+    saveView(kind, v);
+    setShown(PAGE);
+  };
 
   const counts = useMemo(() => {
     const c: Record<StatusFilter, number> = { all: 0, open: 0, inProcess: 0, uat: 0, closed: 0, hold: 0 };
@@ -56,25 +61,15 @@ function TicketList({ kind }: { kind: TicketKind }) {
   }, [data]);
 
   const projects = useMemo(() => [...new Set((data ?? []).map((tk) => tk.projectId))], [data]);
+  const assignees = useMemo(() => {
+    const m = new Map<string, string>();
+    (data ?? []).forEach((tk) => tk.assignedTo && m.set(tk.assignedTo.uid, tk.assignedTo.name));
+    return [...m].sort((x, y) => x[1].localeCompare(y[1]));
+  }, [data]);
 
-  const rows = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    const list = (data ?? []).filter(
-      (tk) =>
-        (status === "all" || tk.status === status) &&
-        (!project || tk.projectId === project) &&
-        (who === "all" ||
-          (who === "mine" && tk.assignedTo?.uid === me.uid) ||
-          (who === "raisedByMe" && tk.raisedBy?.uid === me.uid) ||
-          (who === "unassigned" && !tk.assignedTo)) &&
-        (!term ||
-          tk.id.toLowerCase().includes(term) ||
-          tk.title.toLowerCase().includes(term) ||
-          tk.raisedBy?.name.toLowerCase().includes(term) ||
-          tk.assignedTo?.name.toLowerCase().includes(term)),
-    );
-    return sortTickets(list, sort, dir);
-  }, [data, status, project, who, q, me.uid, sort, dir]);
+  const rows = useMemo(() => applyView(data ?? [], view, me.uid, q), [data, view, me.uid, q]);
+  const visible = rows.slice(0, shown);
+  const filtered = !!view.project || !!view.assignee || view.priority !== "all" || view.who !== "all" || !!q;
 
   const columns: Column<Ticket>[] = [
     {
@@ -90,23 +85,34 @@ function TicketList({ kind }: { kind: TicketKind }) {
     {
       key: "title",
       header: t("tickets.col.title"),
-      cell: (tk) => <span className="line-clamp-2 min-w-48 max-w-72 font-medium">{tk.title}</span>,
+      cell: (tk) => (
+        <div className="min-w-40 max-w-md">
+          <span className="line-clamp-2 font-medium">{tk.title}</span>
+          <span className="mt-0.5 block truncate text-xs text-muted">
+            <ProjectName id={tk.projectId} />
+            {tk.module ? (
+              <>
+                {" · "}
+                <ModuleName module={tk.module} />
+              </>
+            ) : null}
+          </span>
+        </div>
+      ),
     },
-    { key: "project", header: t("tickets.col.project"), cell: (tk) => <ProjectName id={tk.projectId} />, hideSm: true },
-    { key: "module", header: t("tickets.col.module"), cell: (tk) => <ModuleName module={tk.module} />, hideSm: true, hideMd: true },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
-    { key: "raisedBy", header: t("tickets.col.raisedBy"), cell: (tk) => <PersonCell person={tk.raisedBy} />, hideSm: true, hideMd: true },
-    { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} /> },
+    { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
     { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} /> },
     {
-      key: "created",
-      header: t("tickets.col.created"),
+      key: "updated",
+      header: t("tickets.col.updated"),
       cell: (tk) => (
-        <span className="text-xs whitespace-nowrap text-muted" title={dateTime(tk.createdAt)}>
-          {date(tk.createdAt)}
+        <span className="text-xs whitespace-nowrap text-muted" title={dateTime(tk.updatedAt ?? tk.createdAt)}>
+          {date(tk.updatedAt ?? tk.createdAt)}
         </span>
       ),
       hideSm: true,
+      hideMd: true,
     },
     {
       key: "action",
@@ -114,9 +120,6 @@ function TicketList({ kind }: { kind: TicketKind }) {
       className: "text-right",
       cell: (tk) => (
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <Button size="icon" variant="ghost" className="size-8" title={t("tickets.view")} onClick={() => navigate(`${base}/${tk.id}`)}>
-            <Eye className="size-4" />
-          </Button>
           {perms.edit && (
             <Button size="icon" variant="ghost" className="size-8" title={t("tickets.edit")} onClick={() => setEditing(tk)}>
               <Pencil className="size-4" />
@@ -153,63 +156,83 @@ function TicketList({ kind }: { kind: TicketKind }) {
         }
       />
 
-      {/* Ekach oli: status tabs, search ani "Filters" (kon / project / sort). */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <Segmented
-          value={status}
-          onChange={setStatus}
+          value={view.status}
+          onChange={(v) => change({ status: v })}
           options={[
             ...TICKET_STATUSES.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] })),
             { value: "all", label: t("word.all"), count: counts.all },
           ]}
         />
-        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
-          <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
-            <Input icon={<Search className="size-4" />} placeholder={t("tickets.search")} value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
-          <FilterMenu
-            active={(who !== "all" ? 1 : 0) + (project ? 1 : 0)}
-            onReset={() => {
-              setWho("all");
-              setProject("");
+      </div>
+
+      {/* Filters are always visible; the last choice is saved. */}
+      <div className="mb-4 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
+        <div className="col-span-2 md:w-56">
+          <Input
+            icon={<Search className="size-4" />}
+            placeholder={t("tickets.search")}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setShown(PAGE);
+            }}
+          />
+        </div>
+        {projects.length > 1 && (
+          <Select className="md:w-44" value={view.project} onChange={(e) => change({ project: e.target.value })}>
+            <option value="">{t("tickets.filter.allProjects")}</option>
+            {projects.map((id) => (
+              <option key={id} value={id}>
+                {findTicketProject(id)?.name ?? id}
+              </option>
+            ))}
+          </Select>
+        )}
+        <Select className="md:w-44" value={view.assignee} onChange={(e) => change({ assignee: e.target.value })}>
+          <option value="">{t("tickets.filter.allAssignees")}</option>
+          {assignees.map(([uid, name]) => (
+            <option key={uid} value={uid}>
+              {name}
+            </option>
+          ))}
+        </Select>
+        <Select className="md:w-40" value={view.priority} onChange={(e) => change({ priority: e.target.value as TicketView["priority"] })}>
+          <option value="all">{t("tickets.filter.allPriorities")}</option>
+          {TICKET_PRIORITIES.map((p) => (
+            <option key={p} value={p}>
+              {p.charAt(0).toUpperCase() + p.slice(1)}
+            </option>
+          ))}
+        </Select>
+        <Select className="md:w-44" aria-label={t("tickets.sort.label")} value={view.sort} onChange={(e) => change({ sort: e.target.value as SortKey })}>
+          {SORT_KEYS.map((k) => (
+            <option key={k} value={k}>
+              {t("tickets.sort.label")}: {t(SORT_LABEL[k])}
+            </option>
+          ))}
+        </Select>
+        <Button
+          size="icon"
+          title={t(view.dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
+          aria-label={t(view.dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
+          onClick={() => change({ dir: view.dir === "asc" ? "desc" : "asc" })}
+        >
+          {view.dir === "asc" ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
+        </Button>
+        {filtered && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setQ("");
+              change({ project: "", assignee: "", priority: "all", who: "all" });
             }}
           >
-            <Select value={who} onChange={(e) => setWho(e.target.value as WhoFilter)}>
-              <option value="all">{t("tickets.filter.everyone")}</option>
-              <option value="mine">{t("tickets.filter.mine")}</option>
-              <option value="raisedByMe">{t("tickets.filter.raisedByMe")}</option>
-              <option value="unassigned">{t("tickets.unassigned")}</option>
-            </Select>
-            {projects.length > 1 && (
-              <Select value={project} onChange={(e) => setProject(e.target.value)}>
-                <option value="">{t("tickets.filter.allProjects")}</option>
-                {projects.map((id) => (
-                  <option key={id} value={id}>
-                    {findTicketProject(id)?.name ?? id}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <div className="flex gap-2">
-              <Select className="min-w-0 flex-1" aria-label={t("tickets.sort.label")} value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                {SORT_KEYS.map((k) => (
-                  <option key={k} value={k}>
-                    {t("tickets.sort.label")}: {t(SORT_LABEL[k])}
-                  </option>
-                ))}
-              </Select>
-              <Button
-                size="icon"
-                className="shrink-0"
-                title={t(dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
-                aria-label={t(dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
-                onClick={() => setDir((d) => (d === "asc" ? "desc" : "asc"))}
-              >
-                {dir === "asc" ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
-              </Button>
-            </div>
-          </FilterMenu>
-        </div>
+            {t("tickets.clearFilters")}
+          </Button>
+        )}
       </div>
 
       {error ? (
@@ -217,7 +240,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
       ) : (
         <DataTable
           columns={columns}
-          rows={rows}
+          rows={visible}
           rowKey={(tk) => tk.id}
           loading={!data}
           onRowClick={(tk) => navigate(`${base}/${tk.id}`)}
@@ -231,7 +254,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
                 <PriorityBadge priority={tk.priority} />
                 <PersonCell person={tk.assignedTo} />
-                <span>{date(tk.createdAt)}</span>
+                <span>{date(tk.updatedAt ?? tk.createdAt)}</span>
               </div>
             </div>
           )}
@@ -250,6 +273,14 @@ function TicketList({ kind }: { kind: TicketKind }) {
             />
           }
         />
+      )}
+      {rows.length > shown && (
+        <div className="mt-3 flex items-center justify-center gap-3 text-xs text-muted">
+          {t("tickets.showing", { shown: visible.length, total: rows.length })}
+          <Button size="sm" onClick={() => setShown((n) => n + PAGE)}>
+            {t("tickets.loadMore")}
+          </Button>
+        </div>
       )}
 
       <TicketFormModal kind={kind} open={raising} onClose={() => setRaising(false)} onRaised={(id) => navigate(`${base}/${id}`)} />

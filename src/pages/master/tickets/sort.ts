@@ -3,12 +3,13 @@ import { PRIORITY_RANK, TICKET_STATUSES, type Ticket } from "@/api/tickets";
 import { moduleLabel } from "./shared";
 
 /** Ticket list che sort — default juni tickets adhi (date asc). */
-export type SortKey = "number" | "date" | "priority" | "status" | "module";
+export type SortKey = "number" | "date" | "updated" | "priority" | "status" | "module";
 
-export const SORT_KEYS: SortKey[] = ["number", "date", "priority", "status", "module"];
+export const SORT_KEYS: SortKey[] = ["updated", "date", "number", "priority", "status", "module"];
 export const SORT_LABEL = {
   number: "tickets.sort.number",
   date: "tickets.sort.date",
+  updated: "tickets.sort.updated",
   priority: "tickets.col.priority",
   status: "tickets.col.status",
   module: "tickets.col.module",
@@ -21,7 +22,9 @@ function compare(a: Ticket, b: Ticket, key: SortKey): number {
   const diff =
     key === "date"
       ? time(a.createdAt) - time(b.createdAt)
-      : key === "priority"
+      : key === "updated"
+        ? time(a.updatedAt ?? a.createdAt) - time(b.updatedAt ?? b.createdAt)
+        : key === "priority"
         ? PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
         : key === "status"
           ? TICKET_STATUSES.indexOf(a.status) - TICKET_STATUSES.indexOf(b.status)
