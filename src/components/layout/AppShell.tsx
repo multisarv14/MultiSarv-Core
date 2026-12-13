@@ -32,19 +32,14 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const me = useAdmin();
   const { data: queues } = useQueueCounts();
   const nav = NAV.filter((n) => allows(menus, n.menu));
-  const groups = [...new Set(nav.map((n) => n.group))];
 
   return (
     <div className="flex h-full flex-col gap-4 p-3">
       <ProjectSwitcher current={project} />
 
-      <nav className="flex-1 overscroll-contain space-y-4 overflow-y-auto">
-        {groups.map((g) => (
-          <div key={g}>
-            <p className="px-3 pb-1 text-[10px] font-semibold tracking-wider text-muted/80 uppercase">{t(g)}</p>
-            {nav
-              .filter((n) => n.group === g)
-              .map((n) => {
+      {/* One flat list (no section headings) — same as the main MultiSarv Core sidebar. */}
+      <nav className="flex-1 overscroll-contain space-y-0.5 overflow-y-auto">
+        {nav.map((n) => {
                 const count = n.queue ? (queues?.[n.queue] ?? 0) : 0;
                 return (
                   <NavLink
@@ -73,9 +68,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     )}
                   </NavLink>
                 );
-              })}
-          </div>
-        ))}
+        })}
       </nav>
 
       {isSuper(me) && (

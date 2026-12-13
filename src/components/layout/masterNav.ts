@@ -53,6 +53,8 @@ export interface MasterNavItem {
   module?: ModuleKey;
   /** Fakt ha exact path asel tarach active (group cha "Overview"). */
   end?: boolean;
+  /** Not shown in the menu (page and data stay; remove the flag to turn it on again). */
+  hidden?: boolean;
   children?: MasterNavItem[];
 }
 
@@ -104,17 +106,18 @@ export const MASTER_NAV: MasterNavItem[] = [
     icon: Briefcase,
     superOnly: true,
     children: [
-      { to: "/corporate", label: "corp.nav.overview", icon: LayoutGrid, end: true },
+      // New company, 2 directors: only Company Profile + Directors are shown. Others are hidden (not deleted) — drop `hidden` to turn on.
+      { to: "/corporate", label: "corp.nav.overview", icon: LayoutGrid, end: true, hidden: true },
       { to: "/corporate/company", label: "corp.s.company", icon: Building2 },
       { to: "/corporate/directors", label: "corp.s.directors", icon: UserCog },
-      { to: "/corporate/shareholders", label: "corp.s.shareholders", icon: ChartPie },
-      { to: "/corporate/capital", label: "corp.s.capital", icon: Landmark },
-      { to: "/corporate/investors", label: "corp.s.investors", icon: HandCoins },
-      { to: "/corporate/documents", label: "corp.s.documents", icon: FolderLock },
-      { to: "/corporate/meetings", label: "corp.s.meetings", icon: Gavel },
-      { to: "/corporate/compliance", label: "corp.s.compliance", icon: CalendarCheck },
-      { to: "/corporate/assets", label: "corp.s.assets", icon: Copyright },
-      { to: "/corporate/relatedParties", label: "corp.s.relatedParties", icon: Network },
+      { to: "/corporate/shareholders", label: "corp.s.shareholders", icon: ChartPie, hidden: true },
+      { to: "/corporate/capital", label: "corp.s.capital", icon: Landmark, hidden: true },
+      { to: "/corporate/investors", label: "corp.s.investors", icon: HandCoins, hidden: true },
+      { to: "/corporate/documents", label: "corp.s.documents", icon: FolderLock, hidden: true },
+      { to: "/corporate/meetings", label: "corp.s.meetings", icon: Gavel, hidden: true },
+      { to: "/corporate/compliance", label: "corp.s.compliance", icon: CalendarCheck, hidden: true },
+      { to: "/corporate/assets", label: "corp.s.assets", icon: Copyright, hidden: true },
+      { to: "/corporate/relatedParties", label: "corp.s.relatedParties", icon: Network, hidden: true },
     ],
   },
   {

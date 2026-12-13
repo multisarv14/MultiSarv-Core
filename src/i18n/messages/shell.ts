@@ -25,16 +25,16 @@ export const shell = defineMessages({
 
   // ── Project gate ──
   "gate.unconfigured": {
-    en: "{name} is not configured",
-    hi: "{name} कॉन्फ़िगर नहीं है",
-    mr: "{name} कॉन्फिगर केलेले नाही",
-    gu: "{name} કૉન્ફિગર થયેલ નથી",
+    en: "{name} is not connected yet",
+    hi: "{name} अभी कनेक्ट नहीं है",
+    mr: "{name} अजून कनेक्ट केलेले नाही",
+    gu: "{name} હજી કનેક્ટ થયેલ નથી",
   },
   "gate.unconfiguredDesc": {
-    en: "Put {key} and the rest of the Firebase web config in {env}, then restart the dev server.",
-    hi: "{env} में {key} और बाकी Firebase web config डालें, फिर dev server रीस्टार्ट करें।",
-    mr: "{env} मध्ये {key} आणि बाकी Firebase web config टाका, मग dev server रिस्टार्ट करा.",
-    gu: "{env} માં {key} અને બાકીનો Firebase web config મૂકો, પછી dev server રીસ્ટાર્ટ કરો.",
+    en: "Not connected yet. Its admin panel will show here once the project is connected.",
+    hi: "अभी कनेक्ट नहीं है। प्रोजेक्ट कनेक्ट होते ही इसका एडमिन पैनल यहाँ दिखेगा।",
+    mr: "अजून कनेक्ट केलेले नाही. प्रोजेक्ट कनेक्ट झाल्यावर त्याचे ॲडमिन पॅनल इथे दिसेल.",
+    gu: "હજી કનેક્ટ થયેલ નથી. પ્રોજેક્ટ કનેક્ટ થયા પછી તેનું એડમિન પૅનલ અહીં દેખાશે.",
   },
   "gate.accessDenied": { en: "Access denied", hi: "एक्सेस नहीं मिला", mr: "ॲक्सेस नाकारला", gu: "ઍક્સેસ નકાર્યો" },
 });

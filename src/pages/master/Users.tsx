@@ -216,7 +216,26 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
     return () => clearInterval(id);
   }, []);
 
-  const roleLabel = (a: AdminProfile) => (a.role === "superAdmin" ? t("access.role.superAdmin") : (roles?.find((r) => r.id === a.roleId)?.name ?? t("access.role.admin")));
+  const [detail, setDetail] = useState<AdminProfile | null>(null);
+
+  /** Role tags: "Super admin" (if super) + the Settings → Roles name (Owner / Developer / Support Executive…). */
+  const roleTags = (a: AdminProfile) => {
+    const custom = roles?.find((r) => r.id === a.roleId)?.name;
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        {a.role === "superAdmin" ? (
+          <Badge tone="violet">
+            <Crown className="size-3" /> {t("access.role.superAdmin")}
+          </Badge>
+        ) : (
+          !custom && <Badge tone="blue">{t("access.role.admin")}</Badge>
+        )}
+        {custom && <Badge tone="cyan">{custom}</Badge>}
+      </div>
+    );
+  };
+
+  const projectsOf = (a: AdminProfile) => Object.entries(a.projects).filter(([, m]) => m.length);
 
   const accessCell = (a: AdminProfile) => {
     if (a.role === "superAdmin")
@@ -225,22 +244,12 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
           <Sparkles className="size-3.5 text-violet-500" /> {t("access.admins.everything")}
         </span>
       );
-    const projects = Object.entries(a.projects).filter(([, m]) => m.length);
-    if (projects.length === 0) return <span className="text-xs text-muted">{t("access.admins.noProjects")}</span>;
+    const n = projectsOf(a).length;
+    if (n === 0) return <span className="text-xs text-muted">{t("access.admins.noProjects")}</span>;
     return (
-      <div className="flex max-w-xs flex-wrap gap-1">
-        {projects.map(([id, menus]) => {
-          const p = all.find((x) => x.id === id);
-          return (
-            <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-surface-2/60 px-2 py-0.5 text-[11px]">
-              <span className="truncate font-medium">{p?.name ?? id}</span>
-              <span className="shrink-0 text-muted tabular">
-                {menus.length}/{navFor(p).length}
-              </span>
-            </span>
-          );
-        })}
-      </div>
+      <button type="button" onClick={() => setDetail(a)} className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2/60 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap hover:border-accent/40 hover:text-accent">
+        {n} {n === 1 ? "project" : "projects"}
+      </button>
     );
   };
 
@@ -274,9 +283,9 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
     );
 
   const actions = (a: AdminProfile) => (
-    <div className="flex items-center justify-end gap-1">
-      <Button size="sm" icon={<KeyRound className="size-3.5" />} onClick={() => onAccess(a)}>
-        {t("master.nav.access")}
+    <div className="flex items-center justify-end gap-0.5 whitespace-nowrap">
+      <Button size="icon" variant="ghost" className="size-8" title={t("master.nav.access")} aria-label={t("master.nav.access")} onClick={() => onAccess(a)}>
+        <KeyRound className="size-4" />
       </Button>
       <Button size="icon" variant="ghost" className="size-8" title={t("reset.title")} aria-label={t("reset.title")} disabled={!a.active} onClick={() => onReset(a)}>
         <LockKeyhole className="size-4" />
@@ -293,16 +302,8 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   const toggle = (a: AdminProfile) => <Toggle checked={a.active} disabled={a.uid === meUid || busy === a.uid} onChange={(v) => onToggle(a, v)} size="sm" />;
 
   const columns: Column<AdminProfile>[] = [
-    { key: "name", header: "Name", cell: nameCell, className: "min-w-56" },
-    {
-      key: "role",
-      header: "Role",
-      cell: (a) => (
-        <Badge tone={a.role === "superAdmin" ? "violet" : "blue"}>
-          {a.role === "superAdmin" && <Crown className="size-3" />} {roleLabel(a)}
-        </Badge>
-      ),
-    },
+    { key: "name", header: "Name", cell: nameCell, className: "min-w-48" },
+    { key: "role", header: "Role", cell: roleTags },
     { key: "access", header: "Access", cell: accessCell },
     { key: "last", header: "Last active", cell: lastActive, hideSm: true },
     { key: "active", header: "Active", cell: toggle },
@@ -310,26 +311,44 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   ];
 
   return (
-    <DataTable
-      columns={columns}
-      rows={list}
-      rowKey={(a) => a.uid}
-      rowClass={(a) => (a.active ? undefined : "opacity-60")}
-      card={(a) => (
-        <div className="space-y-3">
-          {nameCell(a)}
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={a.role === "superAdmin" ? "violet" : "blue"}>{roleLabel(a)}</Badge>
-            {lastActive(a)}
+    <>
+      <DataTable
+        columns={columns}
+        rows={list}
+        rowKey={(a) => a.uid}
+        rowClass={(a) => (a.active ? undefined : "opacity-60")}
+        card={(a) => (
+          <div className="space-y-3">
+            {nameCell(a)}
+            <div className="flex flex-wrap items-center gap-2">
+              {roleTags(a)}
+              {lastActive(a)}
+            </div>
+            {accessCell(a)}
+            <div className="flex items-center justify-between">
+              {toggle(a)}
+              {actions(a)}
+            </div>
           </div>
-          {accessCell(a)}
-          <div className="flex items-center justify-between">
-            {toggle(a)}
-            {actions(a)}
-          </div>
-        </div>
-      )}
-    />
+        )}
+      />
+      <Modal open={!!detail} onClose={() => setDetail(null)} size="sm" title={detail ? `${shownName(detail)} — projects` : ""} description="Menus this user can open in each project (allowed / total).">
+        <ul className="divide-y divide-border">
+          {detail &&
+            projectsOf(detail).map(([id, menus]) => {
+              const p = all.find((x) => x.id === id);
+              return (
+                <li key={id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                  <span className="min-w-0 truncate font-medium">{p?.name ?? id}</span>
+                  <span className="shrink-0 text-xs text-muted tabular">
+                    {menus.length}/{navFor(p).length} menus
+                  </span>
+                </li>
+              );
+            })}
+        </ul>
+      </Modal>
+    </>
   );
 }
 

@@ -1,5 +1,5 @@
 import { ArrowLeft, Lock, RefreshCw, Settings2 } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
@@ -16,12 +16,6 @@ import { EverMindShell } from "./evermind/EverMindShell";
 import { GarageShell } from "./garage/GarageShell";
 import { SocietyShell } from "./society/SocietyShell";
 
-
-const Code = ({ children }: { children: ReactNode }) => <code className="rounded bg-surface-2 px-1">{children}</code>;
-
-/** Translated vakyat `{name}` jagi code snippet (JSX) bhara. */
-const fill = (text: string, nodes: Record<string, ReactNode>) =>
-  text.split(/\{(\w+)\}/).map((part, i) => <Fragment key={i}>{i % 2 ? nodes[part] : part}</Fragment>);
 
 const back = (
   <Link to="/projects">
@@ -52,10 +46,7 @@ export function ProjectGate({ template = "marketplace" }: { template?: ProjectTe
           <EmptyState
             icon={<Settings2 className="size-5" />}
             title={t("gate.unconfigured", { name: project.name })}
-            description={fill(t("gate.unconfiguredDesc"), {
-              env: <Code>.env.local</Code>,
-              key: <Code>VITE_{project.id.toUpperCase()}_API_KEY</Code>,
-            })}
+            description={t("gate.unconfiguredDesc")}
             action={back}
           />
         </Centered>

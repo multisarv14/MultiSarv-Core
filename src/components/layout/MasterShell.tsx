@@ -63,7 +63,7 @@ function Group({ item, open, onToggle, onNavigate }: { item: MasterNavItem; open
       <div className={cn("grid transition-all duration-200", open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
         <div className="overflow-hidden" inert={!open}>
           <div className="mt-0.5 ml-5 space-y-0.5 border-l border-border pl-2">
-            {item.children!.map((c) => (
+            {item.children!.filter((c) => !c.hidden).map((c) => (
               <Item key={c.to} item={c} onNavigate={onNavigate} />
             ))}
           </div>
