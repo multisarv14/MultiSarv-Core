@@ -76,6 +76,7 @@ class _CeoViewState extends State<CeoView> {
         child: SafeArea(
           child: Builder(
             builder: (dc) => _ChatList(
+              repo: _repo,
               tasks: _tasks,
               projects: _projects,
               selected: _selected,
@@ -150,7 +151,8 @@ String? _rowAction(CeoTask t, String? b) => switch (b) {
 const _noProject = '__none';
 
 class _ChatList extends StatefulWidget {
-  const _ChatList({required this.tasks, required this.projects, required this.selected, required this.onSelect});
+  const _ChatList({required this.repo, required this.tasks, required this.projects, required this.selected, required this.onSelect});
+  final CeoRepository repo;
   final List<CeoTask>? tasks;
   final List<CeoProject> projects;
   final String? selected;
@@ -308,6 +310,89 @@ class _ChatListState extends State<_ChatList> {
     );
   }
 
+  String? _releasing;
+
+  /// One release ships every merged task of the project, so there is one Web live / APK button per project.
+  Future<void> _release(CeoTask task, String action) async {
+    final live = action == 'live';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(live ? 'Make web live' : 'Production APK'),
+        content: Text(
+          live
+              ? 'Deploys the current production branch of ${_projectName(projects, task.projectId)} to the website. All merged tasks of this project go live together.'
+              : 'Builds one production APK of ${_projectName(projects, task.projectId)} with all merged tasks.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(live ? 'Make web live' : 'Build APK')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _releasing = '${task.id}:$action');
+    try {
+      await widget.repo.action(task.id, action);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _releasing = null);
+    }
+  }
+
+  /// "Release pending": deployed tasks not yet live, grouped by project, one button per project.
+  List<Widget> _pendingSection(List<CeoTask> all) {
+    final byProject = <String, List<CeoTask>>{};
+    for (final t in all) {
+      final p = projects.where((p) => p.id == t.projectId).firstOrNull;
+      if (p == null || !_inProject(t, _project)) continue;
+      if ((p.web && t.webReleasePending) || (p.mobile && t.apkReleasePending)) (byProject[p.id] ??= []).add(t);
+    }
+    if (byProject.isEmpty) return const [];
+    final ids = byProject.keys.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()));
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Text('RELEASE PENDING', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6, color: Colors.green.shade700)),
+      ),
+      for (final id in ids) ...() {
+        final list = byProject[id]!;
+        final p = projects.firstWhere((p) => p.id == id);
+        final webTask = p.web ? list.where((t) => t.webReleasePending).firstOrNull : null;
+        final apkTask = p.mobile ? list.where((t) => t.apkReleasePending).firstOrNull : null;
+        return <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
+            child: Row(
+              children: [
+                Expanded(child: Text('${p.name} (${list.length})', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+                if (webTask != null)
+                  TextButton(
+                    onPressed: _releasing != null ? null : () => _release(webTask, 'live'),
+                    child: Text(_releasing == '${webTask.id}:live' ? '…' : 'Web live'),
+                  ),
+                if (apkTask != null)
+                  TextButton(
+                    onPressed: _releasing != null ? null : () => _release(apkTask, 'apk'),
+                    child: Text(_releasing == '${apkTask.id}:apk' ? '…' : 'APK'),
+                  ),
+              ],
+            ),
+          ),
+          for (final t in list)
+            InkWell(
+              onTap: () => onSelect(t.id),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
+                child: Text(t.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+              ),
+            ),
+        ];
+      }(),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
@@ -390,6 +475,7 @@ class _ChatListState extends State<_ChatList> {
               : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   children: [
+                    if (!searching) ..._pendingSection(all ?? const <CeoTask>[]),
                     for (final g in _groups)
                       ...() {
                         final items = [for (final r in shown) if (_groupOf(r.bucket) == g.$1) r];
@@ -1062,13 +1148,13 @@ class _TaskChatState extends State<_TaskChat> {
           icon: const Icon(Icons.delete_outline, size: 16),
           label: const Text('Discard'),
         ),
-      if (!task.busy && task.status == 'deployed' && project?.web == true)
+      if (!task.busy && task.webReleasePending && project?.web == true)
         FilledButton.icon(
           onPressed: _acting != null ? null : () => _confirm('live', 'Make web live', 'Deploys the current $branch to the production website.'),
           icon: const Icon(Icons.public, size: 16),
           label: const Text('Make web live'),
         ),
-      if (!task.busy && task.status == 'deployed' && project?.mobile == true)
+      if (!task.busy && task.apkReleasePending && project?.mobile == true)
         OutlinedButton.icon(
           onPressed: _acting != null ? null : () => _act('apk'),
           icon: const Icon(Icons.phone_android, size: 16),

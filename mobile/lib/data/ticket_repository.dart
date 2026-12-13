@@ -91,7 +91,12 @@ class Ticket {
     required this.assignedTo,
     required this.createdAt,
     required this.updatedAt,
+    this.releaseWeb,
+    this.releaseApk,
   });
+
+  /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
+  static String? _stage(Object? v) => v == 'pending' || v == 'live' ? v as String : null;
 
   factory Ticket.fromMap(String id, Map<Object?, Object?> d) => Ticket(
     id: id,
@@ -106,8 +111,12 @@ class Ticket {
     assignedTo: Person.of(d['assignedTo']),
     createdAt: _when(d['createdAt']),
     updatedAt: _when(d['updatedAt']),
+    releaseWeb: _stage(d['release'] is Map ? (d['release'] as Map)['web'] : null),
+    releaseApk: _stage(d['release'] is Map ? (d['release'] as Map)['apk'] : null),
   );
 
+  final String? releaseWeb;
+  final String? releaseApk;
   final String id;
   final TicketKind kind;
   final String title;

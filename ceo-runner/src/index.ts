@@ -573,7 +573,9 @@ async function clearPending(projectId: string, flag: "webPending" | "apkPending"
     const at = d.get("deployedAt");
     return !at || (typeof at.toMillis === "function" && at.toMillis() <= startedAt);
   });
-  await Promise.all(shipped.map((d) => d.ref.update({ [flag]: false })));
+  // Also stamp the release time, so these tasks (and their tickets) read "released", not just "not pending".
+  const at = flag === "webPending" ? "liveAt" : "apkAt";
+  await Promise.all(shipped.map((d) => d.ref.update({ [flag]: false, [at]: d.get(at) ?? now() })));
 }
 
 async function apk(ctx: Ctx) {

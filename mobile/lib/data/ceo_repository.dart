@@ -84,6 +84,11 @@ class CeoTask {
         final bool b => b,
         _ => null,
       },
+      apkAt = _when(d.data()?['apkAt']),
+      apkPending = switch (d.data()?['apkPending']) {
+        final bool b => b,
+        _ => null,
+      },
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
@@ -110,7 +115,15 @@ class CeoTask {
 
   /// Merged but web not released yet. null = old task, unknown.
   final bool? webPending;
+
+  /// Same for the production APK.
+  final DateTime? apkAt;
+  final bool? apkPending;
   final DateTime? createdAt;
+
+  /// Deployed and not released yet (old tasks without the flag: not released = no liveAt / apkAt). Same rule as web.
+  bool get webReleasePending => status == 'deployed' && (webPending ?? liveAt == null);
+  bool get apkReleasePending => status == 'deployed' && (apkPending ?? apkAt == null);
 
   bool get busy => waiting || ceoBusy.contains(status);
   bool get stoppable => kind == 'command' && const {'routing', 'working'}.contains(status);
