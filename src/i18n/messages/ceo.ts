@@ -227,6 +227,7 @@ export const ceoMsgs = defineMessages({
   "ceo.usage.title": { en: "Claude usage", hi: "Claude उपयोग", mr: "Claude वापर", gu: "Claude વપરાશ" },
   "ceo.usage.fiveHour": { en: "5h", hi: "5 घंटे", mr: "५ तास", gu: "5 કલાક" },
   "ceo.usage.weekly": { en: "Weekly", hi: "साप्ताहिक", mr: "साप्ताहिक", gu: "સાપ્તાહિક" },
+  "ceo.rt.title": { en: "Recent tickets", hi: "हाल के टिकट", mr: "अलीकडील तिकिटे", gu: "તાજેતરની ટિકિટ" },
   "ceo.pd.title": { en: "Pending deploy", hi: "Pending deploy", mr: "Pending deploy", gu: "Pending deploy" },
   "ceo.pd.web": { en: "Web live", hi: "Web live", mr: "Web live", gu: "Web live" },
   "ceo.pd.apk": { en: "APK", hi: "APK", mr: "APK", gu: "APK" },

@@ -73,6 +73,8 @@ import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type T
 import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
+import { isSuper, useAdmin } from "@/context/session";
+import { KIND_META, useTickets } from "@/api/tickets";
 import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
@@ -1127,6 +1129,10 @@ function ChatList({
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
   const [expanded, setExpanded] = useState<Record<Group, boolean>>({ needs: true, working: true, done: false, discarded: false });
+  const [ticketsOpen, setTicketsOpen] = useState(true);
+  const navigate = useNavigate();
+  const me = useAdmin();
+  const recent = useTickets("dev", !isSuper(me)).data?.slice(0, 5) ?? [];
   const pickRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1339,6 +1345,43 @@ function ChatList({
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {recent.length > 0 && !q && view === "active" && (
+            <section className="mb-1.5 rounded-xl border border-border bg-surface-2/40 p-1.5">
+              <button
+                type="button"
+                aria-expanded={ticketsOpen}
+                onClick={() => setTicketsOpen((o) => !o)}
+                className="flex w-full items-center gap-1 px-1.5 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
+              >
+                {ticketsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                <span>{t("ceo.rt.title")}</span>
+                <span className="tabular-nums">{recent.length}</span>
+              </button>
+              {ticketsOpen && (
+                <ul className="space-y-0.5">
+                  {recent.map((tk) => (
+                    <li key={tk.id}>
+                      <button
+                        type="button"
+                        className="block w-full rounded-lg px-1.5 py-1 text-left hover:bg-surface"
+                        title={tk.title}
+                        onClick={() => navigate(`${KIND_META[tk.kind].path}/${tk.id}`)}
+                      >
+                        <p className="truncate text-xs">
+                          <span className="font-medium text-accent">{tk.id}</span> · {tk.title}
+                        </p>
+                        <p className="flex items-center gap-1 text-[11px] leading-snug">
+                          <span className={cn("size-1.5 shrink-0 rounded-full", DOT[ticketStatusTone(tk.status)])} />
+                          <span className={cn("truncate font-medium", TEXT[ticketStatusTone(tk.status)])}>{ticketStatusLabel(tk.status)}</span>
+                          <span className="shrink-0 text-muted">· {ago(tk.createdAt)}</span>
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           {pending.length > 0 && !q && view === "active" && (
             <section className="mb-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-1.5">
               <button
