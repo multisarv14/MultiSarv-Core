@@ -72,6 +72,7 @@ class CeoTask {
     : id = d.id,
       command = '${d.data()?['command'] ?? ''}',
       projectId = _str(d.data()?['projectId']),
+      ticketId = _str(d.data()?['ticketId']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
       candidates = [for (final c in ((d.data()?['match'] as Map?)?['candidates'] as List? ?? const [])) '$c'],
@@ -102,6 +103,9 @@ class CeoTask {
   final String? modelUsed;
   final bool stopRequested;
   final String? projectId;
+
+  /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
+  final String? ticketId;
   final String status;
   final bool waiting;
   final List<String> candidates;

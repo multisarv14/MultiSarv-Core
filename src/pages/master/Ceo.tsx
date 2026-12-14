@@ -1198,7 +1198,10 @@ function ChatList({
           title={task.command}
         >
           <p className="line-clamp-2 text-[13px] leading-snug break-words">{task.command}</p>
-          <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
+          <p className="truncate text-[11px] leading-snug font-medium text-muted">
+            {task.ticketId && <span className="text-accent">{task.ticketId} · </span>}
+            {projectName(projects, task.projectId) ?? t("ceo.f.noProject")}
+          </p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
             <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>{statusText(task.status)}</span>

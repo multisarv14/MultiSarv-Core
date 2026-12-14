@@ -77,6 +77,8 @@ export interface CeoTask {
   id: string;
   command: string;
   projectId: string | null;
+  /** Dev ticket raised for this command (e.g. DEV-000045). `null` = none. */
+  ticketId: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
@@ -133,6 +135,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
+  ticketId: str(d.ticketId),
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,

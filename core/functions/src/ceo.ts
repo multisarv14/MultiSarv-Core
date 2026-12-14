@@ -360,6 +360,15 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     return { ok: true };
   }
   await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined);
+  // Show what was typed in Sarvi on the ticket too. A ticket failure never blocks the task.
+  if (action === "changes" && text) {
+    try {
+      const { mirrorToTicket } = await import("./tickets.js");
+      await mirrorToTicket(taskId, { uid: by.uid, name: by.me.name, email: "" }, text);
+    } catch (err) {
+      logger.warn("ticket mirror failed", { taskId, err });
+    }
+  }
   return { ok: true };
 }, [GITHUB_TOKEN]);
 

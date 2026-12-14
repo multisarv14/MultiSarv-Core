@@ -364,7 +364,8 @@ export async function raiseTicketForCommand(
   if (projectId !== MULTISARV_ID && !(await getProject(projectId))) return null;
   const raiser: Person = { uid: by.uid, name: by.name, email: "" };
   const firstLine = command.trim().split("\n")[0].trim();
-  const title = (firstLine.length > 150 ? `${firstLine.slice(0, 147)}...` : firstLine).padEnd(3, ".");
+  // Placeholder only: the runner rewrites title + description in short English (`tidyTicket`) when the task starts.
+  const title = (firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine).padEnd(3, ".");
   const counter = db.collection("counters").doc("devTickets");
   const id = await db.runTransaction(async (tx) => {
     const n = ((await tx.get(counter)).get("next") as number | undefined) ?? 1;
@@ -388,7 +389,7 @@ export async function raiseTicketForCommand(
     return code;
   });
   const ref = db.collection("tickets").doc(id);
-  await db.collection("ceoTasks").doc(taskId).update({ ticketId: id });
+  await db.collection("ceoTasks").doc(taskId).update({ ticketId: id, tidyTicket: true });
   await log(ref, raiser, { type: "created" });
   await log(ref, raiser, { type: "assign", to: CEO_PERSON.name });
   await ceoSay(ref, "🤖 Started working on this ticket. A preview will be posted here when it is ready for UAT.");
@@ -401,6 +402,18 @@ export async function raiseTicketForCommand(
     line: `${raiser.name} gave Sarvi a task`,
   });
   return id;
+}
+
+/**
+ * A message typed in the Sarvi chat becomes a comment on the task's ticket (as the person who typed it), so the
+ * ticket thread shows both sides. Ticket `@Sarvi` comments are already comments, so they never come through here.
+ */
+export async function mirrorToTicket(taskId: string, by: Person, text: string) {
+  const ticketId = (await db.collection("ceoTasks").doc(taskId).get()).get("ticketId");
+  if (typeof ticketId !== "string" || !ticketId) return;
+  const ref = db.collection("tickets").doc(ticketId);
+  if (!(await ref.get()).exists) return;
+  await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
 }
 
 /** Hold / dusryala assign — preview kinva adaklela kaam radd (branch kadhto). Kaam chalu asel tar thamba. */

@@ -17,7 +17,7 @@ import { attachFiles, type CeoFile } from "./attachments.ts";
 import { claudeLabel } from "./auth.ts";
 import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
-import { runAgent, type AgentResult } from "./claude.ts";
+import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
@@ -55,6 +55,9 @@ interface Task {
   /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
   webPending?: boolean;
   apkPending?: boolean;
+  /** Ticket raised from this command: rewrite its title + description in short English once. */
+  ticketId?: string | null;
+  tidyTicket?: boolean;
 }
 
 if (!TASK_ID) {
@@ -186,6 +189,7 @@ async function dispatch(ctx: Ctx) {
     if (task.kind === "newProject") return newProject(ctx);
     if (task.kind === "learn") return learnNow(ctx);
     if (!task.projectId && !(await route(ctx))) return;
+    await tidyTicket(ctx);
     return work(ctx, task.command, task.files);
   }
   switch (action) {
@@ -205,6 +209,39 @@ async function dispatch(ctx: Ctx) {
       return live(ctx);
     case "discardFile":
       return discardFile(ctx);
+  }
+}
+
+/**
+ * The CEO types in Marathi / Hindi / long text. Rewrite the ticket as a short English title (max 80 chars) and an
+ * English description, keeping every detail. Best effort: on any failure the ticket keeps the original text.
+ */
+async function tidyTicket(ctx: Ctx) {
+  const { ticketId, tidyTicket: wanted, command } = ctx.task;
+  if (!wanted || !ticketId || ctx.resumed) return;
+  await ctx.set({ tidyTicket: false });
+  try {
+    const r = await askJson<{ title: string; description: string }>(
+      [
+        "Turn this CEO command (Marathi / Hindi / English, Roman or Devanagari) into a software ticket in plain English.",
+        "title: one short line, max 80 characters, no trailing period.",
+        "description: full English description. Keep every requirement, name, number and detail; do not add anything new. Use short bullet points if there are several items.",
+        "\n# Command\n",
+        command,
+      ].join("\n"),
+      {
+        type: "object",
+        properties: { title: { type: "string" }, description: { type: "string" } },
+        required: ["title", "description"],
+      },
+      process.cwd(),
+    );
+    const title = r?.title?.replace(/\s+/g, " ").trim().slice(0, 80);
+    const description = r?.description?.trim();
+    if (!title || title.length < 3 || !description) return;
+    await db.collection("tickets").doc(ticketId).update({ title, description: description.slice(0, 200_000), updatedAt: now() });
+  } catch (err) {
+    console.error("tidyTicket", err);
   }
 }
 
