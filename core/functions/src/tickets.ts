@@ -447,12 +447,15 @@ async function needsNewCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
   const ask = text.replace(/^\s*@(?:sarvi|ceo(?:\s+agent)?)\b[\s:,-]*/i, "").trim();
-  if (!(mentioned || ask !== text.trim()) || ask.length < 3 || !canRunCeo(me)) return false;
+  // Any comment on a ticket assigned to Sarvi is an instruction — no `@Sarvi` needed.
+  if (ask.length < 3 || !canRunCeo(me)) return false;
   const t = (await readTicket(ref)) as CeoTicket;
   if (t.assignedTo?.uid !== CEO_UID || t.status === "closed" || t.status === "hold") return false;
+  const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
   if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
-    await ceoSay(ref, task && ceoBusy(task) ? "⏳ Still working on the previous request — send this again when the preview is posted." : "This ticket has no Sarvi work to change.");
+    if (task && ceoBusy(task)) await ceoSay(ref, "⏳ Still working on the previous request — send this again when the preview is posted.");
+    else if (explicit) await ceoSay(ref, "This ticket has no Sarvi work to change.");
     return false;
   }
   await taskAction(task.id, "changes", ask.slice(0, 4000), null, by.name);
