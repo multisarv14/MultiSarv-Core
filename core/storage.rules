@@ -60,6 +60,24 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
+    // SarvDrive — drive/{uid}/{fileId}/{file}. Read: Drive View; create: Drive Edit, only into your own uid folder,
+    // up to 50 MB (functions `drive.ts` MAX_FILE_MB). `driveRegisterFile` then verifies and records the file.
+    function drivePerm(perm) {
+      let me = firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
+      return request.auth != null
+        && me.get('active', false) == true
+        && (me.get('role', '') == 'superAdmin' || me.get('modules', {}).get('drive', []).hasAny([perm]));
+    }
+
+    match /drive/{uid}/{fileId}/{fileName} {
+      allow read: if drivePerm('view');
+      allow create: if drivePerm('edit')
+        && request.auth.uid == uid
+        && request.resource.size > 0
+        && request.resource.size <= 50 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+
     // CEO agent — command sobat jodleli files: ceo/{uid}/{batch}/{file}. Fakt super admin, swatahchya
     // folder madhe, 25 MB paryant (functions `ceoFiles` path tapasto; runner Admin SDK ne vachto).
     match /ceo/{uid}/{batch}/{fileName} {

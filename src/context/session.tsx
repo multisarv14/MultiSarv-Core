@@ -19,10 +19,10 @@ import { getProjects, resetProjects, startProjects, useProjects } from "./projec
 export type AdminRole = "superAdmin" | "admin";
 
 /** Master modules (projects chya baher) — core `shared.ts` MODULES sobat same. */
-export type ModuleKey = "clientTickets" | "devTickets" | "projectRegistry" | "companyProfile" | "directors";
+export type ModuleKey = "clientTickets" | "devTickets" | "projectRegistry" | "companyProfile" | "directors" | "drive";
 export type ModulePerm = "view" | "raise" | "edit" | "assign" | "status";
 export const MODULE_PERMS: ModulePerm[] = ["view", "raise", "edit", "assign", "status"];
-export const MODULE_KEYS: ModuleKey[] = ["clientTickets", "devTickets", "projectRegistry", "companyProfile", "directors"];
+export const MODULE_KEYS: ModuleKey[] = ["clientTickets", "devTickets", "projectRegistry", "drive", "companyProfile", "directors"];
 /** Pratyek module chya permissions (server `MODULES` sobat same). */
 export const PERMS_OF: Record<ModuleKey, ModulePerm[]> = {
   clientTickets: MODULE_PERMS,
@@ -31,6 +31,7 @@ export const PERMS_OF: Record<ModuleKey, ModulePerm[]> = {
   // Company group: separate View and Edit (default none; super admin always full).
   companyProfile: ["view", "edit"],
   directors: ["view", "edit"],
+  drive: ["view", "edit"],
 };
 
 /** Core `admins/{uid}` — kontya project madhe konte menus. */

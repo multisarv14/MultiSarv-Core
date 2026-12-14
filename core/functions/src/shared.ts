@@ -42,6 +42,8 @@ export const MODULES: Record<string, readonly string[]> = {
   // Company group: separate View / Edit. Default = none; super admin always has both.
   companyProfile: ["view", "edit"],
   directors: ["view", "edit"],
+  // SarvDrive: separate View / Edit, default none, super admin always full.
+  drive: ["view", "edit"],
 };
 export type Modules = Record<string, string[]>;
 

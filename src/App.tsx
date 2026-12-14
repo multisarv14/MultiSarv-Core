@@ -93,6 +93,7 @@ const MarketingSettings = page(() => import("./pages/master/marketing/Settings")
 const MarketingPosts = page(() => import("./pages/master/marketing/Posts"), "MarketingPosts");
 const CorporateOverview= page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
 const CorporateSection = page(() => import("./pages/master/corporate/Section"), "CorporateSection");
+const Drive = page(() => import("./pages/master/drive/Drive"), "Drive");
 const ModuleAccess = page(() => import("./pages/master/ModuleAccess"), "ModuleAccess");
 const ClientTickets = page(() => import("./pages/master/tickets/TicketList"), "ClientTickets");
 const DevTickets = page(() => import("./pages/master/tickets/TicketList"), "DevTickets");
@@ -129,6 +130,11 @@ const router = createBrowserRouter([
           {
             element: <RequireModule module="directors" />,
             children: [{ path: "/corporate/directors", element: <CorporateSection /> }],
+          },
+          // SarvDrive — direct URL is checked too (server callables + Storage rules check again).
+          {
+            element: <RequireModule module="drive" />,
+            children: [{ path: "/drive", element: <Drive /> }],
           },
           {
             element: <RequireModule module="devTickets" />,

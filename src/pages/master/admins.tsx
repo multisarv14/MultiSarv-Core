@@ -1,5 +1,5 @@
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { Briefcase, ChevronRight, Network, Ticket, UserRound, Wrench } from "lucide-react";
+import { Briefcase, ChevronRight, HardDrive, Network, Ticket, UserRound, Wrench } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 
 import { navFor, type MenuKey } from "@/components/layout/nav";
@@ -165,6 +165,7 @@ const MODULE_META: Record<ModuleKey, { label: MsgKey; icon: typeof Ticket }> = {
   projectRegistry: { label: "master.nav.registry", icon: Network },
   companyProfile: { label: "corp.s.company", icon: Briefcase },
   directors: { label: "corp.s.directors", icon: UserRound },
+  drive: { label: "master.nav.drive", icon: HardDrive },
 };
 
 /** First module of the Company group: a group row is drawn above it. */

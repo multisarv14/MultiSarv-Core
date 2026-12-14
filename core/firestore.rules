@@ -231,6 +231,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // SarvDrive (`driveItems`, `drive_history`) — no client access; everything goes through the `drive*` callables.
+    match /driveItems/{id} {
+      allow read, write: if false;
+    }
+    match /drive_history/{id} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
