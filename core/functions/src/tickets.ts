@@ -324,7 +324,7 @@ const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
   ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by: CEO_PERSON, at: now() });
 
 /** Ticket varun CEO task (title + description = command). Adhicha task chalu / preview asel tar toch. */
-async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person) {
+async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person, comment?: string) {
   const t = (await readTicket(ref)) as CeoTicket;
   if (!ceoEnded(await ceoTaskOf(t))) return;
   const pid = await ceoProjectFor(String(t.projectId ?? ""));
@@ -334,6 +334,7 @@ async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person) {
     `Priority: ${priorityName(t.priority)} · Module: ${moduleName(t.module)}`,
     "",
     String(t.description ?? "").slice(0, 12000),
+    ...(comment ? ["", `Latest comment from ${by.name} (reply to it and act on it):`, comment] : []),
   ].join("\n");
   const taskId = await createTask({ uid: by.uid, name: by.name }, command, { projectId: pid, ticketId: ref.id });
   const from = await db.runTransaction(async (tx) => {
@@ -453,11 +454,22 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   if (t.assignedTo?.uid !== CEO_UID || t.status === "closed" || t.status === "hold") return false;
   const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
+  // No task, or the last one ended (discarded / deployed): the comment starts a new Sarvi task.
+  if (ceoEnded(task) && !(task && task.status === "failed")) {
+    await startCeo(ref, by, ask.slice(0, 4000));
+    return true;
+  }
   if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
     // Not actionable right now, but the Sarvi chat screen must still show what was said on the ticket.
     if (task) await db.collection("ceoTasks").doc(task.id).collection("events").add({ role: "you", text: ask.slice(0, 4000), byName: by.name, at: now() });
-    if (task && ceoBusy(task)) await ceoSay(ref, "⏳ Still working on the previous request — send this again when the preview is posted.");
-    else if (explicit) await ceoSay(ref, "This ticket has no Sarvi work to change.");
+    if (task && ceoBusy(task)) {
+      // Sarvi is mid-run: keep the comment and send it as soon as the run reaches preview / failed (`runQueued`).
+      await db.runTransaction(async (tx) => {
+        const q = ((await tx.get(ref)).get("ceoQueued") as string[] | undefined) ?? [];
+        tx.update(ref, { ceoQueued: [...q, `${by.name}: ${ask}`.slice(0, 4000)].slice(-10) });
+      });
+      await ceoSay(ref, "⏳ Still working on the previous request — I have your comment and will pick it up as soon as this run finishes.");
+    } else if (explicit) await ceoSay(ref, "This ticket has no Sarvi work to change.");
     return false;
   }
   await taskAction(task.id, "changes", ask.slice(0, 4000), null, by.name);
@@ -467,6 +479,24 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   }
   await ceoSay(ref, "🤖 Working on these changes. A new preview will be posted here.");
   return true;
+}
+
+/** Comments left while Sarvi was busy go to it as one "changes" request once the run is back at preview / failed. */
+async function runQueued(ref: FirebaseFirestore.DocumentReference, taskId: string) {
+  const queued = ((await ref.get()).get("ceoQueued") as string[] | undefined) ?? [];
+  if (!queued.length) return;
+  try {
+    await taskAction(taskId, "changes", queued.join("\n\n").slice(0, 4000), null, "ticket comment");
+    await ref.update({ ceoQueued: [], updatedAt: now() });
+    if ((await ref.get()).get("status") === "uat") {
+      await ref.update({ status: "inProcess" satisfies Status });
+      await log(ref, CEO_PERSON, { type: "status", from: "uat", to: "inProcess" });
+    }
+    await ceoSay(ref, "🤖 Picked up your earlier comment — working on it. A new preview will be posted here.");
+  } catch (err) {
+    // Runner not free yet — the comment stays queued; the next comment (or a Sarvi chat message) retries.
+    logger.warn("ceo queued comment failed", { id: ref.id, err });
+  }
 }
 
 /** CEO task cha status badalla → tyachya ticket var status + comment + notification. */
@@ -494,7 +524,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         after.previewUrl && `Web preview: ${after.previewUrl}`,
         after.apkUrl && `Preview APK: ${after.apkUrl}`,
         last("ceo").slice(0, 3000),
-        'Test it, then: comment "@Sarvi <what to change>" for changes · move to Closed to deploy · Hold to discard.',
+        'Test it, then: comment what to change (Sarvi replies here) · move to Closed to deploy · Hold to discard.',
         link,
       ]
         .filter(Boolean)
@@ -513,7 +543,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       text = [
         deploy ? "✘ Deploy failed — the ticket is back In Process." : "✘ Sarvi got stuck.",
         last("system").slice(0, 2000),
-        'Retry with an "@Sarvi <instructions>" comment, or assign the ticket to a developer.',
+        'Retry with a comment, or assign the ticket to a developer.',
         link,
       ]
         .filter(Boolean)
@@ -541,6 +571,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     line: `Sarvi:${text.split("\n")[0]}`,
     extra: typeof after.createdBy === "string" ? [after.createdBy] : [],
   });
+  if (after.status === "preview" || after.status === "failed") await runQueued(ref, event.params.id);
 });
 
 /** Release stage of a ticket's Sarvi task: `pending` = merged, not released yet · `live` = released · null = not applicable / unknown. */
