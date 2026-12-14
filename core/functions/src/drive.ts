@@ -15,11 +15,12 @@
  *
  * Delete = Trash (archive). Permanent delete (`drivePurge`) works only on items already in Trash, owner / super only.
  */
-import { FieldPath, type DocumentReference, type DocumentSnapshot } from "firebase-admin/firestore";
+import { FieldPath, Timestamp, type DocumentReference, type DocumentSnapshot } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { logger } from "firebase-functions";
 
-import { callable, canDeleteFile, db, fail, FieldValue, hasModule, loadAdmin, now, STORAGE_PREFIX, type AdminDoc } from "./shared.js";
+import { callable, canDeleteFile, db, fail, FieldValue, hasModule, loadAdmin, now, requireSuper, STORAGE_PREFIX, type AdminDoc } from "./shared.js";
+import { ticketVisibleTo } from "./tickets.js";
 
 type Data = Record<string, unknown>;
 type By = { uid: string; me: AdminDoc };
@@ -34,6 +35,38 @@ const history = db.collection("drive_history");
 const MAX_FILE_MB = 50;
 /** One list / search reads at most this many items into memory. */
 const LOAD_LIMIT = 5000;
+/** Older versions kept per file (the oldest is deleted from Storage when this is exceeded). */
+const MAX_VERSIONS = 20;
+/** Per-user storage quota when `settings/drive.quotaMb` is not set. */
+const DEFAULT_QUOTA_MB = 5120;
+/** The folder "Save to SarvDrive" puts attachments into. */
+const IMPORT_FOLDER = "From Core";
+
+type Version = { path: string; size: number; mime: string; at: Timestamp; byName: string };
+
+async function quotaBytes(): Promise<number> {
+  const mb = Number((await db.collection("settings").doc("drive").get()).get("quotaMb"));
+  return (Number.isFinite(mb) && mb > 0 ? mb : DEFAULT_QUOTA_MB) * 1024 * 1024;
+}
+
+/** Everything the user owns counts, including older versions and items in Trash. */
+async function usedBytes(uid: string): Promise<number> {
+  const snap = await items.where("ownerUid", "==", uid).limit(LOAD_LIMIT).get();
+  let sum = 0;
+  for (const d of snap.docs) {
+    sum += Number(d.get("size") ?? 0);
+    for (const v of (d.get("versions") as Version[] | undefined) ?? []) sum += Number(v.size ?? 0);
+  }
+  return sum;
+}
+
+/** Refuse (and delete the just-uploaded object) when the user would go over quota. */
+async function checkQuota(uid: string, add: number, discard: () => Promise<unknown>) {
+  if ((await usedBytes(uid)) + add > (await quotaBytes())) {
+    await discard();
+    fail("resource-exhausted", "driveQuota");
+  }
+}
 
 async function requireDrive(req: { auth?: { uid: string } | null }, perm: "view" | "edit"): Promise<By> {
   const uid = req.auth?.uid;
@@ -145,6 +178,9 @@ function toRow(id: string, d: Data, by: By) {
     ownerName: String(d.ownerName ?? ""),
     role: roleOf(d, by) ?? "viewer",
     shared: Object.keys((d.acl as Acl | undefined) ?? {}).length > 1,
+    starred: ((d.starredBy as string[] | undefined) ?? []).includes(by.uid),
+    labels: ((d.labels as string[] | undefined) ?? []).slice(0, 5),
+    versions: ((d.versions as unknown[] | undefined) ?? []).length,
     trashed: d.trashed === true,
     createdAt: ms(d.createdAt),
     updatedAt: ms(d.updatedAt),
@@ -173,7 +209,7 @@ async function ancestors(parentId: string | null) {
  */
 export const driveList = callable<{ view?: string; parentId?: string | null; q?: string }>(async (req) => {
   const by = await requireDrive(req, "view");
-  const view = (["recent", "trash", "shared"] as const).find((v) => v === req.data.view) ?? "folder";
+  const view = (["recent", "trash", "shared", "starred"] as const).find((v) => v === req.data.view) ?? "folder";
   const q = typeof req.data.q === "string" ? req.data.q.trim().toLowerCase().slice(0, 80) : "";
 
   let rows;
@@ -206,10 +242,11 @@ export const driveList = callable<{ view?: string; parentId?: string | null; q?:
       rows = all.filter((r) => !r.trashed);
       if (view === "shared") rows = rows.filter((r) => r.ownerUid !== by.uid && !(r.parentId && ids.has(r.parentId)));
       if (view === "recent") rows = rows.filter((r) => r.type === "file");
+      if (view === "starred") rows = rows.filter((r) => r.starred);
     }
   }
 
-  if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q));
+  if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q) || r.labels.some((l) => l.toLowerCase().includes(q)));
   if (view === "recent") rows = rows.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50);
   else if (view === "trash") rows.sort((a, b) => b.trashedAt - a.trashedAt);
   else rows.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "folder" ? -1 : 1));
@@ -318,6 +355,7 @@ export const driveRegisterFile = callable<{ parentId?: string | null; path?: str
   }
   const ref = items.doc(fileId);
   if ((await ref.get()).exists) fail("already-exists", "driveBadFile");
+  await checkQuota(by.uid, size, discard);
   await ref.set({
     type: "file",
     name,
@@ -325,6 +363,10 @@ export const driveRegisterFile = callable<{ parentId?: string | null; path?: str
     size,
     mime: String(meta.contentType ?? "application/octet-stream"),
     path,
+    vByName: by.me.name,
+    versions: [],
+    labels: [],
+    starredBy: [],
     ownerUid: by.uid,
     ownerName: by.me.name,
     shares: {},
@@ -407,9 +449,10 @@ export const drivePurge = callable<{ id?: string }>(async (req) => {
     }
   }
   for (const d of toDelete) {
-    const path = d.get("path");
-    if (typeof path === "string" && canDeleteFile(path))
-      await getStorage().bucket().file(path).delete().catch((err) => logger.warn("drive file delete failed", { path, err }));
+    const paths = [d.get("path"), ...(((d.get("versions") as Version[] | undefined) ?? []).map((v) => v.path))];
+    for (const path of paths)
+      if (typeof path === "string" && canDeleteFile(path))
+        await getStorage().bucket().file(path).delete().catch((err) => logger.warn("drive file delete failed", { path, err }));
   }
   for (let i = 0; i < toDelete.length; i += 400) {
     const batch = db.batch();
@@ -452,10 +495,200 @@ export const driveShare = callable<{ id?: string; uid?: string; role?: string | 
 });
 
 /** Audit first (who opened what, when); the browser then reads Storage (rules: Drive View + member of the file). */
-export const driveFileOpen = callable<{ id?: string; download?: boolean }>(async (req) => {
+export const driveFileOpen = callable<{ id?: string; download?: boolean; version?: number }>(async (req) => {
   const by = await requireDrive(req, "view");
   const { snap } = await itemFor(req.data.id, by);
   if (snap.get("type") !== "file") fail("invalid-argument", "driveBadFile");
-  await log(by, req.data.download ? "fileDownload" : "fileView", snap.id, String(snap.get("name")));
-  return { path: snap.get("path"), name: snap.get("name"), type: snap.get("mime"), size: snap.get("size") };
+  // `version` = index into the older versions; omitted = the current file.
+  const old = typeof req.data.version === "number" ? ((snap.get("versions") as Version[] | undefined) ?? [])[req.data.version] : undefined;
+  if (typeof req.data.version === "number" && !old) fail("not-found", "driveBadFile");
+  await log(by, req.data.download ? "fileDownload" : "fileView", snap.id, String(snap.get("name")), old ? { version: req.data.version } : {});
+  return old
+    ? { path: old.path, name: snap.get("name"), type: old.mime, size: old.size }
+    : { path: snap.get("path"), name: snap.get("name"), type: snap.get("mime"), size: snap.get("size") };
+});
+
+// ── Phase 3: star, labels, versions, quota, save-to-drive ────────────
+
+/** Star / unstar — personal to the caller; any viewer can do it, and it does not change the item. */
+export const driveStar = callable<{ id?: string; starred?: boolean }>(async (req) => {
+  const by = await requireDrive(req, "view");
+  const { snap } = await itemFor(req.data.id, by);
+  await snap.ref.update({ starredBy: req.data.starred === false ? FieldValue.arrayRemove(by.uid) : FieldValue.arrayUnion(by.uid) });
+  return { ok: true };
+});
+
+/** Up to 5 labels of 24 characters (for example Legal, Finance). */
+export const driveLabels = callable<{ id?: string; labels?: unknown }>(async (req) => {
+  const by = await requireDrive(req, "edit");
+  const { snap } = await itemFor(req.data.id, by, "editor");
+  const raw = Array.isArray(req.data.labels) ? req.data.labels : [];
+  const labels: string[] = [];
+  for (const l of raw) {
+    const s = typeof l === "string" ? l.replace(/\s+/g, " ").trim() : "";
+    if (!s) continue;
+    if (s.length > 24) fail("invalid-argument", "driveBadLabel");
+    if (!labels.some((x) => x.toLowerCase() === s.toLowerCase())) labels.push(s);
+  }
+  if (labels.length > 5) fail("invalid-argument", "driveBadLabel");
+  await snap.ref.update({ labels, updatedAt: now() });
+  await log(by, "labels", snap.id, String(snap.get("name")));
+  return { ok: true };
+});
+
+/** Upload a new version of a file: the current one moves into the history (oldest dropped past MAX_VERSIONS). */
+export const driveAddVersion = callable<{ id?: string; path?: string }>(async (req) => {
+  const by = await requireDrive(req, "edit");
+  const { snap } = await itemFor(req.data.id, by, "editor");
+  if (snap.get("type") !== "file") fail("invalid-argument", "driveBadFile");
+  if (snap.get("trashed") === true) fail("failed-precondition", "driveTrashed");
+  const path = typeof req.data.path === "string" ? req.data.path : "";
+  // Same Storage folder as the file (drive/{uid}/{docId}/…), so the file's `members` also gate its versions.
+  const prefix = `${STORAGE_PREFIX}drive/${by.uid}/${snap.id}/`;
+  if (!path.startsWith(prefix) || path.includes("..") || path.split("/").length !== prefix.split("/").length) fail("invalid-argument", "driveBadFile");
+  const file = getStorage().bucket().file(path);
+  const discard = () => file.delete().catch(() => undefined);
+  const [exists] = await file.exists();
+  if (!exists) fail("not-found", "driveBadFile");
+  const [meta] = await file.getMetadata();
+  const size = Number(meta.size ?? 0);
+  if (size <= 0 || size > MAX_FILE_MB * 1024 * 1024) {
+    await discard();
+    fail("invalid-argument", "driveTooBig");
+  }
+  await checkQuota(by.uid, size, discard);
+
+  const versions = [...(((snap.get("versions") as Version[] | undefined) ?? []))];
+  versions.push({
+    path: String(snap.get("path")),
+    size: Number(snap.get("size") ?? 0),
+    mime: String(snap.get("mime") ?? ""),
+    at: (snap.get("updatedAt") as Timestamp | undefined) ?? Timestamp.now(),
+    byName: String(snap.get("vByName") ?? snap.get("ownerName") ?? ""),
+  });
+  while (versions.length > MAX_VERSIONS) {
+    const gone = versions.shift()!;
+    if (canDeleteFile(gone.path)) await getStorage().bucket().file(gone.path).delete().catch((err) => logger.warn("drive version delete failed", { path: gone.path, err }));
+  }
+  await snap.ref.update({ path, size, mime: String(meta.contentType ?? snap.get("mime")), versions, vByName: by.me.name, updatedAt: now() });
+  await log(by, "version", snap.id, String(snap.get("name")), { size });
+  return { ok: true };
+});
+
+/** Version history, newest first. `index` is what `driveFileOpen` / `driveRestoreVersion` take. */
+export const driveVersions = callable<{ id?: string }>(async (req) => {
+  const by = await requireDrive(req, "view");
+  const { snap } = await itemFor(req.data.id, by);
+  const versions = (snap.get("versions") as Version[] | undefined) ?? [];
+  return {
+    current: { size: Number(snap.get("size") ?? 0), at: ms(snap.get("updatedAt")), byName: String(snap.get("vByName") ?? snap.get("ownerName") ?? "") },
+    versions: versions.map((v, index) => ({ index, size: v.size, at: ms(v.at), byName: v.byName })).reverse(),
+  };
+});
+
+/** Make an older version the current file; the file that was current goes into the history. */
+export const driveRestoreVersion = callable<{ id?: string; index?: number }>(async (req) => {
+  const by = await requireDrive(req, "edit");
+  const { snap } = await itemFor(req.data.id, by, "editor");
+  const versions = [...(((snap.get("versions") as Version[] | undefined) ?? []))];
+  const i = req.data.index;
+  if (typeof i !== "number" || !versions[i]) fail("not-found", "driveBadFile");
+  const [picked] = versions.splice(i as number, 1);
+  versions.push({
+    path: String(snap.get("path")),
+    size: Number(snap.get("size") ?? 0),
+    mime: String(snap.get("mime") ?? ""),
+    at: (snap.get("updatedAt") as Timestamp | undefined) ?? Timestamp.now(),
+    byName: String(snap.get("vByName") ?? snap.get("ownerName") ?? ""),
+  });
+  await snap.ref.update({ path: picked.path, size: picked.size, mime: picked.mime, versions, vByName: by.me.name, updatedAt: now() });
+  await log(by, "versionRestore", snap.id, String(snap.get("name")));
+  return { ok: true };
+});
+
+/** Your storage usage against the quota. */
+export const driveUsage = callable(async (req) => {
+  const by = await requireDrive(req, "view");
+  return { used: await usedBytes(by.uid), quota: await quotaBytes() };
+});
+
+/** Super admin: per-user quota in MB for everyone (default 5120 MB). */
+export const driveSetQuota = callable<{ quotaMb?: number }>(async (req) => {
+  await requireSuper(req);
+  const mb = Number(req.data.quotaMb);
+  if (!Number.isFinite(mb) || mb < 100 || mb > 1_000_000) fail("invalid-argument", "driveBadQuota");
+  await db.collection("settings").doc("drive").set({ quotaMb: Math.round(mb) }, { merge: true });
+  return { ok: true };
+});
+
+/**
+ * "Save to SarvDrive" for an attachment that already lives in Storage: Corporate files, Ticket attachments or
+ * Chat attachments. The caller must be able to see the source (same rule as opening it there); the object is
+ * copied server-side into the caller's own drive, in the "From Core" folder.
+ */
+export const driveImport = callable<{ path?: string; name?: string }>(async (req) => {
+  const by = await requireDrive(req, "edit");
+  const path = typeof req.data.path === "string" ? req.data.path : "";
+  const rel = STORAGE_PREFIX && path.startsWith(STORAGE_PREFIX) ? path.slice(STORAGE_PREFIX.length) : path;
+  const parts = rel.split("/");
+  if (path.includes("..") || parts.length < 3 || (STORAGE_PREFIX && !path.startsWith(STORAGE_PREFIX))) fail("invalid-argument", "driveBadFile");
+
+  let allowed = false;
+  if (parts[0] === "corporate") {
+    const mod = { company: "companyProfile", directors: "directors" }[parts[1] as "company" | "directors"];
+    allowed = by.me.role === "superAdmin" || (!!mod && hasModule(by.me, mod, "view"));
+  } else if (parts[0] === "tickets") {
+    allowed = await ticketVisibleTo(parts[1], by.uid, by.me);
+  } else if (parts[0] === "chat") {
+    const chat = await db.collection("chats").doc(parts[1]).get();
+    allowed = parts[1].split("__").includes(by.uid) || ((chat.get("members") as string[] | undefined) ?? []).includes(by.uid);
+  }
+  if (!allowed) fail("permission-denied", "driveImportDenied");
+
+  const src = getStorage().bucket().file(path);
+  const [exists] = await src.exists();
+  if (!exists) fail("not-found", "driveBadFile");
+  const [meta] = await src.getMetadata();
+  const size = Number(meta.size ?? 0);
+  if (size <= 0 || size > MAX_FILE_MB * 1024 * 1024) fail("invalid-argument", "driveTooBig");
+  if ((await usedBytes(by.uid)) + size > (await quotaBytes())) fail("resource-exhausted", "driveQuota");
+
+  const base = parts[parts.length - 1].replace(/^\d{10,}-/, "");
+  const name = cleanName(req.data.name ?? base);
+  const safe = base.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file";
+
+  // Find or create the "From Core" folder at the top of the caller's drive.
+  const found = await items.where("parentId", "==", null).where("ownerUid", "==", by.uid).where("name", "==", IMPORT_FOLDER).get();
+  let folder: DocumentSnapshot | undefined = found.docs.find((d) => d.get("type") === "folder" && d.get("trashed") !== true);
+  if (!folder) {
+    const fr = items.doc();
+    await fr.set({ type: "folder", name: IMPORT_FOLDER, parentId: null, ownerUid: by.uid, ownerName: by.me.name, shares: {}, ...aclFields(mergeAcl(by.uid, {}, {})), trashed: false, createdAt: now(), updatedAt: now() });
+    folder = await fr.get();
+  }
+  const dir: DocumentSnapshot = folder;
+
+  const ref = items.doc();
+  const dest = `${STORAGE_PREFIX}drive/${by.uid}/${ref.id}/${safe}`;
+  await src.copy(getStorage().bucket().file(dest));
+  await ref.set({
+    type: "file",
+    name,
+    parentId: dir.id,
+    size,
+    mime: String(meta.contentType ?? "application/octet-stream"),
+    path: dest,
+    vByName: by.me.name,
+    versions: [],
+    labels: [],
+    starredBy: [],
+    ownerUid: by.uid,
+    ownerName: by.me.name,
+    shares: {},
+    ...aclFields(mergeAcl(by.uid, (dir.get("acl") as Acl | undefined) ?? {}, {})),
+    trashed: false,
+    createdAt: now(),
+    updatedAt: now(),
+  });
+  await log(by, "import", ref.id, name, { source: parts[0] });
+  return { id: ref.id, folderId: dir.id };
 });

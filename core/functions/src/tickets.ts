@@ -196,6 +196,13 @@ type FullTicket = TicketData & { title?: string; priority?: string; module?: str
 /** Ha user ha ticket pahu shakto ka — module "view" + Dev scope (rules / `ticketFor` sobat same). */
 const canSee = (uid: string, a: AdminDoc | undefined, kind: Kind, t: FullTicket) => !!a && hasModule(a, KINDS[kind].module, "view") && devVisible(uid, a, t);
 
+/** SarvDrive "save to drive": can this user see the ticket whose attachment is being saved? */
+export async function ticketVisibleTo(ticketId: string, uid: string, me: AdminDoc): Promise<boolean> {
+  const snap = await db.collection("tickets").doc(ticketId).get();
+  if (!snap.exists || (snap.get("kind") !== "client" && snap.get("kind") !== "dev")) return false;
+  return canSee(uid, me, snap.get("kind") as Kind, snap.data() as FullTicket);
+}
+
 /**
  * Ticket banla / badalla — sambandhit lokanna bell (inbox) + push (web ani phone app). Recipients:
  * ticket chya project la map kelele users (Module Access → projects), raise karnara, assignee,

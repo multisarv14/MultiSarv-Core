@@ -45,6 +45,7 @@ import { t } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
+import { SaveToDrive } from "@/components/SaveToDrive";
 
 import {
   AssignModal,
@@ -147,6 +148,7 @@ function FileChip({ f, onRemove }: { f: TicketFile | File; onRemove?: () => void
         <span className="min-w-0 truncate">{name}</span>
       )}
       <span className="shrink-0 text-muted">{kb(f.size)}</span>
+      {path && !onRemove && <SaveToDrive path={path} name={name} className="-my-1 -mr-1 size-6" />}
       {onRemove && (
         <button type="button" aria-label={t("act.close")} className="shrink-0 text-muted hover:text-text" onClick={onRemove}>
           <X className="size-3.5" />

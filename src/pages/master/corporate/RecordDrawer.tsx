@@ -19,6 +19,7 @@ import {
   type CorpRow,
   type CorpSchema,
 } from "@/api/corporate";
+import { SaveToDrive } from "@/components/SaveToDrive";
 import { ErrorState } from "@/components/ui/data";
 import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { Badge, Button, Card, CardHeader, KV, Segmented, Skeleton } from "@/components/ui/primitives";
@@ -119,6 +120,7 @@ export function Files({ kind, row, readOnly }: { kind: string; row: CorpRow; rea
               <Button size="icon" variant="ghost" className="size-8" title={t("corp.file.download")} disabled={!!busy} onClick={() => open(f, true)}>
                 <Download className="size-4" />
               </Button>
+              <SaveToDrive path={f.path} name={f.name} />
               {!readOnly && (
                 <Button size="icon" variant="ghost" className="size-8 text-rose-500" title={t("corp.file.remove")} disabled={!!busy} onClick={() => setRemoving(f)}>
                   <Trash2 className="size-4" />

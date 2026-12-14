@@ -35,6 +35,8 @@ import { dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
+import { SaveToDrive } from "@/components/SaveToDrive";
+
 import { EmojiPicker } from "./EmojiPicker";
 import { fileSize, mmss } from "./media";
 
@@ -634,19 +636,22 @@ export function AttachmentLink({ a, mine }: { a: ChatAttachment; mine: boolean }
     }
   };
   return (
-    <button
-      type="button"
-      onClick={openFile}
-      className={cn(
-        "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition",
-        mine ? "bg-white/15 hover:bg-white/25" : "bg-surface hover:bg-surface-2",
-      )}
-    >
-      {busy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <FileText className="size-4 shrink-0" />}
-      <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
-      <Badge tone={mine ? "neutral" : "accent"} className="shrink-0">
-        {fileSize(a.size)}
-      </Badge>
-    </button>
+    <div className="flex w-full min-w-0 items-center gap-1">
+      <button
+        type="button"
+        onClick={openFile}
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition",
+          mine ? "bg-white/15 hover:bg-white/25" : "bg-surface hover:bg-surface-2",
+        )}
+      >
+        {busy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <FileText className="size-4 shrink-0" />}
+        <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
+        <Badge tone={mine ? "neutral" : "accent"} className="shrink-0">
+          {fileSize(a.size)}
+        </Badge>
+      </button>
+      <SaveToDrive path={a.path} name={a.name} className={mine ? "text-white hover:text-white" : undefined} />
+    </div>
   );
 }

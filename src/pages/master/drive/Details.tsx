@@ -1,18 +1,23 @@
-import { Download, ExternalLink, X } from "lucide-react";
-import { useState } from "react";
+import { Download, ExternalLink, RotateCcw, Upload, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
+  openDriveFile,
+  restoreDriveVersion,
+  setDriveLabels,
   shareDriveItem,
+  uploadDriveVersion,
   useDriveActivity,
   useDriveRefresh,
   useDriveShareInfo,
   useDriveUsers,
+  useDriveVersions,
   type DriveItem,
   type DriveLevel,
 } from "@/api/drive";
 import { Drawer } from "@/components/ui/overlay";
-import { Avatar, Button, Select, Skeleton } from "@/components/ui/primitives";
+import { Avatar, Badge, Button, Input, Select, Skeleton } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { date, dateTime } from "@/lib/format";
@@ -60,6 +65,52 @@ export function DetailsDrawer({
   const refresh = useDriveRefresh();
   const isOwner = canEdit && info.data?.role === "owner";
   const users = useDriveUsers(isOwner);
+
+  const isEditor = canEdit && !item.trashed && (info.data?.role === "owner" || info.data?.role === "editor");
+  const isFile = item.type === "file";
+  const versions = useDriveVersions(item.id, isFile);
+  const verInput = useRef<HTMLInputElement>(null);
+  const [labelDraft, setLabelDraft] = useState("");
+
+  const saveLabels = async (next: string[]) => {
+    setBusy(true);
+    try {
+      await setDriveLabels(item.id, next);
+      setLabelDraft("");
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const newVersion = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      await uploadDriveVersion(item, file);
+      toast.success(t("drive.ver.added"));
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restore = async (index: number) => {
+    setBusy(true);
+    try {
+      await restoreDriveVersion(item.id, index);
+      toast.success(t("drive.ver.restored"));
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const [pick, setPick] = useState("");
   const [level, setLevel] = useState<DriveLevel>("viewer");
@@ -112,6 +163,84 @@ export function DetailsDrawer({
           <Meta label={t("drive.d.created")}>{item.createdAt ? date(new Date(item.createdAt)) : "—"}</Meta>
           <Meta label={t("drive.d.access")}>{t(`drive.role.${item.role}` as MsgKey)}</Meta>
         </dl>
+
+        {/* Labels */}
+        <section>
+          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("drive.label.title")}</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {item.labels.map((l) => (
+              <Badge key={l} tone="blue">
+                {l}
+                {isEditor && (
+                  <button className="ml-1 opacity-70 hover:opacity-100" aria-label={`${t("drive.d.remove")} ${l}`} disabled={busy} onClick={() => void saveLabels(item.labels.filter((x) => x !== l))}>
+                    <X className="size-3" />
+                  </button>
+                )}
+              </Badge>
+            ))}
+            {!item.labels.length && !isEditor && <span className="text-sm text-muted">—</span>}
+          </div>
+          {isEditor && item.labels.length < 5 && (
+            <Input
+              className="mt-2"
+              value={labelDraft}
+              maxLength={24}
+              placeholder={t("drive.label.add")}
+              onChange={(e) => setLabelDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && labelDraft.trim()) void saveLabels([...item.labels, labelDraft.trim()]);
+              }}
+            />
+          )}
+          {isEditor && <p className="mt-1 text-xs text-muted">{t("drive.label.max")}</p>}
+        </section>
+
+        {/* Versions (files) */}
+        {isFile && (
+          <section>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">{t("drive.ver.title")}</h3>
+              {isEditor && (
+                <>
+                  <Button size="sm" icon={<Upload className="size-3.5" />} loading={busy} onClick={() => verInput.current?.click()}>
+                    {t("drive.ver.upload")}
+                  </Button>
+                  <input ref={verInput} type="file" hidden onChange={(e) => { void newVersion(e.target.files?.[0]); e.target.value = ""; }} />
+                </>
+              )}
+            </div>
+            {versions.isLoading ? (
+              <Skeleton className="h-10 w-full" />
+            ) : (
+              <ul className="divide-y divide-border text-sm">
+                <li className="flex items-center justify-between gap-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block font-medium">{t("drive.ver.current")}</span>
+                    <span className="block truncate text-xs text-muted">{versions.data ? `${versions.data.current.byName} · ${date(new Date(versions.data.current.at))} · ${fmtSize(versions.data.current.size)}` : ""}</span>
+                  </span>
+                </li>
+                {(versions.data?.versions ?? []).map((v) => (
+                  <li key={v.index} className="flex items-center justify-between gap-3 py-2">
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs text-muted">{`${v.byName} · ${v.at ? date(new Date(v.at)) : "—"} · ${fmtSize(v.size)}`}</span>
+                    </span>
+                    <span className="flex shrink-0 gap-0.5">
+                      <Button variant="ghost" size="icon" title={t("drive.act.download")} aria-label={t("drive.act.download")} onClick={() => void openDriveFile(item, true, v.index).catch((e) => toast.error(errorMessage(e)))}>
+                        <Download className="size-4" />
+                      </Button>
+                      {isEditor && (
+                        <Button variant="ghost" size="icon" title={t("drive.ver.restore")} aria-label={t("drive.ver.restore")} disabled={busy} onClick={() => void restore(v.index)}>
+                          <RotateCcw className="size-4" />
+                        </Button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+                {versions.data && !versions.data.versions.length && <li className="py-2 text-xs text-muted">{t("drive.ver.none")}</li>}
+              </ul>
+            )}
+          </section>
+        )}
 
         {/* Who has access */}
         <section>
