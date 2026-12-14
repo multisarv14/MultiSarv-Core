@@ -6,7 +6,7 @@ import { STORAGE_PREFIX } from "@/lib/env";
 
 /** SarvDrive — all reads / writes go through the core `drive*` callables (Firestore rules give clients no access). */
 
-export type DriveView = "folder" | "recent" | "trash";
+export type DriveView = "folder" | "shared" | "recent" | "trash";
 
 export interface DriveItem {
   id: string;
@@ -17,6 +17,10 @@ export interface DriveItem {
   mime: string;
   ownerUid: string;
   ownerName: string;
+  /** Your access: owner, or the level someone shared with you. */
+  role: "owner" | "editor" | "viewer";
+  /** Shared with at least one other person. */
+  shared: boolean;
   trashed: boolean;
   createdAt: number;
   updatedAt: number;
@@ -54,12 +58,57 @@ export const moveDriveItem = (id: string, parentId: string | null) => callCore("
 export const trashDriveItem = (id: string, trashed: boolean) => callCore("driveTrash", { id, trashed });
 export const purgeDriveItem = (id: string) => callCore("drivePurge", { id });
 
+// ── Sharing (Phase 2) ────────────────────────────────────────────────
+
+export type DriveLevel = "viewer" | "editor";
+
+export interface DrivePerson {
+  uid: string;
+  name: string;
+  email: string;
+  role: DriveLevel;
+  /** Comes from a shared parent folder, so it can't be removed here. */
+  inherited: boolean;
+}
+
+export interface DriveShareInfo {
+  role: "owner" | DriveLevel;
+  owner: { uid: string; name: string };
+  people: DrivePerson[];
+}
+
+export interface DriveActivityRow {
+  id: string;
+  action: string;
+  byName: string;
+  at: number;
+  to: string | null;
+  from: string | null;
+}
+
+export const useDriveUsers = (enabled: boolean) =>
+  useQuery({
+    queryKey: [KEY, "users"],
+    queryFn: () => callCore<{ users: { uid: string; name: string; email: string }[] }>("driveUsers", {}),
+    enabled,
+    staleTime: 60_000,
+  });
+
+export const useDriveShareInfo = (id: string) =>
+  useQuery({ queryKey: [KEY, "share", id], queryFn: () => callCore<DriveShareInfo>("driveShareInfo", { id }) });
+
+export const useDriveActivity = (id: string) =>
+  useQuery({ queryKey: [KEY, "activity", id], queryFn: () => callCore<{ rows: DriveActivityRow[] }>("driveActivity", { id }) });
+
+export const shareDriveItem = (id: string, uid: string, role: DriveLevel | null) => callCore("driveShare", { id, uid, role });
+
 /** Upload to Storage (rules: Drive Edit, own uid folder), then the server verifies and records the file. */
 export async function uploadDriveFile(parentId: string | null, file: File) {
   if (file.size > DRIVE_MAX_FILE) throw new Error(t("drive.tooBig"));
   const uid = core().auth.currentUser?.uid;
   if (!uid) throw new Error(t("core.err.signIn"));
   const safe = file.name.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file";
+  // The server uses this id as the Firestore doc id too, so Storage rules can look the file's members up by it.
   const fileId = crypto.randomUUID();
   const path = `${STORAGE_PREFIX}drive/${uid}/${fileId}/${safe}`;
   const { storage, ref, uploadBytes } = await storageFor();

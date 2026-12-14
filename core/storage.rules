@@ -69,8 +69,15 @@ service firebase.storage {
         && (me.get('role', '') == 'superAdmin' || me.get('modules', {}).get('drive', []).hasAny([perm]));
     }
 
+    // Phase 2: a file is readable only by its owner / people it is shared with (`driveItems/{fileId}.members`,
+    // fileId = Firestore doc id = path segment) and by super admins.
+    function driveMember(fileId) {
+      return firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.get('role', '') == 'superAdmin'
+        || request.auth.uid in firestore.get(/databases/(default)/documents/driveItems/$(fileId)).data.get('members', []);
+    }
+
     match /drive/{uid}/{fileId}/{fileName} {
-      allow read: if drivePerm('view');
+      allow read: if drivePerm('view') && driveMember(fileId);
       allow create: if drivePerm('edit')
         && request.auth.uid == uid
         && request.resource.size > 0
