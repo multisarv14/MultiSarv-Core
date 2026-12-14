@@ -278,7 +278,7 @@ class TicketTile extends StatelessWidget {
                       ),
                     ],
                     const Spacer(),
-                    StatusPill(t.status),
+                    StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -326,18 +326,36 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {super.key});
+  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, super.key});
   final TicketStatus status;
 
-  @override
-  Widget build(BuildContext context) => Container(
+  /// Release stage (`pending` / `live`) shown as extra chips once the ticket is Closed.
+  final String? releaseWeb;
+  final String? releaseApk;
+
+  static Widget _pill(String text, Color color) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-    decoration: BoxDecoration(color: status.color.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)),
+    decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)),
     child: Text(
-      status.label,
-      style: TextStyle(color: status.color, fontSize: 11.5, fontWeight: FontWeight.w700),
+      text,
+      style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700),
     ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final closed = status == TicketStatus.closed;
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _pill(status.label, status.color),
+        if (closed && releaseWeb != null) _pill(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
+        if (closed && releaseApk != null) _pill(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
+      ],
+    );
+  }
 }
 
 class PriorityTag extends StatelessWidget {

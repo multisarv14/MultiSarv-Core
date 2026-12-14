@@ -50,6 +50,10 @@ export const ticketsMsgs = defineMessages({
   "tickets.status.uat": { en: "UAT", hi: "UAT", mr: "UAT", gu: "UAT" },
   "tickets.status.hold": { en: "Hold", hi: "Hold", mr: "Hold", gu: "Hold" },
   "tickets.status.closed": { en: "Closed", hi: "Closed", mr: "Closed", gu: "Closed" },
+  "tickets.release.web.pending": { en: "Web live pending", hi: "Web live pending", mr: "Web live pending", gu: "Web live pending" },
+  "tickets.release.web.live": { en: "Web live ✓", hi: "Web live ✓", mr: "Web live ✓", gu: "Web live ✓" },
+  "tickets.release.apk.pending": { en: "APK pending", hi: "APK pending", mr: "APK pending", gu: "APK pending" },
+  "tickets.release.apk.live": { en: "APK ready ✓", hi: "APK ready ✓", mr: "APK ready ✓", gu: "APK ready ✓" },
   "tickets.status.short": { en: "Status", hi: "स्टेटस", mr: "स्टेटस", gu: "સ્ટેટસ" },
   "tickets.autoStartHint": {
     en: "Moves to In Process automatically when {name} adds the first comment.",

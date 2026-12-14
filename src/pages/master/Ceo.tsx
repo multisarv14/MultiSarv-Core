@@ -1350,40 +1350,40 @@ function ChatList({
                 <span className="tabular-nums">{pending.length}</span>
               </button>
               {pendingOpen &&
-                pendingByProject.map(([name, list]) => (
-                  <div key={name} className="mt-1">
-                    <p className="truncate px-1.5 text-[11px] font-semibold text-fg">{name}</p>
-                    <ul className="space-y-0.5">
-                      {list.map((p) => (
-                        <li key={p.task.id} className="flex items-center gap-1 rounded-lg px-1.5 py-1 hover:bg-surface">
-                          <button type="button" className="min-w-0 flex-1 truncate text-left text-xs" title={p.task.command} onClick={() => onSelect(p.task.id)}>
-                            {p.task.command}
+                pendingByProject.map(([name, list]) => {
+                  // One release ships every merged task of the project, so one button per project (not per task).
+                  const webTask = list.find((p) => p.web)?.task;
+                  const apkTask = list.find((p) => p.apk)?.task;
+                  const btn = "h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50";
+                  return (
+                    <div key={name} className="mt-1">
+                      <div className="flex items-center gap-1 px-1.5">
+                        <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">
+                          {name} <span className="tabular-nums text-muted">({list.length})</span>
+                        </p>
+                        {webTask && (
+                          <button type="button" disabled={!!releasing} onClick={() => setLiveTask(webTask)} className={btn}>
+                            {releasing === `${webTask.id}:live` ? "…" : t("ceo.pd.web")}
                           </button>
-                          {p.web && (
-                            <button
-                              type="button"
-                              disabled={!!releasing}
-                              onClick={() => setLiveTask(p.task)}
-                              className="h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50"
-                            >
-                              {releasing === `${p.task.id}:live` ? "…" : t("ceo.pd.web")}
+                        )}
+                        {apkTask && (
+                          <button type="button" disabled={!!releasing} onClick={() => release(apkTask, "apk")} className={btn}>
+                            {releasing === `${apkTask.id}:apk` ? "…" : t("ceo.pd.apk")}
+                          </button>
+                        )}
+                      </div>
+                      <ul className="space-y-0.5">
+                        {list.map((p) => (
+                          <li key={p.task.id} className="rounded-lg px-1.5 py-1 hover:bg-surface">
+                            <button type="button" className="block w-full truncate text-left text-xs" title={p.task.command} onClick={() => onSelect(p.task.id)}>
+                              {p.task.command}
                             </button>
-                          )}
-                          {p.apk && (
-                            <button
-                              type="button"
-                              disabled={!!releasing}
-                              onClick={() => release(p.task, "apk")}
-                              className="h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50"
-                            >
-                              {releasing === `${p.task.id}:apk` ? "…" : t("ceo.pd.apk")}
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
             </section>
           )}
           {!shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}

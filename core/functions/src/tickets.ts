@@ -525,6 +525,27 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   });
 });
 
+/** Release stage of a ticket's Sarvi task: `pending` = merged, not released yet · `live` = released · null = not applicable / unknown. */
+type ReleaseStage = "pending" | "live" | null;
+const releaseStage = (pending: unknown, at: unknown): ReleaseStage => (pending === true ? "pending" : at ? "live" : null);
+
+/**
+ * Copies the release stage (Web live / APK) of a ticket's Sarvi task onto the ticket (`release`), so the ticket
+ * list and detail can show it to everyone who sees the ticket (ceoTasks are readable by super admins only).
+ */
+export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event) => {
+  const after = event.data?.after.data();
+  const before = event.data?.before.data();
+  if (!before || !after?.ticketId) return;
+  const web = releaseStage(after.webPending, after.liveAt);
+  const apk = releaseStage(after.apkPending, after.apkAt);
+  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt)) return;
+  const ref = db.collection("tickets").doc(String(after.ticketId));
+  const t = (await readTicket(ref)) as CeoTicket | undefined;
+  if (!t || t.ceoTaskId !== event.params.id) return;
+  await ref.update({ release: { web, apk } });
+});
+
 // ── Callables ────────────────────────────────────────────────────────
 
 export const raiseTicket = callable<{

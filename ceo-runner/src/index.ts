@@ -502,11 +502,23 @@ async function addProject(ctx: Ctx) {
           .join("\n") +
         "\n```",
       missing.length ? `⚠ Ya files Secret Manager madhe nahit (build la lagtil): ${missing.join(", ")} — \`npm run upload-file\` ne taka.` : "",
+      LEARN_ASK,
     ]
       .filter(Boolean)
       .join("\n\n"),
   );
 }
+
+/** Asked for every project right after it is added — the same common topics as "What Sarvi learned". */
+const LEARN_ASK = [
+  "Mala hya project baddal he common shikvaycha ahe (What Sarvi learned madhe \"Learn now\" kinva \"Answer\"):",
+  "• Purpose — product kashasathi ahe",
+  "• Users — kon vaparto, kon-kon role",
+  "• Features — 3–5 mahatvache features",
+  "• Database — konta data sensitive / delete karaycha nahi",
+  "• Deploy — Firebase project konta production, ani release order: ticket Closed → merge → backend deploy → Web live → production APK",
+  "Repo varun je vachta yete (code, features, deploy scripts) te mi swatah vachto; baki fakt tumhi sangu shakta.",
+].join("\n");
 
 async function newProject(ctx: Ctx) {
   const spec = ctx.task.spec as unknown as NewSpec;
@@ -516,7 +528,7 @@ async function newProject(ctx: Ctx) {
   byId.set(c.id, (await loadProject(c.id))!);
   ctx.task.projectId = c.id;
   await ctx.set({ projectId: c.id });
-  await ctx.say("system", `✔ Tayar: GitHub ${c.github} · Firebase ${c.web?.firebaseProject ?? c.deploy?.[0]?.run.split("--project ")[1] ?? ""}${c.mobile ? " · Android keystore Secret Manager madhe" : ""}. Aata pahila version banvtoy…`);
+  await ctx.say("system", `✔ Tayar: GitHub ${c.github} · Firebase ${c.web?.firebaseProject ?? c.deploy?.[0]?.run.split("--project ")[1] ?? ""}${c.mobile ? " · Android keystore Secret Manager madhe" : ""}. Aata pahila version banvtoy…\n\n${LEARN_ASK}`);
   await work(ctx, firstCommand(spec));
 }
 
@@ -549,13 +561,32 @@ async function learnNow(ctx: Ctx) {
 
 // ── Release (production branch varun) ────────────────────────────────
 
+/**
+ * A release builds the whole production branch, so it ships every task merged before it started.
+ * Clear the pending flag on all of this project's deployed tasks, not only the one that was clicked —
+ * otherwise "Web live" / "APK" keeps showing for tasks that are already live.
+ */
+async function clearPending(projectId: string, flag: "webPending" | "apkPending", startedAt: number) {
+  const snap = await db.collection("ceoTasks").where("projectId", "==", projectId).where("status", "==", "deployed").where(flag, "==", true).get();
+  // A task merged while this release was running is not in it — leave that one pending.
+  const shipped = snap.docs.filter((d) => {
+    const at = d.get("deployedAt");
+    return !at || (typeof at.toMillis === "function" && at.toMillis() <= startedAt);
+  });
+  // Also stamp the release time, so these tasks (and their tickets) read "released", not just "not pending".
+  const at = flag === "webPending" ? "liveAt" : "apkAt";
+  await Promise.all(shipped.map((d) => d.ref.update({ [flag]: false, [at]: d.get(at) ?? now() })));
+}
+
 async function apk(ctx: Ctx) {
   const p = ctx.project();
   if (!p.mobile) throw new Error(`${p.name} mobile app nahi`);
+  const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
   const url = await buildApk(p, dir, ctx.id, "release", ctx.log);
   ctx.stopLog();
+  await clearPending(p.id, "apkPending", startedAt);
   await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false });
   await ctx.say("ceo", `📦 Production APK tayar (${p.branch}).`, { link: url });
 }
@@ -563,10 +594,12 @@ async function apk(ctx: Ctx) {
 async function live(ctx: Ctx) {
   const p = ctx.project();
   if (!p.web) throw new Error(`${p.name} sathi web hosting configure nahi`);
+  const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
+  await clearPending(p.id, "webPending", startedAt);
   await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
   await ctx.say("ceo", `🌍 ${p.name} live zala (${p.branch}).`);
 }

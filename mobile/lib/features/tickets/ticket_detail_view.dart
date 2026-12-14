@@ -211,7 +211,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                     children: [
                       Row(
                         children: [
-                          StatusPill(t.status),
+                          StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk),
                           const SizedBox(width: 10),
                           PriorityTag(t.priority),
                           const Spacer(),

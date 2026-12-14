@@ -55,11 +55,17 @@ export interface Ticket {
   /** Project che app module (`nav.ts` MenuKey); juna ticket / Multisarv = null. */
   module: string | null;
   status: TicketStatus;
+  /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
+  release: { web: ReleaseStage; apk: ReleaseStage };
   raisedBy: Person;
   assignedTo: Person | null;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
+
+/** `pending` = merged, not released yet · `live` = released. */
+export type ReleaseStage = "pending" | "live" | null;
+const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" ? v : null);
 
 export interface TicketFile {
   path: string;
@@ -95,6 +101,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   priority: TICKET_PRIORITIES.find((p) => p === d.priority) ?? "medium",
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
+  release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),
