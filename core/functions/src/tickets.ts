@@ -454,6 +454,8 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
   if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
+    // Not actionable right now, but the Sarvi chat screen must still show what was said on the ticket.
+    if (task) await db.collection("ceoTasks").doc(task.id).collection("events").add({ role: "you", text: ask.slice(0, 4000), byName: by.name, at: now() });
     if (task && ceoBusy(task)) await ceoSay(ref, "⏳ Still working on the previous request — send this again when the preview is posted.");
     else if (explicit) await ceoSay(ref, "This ticket has no Sarvi work to change.");
     return false;
