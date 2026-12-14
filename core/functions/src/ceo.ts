@@ -376,7 +376,7 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
  * Stop button: ask the runner to kill the running Claude process. The runner watches `stopRequested`, keeps the work
  * so far on the task branch, and ends the run as "failed" (so a new message can continue). Nothing is deployed.
  */
-async function requestStop(taskId: string, byName: string) {
+export async function requestStop(taskId: string, byName: string) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);

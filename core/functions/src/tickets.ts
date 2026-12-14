@@ -9,7 +9,7 @@ import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requireKey, taskAction } from "./ceo.js";
+import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { pushTo } from "./push.js";
 import { callable, db, fail, hasModule, loadAdmin, now, str, type AdminDoc } from "./shared.js";
@@ -468,7 +468,14 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
         const q = ((await tx.get(ref)).get("ceoQueued") as string[] | undefined) ?? [];
         tx.update(ref, { ceoQueued: [...q, `${by.name}: ${ask}`.slice(0, 4000)].slice(-10) });
       });
-      await ceoSay(ref, "⏳ Still working on the previous request — I have your comment and will pick it up as soon as this run finishes.");
+      // Start right away: stop the current run (work so far stays on the branch); `runQueued` then continues with this comment.
+      const stopped = await requestStop(task.id, by.name).then(() => true, () => false);
+      await ceoSay(
+        ref,
+        stopped
+          ? "⏳ Pausing my current run to take your comment — I will start on it in a moment."
+          : "⏳ Still busy with a step that cannot be paused — I have your comment and will start on it as soon as this step finishes.",
+      );
     } else if (explicit) await ceoSay(ref, "This ticket has no Sarvi work to change.");
     return false;
   }
@@ -486,6 +493,12 @@ async function runQueued(ref: FirebaseFirestore.DocumentReference, taskId: strin
   const queued = ((await ref.get()).get("ceoQueued") as string[] | undefined) ?? [];
   if (!queued.length) return;
   try {
+    // The runner may still be closing the run that just ended — wait (max ~20 s) until it is free.
+    for (let i = 0; i < 10; i++) {
+      const t = (await db.collection("ceoTasks").doc(taskId).get()).data();
+      if (!t?.pending && !t?.needsRunner) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
     await taskAction(taskId, "changes", queued.join("\n\n").slice(0, 4000), null, "ticket comment");
     await ref.update({ ceoQueued: [], updatedAt: now() });
     if ((await ref.get()).get("status") === "uat") {
