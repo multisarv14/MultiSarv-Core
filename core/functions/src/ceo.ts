@@ -19,6 +19,8 @@ export type CeoStatus =
   | "needsProject"
   | "working"
   | "preview"
+  /** CEO approved it after UAT — waits for the project's "Deploy approved" button. Nothing is merged yet. */
+  | "approved"
   | "deploying"
   | "deployed"
   | "releasing"
@@ -29,7 +31,7 @@ export type CeoStatus =
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+export type Action = "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
 
 /** Model aliases and effort levels the panel may pick (same lists as `ceo-runner/src/claude.ts`; `claude --help` shows the aliases). */
 export const CEO_MODELS = ["sonnet", "opus", "fable"] as const;
@@ -41,9 +43,12 @@ const choice = <T extends string>(v: unknown, list: readonly T[]): T | null => (
 export const ALLOWED: Record<Action, CeoStatus[]> = {
   pick: ["needsProject"],
   /** `done` — Sarvi replied without code changes; a follow-up continues the same task (same branch / session). */
-  changes: ["preview", "failed", "deployed", "done"],
+  changes: ["preview", "approved", "failed", "deployed", "done"],
+  /** Approve only marks the task "approved". The merge happens in the project batch (`deployApproved`). */
   approve: ["preview"],
-  reject: ["needsProject", "preview", "failed"],
+  /** Project batch: merge every approved task, check once, push once. Started by `ceoDeployApproved` only. */
+  deployApproved: ["approved"],
+  reject: ["needsProject", "preview", "approved", "failed"],
   apk: ["deployed"],
   live: ["deployed"],
   cancel: ["waitingLimit"],
@@ -442,9 +447,18 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
   // Single-field query (no composite index); the reset time is checked here.
   const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
   const nowMs = Date.now();
-  for (const d of waiting.docs) {
-    const at = d.get("limitResetAt")?.toDate?.() as Date | undefined;
-    if (d.get("resumeAfterLimit") !== true || d.get("needsRunner") === true || !at || at.getTime() > nowMs) continue;
+  // One after another: while a task resumed from a limit wait is still running, the others keep waiting, so the
+  // limit is not used up again at once. A resume marker older than 90 min is stale (job timeout) and ignored.
+  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
+  if (running.docs.some((r) => r.get("limitResuming") === true && nowMs - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000)) return;
+  // Oldest reset time first; at most ONE task is started per tick.
+  const due = waiting.docs
+    .filter((d) => {
+      const at = d.get("limitResetAt")?.toDate?.() as Date | undefined;
+      return d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true && !!at && at.getTime() <= nowMs;
+    })
+    .sort((a, b) => a.get("limitResetAt").toMillis() - b.get("limitResetAt").toMillis());
+  for (const d of due.slice(0, 1)) {
     // Claim first, so a second scheduler tick cannot start the same task twice.
     const claimed = await db.runTransaction(async (tx) => {
       const s = await tx.get(d.ref);
@@ -454,7 +468,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
       tx.update(d.ref, {
         status: fresh && !s.get("pending") ? "routing" : "working",
         resumeAfterLimit: false,
-        resumeFromLimit: !fresh,
+              resumeFromLimit: !fresh, limitResuming: !fresh, limitResumedAt: now(),
         deferredStart: false,
         limitResetAt: null,
         needsRunner: true,
@@ -476,6 +490,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
         resumeAfterLimit: true,
         resumeFromLimit: false,
         ...(fresh && { deferredStart: true }),
+        limitResuming: false,
         needsRunner: false,
         pending: d.get("pending") ?? null, // dispatchCloud clears it on failure
         limitResetAt: new Date(Date.now() + 10 * 60_000),
@@ -500,6 +515,8 @@ export async function taskAction(
   startAt?: Date,
 ) {
   const ref = db.collection("ceoTasks").doc(taskId);
+  if (action === "approve") return approveTask(taskId, byName);
+  if (action === "deployApproved") fail("invalid-argument", "ceoBadAction");
   await requireKey();
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -522,6 +539,67 @@ export async function taskAction(
   });
   if (!startAt) await dispatchCloud(taskId, false);
 }
+
+/**
+ * Approve = the CEO is happy after UAT. Only marks the task "approved" (no runner, no merge, no deploy).
+ * The merge, checks, push and backend deploy run once per project when the CEO presses "Deploy approved".
+ */
+async function approveTask(taskId: string, byName?: string) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("not-found", "ceoBadTask");
+    const t = snap.data()!;
+    if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
+    if (!ALLOWED.approve.includes(t.status)) fail("failed-precondition", "ceoBadAction");
+    tx.update(ref, { status: "approved", approvedAt: now(), progress: null, updatedAt: now() });
+    tx.set(ref.collection("events").doc(), { role: "you", action: "approve", text: null, projectId: null, ...(byName && { byName }), at: now() });
+  });
+}
+
+/**
+ * "Deploy approved (N)" — one batch per project. All approved tasks go to "deploying" together and ONE runner job
+ * (hosted on the first approved task) merges them in approval order, checks once, pushes once and deploys the
+ * backend if needed. Nothing here runs unless the CEO calls this.
+ */
+export const ceoDeployApproved = callable<{ projectId?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const pid = projectId(req.data.projectId);
+  await requireKey();
+  const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
+  const mine = snap.docs
+    .filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true)
+    .sort((a, b) => (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0));
+  if (!mine.length) fail("failed-precondition", "ceoBadAction");
+  const ids = mine.map((d) => d.id);
+  const lead = mine[0].ref;
+  const claimed = await db.runTransaction(async (tx) => {
+    const fresh = await Promise.all(mine.map((d) => tx.get(d.ref)));
+    // Someone pressed it a moment ago — those tasks are no longer "approved".
+    if (fresh.some((s) => s.get("status") !== "approved" || s.get("pending") || s.get("needsRunner") === true)) return false;
+    for (const d of mine) {
+      const isLead = d.id === lead.id;
+      tx.update(d.ref, {
+        status: "deploying",
+        progress: null,
+        stopRequested: false,
+        updatedAt: now(),
+        ...(isLead && { pending: { action: "deployApproved", text: null, projectId: pid, batch: ids, files: [] }, needsRunner: true, runner: "cloud" }),
+      });
+      tx.set(d.ref.collection("events").doc(), { role: "you", action: "deployApproved", text: `Deploy approved (${ids.length})`, projectId: pid, byName: by.me.name, at: now() });
+    }
+    return true;
+  });
+  if (!claimed) fail("failed-precondition", "ceoBusy");
+  try {
+    await dispatchCloud(lead.id, false);
+  } catch (err) {
+    // The job did not start: put every task back to "approved" so the button can be pressed again.
+    await Promise.all(mine.map((d) => d.ref.update({ status: "approved", pending: null, needsRunner: false, progress: null, updatedAt: now() })));
+    throw err;
+  }
+  return { ok: true, count: ids.length };
+}, [GITHUB_TOKEN]);
 
 /**
  * Ticket cha project → CEO project. Adhi `ticketProjectId` (id vegla asel tar, udaharan garage-guru →

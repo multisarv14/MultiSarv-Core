@@ -121,6 +121,14 @@ export async function ensureSarviHead(dir: string, taskId: string, log: (l: stri
   await run(`${env} git commit --allow-empty --author=${q(`${SARVI_NAME} <${SARVI_EMAIL}>`)} -m ${q(`Sarvi: ${taskId}`)}`, dir);
 }
 
+/** `abc1234 author=… committer=…` of the task worktree's HEAD, or null if there is no worktree (for error reports). */
+export async function headAuthor(p: Project, taskId: string): Promise<string | null> {
+  const dir = path.join(HOME, "worktrees", p.id, taskId);
+  if (!fs.existsSync(dir)) return null;
+  const r = await sh("git log -1 --format='%h author=%ae committer=%ce'", dir);
+  return r.code === 0 ? r.out.trim() : null;
+}
+
 /** Push; if GitHub still says GH007, throw the exact error plus HEAD's author email (the task goes to Hold with it). */
 async function push(dir: string, cmd: string) {
   const r = await sh(cmd, dir);
@@ -151,4 +159,37 @@ export async function dropTask(p: Project, taskId: string) {
   const dir = path.join(HOME, "worktrees", p.id, taskId);
   if (fs.existsSync(dir)) await sh(`git worktree remove --force ${q(dir)}`, p.root);
   await sh(`git branch -D ${q(branchOf(taskId))}`, p.root);
+}
+
+/** Current HEAD (full sha) of a worktree. */
+export const headSha = async (dir: string) => (await run("git rev-parse HEAD", dir)).trim();
+
+/** Put the worktree back to a commit (used when one ticket of a batch is dropped). */
+export const resetTo = (dir: string, sha: string) => run(`git reset --hard ${q(sha)} && git clean -fd`, dir);
+
+/**
+ * Batch deploy: merge the task branch `ceo/<task>` (from GitHub) into the worktree's HEAD with a merge commit.
+ * Conflict → the merge is aborted (HEAD unchanged) and the conflicted files are returned. A missing branch is a
+ * normal failure for that one task, not for the batch.
+ */
+export async function mergeTaskBranch(p: Project, dir: string, taskId: string): Promise<{ ok: true } | { ok: false; reason: string; files: string[] }> {
+  const fetched = await sh(`git fetch ${q(p.remotes[0])} ${q(branchOf(taskId))}`, dir);
+  if (fetched.code !== 0) return { ok: false, reason: `Branch ${branchOf(taskId)} was not found on GitHub (${tail(fetched.out, 300)})`, files: [] };
+  const r = await sh(`git -c user.name='Sarvi' -c user.email=${q(SARVI_EMAIL)} merge --no-ff --no-edit -m ${q(`ceo: merge ${branchOf(taskId)}`)} FETCH_HEAD`, dir);
+  if (r.code === 0) return { ok: true };
+  const files = (await sh("git diff --name-only --diff-filter=U", dir)).out.split("\n").filter(Boolean);
+  await sh("git merge --abort", dir);
+  return { ok: false, reason: files.length ? "Merge conflict" : `Merge failed:\n${tail(r.out, 800)}`, files };
+}
+
+/** Files a merge commit brought in (compared with its first parent). */
+export const mergedFiles = async (dir: string, sha: string) => (await run(`git diff --name-only ${q(`${sha}^1`)} ${q(sha)}`, dir)).split("\n").filter(Boolean);
+
+/**
+ * GH007 guard for a batch: every commit that would be pushed (not only HEAD) must use the Sarvi noreply address.
+ * Returns the offending "author / committer" pairs (empty = fine).
+ */
+export async function privateEmails(p: Project, dir: string): Promise<string[]> {
+  const out = (await run(`git log --format='%h %ae %ce' ${q(base(p))}..HEAD`, dir)).split("\n").filter(Boolean);
+  return out.filter((l) => l.split(" ").slice(1).some((e) => e !== SARVI_EMAIL));
 }

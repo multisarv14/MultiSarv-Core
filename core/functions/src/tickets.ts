@@ -12,7 +12,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, hasModule, loadAdmin, now, requireSuper, str, type AdminDoc } from "./shared.js";
+import { callable, db, FieldValue, fail, hasModule, loadAdmin, now, requireSuper, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
   client: { prefix: "CLT", module: "clientTickets", path: "/client-tickets", label: "Client ticket" },
@@ -434,14 +434,20 @@ async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "ho
   await taskAction(task.id, "reject", null, null, `${me.name} (ticket ${why})`);
 }
 
-/** UAT → Closed = approve (merge + deploy). Preview nasel (fail / radd) tar sadha close. */
-async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
+/**
+ * UAT → Closed on a Sarvi ticket = "Approved". Only marks the Sarvi task approved; the ticket stays in UAT until the
+ * project's "Deploy approved" button merges it (then it closes by itself). No task to approve (failed / discarded) = plain close.
+ * Returns true when the ticket must NOT change status now.
+ */
+async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Promise<boolean> {
   const task = await ceoTaskOf(t);
-  if (!task) return;
+  if (!task) return false;
   if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
-  if (task.status !== "preview") return;
+  if (task.status === "approved") return true;
+  if (task.status !== "preview") return false;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   await taskAction(task.id, "approve", null, null, me.name);
+  return true;
 }
 
 /** Hold → In Process — task radd / fail zala asel tar navin task (status badlalyavar `startCeo`). */
@@ -540,10 +546,32 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
+  // "Waiting for limit reset · time": the ticket stays In Process (never Hold) and carries the reset time.
+  if (after.status === "waitingLimit" || before.status === "waitingLimit") {
+    await ref.update({ limitWait: after.status === "waitingLimit" ? { at: after.limitResetAt ?? null } : FieldValue.delete() });
+  }
   let to: Status | null = null;
   let headline: string;
   let text: string;
   switch (after.status) {
+    case "waitingLimit": {
+      const at = (after.limitResetAt?.toDate?.() as Date | undefined) ?? null;
+      const when = at ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(at).replace(/\b(am|pm)\b/i, (m) => m.toLowerCase()) + " IST" : "";
+      to = t.status === "hold" ? "inProcess" : null;
+      headline = "Sarvi Waiting for Limit Reset";
+      text = [
+        `⏳ Waiting for limit reset${when ? ` · ${when}` : ""}. The Claude usage limit was reached.`,
+        `Sarvi continues on the same branch (${after.branch ?? `ceo/${event.params.id}`}) from its last commit — retry ${after.limitWaits ?? 1} of 3. It stops at UAT; nothing is deployed and no APK is built without you.`,
+        link,
+      ].join("\n\n");
+      break;
+    }
+    case "working":
+      // Only the scheduler's restart after a limit wait; every other "working" is a normal run start.
+      if (before.status !== "waitingLimit") return;
+      headline = "Sarvi Resumed";
+      text = [`🤖 Resumed after limit reset (retry ${after.limitWaits ?? 1} of 3).`, link].join("\n\n");
+      break;
     case "preview":
       to = t.status === "inProcess" ? "uat" : null;
       headline = "Ticket Ready for UAT";
@@ -625,9 +653,10 @@ const TICKET_FOR_TASK: Record<string, Status | undefined> = {
   deploying: "inProcess",
   releasing: "inProcess",
   preview: "uat",
+  approved: "uat",
   deployed: "closed",
   failed: "hold",
-  waitingLimit: "hold",
+  waitingLimit: "inProcess",
 };
 
 /**
@@ -832,8 +861,12 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
   // CEO cha ticket: Closed = deploy, Hold = radd, Hold → In Process = punha suru.
   let restart = false;
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && NEXT[data.status as Status]?.includes(to)) {
-    if (to === "closed") await approveCeo(data, me);
-    else if (to === "hold") await stopCeo(data, me, "hold");
+    if (to === "closed") {
+      if (await approveCeo(data, me)) {
+        await ceoSay(ref, `✔ Approved by ${me.name}. The ticket stays in UAT and closes by itself when "Deploy approved" merges it.`);
+        return { ok: true, approved: true };
+      }
+    } else if (to === "hold") await stopCeo(data, me, "hold");
     else if (data.status === "hold") restart = await needsNewCeo(data, me);
   }
   const from = await db.runTransaction(async (tx) => {

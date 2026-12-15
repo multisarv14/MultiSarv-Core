@@ -13,6 +13,8 @@ export type CeoStatus =
   | "needsProject"
   | "working"
   | "preview"
+  /** Approved after UAT — waits for the project's "Deploy approved" button (nothing merged yet). */
+  | "approved"
   | "deploying"
   | "deployed"
   | "releasing"
@@ -52,11 +54,13 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   deploying: "inProcess",
   releasing: "inProcess",
   preview: "uat",
+  approved: "uat",
   deployed: "closed",
   done: "closed",
   rejected: "closed",
   failed: "hold",
-  waitingLimit: "hold",
+  // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
+  waitingLimit: "inProcess",
 };
 
 /** Runner kaam karat aahe — buttons band. */
@@ -102,6 +106,8 @@ export interface CeoTask {
   /** Merged but not released yet. `null` = old task, unknown. */
   webPending: boolean | null;
   apkPending: boolean | null;
+  /** When the runner merged it (used to tell old tasks that a later release already shipped). */
+  deployedAt: Date | null;
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -151,11 +157,35 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   apkAt: toDate(d.apkAt),
   webPending: typeof d.webPending === "boolean" ? d.webPending : null,
   apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
+  deployedAt: toDate(d.deployedAt),
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
   updatedAt: toDate(d.updatedAt),
 });
+
+/**
+ * Old deployed tasks have no webPending / apkPending flag and were never stamped liveAt / apkAt, so they looked
+ * "not released" forever (stuck in Pending deploy). A release ships everything merged before it, so such a task is
+ * released once any task of the same project went live / got an APK after this one was merged.
+ * Keep in sync with `resolveLegacyRelease` in mobile/lib/data/ceo_repository.dart.
+ */
+function resolveLegacyRelease(tasks: CeoTask[]): CeoTask[] {
+  const at = (t: CeoTask) => (t.deployedAt ?? t.updatedAt ?? t.createdAt)?.getTime() ?? 0;
+  const lastLive = new Map<string, number>();
+  const lastApk = new Map<string, number>();
+  for (const t of tasks) {
+    if (!t.projectId) continue;
+    if (t.liveAt) lastLive.set(t.projectId, Math.max(lastLive.get(t.projectId) ?? 0, t.liveAt.getTime()));
+    if (t.apkAt) lastApk.set(t.projectId, Math.max(lastApk.get(t.projectId) ?? 0, t.apkAt.getTime()));
+  }
+  return tasks.map((t) => {
+    if (t.status !== "deployed" || !t.projectId) return t;
+    const web = t.webPending === null && !t.liveAt && (lastLive.get(t.projectId) ?? 0) >= at(t);
+    const apk = t.apkPending === null && !t.apkAt && (lastApk.get(t.projectId) ?? 0) >= at(t);
+    return web || apk ? { ...t, webPending: web ? false : t.webPending, apkPending: apk ? false : t.apkPending } : t;
+  });
+}
 
 /** Rules deploy nastil tar permission-denied — chupchap rikama nako, toast dakhva. */
 const showError = (err: unknown) => toast.error(errorMessage(err), { id: "ceo-live" });
@@ -192,7 +222,7 @@ export const useCeoTasks = (max = 200) =>
   useLive<CeoTask[]>(
     (set) =>
       onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(max)), (snap) =>
-        set(snap.docs.map((d) => toTask(d.id, d.data()))),
+        set(resolveLegacyRelease(snap.docs.map((d) => toTask(d.id, d.data())))),
         showError,
       ),
     [max],
@@ -294,6 +324,9 @@ export async function ceoFileUrl(path: string) {
 
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
+
+/** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
+export const ceoDeployApproved = (projectId: string) => callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {

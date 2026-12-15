@@ -69,6 +69,13 @@ String istShortDate(Object? v) {
   return '${_two(t.day)}/${_two(t.month)}/${_two(t.year % 100)}';
 }
 
+/// Reset time for "Waiting for limit reset · 10:10 pm" (IST). The day is added when it is not today.
+String limitTime(Object? v) {
+  final d = parseWhen(v);
+  if (d == null) return '';
+  return istDate(d) == istDate(DateTime.now()) ? istTime(d) : '${istDayMonth(d)}, ${istTime(d)}';
+}
+
 /// Whole IST calendar days between now and [v] (0 = today, 1 = yesterday).
 int istDaysAgo(Object? v) {
   final d = parseWhen(v);
