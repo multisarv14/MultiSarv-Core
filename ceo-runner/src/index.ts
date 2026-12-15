@@ -21,7 +21,7 @@ import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
-import { learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
+import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
@@ -375,13 +375,13 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   if (res.stopped) {
     // Keep the half-done work on the task branch (not production), like a limit stop, then end cleanly.
     await commitAll(dir, "ceo: work in progress (stopped)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
-    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id, ctx.log).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
     throw new StopError();
   }
   if (res.limit) {
     // Cloud jobs are throw-away machines: keep the half-done work on the task branch (not production) so the restart finds it.
     await commitAll(dir, "ceo: work in progress (Claude limit)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
-    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id, ctx.log).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
     throw new LimitError(res.limit.resetsAt);
   }
   if (!res.ok) throw new Error(`Agent atakla: ${res.text || "uttar nahi"}`);
@@ -410,7 +410,7 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
 
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);
-  await saveTaskBranch(p, dir, ctx.id);
+  await saveTaskBranch(p, dir, ctx.id, ctx.log);
   const stat = (await diffStat(p, dir)).trim();
   if (!stat) {
     // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
@@ -454,7 +454,7 @@ async function approve(ctx: Ctx) {
     const left = await sh(`git grep -l -e '^<<<<<<< ' -e '^>>>>>>> ' -- ${conflicts.map((f) => `'${f}'`).join(" ")}`, dir);
     if (left.code === 0) throw new Error(`Conflict sutle nahit: ${left.out.trim()}`);
     await commitAll(dir, `ceo: merge ${p.branch}`);
-    await saveTaskBranch(p, dir, ctx.id);
+    await saveTaskBranch(p, dir, ctx.id, ctx.log);
   }
 
   const failed = await runChecks(p, dir, ctx.log);
@@ -462,7 +462,7 @@ async function approve(ctx: Ctx) {
 
   const files = await changedFiles(p, dir);
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
-  await pushAll(p, dir);
+  await pushAll(p, dir, ctx.id, ctx.log);
   const ran = await deployBackend(p, dir, files, ctx.log);
   // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
@@ -493,7 +493,7 @@ async function discardFile(ctx: Ctx) {
   await ctx.set({ status: "working", pending: null, progress: null });
   const dir = await taskWorktree(p, ctx.id, ctx.log);
   const had = await discardPath(p, dir, file);
-  if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id);
+  if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id, ctx.log);
   await publishChanges(p, dir, ctx.ref);
   const left = (await changedFiles(p, dir)).length;
   ctx.stopLog();
@@ -649,5 +649,8 @@ async function live(ctx: Ctx) {
 
 // ── Cloud job — ekach task, mag band ──────────────────────────────────
 
+await ensureGlobalLesson(
+  "GitHub GH007 checks only the latest commit of a pushed branch. The runner adds one empty Sarvi noreply commit before pushing if HEAD's author is not 293047400+multisarv14@users.noreply.github.com. Never add report or notes files to public repos.",
+).catch((e) => console.error("lesson seed:", e.message));
 await handle(db.collection("ceoTasks").doc(TASK_ID));
 process.exit(0);

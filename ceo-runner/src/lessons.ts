@@ -42,6 +42,12 @@ export async function lessonsFor(projectId: string | null): Promise<Lesson[]> {
   return [...mine, ...all];
 }
 
+/** Add a common rule once (matched by exact text) — used for rules the runner itself enforces. */
+export async function ensureGlobalLesson(text: string) {
+  const dup = await globalCol().where("text", "==", text).limit(1).get();
+  if (dup.empty) await globalCol().add({ text, kind: "rule", topic: null, source: "runner", outcome: "approved", createdAt: now() });
+}
+
 /** System prompt cha bhag. */
 export function lessonsPrompt(lessons: Lesson[]): string {
   if (!lessons.length) return "";

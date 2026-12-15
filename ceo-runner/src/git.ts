@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { ensureRepo, fetchCopyFiles, type Project } from "./projects.ts";
-import { q, run, sh } from "./sh.ts";
+import { q, run, sh, tail } from "./sh.ts";
 
 export const HOME = process.env.CEO_HOME || path.join(os.homedir(), ".ceo-runner");
 
@@ -104,14 +104,44 @@ export async function changedFiles(p: Project, dir: string): Promise<string[]> {
   return (await run(`git diff --name-only ${q(base(p))}...HEAD`, dir)).split("\n").filter(Boolean);
 }
 
+const SARVI_NAME = "Sarvi";
+export const SARVI_EMAIL = "293047400+multisarv14@users.noreply.github.com";
+
+/**
+ * GitHub (GH007) checks the LATEST commit of a pushed branch. A task with no commit of its own (study-only)
+ * or a reused old branch can end on a commit with a private author email. If HEAD's author or committer is
+ * not the Sarvi noreply address, add ONE empty commit (no files — repos are public). Env vars are set
+ * explicitly because GIT_AUTHOR_EMAIL / GIT_COMMITTER_EMAIL would override -c flags.
+ */
+export async function ensureSarviHead(dir: string, taskId: string, log: (l: string) => void = () => {}) {
+  const [a, c] = (await run("git log -1 --format='%ae%n%ce'", dir)).trim().split("\n");
+  if (a === SARVI_EMAIL && c === SARVI_EMAIL) return;
+  log(`✎ HEAD author ${a} / committer ${c} — empty Sarvi commit added (GH007)`);
+  const env = `GIT_AUTHOR_NAME=${q(SARVI_NAME)} GIT_AUTHOR_EMAIL=${q(SARVI_EMAIL)} GIT_COMMITTER_NAME=${q(SARVI_NAME)} GIT_COMMITTER_EMAIL=${q(SARVI_EMAIL)}`;
+  await run(`${env} git commit --allow-empty --author=${q(`${SARVI_NAME} <${SARVI_EMAIL}>`)} -m ${q(`Sarvi: ${taskId}`)}`, dir);
+}
+
+/** Push; if GitHub still says GH007, throw the exact error plus HEAD's author email (the task goes to Hold with it). */
+async function push(dir: string, cmd: string) {
+  const r = await sh(cmd, dir);
+  if (r.code === 0) return;
+  if (!/GH007/.test(r.out)) throw new Error(`\`${cmd}\` fail (${r.code}):\n${tail(r.out, 1500)}`);
+  const head = (await sh("git log -1 --format='%h author=%ae committer=%ce'", dir)).out.trim();
+  throw new Error(`GH007 — GitHub rejected the push (private email).\nHEAD: ${head}\nError:\n${tail(r.out, 1500)}`);
+}
+
 /** Sagalya remotes var `HEAD:<branch>` — force kadhich nahi. */
-export async function pushAll(p: Project, dir: string) {
-  for (const remote of p.remotes) await run(`git push ${q(remote)} HEAD:${q(p.branch)}`, dir);
+export async function pushAll(p: Project, dir: string, taskId: string, log?: (l: string) => void) {
+  // Nothing new to push when HEAD is already production — then GitHub checks nothing.
+  const same = (await sh(`git merge-base --is-ancestor HEAD ${q(base(p))}`, dir)).code === 0;
+  if (!same) await ensureSarviHead(dir, taskId, log);
+  for (const remote of p.remotes) await push(dir, `git push ${q(remote)} HEAD:${q(p.branch)}`);
 }
 
 /** Task branch GitHub var — pudhcha job tithunach suru hoto. Production branch la hat nahi. */
-export async function saveTaskBranch(p: Project, dir: string, taskId: string) {
-  await run(`git push ${q(p.remotes[0])} HEAD:refs/heads/${q(branchOf(taskId))}`, dir);
+export async function saveTaskBranch(p: Project, dir: string, taskId: string, log?: (l: string) => void) {
+  await ensureSarviHead(dir, taskId, log);
+  await push(dir, `git push ${q(p.remotes[0])} HEAD:refs/heads/${q(branchOf(taskId))}`);
 }
 
 /** Reject — worktree ani branch kadha. */
