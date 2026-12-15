@@ -31,7 +31,7 @@ export type CeoStatus =
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+export type Action = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
 
 /** Model aliases and effort levels the panel may pick (same lists as `ceo-runner/src/claude.ts`; `claude --help` shows the aliases). */
 export const CEO_MODELS = ["sonnet", "opus", "fable"] as const;
@@ -46,6 +46,8 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   changes: ["preview", "approved", "failed", "deployed", "done"],
   /** Approve only marks the task "approved". The merge happens in the project batch (`deployApproved`). */
   approve: ["preview"],
+  /** Hold after a failed "Deploy approved" → back to approved. No Claude, no merge (see `retryDeployTask`). */
+  retryDeploy: ["failed"],
   /** Project batch: merge every approved task, check once, push once. Started by `ceoDeployApproved` only. */
   deployApproved: ["approved"],
   reject: ["needsProject", "preview", "approved", "failed"],
@@ -361,6 +363,10 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     await cancelWait(taskId, by.me.name);
     return { ok: true };
   }
+  if (action === "retryDeploy") {
+    await retryDeployTask(taskId, by.me.name);
+    return { ok: true };
+  }
   if (action === "stop") {
     await requestStop(taskId, by.me.name);
     return { ok: true };
@@ -510,6 +516,28 @@ async function approveTask(taskId: string, byName?: string) {
     if (!ALLOWED.approve.includes(t.status)) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, { status: "approved", approvedAt: now(), progress: null, updatedAt: now() });
     tx.set(ref.collection("events").doc(), { role: "you", action: "approve", text: null, projectId: null, ...(byName && { byName }), at: now() });
+  });
+}
+
+/**
+ * Retry deploy: a task on Hold because "Deploy approved" hit a conflict or a failing check goes back to "approved"
+ * (Ready to deploy). Only a status change — no Claude run, no git, no deploy; the CEO presses "Deploy approved" again.
+ * The last error in the thread must be the batch's "Not deployed — Hold" line, so other Hold reasons are not touched.
+ */
+async function retryDeployTask(taskId: string, byName?: string) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  const last = await ref.collection("events").orderBy("at", "desc").limit(20).get();
+  const err = last.docs.find((e) => e.get("error") === true);
+  if (!err || !String(err.get("text") ?? "").includes("Not deployed — Hold")) fail("failed-precondition", "ceoBadAction");
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("not-found", "ceoBadTask");
+    const t = snap.data()!;
+    if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
+    if (!ALLOWED.retryDeploy.includes(t.status)) fail("failed-precondition", "ceoBadAction");
+    tx.update(ref, { status: "approved", approvedAt: now(), progress: null, updatedAt: now() });
+    tx.set(ref.collection("events").doc(), { role: "you", action: "retryDeploy", text: "Retry deploy", projectId: null, ...(byName && { byName }), at: now() });
+    tx.set(ref.collection("events").doc(), { role: "system", text: "Back in Ready to deploy. Press \"Deploy approved\" to try again.", at: new Date(Date.now() + 1) });
   });
 }
 

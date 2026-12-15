@@ -1171,7 +1171,14 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
+  /// Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
+  bool get _deployHold {
+    final err = (_events ?? const <CeoEvent>[]).where((e) => e.error).lastOrNull;
+    return err?.text?.contains('Not deployed — Hold') ?? false;
+  }
+
   String _youText(CeoEvent e) => switch (e.action) {
+    'retryDeploy' => 'Retry deploy',
     null || 'changes' => e.text ?? '',
     'pick' => 'Project: ${_projectName(widget.projects, e.projectId)}',
     'approve' => 'Approved',
@@ -1218,6 +1225,13 @@ class _TaskChatState extends State<_TaskChat> {
         Chip(avatar: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green), label: const Text('Approved — waiting for Deploy approved')),
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
+      if (!task.busy && task.status == 'failed' && _deployHold)
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.green),
+          onPressed: _acting != null ? null : () => _act('retryDeploy'),
+          icon: const Icon(Icons.rocket_launch_outlined, size: 16),
+          label: const Text('Retry deploy'),
+        ),
       if (!task.busy && const {'preview', 'approved', 'failed'}.contains(task.status))
         TextButton.icon(
           onPressed: _acting != null
