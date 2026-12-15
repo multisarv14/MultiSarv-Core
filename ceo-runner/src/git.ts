@@ -121,6 +121,14 @@ export async function ensureSarviHead(dir: string, taskId: string, log: (l: stri
   await run(`${env} git commit --allow-empty --author=${q(`${SARVI_NAME} <${SARVI_EMAIL}>`)} -m ${q(`Sarvi: ${taskId}`)}`, dir);
 }
 
+/** `abc1234 author=… committer=…` of the task worktree's HEAD, or null if there is no worktree (for error reports). */
+export async function headAuthor(p: Project, taskId: string): Promise<string | null> {
+  const dir = path.join(HOME, "worktrees", p.id, taskId);
+  if (!fs.existsSync(dir)) return null;
+  const r = await sh("git log -1 --format='%h author=%ae committer=%ce'", dir);
+  return r.code === 0 ? r.out.trim() : null;
+}
+
 /** Push; if GitHub still says GH007, throw the exact error plus HEAD's author email (the task goes to Hold with it). */
 async function push(dir: string, cmd: string) {
   const r = await sh(cmd, dir);

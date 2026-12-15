@@ -435,14 +435,23 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
   // Single-field query (no composite index); the reset time is checked here.
   const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
   const nowMs = Date.now();
-  for (const d of waiting.docs) {
-    const at = d.get("limitResetAt")?.toDate?.() as Date | undefined;
-    if (d.get("resumeAfterLimit") !== true || d.get("needsRunner") === true || !at || at.getTime() > nowMs) continue;
+  // One after another: while a task resumed from a limit wait is still running, the others keep waiting, so the
+  // limit is not used up again at once. A resume marker older than 90 min is stale (job timeout) and ignored.
+  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
+  if (running.docs.some((r) => r.get("limitResuming") === true && nowMs - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000)) return;
+  // Oldest reset time first; at most ONE task is started per tick.
+  const due = waiting.docs
+    .filter((d) => {
+      const at = d.get("limitResetAt")?.toDate?.() as Date | undefined;
+      return d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true && !!at && at.getTime() <= nowMs;
+    })
+    .sort((a, b) => a.get("limitResetAt").toMillis() - b.get("limitResetAt").toMillis());
+  for (const d of due.slice(0, 1)) {
     // Claim first, so a second scheduler tick cannot start the same task twice.
     const claimed = await db.runTransaction(async (tx) => {
       const s = await tx.get(d.ref);
       if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true) return false;
-      tx.update(d.ref, { status: "working", resumeAfterLimit: false, resumeFromLimit: true, needsRunner: true, runner: "cloud", updatedAt: now() });
+      tx.update(d.ref, { status: "working", resumeAfterLimit: false, resumeFromLimit: true, limitResuming: true, limitResumedAt: now(), needsRunner: true, runner: "cloud", updatedAt: now() });
       return true;
     });
     if (!claimed) continue;
@@ -456,6 +465,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
         status: "waitingLimit",
         resumeAfterLimit: true,
         resumeFromLimit: false,
+        limitResuming: false,
         needsRunner: false,
         pending: d.get("pending") ?? null, // dispatchCloud clears it on failure
         limitResetAt: new Date(Date.now() + 10 * 60_000),

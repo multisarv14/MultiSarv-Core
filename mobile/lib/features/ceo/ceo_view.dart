@@ -333,7 +333,7 @@ class _ChatListState extends State<_ChatList> {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '${ceoStatusText(x.status)} · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
+                            '${ceoStatusText(x.status, x.limitResetAt)} · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11, color: Wa.muted(context)),

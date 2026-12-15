@@ -59,7 +59,8 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   done: "closed",
   rejected: "closed",
   failed: "hold",
-  waitingLimit: "hold",
+  // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
+  waitingLimit: "inProcess",
 };
 
 /** Runner kaam karat aahe — buttons band. */

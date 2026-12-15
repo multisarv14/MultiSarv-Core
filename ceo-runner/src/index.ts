@@ -19,7 +19,7 @@ import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
+import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
@@ -159,6 +159,10 @@ async function handle(ref: DocumentReference) {
     if (task.resumeFromLimit) {
       ctx.resumed = true;
       await ctx.set({ resumeFromLimit: false, limitResetAt: null });
+    } else if (task.limitWaits) {
+      // A fresh run (new command / change request from the CEO) starts a new 3-retry budget.
+      task.limitWaits = 0;
+      await ctx.set({ limitWaits: 0 });
     }
     ctx.checkStop();
     await dispatch(ctx);
@@ -172,10 +176,16 @@ async function handle(ref: DocumentReference) {
       return;
     }
     if (err instanceof LimitError) return onLimit(ctx, err);
+    // Not a limit: a GH007 push error, a merge conflict or a failing check never loops. The task goes to Hold
+    // ("failed") with the exact error and HEAD's author email, and waits for the CEO.
     const releasing = ctx.task.pending?.action === "apk" || ctx.task.pending?.action === "live";
-    await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null });
-    await ctx.say("system", `✘ ${err instanceof Error ? err.message : String(err)}`.slice(0, 4000), { error: true });
+    const message = err instanceof Error ? err.message : String(err);
+    const head = /HEAD:/.test(message) ? null : await headAuthor(byId.get(ctx.task.projectId ?? "") ?? projects[0], ctx.id).catch(() => null);
+    await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null, resumeAfterLimit: false });
+    await ctx.say("system", `✘ ${message}${head ? `\nHEAD: ${head}` : ""}`.slice(0, 4000), { error: true });
   } finally {
+    // The scheduler lets the next waiting task resume only after this one is finished.
+    await ref.update({ limitResuming: false }).catch(() => {});
     unwatch();
     ctx.stopLog();
   }
@@ -247,12 +257,8 @@ async function tidyTicket(ctx: Ctx) {
   }
 }
 
-/** Reset time Claude itself reported earlier (`ceoSettings/usage`) — only a future one; never a guess. */
-async function reportedReset(): Promise<Date | null> {
-  const d = (await db.collection("ceoSettings").doc("usage").get()).data() ?? {};
-  const times = [d.fiveHour?.resetsAt, d.sevenDay?.resetsAt].map((t) => t?.toDate?.() as Date | undefined).filter((t): t is Date => !!t && t.getTime() > Date.now());
-  return times.sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-}
+/** Automatic retries after a limit reset; the next limit hit moves the task to Hold. */
+const MAX_LIMIT_RETRIES = 3;
 
 /**
  * Claude limit hit mid-task. Work / change tasks wait for the reset and the scheduler (`ceoResumeWaiting`)
@@ -262,15 +268,18 @@ async function reportedReset(): Promise<Date | null> {
 async function onLimit(ctx: Ctx, err: LimitError) {
   const action = ctx.task.pending?.action;
   const waits = (ctx.task.limitWaits ?? 0) + 1;
-  const at = err.resetsAt ? new Date(Math.max(err.resetsAt.getTime(), Date.now() + 60_000)) : await reportedReset();
-  const release = action === "approve" || action === "deployApproved" || action === "apk" || action === "live";
-  if (release || !at || waits > 6) {
+  // Only the reset time of THIS limit hit (the rejected event). The 5h / weekly values saved earlier may belong to
+  // another window, so they are never used as a fallback — no reset time means Hold.
+  const at = err.resetsAt ? new Date(Math.max(err.resetsAt.getTime(), Date.now() + 60_000)) : null;
+      const release = action === "approve" || action === "deployApproved" || action === "apk" || action === "live";
+  if (release || !at || waits > MAX_LIMIT_RETRIES) {
+    // No reset time = no guessing. Too many retries = stop. Both land on Hold (`failed`) and the CEO is notified.
     const why = release
       ? "Deploy and release steps never restart by themselves — press the button again after the limit resets."
       : !at
-        ? "Claude did not report when the limit resets, so Sarvi will not retry on its own. Send a change request to continue."
-        : "The limit was hit too many times in a row. Send a change request to continue.";
-    await ctx.set({ status: release ? (action === "approve" ? "preview" : "deployed") : "failed", progress: null, pending: null, resumeAfterLimit: false });
+        ? "Claude did not report when the limit resets, so Sarvi will not guess and will not retry on its own — the ticket is on Hold. Send a change request to continue."
+        : `The limit was hit again after ${MAX_LIMIT_RETRIES} automatic retries, so Sarvi stopped — the ticket is on Hold. Send a change request to continue.`;
+    await ctx.set({ status: release ? (action === "approve" ? "preview" : "deployed") : "failed", progress: null, pending: null, resumeAfterLimit: false, limitWaits: 0 });
     await ctx.say("system", `⏳ Claude usage limit reached. Nothing was deployed. ${why}${at ? ` Limit resets ${istDateTime(at)}.` : ""}`, { error: true });
     return;
   }

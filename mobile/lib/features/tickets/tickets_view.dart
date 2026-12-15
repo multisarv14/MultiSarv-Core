@@ -278,7 +278,7 @@ class TicketTile extends StatelessWidget {
                       ),
                     ],
                     const Spacer(),
-                    StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk),
+                    StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -326,8 +326,11 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, super.key});
+  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, this.limitWait, super.key});
   final TicketStatus status;
+
+  /// Sarvi waits for the Claude limit reset until this time (the ticket is In Process, never Hold).
+  final DateTime? limitWait;
 
   /// Release stage (`pending` / `live`) shown as extra chips once the ticket is Closed.
   final String? releaseWeb;
@@ -350,7 +353,7 @@ class StatusPill extends StatelessWidget {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        _pill(status.label, status.color),
+        _pill(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : status.label, status.color),
         if (closed && releaseWeb != null) _pill(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
         if (closed && releaseApk != null) _pill(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
       ],

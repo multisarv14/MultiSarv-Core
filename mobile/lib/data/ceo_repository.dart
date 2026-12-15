@@ -8,6 +8,7 @@ import 'package:mime/mime.dart';
 
 import '../core/backend.dart';
 import '../core/env.dart';
+import '../core/ist.dart';
 
 /// CEO agent — web `src/api/ceo.ts` sarkhech. Reads Firestore (`ceoTasks`, `ceoProjects`),
 /// writes `ceoCommand` / `ceoAction` callables. Fakt super admin (rules ani server tapastat).
@@ -28,13 +29,17 @@ const ceoTicketStatus = {
   'done': 'closed',
   'rejected': 'closed',
   'failed': 'hold',
-  'waitingLimit': 'hold',
+  'waitingLimit': 'inProcess', // own label via ceoStatusText; the ticket stays In Process, never Hold
 };
 
 const _ticketStatusText = {'open': 'Open', 'inProcess': 'In Process', 'uat': 'UAT', 'closed': 'Closed', 'hold': 'Hold'};
 
 /// Label shown for a Sarvi task status — the ticket wording.
-String ceoStatusText(String status) => _ticketStatusText[ceoTicketStatus[status]] ?? status;
+/// `waitingLimit` reads "Waiting for limit reset · 10:10 pm" ([resetAt] = the time Claude reported).
+String ceoStatusText(String status, [DateTime? resetAt]) {
+  if (status == 'waitingLimit') return resetAt == null ? 'Waiting for limit reset' : 'Waiting for limit reset · ${limitTime(resetAt)}';
+  return _ticketStatusText[ceoTicketStatus[status]] ?? status;
+}
 
 const ceoStatusLabel = {
   'routing': 'Finding project',
