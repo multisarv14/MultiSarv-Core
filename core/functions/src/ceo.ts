@@ -359,6 +359,15 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     await requestStop(taskId, by.me.name);
     return { ok: true };
   }
+  // A plain "ok / done / theek ahe" is an answer, not work: record it, never start a run (it would only fail).
+  if (action === "changes" && text && !files.length) {
+    const { isAck, mirrorToTicket } = await import("./tickets.js");
+    if (isAck(text)) {
+      await db.collection("ceoTasks").doc(taskId).collection("events").add({ role: "you", text, byName: by.me.name, at: now() });
+      await mirrorToTicket(taskId, { uid: by.uid, name: by.me.name, email: "" }, text).catch((err) => logger.warn("ticket mirror failed", { taskId, err }));
+      return { ok: true, ack: true };
+    }
+  }
   await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined);
   // Show what was typed in Sarvi on the ticket too. A ticket failure never blocks the task.
   if (action === "changes" && text) {
