@@ -230,7 +230,7 @@ export async function createNew(spec: NewSpec, log: Log): Promise<ProjectConfig>
   // 5. Pahila commit → main.
   log(`⬆ ${github} main`);
   await run(
-    `git init -q -b main && git add -A && git -c user.name='Multisarv CEO' -c user.email='ceo@multisarv.com' commit -qm ${q(`ceo: ${spec.name} — suruvat (template)`)} && git remote add origin ${q(`https://github.com/${github}.git`)} && git push -u origin main`,
+    `git init -q -b main && git add -A && git -c user.name='Sarvi' -c user.email='293047400+multisarv14@users.noreply.github.com' commit -qm ${q(`ceo: ${spec.name} — suruvat (template)`)} && git remote add origin ${q(`https://github.com/${github}.git`)} && git push -u origin main`,
     dir,
   );
 

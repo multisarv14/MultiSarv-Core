@@ -68,7 +68,7 @@ export async function commitAll(dir: string, message: string): Promise<boolean> 
   await run("git add -A", dir);
   const staged = await sh("git diff --cached --quiet", dir);
   if (staged.code === 0) return false;
-  await run(`git -c user.name='Multisarv CEO' -c user.email='ceo@multisarv.com' commit -m ${q(message)}`, dir);
+  await run(`git -c user.name='Sarvi' -c user.email='293047400+multisarv14@users.noreply.github.com' commit -m ${q(message)}`, dir);
   return true;
 }
 
@@ -81,7 +81,7 @@ export const diffStat = (p: Project, dir: string) => run(`git diff --stat ${q(ba
  */
 export async function mergeBase(p: Project, dir: string): Promise<string[]> {
   await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, dir);
-  const r = await sh(`git -c user.name='Multisarv CEO' -c user.email='ceo@multisarv.com' merge --no-edit ${q(base(p))}`, dir);
+  const r = await sh(`git -c user.name='Sarvi' -c user.email='293047400+multisarv14@users.noreply.github.com' merge --no-edit ${q(base(p))}`, dir);
   if (r.code === 0) return [];
   const files = (await run("git diff --name-only --diff-filter=U", dir)).split("\n").filter(Boolean);
   if (!files.length) throw new Error(`merge fail:\n${r.out.slice(-1500)}`);
