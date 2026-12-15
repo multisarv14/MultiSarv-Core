@@ -1,0 +1,56 @@
+import type { Ticket, TicketKind, TicketPriority, TicketStatus } from "@/api/tickets";
+
+import { sortTickets, type SortKey } from "./sort";
+
+/** List filters + sort. Saved per ticket kind so the list and the ticket page (Next / Previous) share one order. */
+export interface TicketView {
+  status: "all" | TicketStatus;
+  project: string;
+  assignee: string;
+  priority: "all" | TicketPriority;
+  who: "all" | "mine" | "raisedByMe" | "unassigned";
+  sort: SortKey;
+  dir: "asc" | "desc";
+}
+
+export const DEFAULT_VIEW: TicketView = { status: "all", project: "", assignee: "", priority: "all", who: "all", sort: "updated", dir: "desc" };
+
+const key = (kind: TicketKind) => `core.tickets.view.${kind}`;
+
+export function loadView(kind: TicketKind): TicketView {
+  try {
+    return { ...DEFAULT_VIEW, ...JSON.parse(localStorage.getItem(key(kind)) ?? "{}") };
+  } catch {
+    return DEFAULT_VIEW;
+  }
+}
+
+export function saveView(kind: TicketKind, view: TicketView) {
+  try {
+    localStorage.setItem(key(kind), JSON.stringify(view));
+  } catch {
+    /* storage unavailable — the choice just is not remembered */
+  }
+}
+
+/** Filter + sort exactly as the list shows it. */
+export function applyView(data: Ticket[], v: TicketView, uid: string, q = ""): Ticket[] {
+  const term = q.trim().toLowerCase();
+  const list = data.filter(
+    (tk) =>
+      (v.status === "all" || tk.status === v.status) &&
+      (!v.project || tk.projectId === v.project) &&
+      (v.priority === "all" || tk.priority === v.priority) &&
+      (!v.assignee || tk.assignedTo?.uid === v.assignee) &&
+      (v.who === "all" ||
+        (v.who === "mine" && tk.assignedTo?.uid === uid) ||
+        (v.who === "raisedByMe" && tk.raisedBy?.uid === uid) ||
+        (v.who === "unassigned" && !tk.assignedTo)) &&
+      (!term ||
+        tk.id.toLowerCase().includes(term) ||
+        tk.title.toLowerCase().includes(term) ||
+        tk.raisedBy?.name.toLowerCase().includes(term) ||
+        tk.assignedTo?.name.toLowerCase().includes(term)),
+  );
+  return sortTickets(list, v.sort, v.dir);
+}

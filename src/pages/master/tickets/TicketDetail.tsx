@@ -39,6 +39,7 @@ import {
 import { MentionText, MentionTextarea, mentionsIn } from "@/components/MentionTextarea";
 import { ErrorState } from "@/components/ui/data";
 import { ConfirmDialog } from "@/components/ui/overlay";
+import { applyView, loadView } from "./view";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
 import { isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -272,9 +273,11 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const base = KIND_META[kind].path;
 
   const { prev, next } = useMemo(() => {
-    const i = list?.findIndex((x) => x.id === ticketId) ?? -1;
-    return i < 0 || !list ? { prev: null, next: null } : { prev: list[i - 1] ?? null, next: list[i + 1] ?? null };
-  }, [list, ticketId]);
+    // Same filters + sort as the list the user came from (saved view).
+    const ordered = list ? applyView(list, loadView(kind), me.uid) : [];
+    const i = ordered.findIndex((x) => x.id === ticketId);
+    return i < 0 ? { prev: null, next: null } : { prev: ordered[i - 1] ?? null, next: ordered[i + 1] ?? null };
+  }, [list, ticketId, kind, me.uid]);
 
   const total = comments?.length ?? 0;
   // Chat order: oldest on top, newest at the bottom next to the comment box.
@@ -316,10 +319,11 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     setFiles((cur) => [...cur, ...ok].slice(0, TICKET_MAX_FILES));
   };
 
-  const move = async (status: TicketStatus) => {
+  const move = async (status: TicketStatus, note = "") => {
     if (!tk) return;
     setMoving(true);
     try {
+      if (note) await addTicketComment(tk.id, `Test note: ${note}`);
       await setTicketStatus(tk.id, status);
       toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(status) }));
       setConfirm(null);
@@ -638,8 +642,10 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       <ConfirmDialog
         open={confirm === "close"}
         onClose={() => setConfirm(null)}
-        onConfirm={() => move("closed")}
+        onConfirm={(note) => move("closed", note)}
         loading={moving}
+        withReason
+        reasonPlaceholder={t("tickets.d.testNote")}
         tone="success"
         title={t("tickets.d.closeTitle", { id: tk.id })}
         description={t("tickets.d.closeBody")}

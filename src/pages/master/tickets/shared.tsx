@@ -8,6 +8,7 @@ import {
   assignTicket,
   NEXT_STATUS,
   raiseTicket,
+  addTicketComment,
   setTicketStatus,
   updateTicket,
   useAssignees,
@@ -20,7 +21,7 @@ import {
 } from "@/api/tickets";
 import { NAV, navFor, SOCIETY_NAV } from "@/components/layout/nav";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
-import { Modal } from "@/components/ui/overlay";
+import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Input, Label, Select, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { findTicketProject, MULTISARV_PROJECT, useProjects } from "@/context/projects";
 import { canModule, isSuper, useAdmin, useVisibleProjects, type ModulePerm } from "@/context/session";
@@ -398,21 +399,38 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
     };
   }, [open, align]);
 
-  const change = async (s: TicketStatus) => {
+  const [closing, setClosing] = useState(false);
+
+  const change = async (s: TicketStatus, note = "") => {
     setOpen(false);
     setBusy(true);
     try {
+      if (note) await addTicketComment(ticket.id, `Test note: ${note}`);
       await setTicketStatus(ticket.id, s);
       toast.success(t("tickets.toast.status", { id: ticket.id, status: statusLabel(s) }));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
+      setClosing(false);
     }
   };
 
   return (
     <>
+      {/* Closing is final — always confirm, with an optional test note. */}
+      <ConfirmDialog
+        open={closing}
+        onClose={() => setClosing(false)}
+        onConfirm={(note) => change("closed", note)}
+        loading={busy}
+        withReason
+        reasonPlaceholder={t("tickets.d.testNote")}
+        tone="success"
+        title={t("tickets.d.closeTitle", { id: ticket.id })}
+        description={t("tickets.d.closeBody")}
+        confirmLabel={t("tickets.d.close")}
+      />
       <Button
         ref={btn}
         size={size}
@@ -443,7 +461,12 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
                 <button
                   key={s}
                   type="button"
-                  onClick={() => change(s)}
+                  onClick={() => {
+                    if (s === "closed") {
+                      setOpen(false);
+                      setClosing(true);
+                    } else void change(s);
+                  }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition hover:bg-surface-2"
                 >
                   <StatusBadge status={ticket.status} />
