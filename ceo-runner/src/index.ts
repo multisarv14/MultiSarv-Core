@@ -636,6 +636,10 @@ async function live(ctx: Ctx) {
   const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
+  // Production copy cha build — firebase.json madhe predeploy build nasel (Website, JobSarv) tar hosting folder
+  // (`dist`) nasto ani deploy "Directory 'dist' … does not exist" ne fail hoto. Checks madhech web build ahe.
+  const failed = await runChecks(p, dir, ctx.log);
+  if (failed) throw new Error(`Web live adhi build / checks fail:\n${failed}`);
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
   await clearPending(p.id, "webPending", startedAt);
