@@ -46,6 +46,7 @@ import { t } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
+import { SaveToDrive } from "@/components/SaveToDrive";
 
 import {
   AssignModal,
@@ -134,11 +135,12 @@ function openFile(path: string) {
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-function FileChip({ f, onRemove }: { f: TicketFile | File; onRemove?: () => void }) {
+function FileChip({ f, onRemove, progress }: { f: TicketFile | File; onRemove?: () => void; progress?: number }) {
   const name = f.name;
   const path = "path" in f ? f.path : null;
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface px-2 py-1 text-xs">
+    <span className="relative inline-flex max-w-full items-center gap-1.5 overflow-hidden rounded-lg border border-border bg-surface px-2 py-1 text-xs">
+      {progress !== undefined && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-accent transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />}
       <FileText className="size-3.5 shrink-0 text-muted" />
       {path ? (
         <button type="button" className="min-w-0 truncate hover:text-accent hover:underline" onClick={() => openFile(path)}>
@@ -148,8 +150,9 @@ function FileChip({ f, onRemove }: { f: TicketFile | File; onRemove?: () => void
         <span className="min-w-0 truncate">{name}</span>
       )}
       <span className="shrink-0 text-muted">{kb(f.size)}</span>
+      {path && !onRemove && <SaveToDrive path={path} name={name} className="-my-1 -mr-1 size-6" />}
       {onRemove && (
-        <button type="button" aria-label={t("act.close")} className="shrink-0 text-muted hover:text-text" onClick={onRemove}>
+        <button type="button" disabled={progress !== undefined} aria-label={t("act.close")} className="shrink-0 text-muted hover:text-text" onClick={onRemove}>
           <X className="size-3.5" />
         </button>
       )}
@@ -259,6 +262,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const [files, setFiles] = useState<File[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState<number[] | null>(null);
   const [editing, setEditing] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [confirm, setConfirm] = useState<"close" | "back" | null>(null);
@@ -289,7 +293,10 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     setSending(true);
     try {
       const body = text.trim();
-      const uploaded = files.length ? await uploadTicketFiles(tk.id, files) : [];
+      setProgress(files.map(() => 0));
+      const uploaded = files.length
+        ? await uploadTicketFiles(tk.id, files, (i, p) => setProgress((cur) => cur?.map((v, j) => (j === i ? p : v)) ?? null))
+        : [];
       const r = await addTicketComment(tk.id, body, mentionsIn(body, people), uploaded);
       setText("");
       setFiles([]);
@@ -298,6 +305,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       toast.error(errorMessage(err));
     } finally {
       setSending(false);
+      setProgress(null);
     }
   };
 
@@ -444,7 +452,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <StatusBadge status={tk.status} />
+                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} />
                 <PriorityBadge priority={tk.priority} />
                 <span className="inline-flex items-center gap-1.5 text-muted">
                   {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />
@@ -557,53 +565,73 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
           </Button>
         )}
 
-        {/* Comment box — fixed at the bottom */}
-        <form onSubmit={send} className="shrink-0 border-t border-border bg-surface px-4 py-3 sm:px-6 lg:px-8">
-          {files.length > 0 && (
-            <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-1.5">
-              {files.map((f, i) => (
-                <FileChip key={`${f.name}-${i}`} f={f} onRemove={() => setFiles((cur) => cur.filter((_, j) => j !== i))} />
-              ))}
-            </div>
-          )}
-          <div className="flex items-end gap-2">
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/csv,video/mp4,video/quicktime,video/webm,application/zip,.doc,.docx,.xls,.xlsx"
-              onChange={(e) => addFiles(e.target.files)}
+        {/* Comment box — fixed at the bottom: one full-width box (text, file chips, toolbar) */}
+        <form onSubmit={send} className="shrink-0 border-t border-border bg-surface px-3 py-3 sm:px-6 lg:px-8">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/csv,video/mp4,video/quicktime,video/webm,application/zip,.doc,.docx,.xls,.xlsx"
+            onChange={(e) => addFiles(e.target.files)}
+          />
+          <div
+            className="w-full rounded-xl border border-border bg-surface transition focus-within:border-accent focus-within:ring-3 focus-within:ring-[var(--ring)]"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              if (!e.dataTransfer.files.length) return;
+              e.preventDefault();
+              addFiles(e.dataTransfer.files);
+            }}
+            onPaste={(e) => {
+              if (!e.clipboardData.files.length) return;
+              e.preventDefault();
+              addFiles(e.clipboardData.files);
+            }}
+          >
+            <MentionTextarea
+              value={text}
+              people={people}
+              maxLength={2000}
+              grow={208}
+              onChange={setText}
+              placeholder={t("tickets.commentPlaceholder")}
+              className="min-h-[4.75rem] resize-none border-0 bg-transparent focus:ring-0"
+              rows={3}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+              }}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              title={t("tickets.d.attach")}
-              aria-label={t("tickets.d.attach")}
-              disabled={sending || files.length >= TICKET_MAX_FILES}
-              onClick={() => picker.current?.click()}
-            >
-              <Paperclip className="size-4" />
-            </Button>
-            <div className="min-w-0 flex-1">
-              <MentionTextarea
-                value={text}
-                people={people}
-                maxLength={2000}
-                onChange={setText}
-                placeholder={t("tickets.commentPlaceholder")}
-                className="max-h-32 min-h-11 resize-none"
-                rows={1}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
-                }}
-              />
+            {files.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+                {files.map((f, i) => (
+                  <FileChip
+                    key={`${f.name}-${i}`}
+                    f={f}
+                    progress={progress?.[i]}
+                    onRemove={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<Paperclip className="size-4" />}
+                title={t("tickets.d.attach")}
+                disabled={sending || files.length >= TICKET_MAX_FILES}
+                onClick={() => picker.current?.click()}
+              >
+                {t("tickets.d.attachShort")}
+              </Button>
+              <Button variant="primary" size="sm" loading={sending} disabled={!text.trim() && !files.length} icon={<Send className="size-4" />}>
+                {t("tickets.comment")}
+              </Button>
             </div>
-            <Button variant="primary" size="md" loading={sending} disabled={!text.trim() && !files.length} icon={<Send className="size-4" />} aria-label={t("tickets.addComment")}>
-              <span className="hidden sm:inline">{t("tickets.addComment")}</span>
-            </Button>
           </div>
+          <p className="mt-1 hidden text-[11px] text-muted sm:block">{t("tickets.d.sendHint")}</p>
         </form>
         </section>
         </div>

@@ -17,18 +17,18 @@ import { attachFiles, type CeoFile } from "./attachments.ts";
 import { claudeLabel } from "./auth.ts";
 import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
-import { runAgent, type AgentResult } from "./claude.ts";
+import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, mergeBase, pushAll, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
+import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
-import { learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
+import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { run, sh } from "./sh.ts";
 
-type Action = "pick" | "changes" | "approve" | "reject" | "apk" | "live" | "discardFile";
+type Action = "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "discardFile";
 
 interface Task {
   command: string;
@@ -38,10 +38,12 @@ interface Task {
   spec?: Record<string, unknown>;
   projectId: string | null;
   status: string;
-  pending: { action: Action; text: string | null; projectId: string | null; files?: CeoFile[]; model?: string | null; effort?: string | null } | null;
+  pending: { action: Action; text: string | null; projectId: string | null; batch?: string[]; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean } | null;
   /** Panel choices for the first run (follow-ups carry their own in `pending`). */
   model?: string | null;
   effort?: string | null;
+  /** First command was spoken: short, read-aloud style reply. */
+  voice?: boolean;
   stopRequested?: boolean;
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
@@ -53,6 +55,9 @@ interface Task {
   /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
   webPending?: boolean;
   apkPending?: boolean;
+  /** Ticket raised from this command: rewrite its title + description in short English once. */
+  ticketId?: string | null;
+  tidyTicket?: boolean;
 }
 
 if (!TASK_ID) {
@@ -154,6 +159,10 @@ async function handle(ref: DocumentReference) {
     if (task.resumeFromLimit) {
       ctx.resumed = true;
       await ctx.set({ resumeFromLimit: false, limitResetAt: null });
+    } else if (task.limitWaits) {
+      // A fresh run (new command / change request from the CEO) starts a new 3-retry budget.
+      task.limitWaits = 0;
+      await ctx.set({ limitWaits: 0 });
     }
     ctx.checkStop();
     await dispatch(ctx);
@@ -167,10 +176,16 @@ async function handle(ref: DocumentReference) {
       return;
     }
     if (err instanceof LimitError) return onLimit(ctx, err);
+    // Not a limit: a GH007 push error, a merge conflict or a failing check never loops. The task goes to Hold
+    // ("failed") with the exact error and HEAD's author email, and waits for the CEO.
     const releasing = ctx.task.pending?.action === "apk" || ctx.task.pending?.action === "live";
-    await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null });
-    await ctx.say("system", `✘ ${err instanceof Error ? err.message : String(err)}`.slice(0, 4000), { error: true });
+    const message = err instanceof Error ? err.message : String(err);
+    const head = /HEAD:/.test(message) ? null : await headAuthor(byId.get(ctx.task.projectId ?? "") ?? projects[0], ctx.id).catch(() => null);
+    await ctx.set({ status: releasing ? "deployed" : "failed", progress: null, pending: null, resumeAfterLimit: false });
+    await ctx.say("system", `✘ ${message}${head ? `\nHEAD: ${head}` : ""}`.slice(0, 4000), { error: true });
   } finally {
+    // The scheduler lets the next waiting task resume only after this one is finished.
+    await ref.update({ limitResuming: false }).catch(() => {});
     unwatch();
     ctx.stopLog();
   }
@@ -184,6 +199,7 @@ async function dispatch(ctx: Ctx) {
     if (task.kind === "newProject") return newProject(ctx);
     if (task.kind === "learn") return learnNow(ctx);
     if (!task.projectId && !(await route(ctx))) return;
+    await tidyTicket(ctx);
     return work(ctx, task.command, task.files);
   }
   switch (action) {
@@ -195,6 +211,8 @@ async function dispatch(ctx: Ctx) {
       return work(ctx, task.pending!.text ?? "", task.pending!.files);
     case "approve":
       return approve(ctx);
+    case "deployApproved":
+      return deployApproved(ctx);
     case "reject":
       return reject(ctx);
     case "apk":
@@ -206,12 +224,41 @@ async function dispatch(ctx: Ctx) {
   }
 }
 
-/** Reset time Claude itself reported earlier (`ceoSettings/usage`) — only a future one; never a guess. */
-async function reportedReset(): Promise<Date | null> {
-  const d = (await db.collection("ceoSettings").doc("usage").get()).data() ?? {};
-  const times = [d.fiveHour?.resetsAt, d.sevenDay?.resetsAt].map((t) => t?.toDate?.() as Date | undefined).filter((t): t is Date => !!t && t.getTime() > Date.now());
-  return times.sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+/**
+ * The CEO types in Marathi / Hindi / long text. Rewrite the ticket as a short English title (max 80 chars) and an
+ * English description, keeping every detail. Best effort: on any failure the ticket keeps the original text.
+ */
+async function tidyTicket(ctx: Ctx) {
+  const { ticketId, tidyTicket: wanted, command } = ctx.task;
+  if (!wanted || !ticketId || ctx.resumed) return;
+  await ctx.set({ tidyTicket: false });
+  try {
+    const r = await askJson<{ title: string; description: string }>(
+      [
+        "Turn this CEO command (Marathi / Hindi / English, Roman or Devanagari) into a software ticket in plain English.",
+        "title: one short line, max 80 characters, no trailing period.",
+        "description: full English description. Keep every requirement, name, number and detail; do not add anything new. Use short bullet points if there are several items.",
+        "\n# Command\n",
+        command,
+      ].join("\n"),
+      {
+        type: "object",
+        properties: { title: { type: "string" }, description: { type: "string" } },
+        required: ["title", "description"],
+      },
+      process.cwd(),
+    );
+    const title = r?.title?.replace(/\s+/g, " ").trim().slice(0, 80);
+    const description = r?.description?.trim();
+    if (!title || title.length < 3 || !description) return;
+    await db.collection("tickets").doc(ticketId).update({ title, description: description.slice(0, 200_000), updatedAt: now() });
+  } catch (err) {
+    console.error("tidyTicket", err);
+  }
 }
+
+/** Automatic retries after a limit reset; the next limit hit moves the task to Hold. */
+const MAX_LIMIT_RETRIES = 3;
 
 /**
  * Claude limit hit mid-task. Work / change tasks wait for the reset and the scheduler (`ceoResumeWaiting`)
@@ -221,15 +268,18 @@ async function reportedReset(): Promise<Date | null> {
 async function onLimit(ctx: Ctx, err: LimitError) {
   const action = ctx.task.pending?.action;
   const waits = (ctx.task.limitWaits ?? 0) + 1;
-  const at = err.resetsAt ? new Date(Math.max(err.resetsAt.getTime(), Date.now() + 60_000)) : await reportedReset();
-  const release = action === "approve" || action === "apk" || action === "live";
-  if (release || !at || waits > 6) {
+  // Only the reset time of THIS limit hit (the rejected event). The 5h / weekly values saved earlier may belong to
+  // another window, so they are never used as a fallback — no reset time means Hold.
+  const at = err.resetsAt ? new Date(Math.max(err.resetsAt.getTime(), Date.now() + 60_000)) : null;
+      const release = action === "approve" || action === "deployApproved" || action === "apk" || action === "live";
+  if (release || !at || waits > MAX_LIMIT_RETRIES) {
+    // No reset time = no guessing. Too many retries = stop. Both land on Hold (`failed`) and the CEO is notified.
     const why = release
       ? "Deploy and release steps never restart by themselves — press the button again after the limit resets."
       : !at
-        ? "Claude did not report when the limit resets, so Sarvi will not retry on its own. Send a change request to continue."
-        : "The limit was hit too many times in a row. Send a change request to continue.";
-    await ctx.set({ status: release ? (action === "approve" ? "preview" : "deployed") : "failed", progress: null, pending: null, resumeAfterLimit: false });
+        ? "Claude did not report when the limit resets, so Sarvi will not guess and will not retry on its own — the ticket is on Hold. Send a change request to continue."
+        : `The limit was hit again after ${MAX_LIMIT_RETRIES} automatic retries, so Sarvi stopped — the ticket is on Hold. Send a change request to continue.`;
+    await ctx.set({ status: release ? (action === "approve" ? "preview" : "deployed") : "failed", progress: null, pending: null, resumeAfterLimit: false, limitWaits: 0 });
     await ctx.say("system", `⏳ Claude usage limit reached. Nothing was deployed. ${why}${at ? ` Limit resets ${istDateTime(at)}.` : ""}`, { error: true });
     return;
   }
@@ -300,7 +350,11 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   // After a Claude-limit wait: tell the agent to carry on, not start over (once per run).
   const cont = ctx.resumed && !ctx.continued ? "You were interrupted by the Claude usage limit. Continue exactly from where you stopped — your earlier edits are already on this branch; do not redo finished work.\n\n" : "";
   ctx.continued = true;
-  const input = cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
+  // Voice mode: the reply is read aloud, so keep it short and plain (details stay on screen).
+  const spoken = (ctx.task.pending ? ctx.task.pending.voice : ctx.task.voice)
+    ? "VOICE MODE: your final reply will be read aloud. Answer in 1-3 short plain sentences, no markdown, no code, no file paths. Put any code, diffs or lists in a fenced block and say only that the details are on screen.\n\n"
+    : "";
+  const input = spoken + cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
@@ -332,13 +386,13 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   if (res.stopped) {
     // Keep the half-done work on the task branch (not production), like a limit stop, then end cleanly.
     await commitAll(dir, "ceo: work in progress (stopped)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
-    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id, ctx.log).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
     throw new StopError();
   }
   if (res.limit) {
     // Cloud jobs are throw-away machines: keep the half-done work on the task branch (not production) so the restart finds it.
     await commitAll(dir, "ceo: work in progress (Claude limit)").catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
-    await saveTaskBranch(p, dir, ctx.id).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+    await saveTaskBranch(p, dir, ctx.id, ctx.log).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
     throw new LimitError(res.limit.resetsAt);
   }
   if (!res.ok) throw new Error(`Agent atakla: ${res.text || "uttar nahi"}`);
@@ -347,7 +401,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
 
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
-  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false });
+  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null });
   // New round → the live list starts empty (the final diff of the earlier round is replaced below).
   await clearChanges(ctx.ref).catch(() => {});
   const dir = await taskWorktree(p, ctx.id, ctx.log);
@@ -367,10 +421,12 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
 
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);
-  await saveTaskBranch(p, dir, ctx.id);
+  await saveTaskBranch(p, dir, ctx.id, ctx.log);
   const stat = (await diffStat(p, dir)).trim();
   if (!stat) {
-    await ctx.set({ status: "failed", progress: null });
+    // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
+    // Pahile he "failed" hota, mhanun pratyek uttar ticket var "Hold / Fix error" dakhavat hota.
+    await ctx.set({ status: "done", progress: null });
     await ctx.say("ceo", `${res.text}\n\n(Code madhe kahich badal nahit.)`);
     return;
   }
@@ -409,7 +465,7 @@ async function approve(ctx: Ctx) {
     const left = await sh(`git grep -l -e '^<<<<<<< ' -e '^>>>>>>> ' -- ${conflicts.map((f) => `'${f}'`).join(" ")}`, dir);
     if (left.code === 0) throw new Error(`Conflict sutle nahit: ${left.out.trim()}`);
     await commitAll(dir, `ceo: merge ${p.branch}`);
-    await saveTaskBranch(p, dir, ctx.id);
+    await saveTaskBranch(p, dir, ctx.id, ctx.log);
   }
 
   const failed = await runChecks(p, dir, ctx.log);
@@ -417,11 +473,12 @@ async function approve(ctx: Ctx) {
 
   const files = await changedFiles(p, dir);
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
-  await pushAll(p, dir);
+  await pushAll(p, dir, ctx.id, ctx.log);
   const ran = await deployBackend(p, dir, files, ctx.log);
   // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
-  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when));
+  // The runner itself, CI config and docs are not part of the web app, so they never make "Web live" pending.
+  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
   const webPending = ctx.task.webPending === true || (!!p.web && files.some((f) => !inMobile(f) && !isBackend(f)));
   const apkPending = ctx.task.apkPending === true || (!!p.mobile && files.some(inMobile));
   const head = (await run("git rev-parse --short HEAD", dir)).trim();
@@ -441,6 +498,122 @@ async function approve(ctx: Ctx) {
   await study(ctx, "approved");
 }
 
+// ── "Deploy approved (N)" — one batch per project ────────────────────
+
+/**
+ * The CEO pressed "Deploy approved" for a project. This one job hosts the whole batch (`pending.batch` = task ids in
+ * approval order; this task is the first of them):
+ *   latest production branch → merge each `ceo/<task>` in order → checks once → push once → backend deploy once.
+ * A task that conflicts or breaks the checks goes to Hold (status `failed`, reason in its thread) and the rest still ship.
+ * Every merged task becomes `deployed` — the ticket closes by itself (onCeoTaskTicket). Web live / APK stay manual.
+ * Claude is not used here, so the usage limit cannot interrupt it.
+ */
+async function deployApproved(ctx: Ctx) {
+  const p = ctx.project();
+  const ids = ctx.task.pending?.batch?.length ? ctx.task.pending.batch : [ctx.id];
+  const ref = (id: string) => db.collection("ceoTasks").doc(id);
+  const settled = new Set<string>();
+  /** Task out of the batch → Hold. The reason is written first so the ticket comment can quote it. */
+  const hold = async (id: string, why: string) => {
+    ctx.log(`⏸ ${id}: ${why.split("\n")[0]}`);
+    await ref(id).collection("events").add({ role: "system", text: `✘ Not deployed — Hold. ${why}\nOther approved tickets in this batch were not affected. Comment on the ticket to fix and retry.`.slice(0, 4000), error: true, at: now() });
+    await ref(id).update({ status: "failed", pending: null, needsRunner: false, progress: null, approvedAt: null, updatedAt: now() });
+    settled.add(id);
+  };
+  let pushed = false;
+  try {
+    ctx.log(`⤵ ${p.remotes[0]}/${p.branch} pull · ${ids.length} approved`);
+    const dir = await releaseWorktree(p, ctx.log);
+    const start = await headSha(dir);
+    const kept: { id: string; sha: string }[] = [];
+
+    // 1. Merge in approval order. A conflict (with production or an earlier ticket of this batch) holds only that ticket.
+    for (const id of ids) {
+      ctx.log(`⤵ merge ${branchOf(id)}`);
+      const before = await headSha(dir);
+      const m = await mergeTaskBranch(p, dir, id);
+      if (!m.ok) {
+        const earlier = kept.length ? ` (production ${p.branch} or an earlier approved ticket of this batch)` : ` (production ${p.branch})`;
+        await hold(id, m.files.length ? `Merge conflict with${earlier} in: ${m.files.join(", ")}.` : `${m.reason}.`);
+        continue;
+      }
+      kept.push({ id, sha: await headSha(dir) });
+      if (kept.at(-1)!.sha === before) ctx.log(`• ${id}: nothing new to merge`);
+    }
+
+    // 2. Checks once. If they fail, find the ticket that breaks them by adding the tickets one at a time.
+    if (kept.length) {
+      const failed = await runChecks(p, dir, ctx.log);
+      if (failed && kept.length === 1) {
+        await hold(kept[0].id, `Checks failed after merging:\n${failed}`);
+        kept.length = 0;
+      } else if (failed) {
+        ctx.log("⚠ checks failed — testing the tickets one by one");
+        const order = kept.splice(0);
+        await resetTo(dir, start);
+        for (const t of order) {
+          const m = await mergeTaskBranch(p, dir, t.id);
+          const mergeWhy = m.ok ? null : m.files.length ? `Merge conflict in: ${m.files.join(", ")}.` : `${m.reason}.`;
+          const bad = mergeWhy ?? (await runChecks(p, dir, ctx.log));
+          if (!bad) {
+            kept.push({ id: t.id, sha: await headSha(dir) });
+            continue;
+          }
+          await hold(t.id, mergeWhy ?? `Checks failed after merging:\n${bad}`);
+          await resetTo(dir, kept.at(-1)?.sha ?? start);
+        }
+      }
+    }
+
+    // 3. Push once, deploy the backend once.
+    const done = kept.filter((t) => !settled.has(t.id));
+    if (done.length) {
+      const odd = await privateEmails(p, dir);
+      if (odd.length) ctx.log(`⚠ commits with a non-noreply email: ${odd.join(" | ")}`);
+      const files = await changedFiles(p, dir);
+      ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
+      await pushAll(p, dir, ctx.id, ctx.log);
+      pushed = true;
+      const ran = await deployBackend(p, dir, files, ctx.log);
+      const head = (await run("git rev-parse --short HEAD", dir)).trim();
+      const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
+      const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
+      ctx.stopLog();
+      for (const t of done) {
+        const own = await mergedFiles(dir, t.sha).catch(() => [] as string[]);
+        const cur = (await ref(t.id).get()).data() ?? {};
+        const webPending = cur.webPending === true || (!!p.web && own.some((f) => !inMobile(f) && !isBackend(f)));
+        const apkPending = cur.apkPending === true || (!!p.mobile && own.some(inMobile));
+        await ref(t.id).collection("events").add({
+          role: "ceo",
+          text: [
+            `✔ Merged into ${p.branch} with ${done.length} approved ticket${done.length > 1 ? "s" : ""} (${head}).`,
+            ran.length ? `Backend deploy (once for the batch):\n${ran.map((r) => `• ${r}`).join("\n")}` : "No backend deploy was needed.",
+            "The ticket is closed. Web live / APK stay manual — one button per project.",
+          ].join("\n\n"),
+          at: now(),
+        });
+        await ref(t.id).update({ status: "deployed", pending: null, needsRunner: false, progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, updatedAt: now() });
+        settled.add(t.id);
+      }
+    }
+  } catch (err) {
+    // Unexpected error (git / push / backend deploy). Before the push nothing shipped → back to "approved" (press again).
+    // After the push the code is already on production → Hold with the reason.
+    console.error(err);
+    ctx.stopLog();
+    const msg = err instanceof Error ? err.message : String(err);
+    for (const id of ids.filter((i) => !settled.has(i))) {
+      if (pushed) {
+        await hold(id, `Merged and pushed to ${p.branch}, but the backend deploy failed:\n${msg}`);
+      } else {
+        await ref(id).collection("events").add({ role: "system", text: `✘ Deploy approved failed — nothing was merged or deployed. The ticket is still approved; press "Deploy approved" again.\n${msg}`.slice(0, 4000), error: true, at: now() });
+        await ref(id).update({ status: "approved", pending: null, needsRunner: false, progress: null, updatedAt: now() });
+      }
+    }
+  }
+}
+
 /** Review: throw away ONE file's changes (back to production's version). The rest of the task stays. */
 async function discardFile(ctx: Ctx) {
   const p = ctx.project();
@@ -448,7 +621,7 @@ async function discardFile(ctx: Ctx) {
   await ctx.set({ status: "working", pending: null, progress: null });
   const dir = await taskWorktree(p, ctx.id, ctx.log);
   const had = await discardPath(p, dir, file);
-  if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id);
+  if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id, ctx.log);
   await publishChanges(p, dir, ctx.ref);
   const left = (await changedFiles(p, dir)).length;
   ctx.stopLog();
@@ -496,11 +669,23 @@ async function addProject(ctx: Ctx) {
           .join("\n") +
         "\n```",
       missing.length ? `⚠ Ya files Secret Manager madhe nahit (build la lagtil): ${missing.join(", ")} — \`npm run upload-file\` ne taka.` : "",
+      LEARN_ASK,
     ]
       .filter(Boolean)
       .join("\n\n"),
   );
 }
+
+/** Asked for every project right after it is added — the same common topics as "What Sarvi learned". */
+const LEARN_ASK = [
+  "Mala hya project baddal he common shikvaycha ahe (What Sarvi learned madhe \"Learn now\" kinva \"Answer\"):",
+  "• Purpose — product kashasathi ahe",
+  "• Users — kon vaparto, kon-kon role",
+  "• Features — 3–5 mahatvache features",
+  "• Database — konta data sensitive / delete karaycha nahi",
+  "• Deploy — Firebase project konta production, ani release order: ticket Closed → merge → backend deploy → Web live → production APK",
+  "Repo varun je vachta yete (code, features, deploy scripts) te mi swatah vachto; baki fakt tumhi sangu shakta.",
+].join("\n");
 
 async function newProject(ctx: Ctx) {
   const spec = ctx.task.spec as unknown as NewSpec;
@@ -510,7 +695,7 @@ async function newProject(ctx: Ctx) {
   byId.set(c.id, (await loadProject(c.id))!);
   ctx.task.projectId = c.id;
   await ctx.set({ projectId: c.id });
-  await ctx.say("system", `✔ Tayar: GitHub ${c.github} · Firebase ${c.web?.firebaseProject ?? c.deploy?.[0]?.run.split("--project ")[1] ?? ""}${c.mobile ? " · Android keystore Secret Manager madhe" : ""}. Aata pahila version banvtoy…`);
+  await ctx.say("system", `✔ Tayar: GitHub ${c.github} · Firebase ${c.web?.firebaseProject ?? c.deploy?.[0]?.run.split("--project ")[1] ?? ""}${c.mobile ? " · Android keystore Secret Manager madhe" : ""}. Aata pahila version banvtoy…\n\n${LEARN_ASK}`);
   await work(ctx, firstCommand(spec));
 }
 
@@ -543,13 +728,32 @@ async function learnNow(ctx: Ctx) {
 
 // ── Release (production branch varun) ────────────────────────────────
 
+/**
+ * A release builds the whole production branch, so it ships every task merged before it started.
+ * Clear the pending flag on all of this project's deployed tasks, not only the one that was clicked —
+ * otherwise "Web live" / "APK" keeps showing for tasks that are already live.
+ */
+async function clearPending(projectId: string, flag: "webPending" | "apkPending", startedAt: number) {
+  const snap = await db.collection("ceoTasks").where("projectId", "==", projectId).where("status", "==", "deployed").where(flag, "==", true).get();
+  // A task merged while this release was running is not in it — leave that one pending.
+  const shipped = snap.docs.filter((d) => {
+    const at = d.get("deployedAt");
+    return !at || (typeof at.toMillis === "function" && at.toMillis() <= startedAt);
+  });
+  // Also stamp the release time, so these tasks (and their tickets) read "released", not just "not pending".
+  const at = flag === "webPending" ? "liveAt" : "apkAt";
+  await Promise.all(shipped.map((d) => d.ref.update({ [flag]: false, [at]: d.get(at) ?? now() })));
+}
+
 async function apk(ctx: Ctx) {
   const p = ctx.project();
   if (!p.mobile) throw new Error(`${p.name} mobile app nahi`);
+  const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
   const url = await buildApk(p, dir, ctx.id, "release", ctx.log);
   ctx.stopLog();
+  await clearPending(p.id, "apkPending", startedAt);
   await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false });
   await ctx.say("ceo", `📦 Production APK tayar (${p.branch}).`, { link: url });
 }
@@ -557,15 +761,24 @@ async function apk(ctx: Ctx) {
 async function live(ctx: Ctx) {
   const p = ctx.project();
   if (!p.web) throw new Error(`${p.name} sathi web hosting configure nahi`);
+  const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
+  // Production copy cha build — firebase.json madhe predeploy build nasel (Website, JobSarv) tar hosting folder
+  // (`dist`) nasto ani deploy "Directory 'dist' … does not exist" ne fail hoto. Checks madhech web build ahe.
+  const failed = await runChecks(p, dir, ctx.log);
+  if (failed) throw new Error(`Web live adhi build / checks fail:\n${failed}`);
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
+  await clearPending(p.id, "webPending", startedAt);
   await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
   await ctx.say("ceo", `🌍 ${p.name} live zala (${p.branch}).`);
 }
 
 // ── Cloud job — ekach task, mag band ──────────────────────────────────
 
+await ensureGlobalLesson(
+  "GitHub GH007 checks only the latest commit of a pushed branch. The runner adds one empty Sarvi noreply commit before pushing if HEAD's author is not 293047400+multisarv14@users.noreply.github.com. Never add report or notes files to public repos.",
+).catch((e) => console.error("lesson seed:", e.message));
 await handle(db.collection("ceoTasks").doc(TASK_ID));
 process.exit(0);

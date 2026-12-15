@@ -46,10 +46,15 @@ export const ticketsMsgs = defineMessages({
 
   // ── Status ──
   "tickets.status.open": { en: "Open", hi: "Open", mr: "Open", gu: "Open" },
+  "tickets.status.waitLimit": { en: "Waiting for limit reset", hi: "Waiting for limit reset", mr: "Waiting for limit reset", gu: "Waiting for limit reset" },
   "tickets.status.inProcess": { en: "In Process", hi: "In Process", mr: "In Process", gu: "In Process" },
   "tickets.status.uat": { en: "UAT", hi: "UAT", mr: "UAT", gu: "UAT" },
   "tickets.status.hold": { en: "Hold", hi: "Hold", mr: "Hold", gu: "Hold" },
   "tickets.status.closed": { en: "Closed", hi: "Closed", mr: "Closed", gu: "Closed" },
+  "tickets.release.web.pending": { en: "Web live pending", hi: "Web live pending", mr: "Web live pending", gu: "Web live pending" },
+  "tickets.release.web.live": { en: "Web live ✓", hi: "Web live ✓", mr: "Web live ✓", gu: "Web live ✓" },
+  "tickets.release.apk.pending": { en: "APK pending", hi: "APK pending", mr: "APK pending", gu: "APK pending" },
+  "tickets.release.apk.live": { en: "APK ready ✓", hi: "APK ready ✓", mr: "APK ready ✓", gu: "APK ready ✓" },
   "tickets.status.short": { en: "Status", hi: "स्टेटस", mr: "स्टेटस", gu: "સ્ટેટસ" },
   "tickets.autoStartHint": {
     en: "Moves to In Process automatically when {name} adds the first comment.",
@@ -192,6 +197,9 @@ export const ticketsMsgs = defineMessages({
     gu: "કમેન્ટ કે અપડેટ લખો… (@ થી મેન્શન)",
   },
   "tickets.addComment": { en: "Add comment", hi: "कमेंट जोड़ें", mr: "कमेंट जोडा", gu: "કમેન્ટ ઉમેરો" },
+  "tickets.comment": { en: "Comment", hi: "Comment", mr: "Comment", gu: "Comment" },
+  "tickets.d.attachShort": { en: "Attach", hi: "Attach", mr: "Attach", gu: "Attach" },
+  "tickets.d.sendHint": { en: "Ctrl+Enter to send", hi: "Ctrl+Enter to send", mr: "Ctrl+Enter to send", gu: "Ctrl+Enter to send" },
   "tickets.log.created": { en: "raised this ticket", hi: "ने यह टिकट रेज़ किया", mr: "यांनी हे तिकीट रेज केले", gu: "એ આ ટિકિટ રેઝ કરી" },
   "tickets.log.edited": { en: "edited the ticket", hi: "ने टिकट एडिट किया", mr: "यांनी तिकीट एडिट केले", gu: "એ ટિકિટ એડિટ કરી" },
   "tickets.log.assigned": { en: "assigned to {name}", hi: "ने {name} को असाइन किया", mr: "यांनी {name} ला असाइन केले", gu: "એ {name} ને અસાઇન કરી" },

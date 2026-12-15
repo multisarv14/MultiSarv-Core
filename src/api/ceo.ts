@@ -5,12 +5,16 @@ import { toast } from "sonner";
 import { toDate } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
+import type { TicketStatus } from "./tickets";
+
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
   | "routing"
   | "needsProject"
   | "working"
   | "preview"
+  /** Approved after UAT — waits for the project's "Deploy approved" button (nothing merged yet). */
+  | "approved"
   | "deploying"
   | "deployed"
   | "releasing"
@@ -38,6 +42,27 @@ export interface CeoPick {
   effort: string | null;
 }
 
+/**
+ * Sarvi task status → the ticket status shown for it. Dev / Client tickets and Sarvi tasks share one
+ * status vocabulary (Open, In Process, UAT, Closed, Hold). Display only — the stored `status` is unchanged.
+ * Keep in sync with `ceoTicketStatus` in mobile/lib/data/ceo_repository.dart.
+ */
+export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
+  routing: "open",
+  needsProject: "open",
+  working: "inProcess",
+  deploying: "inProcess",
+  releasing: "inProcess",
+  preview: "uat",
+  approved: "uat",
+  deployed: "closed",
+  done: "closed",
+  rejected: "closed",
+  failed: "hold",
+  // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
+  waitingLimit: "inProcess",
+};
+
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];
 
@@ -56,6 +81,8 @@ export interface CeoTask {
   id: string;
   command: string;
   projectId: string | null;
+  /** Dev ticket raised for this command (e.g. DEV-000045). `null` = none. */
+  ticketId: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
@@ -79,6 +106,8 @@ export interface CeoTask {
   /** Merged but not released yet. `null` = old task, unknown. */
   webPending: boolean | null;
   apkPending: boolean | null;
+  /** When the runner merged it (used to tell old tasks that a later release already shipped). */
+  deployedAt: Date | null;
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -112,6 +141,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
+  ticketId: str(d.ticketId),
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
@@ -127,11 +157,35 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   apkAt: toDate(d.apkAt),
   webPending: typeof d.webPending === "boolean" ? d.webPending : null,
   apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
+  deployedAt: toDate(d.deployedAt),
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
   updatedAt: toDate(d.updatedAt),
 });
+
+/**
+ * Old deployed tasks have no webPending / apkPending flag and were never stamped liveAt / apkAt, so they looked
+ * "not released" forever (stuck in Pending deploy). A release ships everything merged before it, so such a task is
+ * released once any task of the same project went live / got an APK after this one was merged.
+ * Keep in sync with `resolveLegacyRelease` in mobile/lib/data/ceo_repository.dart.
+ */
+function resolveLegacyRelease(tasks: CeoTask[]): CeoTask[] {
+  const at = (t: CeoTask) => (t.deployedAt ?? t.updatedAt ?? t.createdAt)?.getTime() ?? 0;
+  const lastLive = new Map<string, number>();
+  const lastApk = new Map<string, number>();
+  for (const t of tasks) {
+    if (!t.projectId) continue;
+    if (t.liveAt) lastLive.set(t.projectId, Math.max(lastLive.get(t.projectId) ?? 0, t.liveAt.getTime()));
+    if (t.apkAt) lastApk.set(t.projectId, Math.max(lastApk.get(t.projectId) ?? 0, t.apkAt.getTime()));
+  }
+  return tasks.map((t) => {
+    if (t.status !== "deployed" || !t.projectId) return t;
+    const web = t.webPending === null && !t.liveAt && (lastLive.get(t.projectId) ?? 0) >= at(t);
+    const apk = t.apkPending === null && !t.apkAt && (lastApk.get(t.projectId) ?? 0) >= at(t);
+    return web || apk ? { ...t, webPending: web ? false : t.webPending, apkPending: apk ? false : t.apkPending } : t;
+  });
+}
 
 /** Rules deploy nastil tar permission-denied — chupchap rikama nako, toast dakhva. */
 const showError = (err: unknown) => toast.error(errorMessage(err), { id: "ceo-live" });
@@ -168,7 +222,7 @@ export const useCeoTasks = (max = 200) =>
   useLive<CeoTask[]>(
     (set) =>
       onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(max)), (snap) =>
-        set(snap.docs.map((d) => toTask(d.id, d.data()))),
+        set(resolveLegacyRelease(snap.docs.map((d) => toTask(d.id, d.data())))),
         showError,
       ),
     [max],
@@ -238,8 +292,8 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick, voice = false, startAfterReset = false) =>
+  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(voice && { voice: true }), ...(startAfterReset && { startAfterReset: true }),...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;
@@ -268,8 +322,11 @@ export async function ceoFileUrl(path: string) {
   return getDownloadURL(ref(storage, path));
 }
 
-export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string } = {}) =>
+export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
+
+/** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
+export const ceoDeployApproved = (projectId: string) => callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {
@@ -313,6 +370,23 @@ const usageWindow = (v: unknown): CeoUsageWindow | null => {
   const d = v as Record<string, unknown>;
   return { utilization: typeof d.utilization === "number" ? d.utilization : null, resetsAt: toDate(d.resetsAt), status: str(d.status), seenAt: toDate(d.seenAt), fields: Array.isArray(d.fields) ? d.fields.filter((x): x is string => typeof x === "string") : [] };
 };
+
+/** Whole-number percent shown to the CEO (the colour and the warning use this same number). */
+export const usagePct = (w: CeoUsageWindow | null | undefined) => (w?.utilization != null ? Math.round(w.utilization * 100) : null);
+/** Normal under 70%, amber from 70%, red from 90%. */
+export const usageTone = (pct: number): "ok" | "amber" | "red" => (pct >= 90 ? "red" : pct >= 70 ? "amber" : "ok");
+/** The values only change when Sarvi runs; older than 30 minutes (or never saved) = stale. */
+export const USAGE_STALE_MS = 30 * 60_000;
+export const usageStale = (u: CeoUsage | null | undefined) => !u?.updatedAt || Date.now() - u.updatedAt.getTime() > USAGE_STALE_MS;
+/** A reading whose reset time already passed belongs to a finished window. */
+export const usageOld = (w: CeoUsageWindow | null | undefined) => !!w?.resetsAt && w.resetsAt.getTime() < Date.now();
+/** 5-hour window at 95% or more and not reset yet → the reset time (a new task must not start silently). Otherwise null. */
+export const FIVE_HOUR_WARN_PCT = 95;
+export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {
+  const w = u?.fiveHour;
+  const pct = usagePct(w);
+  return w?.resetsAt && !usageOld(w) && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
+}
 
 export const useCeoUsage = () =>
   useLive<CeoUsage>(

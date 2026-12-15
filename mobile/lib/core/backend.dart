@@ -90,6 +90,17 @@ const _errors = {
   'corpInUse': 'Other active records are linked to this one — archive those first.',
   'corpTooManyFiles': 'A record can have at most 50 documents.',
   'corpBadFile': 'This document is invalid or missing.',
+  'driveDenied': 'You do not have access to SarvDrive.',
+  'driveBadName': 'Enter a name (up to 120 characters).',
+  'driveNotFound': 'This item or folder no longer exists.',
+  'driveBadFile': 'The uploaded file is invalid or missing.',
+  'driveTooBig': 'File is larger than 50 MB.',
+  'driveTrashed': 'This item is in Trash. Restore it first.',
+  'driveMoveInto': 'A folder cannot be moved into itself.',
+  'driveNotTrashed': 'Only items in Trash can be deleted forever.',
+  'driveNotOwner': 'Only the owner can do this.',
+  'driveReadOnly': 'You have view-only access to this item.',
+  'driveQuota': 'Not enough SarvDrive storage left (quota).',
 };
 
 String errorText(Object err) {

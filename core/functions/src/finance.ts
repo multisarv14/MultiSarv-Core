@@ -16,7 +16,7 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
-import { SMTP_URL } from "./garageguru.js";
+import { SMTP_URL } from "./mail.js";
 import { audit, callable, db, fail, now, requireSuper, TEST, testOutbox } from "./shared.js";
 
 type Doc = Record<string, unknown>;

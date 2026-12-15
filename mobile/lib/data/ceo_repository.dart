@@ -8,24 +8,52 @@ import 'package:mime/mime.dart';
 
 import '../core/backend.dart';
 import '../core/env.dart';
+import '../core/ist.dart';
 
 /// CEO agent — web `src/api/ceo.ts` sarkhech. Reads Firestore (`ceoTasks`, `ceoProjects`),
 /// writes `ceoCommand` / `ceoAction` callables. Fakt super admin (rules ani server tapastat).
 
 const ceoBusy = {'routing', 'working', 'deploying', 'releasing'};
 
+/// Sarvi task status -> ticket status (Open / In Process / UAT / Closed / Hold). Same as web
+/// `CEO_TICKET_STATUS` in src/api/ceo.ts. Display only; the stored status is unchanged.
+const ceoTicketStatus = {
+  'routing': 'open',
+  'needsProject': 'open',
+  'working': 'inProcess',
+  'deploying': 'inProcess',
+  'releasing': 'inProcess',
+  'preview': 'uat',
+  'approved': 'uat',
+  'deployed': 'closed',
+  'done': 'closed',
+  'rejected': 'closed',
+  'failed': 'hold',
+  'waitingLimit': 'inProcess', // own label via ceoStatusText; the ticket stays In Process, never Hold
+};
+
+const _ticketStatusText = {'open': 'Open', 'inProcess': 'In Process', 'uat': 'UAT', 'closed': 'Closed', 'hold': 'Hold'};
+
+/// Label shown for a Sarvi task status — the ticket wording.
+/// `waitingLimit` reads "Waiting for limit reset · 10:10 pm" ([resetAt] = the time Claude reported).
+String ceoStatusText(String status, [DateTime? resetAt]) {
+  if (status == 'waitingLimit') return resetAt == null ? 'Waiting for limit reset' : 'Waiting for limit reset · ${limitTime(resetAt)}';
+  return _ticketStatusText[ceoTicketStatus[status]] ?? status;
+}
+
 const ceoStatusLabel = {
   'routing': 'Finding project',
   'needsProject': 'Choose project',
   'working': 'Working',
   'preview': 'Ready for review',
+  'approved': 'Approved',
   'deploying': 'Deploying',
   'deployed': 'Deployed',
   'releasing': 'Releasing',
   'rejected': 'Discarded',
   'failed': 'Needs attention',
   'waitingLimit': 'Waiting for limit reset',
-  'done': 'Project added',
+  'done': 'Done',
 };
 
 DateTime? _when(Object? v) => v is Timestamp ? v.toDate() : null;
@@ -51,6 +79,7 @@ class CeoTask {
     : id = d.id,
       command = '${d.data()?['command'] ?? ''}',
       projectId = _str(d.data()?['projectId']),
+      ticketId = _str(d.data()?['ticketId']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
       candidates = [for (final c in ((d.data()?['match'] as Map?)?['candidates'] as List? ?? const [])) '$c'],
@@ -63,10 +92,17 @@ class CeoTask {
         final bool b => b,
         _ => null,
       },
+      apkAt = _when(d.data()?['apkAt']),
+      apkPending = switch (d.data()?['apkPending']) {
+        final bool b => b,
+        _ => null,
+      },
+      deployedAt = _when(d.data()?['deployedAt']),
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
-      createdAt = _when(d.data()?['createdAt']);
+      createdAt = _when(d.data()?['createdAt']),
+      updatedAt = _when(d.data()?['updatedAt']);
 
   final String id;
   final String command;
@@ -76,6 +112,9 @@ class CeoTask {
   final String? modelUsed;
   final bool stopRequested;
   final String? projectId;
+
+  /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
+  final String? ticketId;
   final String status;
   final bool waiting;
   final List<String> candidates;
@@ -89,11 +128,47 @@ class CeoTask {
 
   /// Merged but web not released yet. null = old task, unknown.
   final bool? webPending;
+
+  /// Same for the production APK.
+  final DateTime? apkAt;
+  final bool? apkPending;
+  final DateTime? deployedAt;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  /// Old task (no pending flag) that a later release of the same project already shipped. Set by [resolveLegacyRelease].
+  bool webShipped = false;
+  bool apkShipped = false;
+
+  /// Deployed and not released yet (old tasks without the flag: not released = no liveAt / apkAt, and no later
+  /// release of the project). Same rule as web.
+  bool get webReleasePending => status == 'deployed' && (webPending ?? (liveAt == null && !webShipped));
+  bool get apkReleasePending => status == 'deployed' && (apkPending ?? (apkAt == null && !apkShipped));
+
+  /// A release ships everything merged before it, so an old flag-less task is released once any task of the same
+  /// project went live / got an APK after it was merged. Keep in sync with `resolveLegacyRelease` in src/api/ceo.ts.
+  static List<CeoTask> resolveLegacyRelease(List<CeoTask> tasks) {
+    DateTime at(CeoTask t) => t.deployedAt ?? t.updatedAt ?? t.createdAt ?? DateTime(0);
+    final lastLive = <String, DateTime>{};
+    final lastApk = <String, DateTime>{};
+    for (final t in tasks) {
+      final p = t.projectId;
+      if (p == null) continue;
+      if (t.liveAt != null && (lastLive[p] == null || t.liveAt!.isAfter(lastLive[p]!))) lastLive[p] = t.liveAt!;
+      if (t.apkAt != null && (lastApk[p] == null || t.apkAt!.isAfter(lastApk[p]!))) lastApk[p] = t.apkAt!;
+    }
+    for (final t in tasks) {
+      final p = t.projectId;
+      if (p == null || t.status != 'deployed') continue;
+      t.webShipped = t.webPending == null && t.liveAt == null && lastLive[p] != null && !lastLive[p]!.isBefore(at(t));
+      t.apkShipped = t.apkPending == null && t.apkAt == null && lastApk[p] != null && !lastApk[p]!.isBefore(at(t));
+    }
+    return tasks;
+  }
 
   bool get busy => waiting || ceoBusy.contains(status);
   bool get stoppable => kind == 'command' && const {'routing', 'working'}.contains(status);
-  bool get canChange => !busy && const {'preview', 'failed', 'deployed'}.contains(status);
+  bool get canChange => !busy && const {'preview', 'approved', 'failed', 'deployed'}.contains(status);
 }
 
 /// Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`).
@@ -169,7 +244,54 @@ class CeoChange {
   final String patch;
 }
 
+/// One Claude plan limit window (`ceoSettings/usage` → `fiveHour` / `sevenDay`). Same rules as web `src/api/ceo.ts`.
+class CeoUsageWindow {
+  CeoUsageWindow({this.utilization, this.resetsAt});
+  static CeoUsageWindow? from(Object? v) {
+    if (v is! Map) return null;
+    final u = v['utilization'];
+    return CeoUsageWindow(utilization: u is num ? u.toDouble() : null, resetsAt: _when(v['resetsAt']));
+  }
+
+  /// 0–1, as Claude reported it.
+  final double? utilization;
+  final DateTime? resetsAt;
+
+  /// Whole percent (the colour and the warning use this same number).
+  int? get pct => utilization == null ? null : (utilization! * 100).round();
+
+  /// Reset time already passed → the percentage belongs to a finished window.
+  bool get old => resetsAt != null && resetsAt!.isBefore(DateTime.now());
+
+  /// Normal under 70%, amber from 70%, red from 90%.
+  static String tone(int pct) => pct >= 90 ? 'red' : (pct >= 70 ? 'amber' : 'ok');
+}
+
+class CeoUsage {
+  CeoUsage({this.fiveHour, this.sevenDay, this.updatedAt});
+  factory CeoUsage.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) => CeoUsage(
+    fiveHour: CeoUsageWindow.from(d.data()?['fiveHour']),
+    sevenDay: CeoUsageWindow.from(d.data()?['sevenDay']),
+    updatedAt: _when(d.data()?['updatedAt']),
+  );
+  final CeoUsageWindow? fiveHour;
+  final CeoUsageWindow? sevenDay;
+  final DateTime? updatedAt;
+
+  /// Values only change when Sarvi runs: older than 30 minutes (or never saved) = stale.
+  bool get stale => updatedAt == null || DateTime.now().difference(updatedAt!) > const Duration(minutes: 30);
+
+  /// 5-hour window at 95% or more and not reset yet → its reset time (a new task must not start silently). Otherwise null.
+  DateTime? get fiveHourBlock {
+    final w = fiveHour;
+    final p = w?.pct;
+    return w != null && w.resetsAt != null && !w.old && p != null && p >= 95 ? w.resetsAt : null;
+  }
+}
+
 class CeoRepository {
+  Stream<CeoUsage> usage() => AppEnv.db.collection('ceoSettings').doc('usage').snapshots().map(CeoUsage.fromDoc);
+
   Stream<List<CeoChange>> changes(String taskId) => AppEnv.db
       .collection('ceoTasks')
       .doc(taskId)
@@ -183,7 +305,7 @@ class CeoRepository {
       .map((s) => s.docs.map(CeoProject.fromDoc).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
 
   Stream<List<CeoTask>> tasks() =>
-      AppEnv.db.collection('ceoTasks').orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => s.docs.map(CeoTask.fromDoc).toList());
+      AppEnv.db.collection('ceoTasks').orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => CeoTask.resolveLegacyRelease(s.docs.map(CeoTask.fromDoc).toList()));
 
   Stream<List<CeoEvent>> events(String taskId) =>
       AppEnv.db.collection('ceoTasks').doc(taskId).collection('events').orderBy('at').snapshots().map((s) => s.docs.map(CeoEvent.fromDoc).toList());
@@ -212,10 +334,11 @@ class CeoRepository {
 
   Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
 
-  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort}) async {
+  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoCommand', {
       'command': command,
       'projectId': projectId,
+      if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
       'effort': ?effort,
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
@@ -223,9 +346,13 @@ class CeoRepository {
     return '${r['id']}';
   }
 
-  Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort}) => callCore<Object?>('ceoAction', {
+  /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
+  Future<void> deployApproved(String projectId) => callCore<Object?>('ceoDeployApproved', {'projectId': projectId});
+
+    Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,
     'action': action,
+    if (startAfterReset) 'startAfterReset': true,
     'text': ?text,
     'projectId': ?projectId,
     'model': ?model,

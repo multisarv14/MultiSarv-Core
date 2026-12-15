@@ -3,6 +3,7 @@ import 'package:get_it/get_it.dart';
 
 import '../data/chat_repository.dart';
 import '../data/corporate_repository.dart';
+import '../data/drive_repository.dart';
 import '../data/inbox_repository.dart';
 import '../data/project_repository.dart';
 import '../data/ticket_repository.dart';
@@ -30,6 +31,7 @@ void setupLocator() {
     ..registerLazySingleton(InboxRepository.new)
     ..registerLazySingleton(ProjectRepository.new)
     ..registerLazySingleton(CorporateRepository.new)
+    ..registerLazySingleton(DriveRepository.new)
     ..registerLazySingleton(PushService.new)
     ..registerLazySingleton(CallService.new);
 }

@@ -11,6 +11,7 @@ import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
 import '../ceo/ceo_view.dart';
 import '../corporate/corporate_home_view.dart';
+import '../drive/drive_view.dart';
 import '../registry/registry_home_view.dart';
 import '../test/test_mode_view.dart';
 import '../../core/env.dart';
@@ -172,6 +173,14 @@ class _ProfileViewState extends State<ProfileView> {
                   onTap: () => homeTab.value = tabProjects,
                 ),
               ],
+              // Module Access "drive: view" (super admin always) — same rule as the web sidebar.
+              if (me.can('drive', 'view'))
+                _Tile(
+                  icon: Icons.cloud_outlined,
+                  title: 'SarvDrive',
+                  subtitle: 'Company documents — folders, files, sharing',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DriveView())),
+                ),
               // Module Access "projectRegistry: view" (super admin always) — same rule as the web sidebar.
               if (me.can('projectRegistry', 'view'))
                 _Tile(

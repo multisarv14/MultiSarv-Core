@@ -9,10 +9,10 @@ import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requireKey, taskAction } from "./ceo.js";
+import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, hasModule, loadAdmin, now, str, type AdminDoc } from "./shared.js";
+import { callable, db, FieldValue, fail, hasModule, loadAdmin, now, requireSuper, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
   client: { prefix: "CLT", module: "clientTickets", path: "/client-tickets", label: "Client ticket" },
@@ -196,6 +196,13 @@ type FullTicket = TicketData & { title?: string; priority?: string; module?: str
 /** Ha user ha ticket pahu shakto ka — module "view" + Dev scope (rules / `ticketFor` sobat same). */
 const canSee = (uid: string, a: AdminDoc | undefined, kind: Kind, t: FullTicket) => !!a && hasModule(a, KINDS[kind].module, "view") && devVisible(uid, a, t);
 
+/** SarvDrive "save to drive": can this user see the ticket whose attachment is being saved? */
+export async function ticketVisibleTo(ticketId: string, uid: string, me: AdminDoc): Promise<boolean> {
+  const snap = await db.collection("tickets").doc(ticketId).get();
+  if (!snap.exists || (snap.get("kind") !== "client" && snap.get("kind") !== "dev")) return false;
+  return canSee(uid, me, snap.get("kind") as Kind, snap.data() as FullTicket);
+}
+
 /**
  * Ticket banla / badalla — sambandhit lokanna bell (inbox) + push (web ani phone app). Recipients:
  * ticket chya project la map kelele users (Module Access → projects), raise karnara, assignee,
@@ -308,6 +315,13 @@ async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise
   return snap.exists ? { id, ...(snap.data() as Omit<CeoTask, "id">) } : null;
 }
 
+/**
+ * A reply that only confirms or thanks ("ok", "done", "theek ahe", "👍") answers Sarvi — it carries no work.
+ * Anything with more words (e.g. "ok, also change the title") is still an instruction.
+ */
+const ACK = /^(ok(ay)?|done|yes|yep|thanks?|thank you|thx|got it|fine|good|great|nice|cool|perfect|theek|thik|theek hai|thik hai|theek ahe|thik ahe|barobar|bara|ho|haa?n?|ji|dhanyawad|dhanyavad|shukriya|👍|🙏|✅)(\s+(ok(ay)?|done|ahe|hai|ji|thanks?|sarvi|sir))?$/i;
+export const isAck = (text: string) => ACK.test(text.trim().replace(/[.!,\s]+$/g, ""));
+
 /** Runner ajun kaam karat ahe — navin action nako. */
 const ceoBusy = (t: CeoTask) => !!t.pending || !!t.needsRunner || ["routing", "working", "deploying", "releasing"].includes(String(t.status));
 /** Ya status nantar navin task lagto. */
@@ -317,7 +331,7 @@ const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
   ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by: CEO_PERSON, at: now() });
 
 /** Ticket varun CEO task (title + description = command). Adhicha task chalu / preview asel tar toch. */
-async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person) {
+async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person, comment?: string) {
   const t = (await readTicket(ref)) as CeoTicket;
   if (!ceoEnded(await ceoTaskOf(t))) return;
   const pid = await ceoProjectFor(String(t.projectId ?? ""));
@@ -327,6 +341,7 @@ async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person) {
     `Priority: ${priorityName(t.priority)} · Module: ${moduleName(t.module)}`,
     "",
     String(t.description ?? "").slice(0, 12000),
+    ...(comment ? ["", `Latest comment from ${by.name} (reply to it and act on it):`, comment] : []),
   ].join("\n");
   const taskId = await createTask({ uid: by.uid, name: by.name }, command, { projectId: pid, ticketId: ref.id });
   const from = await db.runTransaction(async (tx) => {
@@ -357,7 +372,8 @@ export async function raiseTicketForCommand(
   if (projectId !== MULTISARV_ID && !(await getProject(projectId))) return null;
   const raiser: Person = { uid: by.uid, name: by.name, email: "" };
   const firstLine = command.trim().split("\n")[0].trim();
-  const title = (firstLine.length > 150 ? `${firstLine.slice(0, 147)}...` : firstLine).padEnd(3, ".");
+  // Placeholder only: the runner rewrites title + description in short English (`tidyTicket`) when the task starts.
+  const title = (firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine).padEnd(3, ".");
   const counter = db.collection("counters").doc("devTickets");
   const id = await db.runTransaction(async (tx) => {
     const n = ((await tx.get(counter)).get("next") as number | undefined) ?? 1;
@@ -381,7 +397,7 @@ export async function raiseTicketForCommand(
     return code;
   });
   const ref = db.collection("tickets").doc(id);
-  await db.collection("ceoTasks").doc(taskId).update({ ticketId: id });
+  await db.collection("ceoTasks").doc(taskId).update({ ticketId: id, tidyTicket: true });
   await log(ref, raiser, { type: "created" });
   await log(ref, raiser, { type: "assign", to: CEO_PERSON.name });
   await ceoSay(ref, "🤖 Started working on this ticket. A preview will be posted here when it is ready for UAT.");
@@ -396,6 +412,18 @@ export async function raiseTicketForCommand(
   return id;
 }
 
+/**
+ * A message typed in the Sarvi chat becomes a comment on the task's ticket (as the person who typed it), so the
+ * ticket thread shows both sides. Ticket `@Sarvi` comments are already comments, so they never come through here.
+ */
+export async function mirrorToTicket(taskId: string, by: Person, text: string) {
+  const ticketId = (await db.collection("ceoTasks").doc(taskId).get()).get("ticketId");
+  if (typeof ticketId !== "string" || !ticketId) return;
+  const ref = db.collection("tickets").doc(ticketId);
+  if (!(await ref.get()).exists) return;
+  await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
+}
+
 /** Hold / dusryala assign — preview kinva adaklela kaam radd (branch kadhto). Kaam chalu asel tar thamba. */
 async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "hold" | "reassign") {
   const task = await ceoTaskOf(t);
@@ -406,14 +434,20 @@ async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "ho
   await taskAction(task.id, "reject", null, null, `${me.name} (ticket ${why})`);
 }
 
-/** UAT → Closed = approve (merge + deploy). Preview nasel (fail / radd) tar sadha close. */
-async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
+/**
+ * UAT → Closed on a Sarvi ticket = "Approved". Only marks the Sarvi task approved; the ticket stays in UAT until the
+ * project's "Deploy approved" button merges it (then it closes by itself). No task to approve (failed / discarded) = plain close.
+ * Returns true when the ticket must NOT change status now.
+ */
+async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Promise<boolean> {
   const task = await ceoTaskOf(t);
-  if (!task) return;
+  if (!task) return false;
   if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
-  if (task.status !== "preview") return;
+  if (task.status === "approved") return true;
+  if (task.status !== "preview") return false;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   await taskAction(task.id, "approve", null, null, me.name);
+  return true;
 }
 
 /** Hold → In Process — task radd / fail zala asel tar navin task (status badlalyavar `startCeo`). */
@@ -427,21 +461,76 @@ async function needsNewCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
   const ask = text.replace(/^\s*@(?:sarvi|ceo(?:\s+agent)?)\b[\s:,-]*/i, "").trim();
-  if (!(mentioned || ask !== text.trim()) || ask.length < 3 || !canRunCeo(me)) return false;
+  // Any comment on a ticket assigned to Sarvi is an instruction — no `@Sarvi` needed.
+  if (ask.length < 3 || !canRunCeo(me)) return false;
   const t = (await readTicket(ref)) as CeoTicket;
-  if (t.assignedTo?.uid !== CEO_UID || t.status === "closed" || t.status === "hold") return false;
+  if (t.assignedTo?.uid !== CEO_UID || t.status === "closed") return false;
+  const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
-  if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
-    await ceoSay(ref, task && ceoBusy(task) ? "⏳ Still working on the previous request — send this again when the preview is posted." : "This ticket has no Sarvi work to change.");
+  // Hold is silent, except a Hold that Sarvi's own failed run put there: a comment there retries it.
+  if (t.status === "hold" && task?.status !== "failed") return false;
+  // A plain "ok / done / theek ahe" answers Sarvi — it is not a new instruction and must never start a task.
+  if (isAck(ask)) {
+    await ceoSay(ref, "👍 Noted.");
+    return true;
+  }
+  // No task, or the last one ended (discarded / deployed): the comment starts a new Sarvi task.
+  if (ceoEnded(task) && !(task && ["failed", "done"].includes(String(task.status)))) {
+    await startCeo(ref, by, ask.slice(0, 4000));
+    return true;
+  }
+  if (!task || ceoBusy(task) || !["preview", "failed", "done"].includes(String(task.status))) {
+    // Not actionable right now, but the Sarvi chat screen must still show what was said on the ticket.
+    if (task) await db.collection("ceoTasks").doc(task.id).collection("events").add({ role: "you", text: ask.slice(0, 4000), byName: by.name, at: now() });
+    if (task && ceoBusy(task)) {
+      // Sarvi is mid-run: keep the comment and send it as soon as the run reaches preview / failed (`runQueued`).
+      await db.runTransaction(async (tx) => {
+        const q = ((await tx.get(ref)).get("ceoQueued") as string[] | undefined) ?? [];
+        tx.update(ref, { ceoQueued: [...q, `${by.name}: ${ask}`.slice(0, 4000)].slice(-10) });
+      });
+      // Start right away: stop the current run (work so far stays on the branch); `runQueued` then continues with this comment.
+      const stopped = await requestStop(task.id, by.name).then(() => true, () => false);
+      await ceoSay(
+        ref,
+        stopped
+          ? "⏳ Pausing my current run to take your comment — I will start on it in a moment."
+          : "⏳ Still busy with a step that cannot be paused — I have your comment and will start on it as soon as this step finishes.",
+      );
+    } else if (explicit) await ceoSay(ref, "This ticket has no Sarvi work to change.");
     return false;
   }
   await taskAction(task.id, "changes", ask.slice(0, 4000), null, by.name);
-  if (t.status === "uat") {
+  if (t.status === "uat" || t.status === "hold") {
     await ref.update({ status: "inProcess" satisfies Status, updatedAt: now() });
     await log(ref, CEO_PERSON, { type: "status", from: "uat", to: "inProcess" });
   }
   await ceoSay(ref, "🤖 Working on these changes. A new preview will be posted here.");
   return true;
+}
+
+/** Comments left while Sarvi was busy go to it as one "changes" request once the run is back at preview / failed. */
+async function runQueued(ref: FirebaseFirestore.DocumentReference, taskId: string) {
+  const queued = ((await ref.get()).get("ceoQueued") as string[] | undefined) ?? [];
+  if (!queued.length) return;
+  try {
+    // The runner may still be closing the run that just ended — wait (max ~20 s) until it is free.
+    for (let i = 0; i < 10; i++) {
+      const t = (await db.collection("ceoTasks").doc(taskId).get()).data();
+      if (!t?.pending && !t?.needsRunner) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    await taskAction(taskId, "changes", queued.join("\n\n").slice(0, 4000), null, "ticket comment");
+    await ref.update({ ceoQueued: [], updatedAt: now() });
+    const st = (await ref.get()).get("status") as Status;
+    if (st === "uat" || st === "hold") {
+      await ref.update({ status: "inProcess" satisfies Status });
+      await log(ref, CEO_PERSON, { type: "status", from: st, to: "inProcess" });
+    }
+    await ceoSay(ref, "🤖 Picked up your earlier comment — working on it. A new preview will be posted here.");
+  } catch (err) {
+    // Runner not free yet — the comment stays queued; the next comment (or a Sarvi chat message) retries.
+    logger.warn("ceo queued comment failed", { id: ref.id, err });
+  }
 }
 
 /** CEO task cha status badalla → tyachya ticket var status + comment + notification. */
@@ -457,10 +546,32 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
+  // "Waiting for limit reset · time": the ticket stays In Process (never Hold) and carries the reset time.
+  if (after.status === "waitingLimit" || before.status === "waitingLimit") {
+    await ref.update({ limitWait: after.status === "waitingLimit" ? { at: after.limitResetAt ?? null } : FieldValue.delete() });
+  }
   let to: Status | null = null;
   let headline: string;
   let text: string;
   switch (after.status) {
+    case "waitingLimit": {
+      const at = (after.limitResetAt?.toDate?.() as Date | undefined) ?? null;
+      const when = at ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(at).replace(/\b(am|pm)\b/i, (m) => m.toLowerCase()) + " IST" : "";
+      to = t.status === "hold" ? "inProcess" : null;
+      headline = "Sarvi Waiting for Limit Reset";
+      text = [
+        `⏳ Waiting for limit reset${when ? ` · ${when}` : ""}. The Claude usage limit was reached.`,
+        `Sarvi continues on the same branch (${after.branch ?? `ceo/${event.params.id}`}) from its last commit — retry ${after.limitWaits ?? 1} of 3. It stops at UAT; nothing is deployed and no APK is built without you.`,
+        link,
+      ].join("\n\n");
+      break;
+    }
+    case "working":
+      // Only the scheduler's restart after a limit wait; every other "working" is a normal run start.
+      if (before.status !== "waitingLimit") return;
+      headline = "Sarvi Resumed";
+      text = [`🤖 Resumed after limit reset (retry ${after.limitWaits ?? 1} of 3).`, link].join("\n\n");
+      break;
     case "preview":
       to = t.status === "inProcess" ? "uat" : null;
       headline = "Ticket Ready for UAT";
@@ -469,7 +580,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         after.previewUrl && `Web preview: ${after.previewUrl}`,
         after.apkUrl && `Preview APK: ${after.apkUrl}`,
         last("ceo").slice(0, 3000),
-        'Test it, then: comment "@Sarvi <what to change>" for changes · move to Closed to deploy · Hold to discard.',
+        'Test it, then: comment what to change (Sarvi replies here) · move to Closed to deploy · Hold to discard.',
         link,
       ]
         .filter(Boolean)
@@ -483,18 +594,34 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       break;
     case "failed": {
       const deploy = before.status === "deploying";
-      to = deploy && t.status === "closed" ? "inProcess" : null;
+      // One lifecycle: a failed Sarvi run puts the ticket on Hold too, so both show the same status. The CEO's own
+      // Stop / Cancel is not a failure.
+      to = after.stopped === true || after.cancelled === true || t.status === "hold" ? null : "hold";
       headline = deploy ? "Deploy Failed" : "Sarvi Stuck";
       text = [
-        deploy ? "✘ Deploy failed — the ticket is back In Process." : "✘ Sarvi got stuck.",
+        deploy ? "✘ Deploy failed — the ticket is on Hold." : "✘ Sarvi got stuck — the ticket is on Hold.",
         last("system").slice(0, 2000),
-        'Retry with an "@Sarvi <instructions>" comment, or assign the ticket to a developer.',
+        'Retry with a comment on this ticket (or move it to In Process), or assign it to a developer.',
         link,
       ]
         .filter(Boolean)
         .join("\n\n");
       break;
     }
+    case "done":
+      // Sarvi replied without changing code (an answer, a check or a plan) — not a failure. The CEO reads it in UAT.
+      if (before.status !== "working") return;
+      to = t.status === "inProcess" || t.status === "hold" ? "uat" : null;
+      headline = "Sarvi Replied";
+      text = [
+        "🤖 Sarvi replied (no code change).",
+        last("ceo").slice(0, 3000),
+        "Read it, then: close the ticket if this answers it · or comment what to do next (Sarvi continues here).",
+        link,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      break;
     case "rejected":
       headline = "Sarvi Work Discarded";
       text = "🗑 Sarvi's work discarded (its branch was deleted).";
@@ -516,6 +643,66 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     line: `Sarvi:${text.split("\n")[0]}`,
     extra: typeof after.createdBy === "string" ? [after.createdBy] : [],
   });
+  if (after.status === "preview" || after.status === "failed" || after.status === "done") await runQueued(ref, event.params.id);
+});
+
+/** Ticket status each Sarvi task status must show (same table as `CEO_TICKET_STATUS` in src/api/ceo.ts). */
+const TICKET_FOR_TASK: Record<string, Status | undefined> = {
+  routing: "inProcess",
+  working: "inProcess",
+  deploying: "inProcess",
+  releasing: "inProcess",
+  preview: "uat",
+  approved: "uat",
+  deployed: "closed",
+  failed: "hold",
+  waitingLimit: "inProcess",
+};
+
+/**
+ * One-time / repeatable repair: make every Sarvi-assigned Dev ticket show the same status as its Sarvi task.
+ * `dryRun` (default true) only lists the mismatches — nothing is written until the CEO runs it with `dryRun: false`.
+ */
+export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  const dry = req.data.dryRun !== false;
+  const snap = await db.collection("tickets").where("assignedTo.uid", "==", CEO_UID).get();
+  const out: { id: string; from: string; to: string; task: string }[] = [];
+  for (const d of snap.docs) {
+    const taskId = d.get("ceoTaskId");
+    if (typeof taskId !== "string" || !taskId) continue;
+    const task = (await db.collection("ceoTasks").doc(taskId).get()).data();
+    const want = task && TICKET_FOR_TASK[String(task.status)];
+    const have = d.get("status") as Status;
+    if (!want || want === have) continue;
+    out.push({ id: d.id, from: have, to: want, task: String(task.status) });
+    if (dry) continue;
+    await d.ref.update({ status: want, updatedBy: CEO_PERSON, updatedAt: now() });
+    await log(d.ref, CEO_PERSON, { type: "status", from: have, to: want });
+    if (want === "hold") await ceoSay(d.ref, "✘ Sarvi's last run failed — the ticket is on Hold so both show the same status. Comment here to retry.");
+  }
+  return { dryRun: dry, changed: out };
+});
+
+/** Release stage of a ticket's Sarvi task: `pending` = merged, not released yet · `live` = released · null = not applicable / unknown. */
+type ReleaseStage = "pending" | "live" | null;
+const releaseStage = (pending: unknown, at: unknown): ReleaseStage => (pending === true ? "pending" : at ? "live" : null);
+
+/**
+ * Copies the release stage (Web live / APK) of a ticket's Sarvi task onto the ticket (`release`), so the ticket
+ * list and detail can show it to everyone who sees the ticket (ceoTasks are readable by super admins only).
+ */
+export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event) => {
+  const after = event.data?.after.data();
+  const before = event.data?.before.data();
+  if (!before || !after?.ticketId) return;
+  const web = releaseStage(after.webPending, after.liveAt);
+  const apk = releaseStage(after.apkPending, after.apkAt);
+  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt)) return;
+  const ref = db.collection("tickets").doc(String(after.ticketId));
+  const t = (await readTicket(ref)) as CeoTicket | undefined;
+  if (!t || t.ceoTaskId !== event.params.id) return;
+  await ref.update({ release: { web, apk } });
 });
 
 // ── Callables ────────────────────────────────────────────────────────
@@ -674,8 +861,12 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
   // CEO cha ticket: Closed = deploy, Hold = radd, Hold → In Process = punha suru.
   let restart = false;
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && NEXT[data.status as Status]?.includes(to)) {
-    if (to === "closed") await approveCeo(data, me);
-    else if (to === "hold") await stopCeo(data, me, "hold");
+    if (to === "closed") {
+      if (await approveCeo(data, me)) {
+        await ceoSay(ref, `✔ Approved by ${me.name}. The ticket stays in UAT and closes by itself when "Deploy approved" merges it.`);
+        return { ok: true, approved: true };
+      }
+    } else if (to === "hold") await stopCeo(data, me, "hold");
     else if (data.status === "hold") restart = await needsNewCeo(data, me);
   }
   const from = await db.runTransaction(async (tx) => {

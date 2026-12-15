@@ -27,6 +27,7 @@ import { findTicketProject, MULTISARV_PROJECT, useProjects } from "@/context/pro
 import { canModule, isSuper, useAdmin, useVisibleProjects, type ModulePerm } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
+import { limitTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // ── Labels / permissions ─────────────────────────────────────────────
@@ -45,12 +46,22 @@ const STATUS_META: Record<TicketStatus, { label: MsgKey; tone: Tone }> = {
 };
 
 export const statusLabel = (s: TicketStatus) => t(STATUS_META[s].label);
+export const statusTone = (s: TicketStatus): Tone => STATUS_META[s].tone;
 
-export function StatusBadge({ status }: { status: TicketStatus }) {
+/** `release` (Sarvi tickets, once Closed): Web live / APK chips — merged but not released = pending (amber), released = green. */
+export function StatusBadge({ status, release, limitWait }: { status: TicketStatus; release?: Ticket["release"]; limitWait?: Date | null }) {
+  const chips = status === "closed" && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
   return (
-    <Badge tone={STATUS_META[status].tone} dot>
-      {statusLabel(status)}
-    </Badge>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <Badge tone={STATUS_META[status].tone} dot>
+        {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status)}
+      </Badge>
+      {chips.map(([kind, s]) => (
+        <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
+          {t(`tickets.release.${kind}.${s}` as MsgKey)}
+        </Badge>
+      ))}
+    </span>
   );
 }
 

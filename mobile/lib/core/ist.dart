@@ -30,6 +30,14 @@ String istTime(Object? v) {
   return '$h:${_two(t.minute)} ${t.hour < 12 ? 'am' : 'pm'}';
 }
 
+/// `10:10 pm` for today (IST), otherwise `Thu 17 Dec, 11:30 pm` — same text as the web usage panel.
+String istClockOrDay(Object? v) {
+  final d = parseWhen(v);
+  if (d == null) return '—';
+  if (istDaysAgo(d) == 0) return istTime(d);
+  return '${istWeekday(d).substring(0, 3)} ${_ist(d).day} ${_months[_ist(d).month - 1]}, ${istTime(d)}';
+}
+
 /// `12 Dec 2026, 3:45 pm IST`. Empty → `—`.
 String istDateTime(Object? v) {
   final d = parseWhen(v);
@@ -59,6 +67,13 @@ String istShortDate(Object? v) {
   if (d == null) return '—';
   final t = _ist(d);
   return '${_two(t.day)}/${_two(t.month)}/${_two(t.year % 100)}';
+}
+
+/// Reset time for "Waiting for limit reset · 10:10 pm" (IST). The day is added when it is not today.
+String limitTime(Object? v) {
+  final d = parseWhen(v);
+  if (d == null) return '';
+  return istDate(d) == istDate(DateTime.now()) ? istTime(d) : '${istDayMonth(d)}, ${istTime(d)}';
 }
 
 /// Whole IST calendar days between now and [v] (0 = today, 1 = yesterday).

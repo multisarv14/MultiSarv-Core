@@ -4,6 +4,7 @@ import {
   Building2,
   CreditCard,
   FileText,
+  HardDrive,
   Home,
   Landmark,
   Megaphone,
@@ -111,6 +112,8 @@ export const MASTER_NAV: MasterNavItem[] = [
       { to: "/accounts", label: "master.nav.accounts", icon: Landmark, superOnly: true },
     ],
   },
+  // SarvDrive — company document drive. Visible with View on the Drive module (Module Access); super admin always.
+  { to: "/drive", label: "master.nav.drive", icon: HardDrive, anyModule: ["drive"], match: ["/drive"] },
   // Marketing (phase 1: screens + settings only, no real posting).
   {
     to: "/marketing/posts",

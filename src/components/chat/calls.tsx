@@ -1,4 +1,4 @@
-import { Maximize2, Mic, MicOff, Minimize2, Phone, PhoneOff, SwitchCamera, Video, VideoOff } from "lucide-react";
+import { Maximize2, Mic, MicOff, Minimize2, Phone, PhoneOff, SwitchCamera, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -158,6 +158,8 @@ function CallScreen({ call, s }: { call: CallSession; s: CallState }) {
   const localVideo = useRef<HTMLVideoElement>(null);
   const [now, setNow] = useState(Date.now());
   const [full, setFull] = useState(false);
+  /** Speaker off = samorcha awaj ya device var band (mic / video tasach chalu). */
+  const [speakerOff, setSpeakerOff] = useState(false);
   const video = s.type === "video";
   const remoteHasVideo = !!s.remote?.getVideoTracks().some((tr) => tr.readyState === "live");
 
@@ -166,6 +168,10 @@ function CallScreen({ call, s }: { call: CallSession; s: CallState }) {
     if (remoteVideo.current && remoteVideo.current.srcObject !== s.remote) remoteVideo.current.srcObject = s.remote;
     if (remoteAudio.current && remoteAudio.current.srcObject !== s.remote) remoteAudio.current.srcObject = s.remote;
   }, [s.remote, video]);
+  useEffect(() => {
+    if (remoteVideo.current) remoteVideo.current.muted = speakerOff;
+    if (remoteAudio.current) remoteAudio.current.muted = speakerOff;
+  }, [speakerOff, video, s.remote]);
   useEffect(() => {
     if (localVideo.current && localVideo.current.srcObject !== s.local) localVideo.current.srcObject = s.local;
   }, [s.local]);
@@ -274,6 +280,9 @@ function CallScreen({ call, s }: { call: CallSession; s: CallState }) {
           <>
             <RoundButton label={s.muted ? t("call.unmute") : t("call.mute")} active={s.muted} onClick={() => call.toggleMute()}>
               {s.muted ? <MicOff className="size-5" /> : <Mic className="size-5" />}
+            </RoundButton>
+            <RoundButton label={speakerOff ? t("call.speakerOn") : t("call.speakerOff")} active={speakerOff} onClick={() => setSpeakerOff((v) => !v)}>
+              {speakerOff ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
             </RoundButton>
             {video && (
               <RoundButton label={s.cameraOff ? t("call.cameraOn") : t("call.cameraOff")} active={s.cameraOff} onClick={() => call.toggleCamera()}>

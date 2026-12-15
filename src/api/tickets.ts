@@ -55,11 +55,19 @@ export interface Ticket {
   /** Project che app module (`nav.ts` MenuKey); juna ticket / Multisarv = null. */
   module: string | null;
   status: TicketStatus;
+  /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
+  release: { web: ReleaseStage; apk: ReleaseStage };
+  /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
+  limitWait: Date | null;
   raisedBy: Person;
   assignedTo: Person | null;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
+
+/** `pending` = merged, not released yet · `live` = released. */
+export type ReleaseStage = "pending" | "live" | null;
+const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" ? v : null);
 
 export interface TicketFile {
   path: string;
@@ -95,6 +103,8 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   priority: TICKET_PRIORITIES.find((p) => p === d.priority) ?? "medium",
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
+  release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
+  limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),
@@ -231,16 +241,24 @@ export const addTicketComment = (id: string, text: string, mentions: string[] = 
   andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions, ...(files.length && { files }) }));
 
 /** Upload to Storage (`tickets/{id}/{uid}/{batch}/…`); the paths go with the comment. */
-export async function uploadTicketFiles(id: string, files: File[]): Promise<TicketFile[]> {
+export async function uploadTicketFiles(id: string, files: File[], onProgress?: (index: number, fraction: number) => void): Promise<TicketFile[]> {
   const uid = core().auth.currentUser?.uid;
   if (!uid) throw new Error("Not signed in");
   const batch = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-  const { storage, ref, uploadBytes } = await storageFor();
+  const { storage, ref, uploadBytesResumable } = await storageFor();
   return Promise.all(
     files.map(async (f, i) => {
       const path = `tickets/${id}/${uid}/${batch}/${i}-${f.name.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file"}`;
       const type = f.type || "application/octet-stream";
-      await uploadBytes(ref(storage, path), f, { contentType: type });
+      await new Promise<void>((resolve, reject) => {
+        const task = uploadBytesResumable(ref(storage, path), f, { contentType: type });
+        task.on(
+          "state_changed",
+          (s) => onProgress?.(i, s.totalBytes ? s.bytesTransferred / s.totalBytes : 1),
+          reject,
+          () => resolve(),
+        );
+      });
       return { path, name: f.name, type, size: f.size };
     }),
   );

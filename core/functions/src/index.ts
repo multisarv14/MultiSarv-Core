@@ -40,6 +40,7 @@ export * from "./garageAdmin.js";
 export * from "./ceo.js";
 export * from "./ceoKey.js";
 export * from "./corporate.js";
+export * from "./drive.js";
 
 /** Admin / project callables — project keys (custom token, revoke) lagtat. */
 const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>) => baseCallable<T>(handler, PROJECT_SECRETS);

@@ -48,6 +48,11 @@ jobs:
         with:
           channel: stable
           cache: true
+      # Gradle downloads (plugins, Kotlin, AndroidX) cache madhun — pratyek APK la Maven Central varun sagla
+      # parat download nahi, mhanun 429 "Too Many Requests" kami.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - uses: google-github-actions/auth@v2
         with:
@@ -58,8 +63,8 @@ jobs:
           GH_TOKEN: ${{ secrets.CEO_GITHUB_TOKEN }}
         run: |
           git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git config --global user.name "Multisarv CEO"
-          git config --global user.email "ceo@multisarv.com"
+          git config --global user.name "Sarvi"
+          git config --global user.email "293047400+multisarv14@users.noreply.github.com"
 
       - name: Claude Code + Firebase CLI
         run: npm install -g @anthropic-ai/claude-code firebase-tools
