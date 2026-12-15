@@ -238,16 +238,24 @@ export const addTicketComment = (id: string, text: string, mentions: string[] = 
   andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions, ...(files.length && { files }) }));
 
 /** Upload to Storage (`tickets/{id}/{uid}/{batch}/…`); the paths go with the comment. */
-export async function uploadTicketFiles(id: string, files: File[]): Promise<TicketFile[]> {
+export async function uploadTicketFiles(id: string, files: File[], onProgress?: (index: number, fraction: number) => void): Promise<TicketFile[]> {
   const uid = core().auth.currentUser?.uid;
   if (!uid) throw new Error("Not signed in");
   const batch = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-  const { storage, ref, uploadBytes } = await storageFor();
+  const { storage, ref, uploadBytesResumable } = await storageFor();
   return Promise.all(
     files.map(async (f, i) => {
       const path = `tickets/${id}/${uid}/${batch}/${i}-${f.name.replace(/[^\w.\-() ]+/g, "_").slice(-120) || "file"}`;
       const type = f.type || "application/octet-stream";
-      await uploadBytes(ref(storage, path), f, { contentType: type });
+      await new Promise<void>((resolve, reject) => {
+        const task = uploadBytesResumable(ref(storage, path), f, { contentType: type });
+        task.on(
+          "state_changed",
+          (s) => onProgress?.(i, s.totalBytes ? s.bytesTransferred / s.totalBytes : 1),
+          reject,
+          () => resolve(),
+        );
+      });
       return { path, name: f.name, type, size: f.size };
     }),
   );

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes } from "react";
 
 import { Avatar, Textarea } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
@@ -22,8 +22,11 @@ export function MentionTextarea({
   people,
   onKeyDown,
   className,
+  grow,
   ...rest
 }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
+  /** Auto-grow with the text up to this height (px), then scroll. */
+  grow?: number;
   value: string;
   onChange: (v: string) => void;
   people: MentionPerson[];
@@ -31,6 +34,14 @@ export function MentionTextarea({
   const ref = useRef<HTMLTextAreaElement>(null);
   const [at, setAt] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !grow) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, grow)}px`;
+    el.style.overflowY = el.scrollHeight > grow ? "auto" : "hidden";
+  }, [value, grow]);
 
   const matches = useMemo(() => {
     if (!at) return [];
