@@ -509,7 +509,7 @@ const NOTIFY: Partial<Record<CeoStatus, string>> = {
   deployed: "Deploy purna",
   failed: "Kaam atakla",
   waitingLimit: "Waiting for Claude limit reset",
-  done: "Project jodla",
+  done: "Purna",
 };
 
 export const onCeoTaskUpdated = onDocumentUpdated("ceoTasks/{id}", async (event) => {
