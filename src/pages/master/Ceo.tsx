@@ -40,6 +40,11 @@ import {
   ceoAction,
   ceoDeployApproved,
   ceoFileUrl,
+  fiveHourBlock,
+  usageOld,
+  usagePct,
+  usageStale,
+  usageTone,
   listCeoRepos,
   newCeoProject,
   removeCeoClaudeKey,
@@ -71,7 +76,7 @@ import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/Sa
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
-import { ago, dateTime, limitTime } from "@/lib/format";
+import { ago, clockIst, clockOrDayIst, dateTime, limitTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isSuper, useAdmin } from "@/context/session";
 import { useTickets } from "@/api/tickets";
@@ -107,27 +112,72 @@ function usePhone() {
   );
 }
 
-/** Claude plan usage —5-hour ani weekly limit. Claude ne dilele value ch dakhvto; nasel tar "Not reported". */
+/**
+ * 5-hour limit at 95% or more: a task must not start (or be queued) silently and fail halfway.
+ * `gate(run)` runs `run(false)` at once when there is room; otherwise it opens the warning with the reset time and
+ * "Start after reset" (`run(true)`), "Start anyway" (`run(false)`) or Cancel. Render `dialog` once in the component.
+ */
+function useLimitGate() {
+  const usage = useCeoUsage();
+  const [ask, setAsk] = useState<{ at: Date; pct: number; run: (afterReset: boolean) => void } | null>(null);
+  const gate = (run: (afterReset: boolean) => void) => {
+    const at = fiveHourBlock(usage ?? null);
+    if (!at) return run(false);
+    setAsk({ at, pct: usagePct(usage?.fiveHour) ?? 0, run });
+  };
+  const choose = (afterReset: boolean) => {
+    const a = ask;
+    setAsk(null);
+    a?.run(afterReset);
+  };
+  const dialog = (
+    <Modal
+      open={!!ask}
+      onClose={() => setAsk(null)}
+      title={t("ceo.limit.title")}
+      description={ask ? t("ceo.limit.body", { pct: ask.pct, when: clockOrDayIst(ask.at) }) : undefined}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => setAsk(null)}>
+            {t("act.cancel")}
+          </Button>
+          <Button variant="secondary" onClick={() => choose(false)}>
+            {t("ceo.limit.startNow")}
+          </Button>
+          <Button onClick={() => choose(true)}>{t("ceo.limit.startAfter")}</Button>
+        </>
+      }
+    />
+  );
+  return { gate, dialog };
+}
+
+/** Colour of a usage percentage: normal under 70%, amber from 70%, red from 90%. */
+const USAGE_TONE_CLASS = { ok: "text-fg", amber: "text-amber-600 dark:text-amber-400", red: "text-red-600 dark:text-red-400" } as const;
+
+/** Claude plan usage — always both windows: "5-hour: 99% · resets 10:10 pm". Same wording as the Flutter app. */
 function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude?: ReturnType<typeof useCeoClaude>; detailed?: boolean }) {
-  // One short line per window: "5h  99% · resets 9:30 pm IST". Missing values stay "Not reported".
   const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => {
+    const pct = usagePct(w);
     // The reset time already passed → the percentage belongs to a finished window, so mark it as an old reading.
-    const old = !!w?.resetsAt && w.resetsAt.getTime() < Date.now();
+    const old = usageOld(w);
     return (
       <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
-        <span>{t(label)}</span>
+        <span>{t(label)}:</span>
         <span className="min-w-0 truncate text-right">
-          {w?.utilization != null ? <b className={old ? "font-semibold text-muted line-through" : "font-semibold text-fg"}>{Math.round(w.utilization * 100)}%</b> : <span>{t("ceo.usage.notReported")}</span>}
+          {pct != null ? <b className={old ? "font-semibold text-muted line-through" : `font-semibold ${USAGE_TONE_CLASS[usageTone(pct)]}`}>{pct}%</b> : <span>{t("ceo.usage.notReported")}</span>}
           {old ? (
             <span title={dateTime(w!.resetsAt)}> · {t("ceo.usage.old")}</span>
           ) : (
-            w?.resetsAt && <span title={dateTime(w.resetsAt)}> · {t("ceo.usage.resets", { when: dateTime(w.resetsAt) })}</span>
+            w?.resetsAt && <span title={dateTime(w.resetsAt)}> · {t("ceo.usage.resets", { when: clockOrDayIst(w.resetsAt) })}</span>
           )}
         </span>
       </div>
     );
   };
   if (!usage) return <p className="text-xs text-muted">{t("ceo.usage.notReported")}</p>;
+  const stale = usageStale(usage);
   return (
     <div className="space-y-1 text-[11px] text-muted">
       {detailed && (
@@ -141,8 +191,15 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
       )}
       {row("ceo.usage.fiveHour", usage.fiveHour)}
       {row("ceo.usage.weekly", usage.sevenDay)}
-      <p>{usage.updatedAt ? t("ceo.usage.updated", { when: dateTime(usage.updatedAt) }) : t("ceo.usage.neverUpdated")}</p>
-      {detailed && <p>{t("ceo.usage.noRefresh")}</p>}
+      {usage.updatedAt ? (
+        <p className={stale ? "font-medium text-amber-600 dark:text-amber-400" : undefined} title={dateTime(usage.updatedAt)}>
+          {t(stale ? "ceo.usage.stale" : "ceo.usage.updated", { when: clockIst(usage.updatedAt) })}
+        </p>
+      ) : (
+        <p>{t("ceo.usage.neverUpdated")}</p>
+      )}
+      {(stale || detailed) && <p>{t("ceo.usage.staleNote")}</p>}
+      {detailed && <p>{t("ceo.usage.separate")}</p>}
     </div>
   );
 }
@@ -1056,13 +1113,16 @@ function NewChat({
     },
   });
 
-  const send = async (spoken?: string) => {
+  const limit = useLimitGate();
+  // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
+  const send = (spoken?: string) => limit.gate((afterReset) => void start(spoken, afterReset));
+  const start = async (spoken: string | undefined, afterReset: boolean) => {
     const text = (spoken ?? command).trim();
     setSending(text);
     try {
       const files = drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
       const viaVoice = voice.on;
-      const r = await sendCeoCommand(text, projectId || null, files, pick, viaVoice);
+      const r = await sendCeoCommand(text, projectId || null, files, pick, viaVoice, afterReset);
       setCommand("");
       drafts.clear();
       if (viaVoice) markVoiceHandoff();
@@ -1076,6 +1136,7 @@ function NewChat({
 
   return (
     <>
+      {limit.dialog}
       <ChatTop onHistory={onHistory} more={more}>
         <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
       </ChatTop>
@@ -1683,14 +1744,20 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
   // Next message typed while Sarvi works — kept here (this tab) and sent when the run finishes.
-  const [queued, setQueued] = useState<{ text: string; files: File[]; voice?: boolean } | null>(null);
+  const [queued, setQueued] = useState<{ text: string; files: File[]; voice?: boolean; afterReset?: boolean } | null>(null);
+  const limit = useLimitGate();
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [events?.length, task.progress]);
 
-  const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean } = {}, queuedFiles?: File[]) => {
+  const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}, queuedFiles?: File[]) => {
+    // A change message starts work: with the 5-hour limit nearly full, ask first (unless already decided when it was queued).
+    if (action === "changes" && extra.startAfterReset === undefined) {
+      limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }, queuedFiles));
+      return;
+    }
     setActing(action);
     try {
       const picked = queuedFiles ?? drafts.drafts.map((d) => d.file);
@@ -1715,11 +1782,13 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   // Stop only exists for a normal command that is routing / working (the server checks the same).
   const stoppable = task.kind === "command" && ["routing", "working"].includes(task.status);
   const typing = stoppable || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status));
-  const queue = () => {
-    setQueued({ text: changes.trim(), files: drafts.drafts.map((d) => d.file) });
-    setChanges("");
-    drafts.clear();
-  };
+  // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
+  const queue = () =>
+    limit.gate((afterReset) => {
+      setQueued({ text: changes.trim(), files: drafts.drafts.map((d) => d.file), afterReset });
+      setChanges("");
+      drafts.clear();
+    });
 
   const canChange = !busy && ["preview", "approved", "failed", "deployed"].includes(task.status);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
@@ -1730,7 +1799,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     if (!queued || !canChange || acting) return;
     const q = queued;
     setQueued(null);
-    void act("changes", { text: q.text, ...(q.voice && { voice: true }) }, q.files);
+    void act("changes", { text: q.text, ...(q.voice && { voice: true }), startAfterReset: q.afterReset ?? false }, q.files);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, canChange, acting]);
 
@@ -1823,6 +1892,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
   return (
     <>
+      {limit.dialog}
       <ChatTop onHistory={onHistory} desktop more={more}>
         <div className="flex min-w-0 items-center gap-2">
           <p className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.command}>

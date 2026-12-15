@@ -244,7 +244,54 @@ class CeoChange {
   final String patch;
 }
 
+/// One Claude plan limit window (`ceoSettings/usage` → `fiveHour` / `sevenDay`). Same rules as web `src/api/ceo.ts`.
+class CeoUsageWindow {
+  CeoUsageWindow({this.utilization, this.resetsAt});
+  static CeoUsageWindow? from(Object? v) {
+    if (v is! Map) return null;
+    final u = v['utilization'];
+    return CeoUsageWindow(utilization: u is num ? u.toDouble() : null, resetsAt: _when(v['resetsAt']));
+  }
+
+  /// 0–1, as Claude reported it.
+  final double? utilization;
+  final DateTime? resetsAt;
+
+  /// Whole percent (the colour and the warning use this same number).
+  int? get pct => utilization == null ? null : (utilization! * 100).round();
+
+  /// Reset time already passed → the percentage belongs to a finished window.
+  bool get old => resetsAt != null && resetsAt!.isBefore(DateTime.now());
+
+  /// Normal under 70%, amber from 70%, red from 90%.
+  static String tone(int pct) => pct >= 90 ? 'red' : (pct >= 70 ? 'amber' : 'ok');
+}
+
+class CeoUsage {
+  CeoUsage({this.fiveHour, this.sevenDay, this.updatedAt});
+  factory CeoUsage.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) => CeoUsage(
+    fiveHour: CeoUsageWindow.from(d.data()?['fiveHour']),
+    sevenDay: CeoUsageWindow.from(d.data()?['sevenDay']),
+    updatedAt: _when(d.data()?['updatedAt']),
+  );
+  final CeoUsageWindow? fiveHour;
+  final CeoUsageWindow? sevenDay;
+  final DateTime? updatedAt;
+
+  /// Values only change when Sarvi runs: older than 30 minutes (or never saved) = stale.
+  bool get stale => updatedAt == null || DateTime.now().difference(updatedAt!) > const Duration(minutes: 30);
+
+  /// 5-hour window at 95% or more and not reset yet → its reset time (a new task must not start silently). Otherwise null.
+  DateTime? get fiveHourBlock {
+    final w = fiveHour;
+    final p = w?.pct;
+    return w != null && w.resetsAt != null && !w.old && p != null && p >= 95 ? w.resetsAt : null;
+  }
+}
+
 class CeoRepository {
+  Stream<CeoUsage> usage() => AppEnv.db.collection('ceoSettings').doc('usage').snapshots().map(CeoUsage.fromDoc);
+
   Stream<List<CeoChange>> changes(String taskId) => AppEnv.db
       .collection('ceoTasks')
       .doc(taskId)
@@ -287,10 +334,11 @@ class CeoRepository {
 
   Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
 
-  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort}) async {
+  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoCommand', {
       'command': command,
       'projectId': projectId,
+      if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
       'effort': ?effort,
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
@@ -301,9 +349,10 @@ class CeoRepository {
   /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
   Future<void> deployApproved(String projectId) => callCore<Object?>('ceoDeployApproved', {'projectId': projectId});
 
-  Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort}) => callCore<Object?>('ceoAction', {
+    Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,
     'action': action,
+    if (startAfterReset) 'startAfterReset': true,
     'text': ?text,
     'projectId': ?projectId,
     'model': ?model,

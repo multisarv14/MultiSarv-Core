@@ -292,8 +292,8 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick, voice = false) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(voice && { voice: true }),...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick, voice = false, startAfterReset = false) =>
+  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(voice && { voice: true }), ...(startAfterReset && { startAfterReset: true }),...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;
@@ -322,7 +322,7 @@ export async function ceoFileUrl(path: string) {
   return getDownloadURL(ref(storage, path));
 }
 
-export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean } = {}) =>
+export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
@@ -370,6 +370,23 @@ const usageWindow = (v: unknown): CeoUsageWindow | null => {
   const d = v as Record<string, unknown>;
   return { utilization: typeof d.utilization === "number" ? d.utilization : null, resetsAt: toDate(d.resetsAt), status: str(d.status), seenAt: toDate(d.seenAt), fields: Array.isArray(d.fields) ? d.fields.filter((x): x is string => typeof x === "string") : [] };
 };
+
+/** Whole-number percent shown to the CEO (the colour and the warning use this same number). */
+export const usagePct = (w: CeoUsageWindow | null | undefined) => (w?.utilization != null ? Math.round(w.utilization * 100) : null);
+/** Normal under 70%, amber from 70%, red from 90%. */
+export const usageTone = (pct: number): "ok" | "amber" | "red" => (pct >= 90 ? "red" : pct >= 70 ? "amber" : "ok");
+/** The values only change when Sarvi runs; older than 30 minutes (or never saved) = stale. */
+export const USAGE_STALE_MS = 30 * 60_000;
+export const usageStale = (u: CeoUsage | null | undefined) => !u?.updatedAt || Date.now() - u.updatedAt.getTime() > USAGE_STALE_MS;
+/** A reading whose reset time already passed belongs to a finished window. */
+export const usageOld = (w: CeoUsageWindow | null | undefined) => !!w?.resetsAt && w.resetsAt.getTime() < Date.now();
+/** 5-hour window at 95% or more and not reset yet → the reset time (a new task must not start silently). Otherwise null. */
+export const FIVE_HOUR_WARN_PCT = 95;
+export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {
+  const w = u?.fiveHour;
+  const pct = usagePct(w);
+  return w?.resetsAt && !usageOld(w) && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
+}
 
 export const useCeoUsage = () =>
   useLive<CeoUsage>(
