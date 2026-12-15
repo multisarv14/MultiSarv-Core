@@ -124,16 +124,16 @@ String _ago(DateTime? d) {
 String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
   'rejected' => 'rejected',
   'failed' || 'needsProject' => 'attention',
-  'preview' => 'preview',
+  'preview' || 'approved' => 'preview',
   'waitingLimit' => 'waiting',
   'routing' || 'working' || 'deploying' || 'releasing' => 'working',
-  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && (t.webPending ?? t.liveAt == null)) ? 'webNotLive' : 'deployed',
+  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && t.webReleasePending) ? 'webNotLive' : 'deployed',
   _ => null,
 };
 
 /// The one action shown on the right of a row (it opens the chat, where the action lives).
 String? _rowAction(CeoTask t, String? b) => switch (b) {
-  'preview' => 'Review',
+  'preview' => t.status == 'approved' ? null : 'Review',
   'webNotLive' => 'Make web live',
   'attention' => t.status == 'needsProject' ? 'Choose project' : 'Fix error',
   _ => null,
@@ -141,7 +141,15 @@ String? _rowAction(CeoTask t, String? b) => switch (b) {
 
 /// List sections, top to bottom — same as the web Sarvi list. Each task is in ONE section only.
 /// `discarded` stays at the bottom (collapsed) so rejected chats can still be opened.
-const _sections = [('needs', 'NEEDS YOU'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT'), ('discarded', 'DISCARDED')];
+const _sections = [('needs', 'NEEDS YOU'), ('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT')];
+const _tabs = [('active', 'Active'), ('done', 'Done'), ('discarded', 'Discarded')];
+
+/// Same grouping as the web list: which tab a chat belongs to.
+String _tabOf(CeoTask t, List<CeoProject> ps) => switch (_bucketOf(t, ps)) {
+  'attention' || 'preview' || 'webNotLive' || 'working' || 'waiting' => 'active',
+  'rejected' => 'discarded',
+  _ => 'done',
+};
 const _sectionsKey = 'sarvi.listSections';
 
 /// Section of a task (null = none, e.g. a project-added chat) and the release buttons it needs.
@@ -152,6 +160,9 @@ const _sectionsKey = 'sarvi.listSections';
   switch (t.status) {
     case 'failed' || 'needsProject' || 'preview':
       return (sec: 'needs', web: false, apk: false);
+    // Approved after UAT: waits for the project's "Deploy approved" button.
+    case 'approved':
+      return (sec: 'ready', web: false, apk: false);
     case 'routing' || 'working' || 'deploying' || 'releasing' || 'waitingLimit':
       return (sec: 'progress', web: false, apk: false);
     case 'deployed':
@@ -186,9 +197,10 @@ class _ChatList extends StatefulWidget {
 
 class _ChatListState extends State<_ChatList> {
   String _project = '';
+  String _tab = 'active';
   String _q = '';
-  // RECENT and DISCARDED start collapsed; what the CEO collapses is remembered.
-  final Map<String, bool> _open = {'needs': true, 'pending': true, 'progress': true, 'recent': false, 'discarded': false};
+  // RECENT starts collapsed; what the CEO collapses is remembered.
+    final Map<String, bool> _open = {'needs': true, 'ready': true, 'pending': true, 'progress': true, 'recent': false};
 
   @override
   void initState() {
@@ -219,8 +231,8 @@ class _ChatListState extends State<_ChatList> {
     return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
   }
 
-  /// Searchable project list with counts (bottom sheet).
-  Future<void> _pickProject(List<(String, String)> options, int Function(String) count) async {
+  /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
+  Future<void> _pickProject(List<(String, String)> options) async {
     final picked = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -257,7 +269,6 @@ class _ChatListState extends State<_ChatList> {
                               dense: true,
                               selected: o.$1 == _project,
                               title: Text(o.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              trailing: Text('${count(o.$1)} listed'),
                               onTap: () => Navigator.pop(ctx, o.$1),
                             ),
                         ],
@@ -292,13 +303,8 @@ class _ChatListState extends State<_ChatList> {
 
   Widget _row(CeoTask x, String? bucket, {bool web = false, bool apk = false}) {
     final on = x.id == selected;
-    // Pending-deploy rows show their own Web live / APK buttons, not the single "Make web live" action.
+    // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
     final action = web || apk ? null : _rowAction(x, bucket);
-    Widget relBtn(String label, String act) => TextButton(
-      style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-      onPressed: _releasing != null ? null : () => _release(x, act),
-      child: Text(_releasing == '${x.id}:$act' ? '…' : label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-    );
     final cs = Theme.of(context).colorScheme;
     final danger = bucket == 'attention';
     return Material(
@@ -348,10 +354,7 @@ class _ChatListState extends State<_ChatList> {
                   ),
                   child: Text(action, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: danger ? Colors.red : cs.primary)),
                 )
-              else if (web || apk) ...[
-                if (web) relBtn('Web live', 'live'),
-                if (apk) relBtn('APK', 'apk'),
-              ] else if (bucket == 'waiting')
+              else if (bucket == 'waiting')
                 Text('Waiting for reset', style: TextStyle(fontSize: 11, color: Wa.muted(context))),
             ],
           ),
@@ -381,7 +384,7 @@ class _ChatListState extends State<_ChatList> {
       ),
     );
     if (ok != true) return;
-    setState(() => _releasing = '${task.id}:$action');
+    setState(() => _releasing = '${task.projectId}:$action');
     try {
       await widget.repo.action(task.id, action);
     } catch (e) {
@@ -391,43 +394,112 @@ class _ChatListState extends State<_ChatList> {
     }
   }
 
+  /// "Deploy approved (N)": one batch for the whole project. N counts every approved task of it (search does not change it).
+  Future<void> _deployApproved(String projectId) async {
+    final n = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == projectId) t].length;
+    final name = _projectName(projects, projectId);
+    final branch = projects.where((p) => p.id == projectId).firstOrNull?.branch ?? 'main';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Deploy approved ($n)'),
+        content: Text(
+          '$name: Sarvi pulls the latest $branch, merges every approved ticket in approval order, runs the checks once, pushes once and deploys the backend if needed. '
+          'A ticket with a conflict or a failing check goes to Hold with the reason; the others still ship. Merged tickets close by themselves. Web live and APK stay separate buttons.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Deploy approved ($n)')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _releasing = '$projectId:deploy');
+    try {
+      await widget.repo.deployApproved(projectId);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _releasing = null);
+    }
+  }
+
+  Widget _projectBtn(String label, String key, VoidCallback onTap) => TextButton(
+    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+    onPressed: _releasing != null ? null : onTap,
+    child: Text(_releasing == key ? '…' : label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+  );
+
   /// One section's body: "Nothing here" when empty; PENDING DEPLOY rows are grouped by project.
   List<Widget> _sectionBody(String key, List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> items) {
     if (items.isEmpty) {
       return [Padding(padding: const EdgeInsets.fromLTRB(14, 4, 12, 8), child: Text('Nothing here', style: TextStyle(fontSize: 12, color: Wa.muted(context))))];
     }
-    if (key != 'pending') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
-    final names = {for (final r in items) _projectName(projects, r.task.projectId)}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (key != 'pending' && key != 'ready') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
+    // READY TO DEPLOY and PENDING DEPLOY: grouped by project, with the project's own buttons on the header.
+    final ids = {for (final r in items) r.task.projectId ?? _noProject}.toList()..sort((a, b) => _projectName(projects, a == _noProject ? null : a).toLowerCase().compareTo(_projectName(projects, b == _noProject ? null : b).toLowerCase()));
     return [
-      for (final n in names) ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
-          child: Text(
-            '${n.isEmpty ? 'No project' : n} (${items.where((r) => _projectName(projects, r.task.projectId) == n).length})',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      for (final id in ids) ...() {
+        final mine = items.where((r) => (r.task.projectId ?? _noProject) == id).toList();
+        final name = _projectName(projects, id == _noProject ? null : id);
+        final webTask = mine.where((r) => r.info.web).map((r) => r.task).firstOrNull;
+        final apkTask = mine.where((r) => r.info.apk).map((r) => r.task).firstOrNull;
+        final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == id) t].length;
+        return <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    key == 'pending' ? '${name.isEmpty ? 'No project' : name} (${mine.length})' : (name.isEmpty ? 'No project' : name),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (key == 'ready' && id != _noProject) _projectBtn('Deploy approved ($approved)', '$id:deploy', () => _deployApproved(id)),
+                if (webTask != null) _projectBtn('Web live', '$id:live', () => _release(webTask, 'live')),
+                if (apkTask != null) _projectBtn('APK', '$id:apk', () => _release(apkTask, 'apk')),
+              ],
+            ),
           ),
-        ),
-        for (final r in items.where((r) => _projectName(projects, r.task.projectId) == n)) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk),
-      ],
+          for (final r in mine) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk),
+        ];
+      }(),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
-    final rows = [for (final t in all ?? const <CeoTask>[]) (task: t, bucket: _bucketOf(t, projects))];
-    // Project counts use the same rules as the list: only chats that land in a section, RECENT capped at 5, search applied.
-    int projectCount(String p) {
-      final secs = [for (final r in rows) if (_inSearch(r.task) && _inProject(r.task, p)) _sectionOf(r.task, projects).sec].whereType<String>().toList();
-      return secs.where((s) => s != 'recent').length + secs.where((s) => s == 'recent').take(5).length;
+    // ONE function decides what each tab lists for a project; tab counts and the list both use it, so a number
+    // always equals the rows shown. RECENT keeps the last 5 per project (the same cap in the list and every count).
+    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(String tab, String project) {
+      final mine = [
+        for (final t in all ?? const <CeoTask>[])
+          if (_inSearch(t) && _inProject(t, project)) (task: t, info: _sectionOf(t, projects)),
+      ];
+      if (tab != 'active') {
+        return [for (final r in mine) if (_tabOf(r.task, projects) == tab) (task: r.task, info: (sec: null, web: false, apk: false))];
+      }
+      final recent = mine.where((r) => r.info.sec == 'recent').toList()
+        ..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
+      final seen = <String, int>{};
+      final capped = [
+        for (final r in recent)
+          if ((seen[r.task.projectId ?? _noProject] = (seen[r.task.projectId ?? _noProject] ?? 0) + 1) <= 5) r,
+      ];
+      return [for (final r in mine) if (r.info.sec != null && r.info.sec != 'recent' && r.info.sec != 'discarded') r, ...capped];
     }
+    final tabRows = rowsFor(_tab, _project);
+    final tabCount = {for (final tb in _tabs) tb.$1: rowsFor(tb.$1, _project).length};
     final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
     final projectChips = [
       ('', 'All projects'),
       for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
-    final shown = all == null ? null : [for (final r in rows) if (_inProject(r.task, _project) && _inSearch(r.task)) r];
     final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
     final searching = _q.trim().isNotEmpty;
     return Column(
@@ -473,7 +545,7 @@ class _ChatListState extends State<_ChatList> {
                     visualDensity: VisualDensity.compact,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
-                  onPressed: () => _pickProject(projectChips, projectCount),
+                  onPressed: () => _pickProject(projectChips),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -486,29 +558,70 @@ class _ChatListState extends State<_ChatList> {
             ],
           ),
         ),
+        // Three text tabs with the count on the tab itself; the chosen project stays when switching tabs.
+        Row(
+          children: [
+            for (final tb in _tabs)
+              Expanded(
+                child: InkWell(
+                  onTap: () => setState(() => _tab = tb.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(width: 2, color: _tab == tb.$1 ? Theme.of(context).colorScheme.primary : Colors.transparent)),
+                    ),
+                    child: Text(
+                      '${tb.$2} ${tabCount[tb.$1]}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _tab == tb.$1 ? Theme.of(context).colorScheme.primary : Wa.muted(context)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
         Expanded(
-          child: shown == null
+          child: all == null
               ? const Center(child: CircularProgressIndicator())
-              : shown.isEmpty
+              : all.isEmpty
+              ? Padding(padding: const EdgeInsets.all(16), child: Text('No commands yet', style: TextStyle(color: Wa.muted(context))))
+              : tabRows.isEmpty
+              // One empty message only (never empty sections), with a button to each other tab that has chats.
               ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(all!.isEmpty ? 'No commands yet' : 'No chats match these filters', style: TextStyle(color: Wa.muted(context))),
+                  padding: const EdgeInsets.all(14),
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        _project.isEmpty ? 'No $_tab chats' : 'No $_tab chats for $currentName',
+                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                      ),
+                      for (final tb in _tabs)
+                        if (tb.$1 != _tab && (tabCount[tb.$1] ?? 0) > 0)
+                          TextButton(
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                            onPressed: () => setState(() => _tab = tb.$1),
+                            child: Text('${tabCount[tb.$1]} in ${tb.$2}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                    ],
+                  ),
                 )
               : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
-                    for (final g in _sections)
-                      ...() {
-                        var items = [for (final r in shown) (task: r.task, info: _sectionOf(r.task, projects))].where((r) => r.info.sec == g.$1).toList();
-                        if (g.$1 == 'recent') {
-                          items.sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
-                          items = items.take(5).toList();
-                        }
-                        // A search opens every section, so a match is never hidden in a collapsed one.
-                        final open = (_open[g.$1] ?? false) || searching;
-                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
-                      }(),
-                  ],
+                  children: _tab == 'active'
+                      ? [
+                          for (final g in _sections)
+                            ...() {
+                              final items = tabRows.where((r) => r.info.sec == g.$1).toList();
+                              if (items.isEmpty) return <Widget>[];
+                              // A search opens every section, so a match is never hidden in a collapsed one.
+                              final open = (_open[g.$1] ?? false) || searching;
+                              return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
+                            }(),
+                        ]
+                      : [for (final r in tabRows) _row(r.task, _bucketOf(r.task, projects))],
                 ),
         ),
       ],
@@ -1124,7 +1237,8 @@ class _TaskChatState extends State<_TaskChat> {
   String _youText(CeoEvent e) => switch (e.action) {
     null || 'changes' => e.text ?? '',
     'pick' => 'Project: ${_projectName(widget.projects, e.projectId)}',
-    'approve' => 'Approved — deploy',
+    'approve' => 'Approved',
+    'deployApproved' => 'Deploy approved',
     'reject' => 'Discarded',
     'apk' => 'Asked for production APK',
     'live' => 'Asked to make web live',
@@ -1135,7 +1249,6 @@ class _TaskChatState extends State<_TaskChat> {
   Widget build(BuildContext context) {
     final task = widget.task;
     final project = _project;
-    final branch = project?.branch ?? 'main';
     final events = _events;
     final actions = <Widget>[
       if (!task.busy && task.previewUrl != null && task.status == 'preview')
@@ -1157,32 +1270,24 @@ class _TaskChatState extends State<_TaskChat> {
               ? null
               : () => _confirm(
                   'approve',
-                  'Deploy',
-                  'Sarvi will pull the latest $branch, merge these changes, run checks, push and deploy the backend. Web live and APK stay separate.',
+                  'Approve',
+                  'This marks the change Approved. Nothing is merged or deployed yet — it joins "Ready to deploy", and the project\'s "Deploy approved" button ships all approved tickets together.',
                 ),
           icon: const Icon(Icons.rocket_launch_outlined, size: 16),
-          label: const Text('Deploy'),
+          label: const Text('Approve'),
         ),
       ],
-      if (!task.busy && const {'preview', 'failed'}.contains(task.status))
+      if (!task.busy && task.status == 'approved')
+        Chip(avatar: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green), label: const Text('Approved — waiting for Deploy approved')),
+      if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
+        const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
+      if (!task.busy && const {'preview', 'approved', 'failed'}.contains(task.status))
         TextButton.icon(
           onPressed: _acting != null
               ? null
               : () => _confirm('reject', 'Discard', 'The branch and all its changes will be deleted. Nothing is deployed.', danger: true),
           icon: const Icon(Icons.delete_outline, size: 16),
           label: const Text('Discard'),
-        ),
-      if (!task.busy && task.webReleasePending && project?.web == true)
-        FilledButton.icon(
-          onPressed: _acting != null ? null : () => _confirm('live', 'Make web live', 'Deploys the current $branch to the production website.'),
-          icon: const Icon(Icons.public, size: 16),
-          label: const Text('Make web live'),
-        ),
-      if (!task.busy && task.apkReleasePending && project?.mobile == true)
-        OutlinedButton.icon(
-          onPressed: _acting != null ? null : () => _act('apk'),
-          icon: const Icon(Icons.phone_android, size: 16),
-          label: const Text('Production APK'),
         ),
     ];
 

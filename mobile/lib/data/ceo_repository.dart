@@ -24,6 +24,7 @@ const ceoTicketStatus = {
   'deploying': 'inProcess',
   'releasing': 'inProcess',
   'preview': 'uat',
+  'approved': 'uat',
   'deployed': 'closed',
   'done': 'closed',
   'rejected': 'closed',
@@ -45,6 +46,7 @@ const ceoStatusLabel = {
   'needsProject': 'Choose project',
   'working': 'Working',
   'preview': 'Ready for review',
+  'approved': 'Approved',
   'deploying': 'Deploying',
   'deployed': 'Deployed',
   'releasing': 'Releasing',
@@ -95,6 +97,7 @@ class CeoTask {
         final bool b => b,
         _ => null,
       },
+      deployedAt = _when(d.data()?['deployedAt']),
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
@@ -129,16 +132,43 @@ class CeoTask {
   /// Same for the production APK.
   final DateTime? apkAt;
   final bool? apkPending;
+  final DateTime? deployedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
-  /// Deployed and not released yet (old tasks without the flag: not released = no liveAt / apkAt). Same rule as web.
-  bool get webReleasePending => status == 'deployed' && (webPending ?? liveAt == null);
-  bool get apkReleasePending => status == 'deployed' && (apkPending ?? apkAt == null);
+  /// Old task (no pending flag) that a later release of the same project already shipped. Set by [resolveLegacyRelease].
+  bool webShipped = false;
+  bool apkShipped = false;
+
+  /// Deployed and not released yet (old tasks without the flag: not released = no liveAt / apkAt, and no later
+  /// release of the project). Same rule as web.
+  bool get webReleasePending => status == 'deployed' && (webPending ?? (liveAt == null && !webShipped));
+  bool get apkReleasePending => status == 'deployed' && (apkPending ?? (apkAt == null && !apkShipped));
+
+  /// A release ships everything merged before it, so an old flag-less task is released once any task of the same
+  /// project went live / got an APK after it was merged. Keep in sync with `resolveLegacyRelease` in src/api/ceo.ts.
+  static List<CeoTask> resolveLegacyRelease(List<CeoTask> tasks) {
+    DateTime at(CeoTask t) => t.deployedAt ?? t.updatedAt ?? t.createdAt ?? DateTime(0);
+    final lastLive = <String, DateTime>{};
+    final lastApk = <String, DateTime>{};
+    for (final t in tasks) {
+      final p = t.projectId;
+      if (p == null) continue;
+      if (t.liveAt != null && (lastLive[p] == null || t.liveAt!.isAfter(lastLive[p]!))) lastLive[p] = t.liveAt!;
+      if (t.apkAt != null && (lastApk[p] == null || t.apkAt!.isAfter(lastApk[p]!))) lastApk[p] = t.apkAt!;
+    }
+    for (final t in tasks) {
+      final p = t.projectId;
+      if (p == null || t.status != 'deployed') continue;
+      t.webShipped = t.webPending == null && t.liveAt == null && lastLive[p] != null && !lastLive[p]!.isBefore(at(t));
+      t.apkShipped = t.apkPending == null && t.apkAt == null && lastApk[p] != null && !lastApk[p]!.isBefore(at(t));
+    }
+    return tasks;
+  }
 
   bool get busy => waiting || ceoBusy.contains(status);
   bool get stoppable => kind == 'command' && const {'routing', 'working'}.contains(status);
-  bool get canChange => !busy && const {'preview', 'failed', 'deployed'}.contains(status);
+  bool get canChange => !busy && const {'preview', 'approved', 'failed', 'deployed'}.contains(status);
 }
 
 /// Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`).
@@ -228,7 +258,7 @@ class CeoRepository {
       .map((s) => s.docs.map(CeoProject.fromDoc).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
 
   Stream<List<CeoTask>> tasks() =>
-      AppEnv.db.collection('ceoTasks').orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => s.docs.map(CeoTask.fromDoc).toList());
+      AppEnv.db.collection('ceoTasks').orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => CeoTask.resolveLegacyRelease(s.docs.map(CeoTask.fromDoc).toList()));
 
   Stream<List<CeoEvent>> events(String taskId) =>
       AppEnv.db.collection('ceoTasks').doc(taskId).collection('events').orderBy('at').snapshots().map((s) => s.docs.map(CeoEvent.fromDoc).toList());
@@ -267,6 +297,9 @@ class CeoRepository {
     });
     return '${r['id']}';
   }
+
+  /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
+  Future<void> deployApproved(String projectId) => callCore<Object?>('ceoDeployApproved', {'projectId': projectId});
 
   Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,
