@@ -119,7 +119,18 @@ function ceoFiles(v: unknown, uid: string): CeoFile[] {
   });
 }
 
-export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string; voice?: boolean }>(async (req) => {
+/**
+ * "Start after reset": when the 5-hour limit is nearly used up the CEO can ask Sarvi to wait. Returns the 5-hour reset
+ * time Claude reported (`ceoSettings/usage`) — must be in the future, never a guess (the same source as `reportedReset`
+ * in the runner). The task then waits as "waitingLimit" and `ceoResumeWaiting` starts it.
+ */
+async function fiveHourResetOrFail(): Promise<Date> {
+  const at = ((await db.collection("ceoSettings").doc("usage").get()).get("fiveHour.resetsAt") as { toDate?: () => Date } | undefined)?.toDate?.();
+  if (!at || at.getTime() <= Date.now()) fail("failed-precondition", "ceoNoReset");
+  return at!;
+}
+
+export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean }>(async (req) => {
   const by = await requireSuper(req);
   const command = str(req.data.command, "ceoBadCommand", 3, 4000);
   const files = ceoFiles(req.data.files, by.uid);
@@ -129,7 +140,8 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   if (!(await db.collection("ceoProjects").doc(pid!).get()).exists) fail("not-found", "ceoBadProject");
   await requireKey();
   const owner = who(by);
-  const id = await createTask(owner, command, { projectId: pid, files, model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true });
+  const startAt = req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
+  const id = await createTask(owner, command, { projectId: pid, files, model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true, startAt });
   // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
   try {
     const { raiseTicketForCommand } = await import("./tickets.js");
@@ -137,7 +149,7 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   } catch (err) {
     logger.warn("auto dev ticket failed", { id, err });
   }
-  await dispatchCloud(id, true);
+  if (!startAt) await dispatchCloud(id, true);
   return { id };
 }, [GITHUB_TOKEN]);
 
@@ -162,10 +174,12 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean; startAt?: Date },
 ) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
+  // "Start after reset": created already waiting (so the runner cannot pick it up early); `ceoResumeWaiting` starts it.
+  const wait = extra.startAt ? { status: "waitingLimit" satisfies CeoStatus, needsRunner: false, limitResetAt: extra.startAt, resumeAfterLimit: true, deferredStart: true } : null;
   batch.set(task, {
     command,
     kind: extra.kind ?? "command",
@@ -189,8 +203,10 @@ export async function createTask(
     byName: by.name,
     createdAt: now(),
     updatedAt: now(),
+    ...wait,
   });
   batch.set(task.collection("events").doc(), { role: "you", text: command, ...(extra.files?.length && { files: extra.files }), at: now() });
+  if (extra.startAt) batch.set(task.collection("events").doc(), { role: "system", text: `⏳ The 5-hour Claude limit is almost used up. Sarvi will start this task after the reset at ${extra.startAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" })} IST. Nothing is deployed without your approval.`, at: now() });
   await batch.commit();
   return task.id;
 }
@@ -343,7 +359,7 @@ export const ceoKnow = callable<{
   return { id: ref.id };
 });
 
-export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown; model?: string; effort?: string; voice?: boolean }>(async (req) => {
+export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean }>(async (req) => {
   const by = await requireSuper(req);
   const taskId = str(req.data.taskId, "ceoBadTask", 1, 64);
   const action = req.data.action as Action;
@@ -369,7 +385,9 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
       return { ok: true, ack: true };
     }
   }
-  await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined);
+  // Only a "changes" message can wait for the reset; release steps (approve / Web live / APK) never do.
+  const startAt = action === "changes" && req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
+  await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined, startAt);
   // Show what was typed in Sarvi on the ticket too. A ticket failure never blocks the task.
   if (action === "changes" && text) {
     try {
@@ -431,11 +449,23 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
     const claimed = await db.runTransaction(async (tx) => {
       const s = await tx.get(d.ref);
       if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true) return false;
-      tx.update(d.ref, { status: "working", resumeAfterLimit: false, resumeFromLimit: true, needsRunner: true, runner: "cloud", updatedAt: now() });
+      // "Start after reset" tasks never ran yet: start them normally (not as a resume), so routing / ticket tidy / study still run.
+      const fresh = s.get("deferredStart") === true;
+      tx.update(d.ref, {
+        status: fresh && !s.get("pending") ? "routing" : "working",
+        resumeAfterLimit: false,
+        resumeFromLimit: !fresh,
+        deferredStart: false,
+        limitResetAt: null,
+        needsRunner: true,
+        runner: "cloud",
+        updatedAt: now(),
+      });
       return true;
     });
     if (!claimed) continue;
-    await d.ref.collection("events").add({ role: "system", text: "Claude limit has reset — Sarvi is continuing from where it stopped.", at: now() });
+    const fresh = d.get("deferredStart") === true;
+    await d.ref.collection("events").add({ role: "system", text: fresh ? "Claude limit has reset — Sarvi is starting this task now." : "Claude limit has reset — Sarvi is continuing from where it stopped.", at: now() });
     try {
       await dispatchCloud(d.id, false);
     } catch (err) {
@@ -445,6 +475,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
         status: "waitingLimit",
         resumeAfterLimit: true,
         resumeFromLimit: false,
+        ...(fresh && { deferredStart: true }),
         needsRunner: false,
         pending: d.get("pending") ?? null, // dispatchCloud clears it on failure
         limitResetAt: new Date(Date.now() + 10 * 60_000),
@@ -466,6 +497,7 @@ export async function taskAction(
   byName?: string,
   files: CeoFile[] = [],
   pick?: { model: string | null; effort: string | null; voice?: boolean },
+  startAt?: Date,
 ) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await requireKey();
@@ -479,14 +511,16 @@ export async function taskAction(
     tx.update(ref, {
       pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
-      needsRunner: true,
+      needsRunner: !startAt,
       runner: "cloud",
       ...(pid && { projectId: pid }),
+      // "Start after reset": wait as "waitingLimit"; `ceoResumeWaiting` starts the saved action after the reset.
+      ...(startAt && { status: "waitingLimit", limitResetAt: startAt, resumeAfterLimit: true, deferredStart: true }),
       updatedAt: now(),
     });
     tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, ...(files.length && { files }), ...(byName && { byName }), at: now() });
   });
-  await dispatchCloud(taskId, false);
+  if (!startAt) await dispatchCloud(taskId, false);
 }
 
 /**

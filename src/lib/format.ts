@@ -53,6 +53,20 @@ const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "2-d
 
 export const date = (d: Date | null | undefined) => (d ? dateFmt().format(d) : "—");
 export const dateTime = (d: Date | null | undefined) => (d ? `${dateTimeFmt().format(d)} IST` : "—");
+/** IST clock time, always English: "10:10 pm". */
+export function clockIst(d: Date): string {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: IST, hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(d);
+  const get = (type: string) => p.find((x) => x.type === type)?.value ?? "";
+  return `${get("hour")}:${get("minute")} ${get("dayPeriod").toLowerCase()}`;
+}
+/** "10:10 pm" for today (IST), otherwise "Thu 17 Dec, 11:30 pm". English on purpose — same text on web and in the app. */
+export function clockOrDayIst(d: Date): string {
+  const day = (x: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: IST }).format(x);
+  if (day(d) === day(new Date())) return clockIst(d);
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: IST, weekday: "short", day: "numeric", month: "short" }).formatToParts(d);
+  const get = (type: string) => p.find((x) => x.type === type)?.value ?? "";
+  return `${get("weekday")} ${get("day")} ${get("month")}, ${clockIst(d)}`;
+}
 /** Chart axis — "12 Oct" / "12 ऑक्टो". */
 export const dayLabel = (d: Date) => dayFmt().format(d);
 

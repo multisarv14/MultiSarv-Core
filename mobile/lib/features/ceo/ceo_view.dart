@@ -16,6 +16,7 @@ import '../../data/ceo_repository.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
+import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
 /// Web `src/pages/master/Ceo.tsx` sarkhech. Claude key ani navin project web Settings madhun.
@@ -32,6 +33,7 @@ class _CeoViewState extends State<CeoView> {
   List<CeoTask>? _tasks;
   List<CeoProject> _projects = const [];
   bool _hasKey = true;
+  CeoUsage? _usage;
   String? _selected;
 
   @override
@@ -40,7 +42,8 @@ class _CeoViewState extends State<CeoView> {
     _subs
       ..add(_repo.tasks().listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
       ..add(_repo.projects().listen((v) => setState(() => _projects = v), onError: (_) {}))
-      ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}));
+      ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}))
+      ..add(_repo.usage().listen((v) => setState(() => _usage = v), onError: (_) {}));
   }
 
   @override
@@ -81,6 +84,7 @@ class _CeoViewState extends State<CeoView> {
               tasks: _tasks,
               projects: _projects,
               selected: _selected,
+              usage: _usage,
               onSelect: (id) {
                 Navigator.of(dc).pop();
                 _open(id);
@@ -92,8 +96,8 @@ class _CeoViewState extends State<CeoView> {
       body: SafeArea(
         top: false,
         child: task == null
-            ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, onSent: _open)
-            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, projects: _projects),
+            ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
+            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, projects: _projects, usage: _usage),
       ),
     );
   }
@@ -173,7 +177,8 @@ String _shortTitle(CeoTask t) {
 const _noProject = '__none';
 
 class _ChatList extends StatefulWidget {
-  const _ChatList({required this.repo, required this.tasks, required this.projects, required this.selected, required this.onSelect});
+  const _ChatList({required this.repo, required this.tasks, required this.projects, required this.selected, required this.usage, required this.onSelect});
+  final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoTask>? tasks;
   final List<CeoProject> projects;
@@ -511,6 +516,8 @@ class _ChatListState extends State<_ChatList> {
                   ],
                 ),
         ),
+        const Divider(height: 1),
+        UsagePanel(usage: widget.usage),
       ],
     );
   }
@@ -836,7 +843,8 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
 }
 
 class _NewChat extends StatefulWidget {
-  const _NewChat({required this.repo, required this.projects, required this.hasKey, required this.onSent});
+  const _NewChat({required this.repo, required this.projects, required this.hasKey, required this.usage, required this.onSent});
+  final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoProject> projects;
   final bool hasKey;
@@ -861,10 +869,13 @@ class _NewChatState extends State<_NewChat> {
   }
 
   Future<void> _send() async {
+    // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
+    final after = await askLimit(context, widget.usage);
+    if (after == null || !mounted) return;
     setState(() => _sending = _text.text.trim());
     try {
       final files = await widget.repo.upload(_drafts);
-      final id = await widget.repo.send(_text.text.trim(), _project, files: files, model: _pick.model, effort: _pick.effort);
+      final id = await widget.repo.send(_text.text.trim(), _project, files: files, model: _pick.model, effort: _pick.effort, startAfterReset: after);
       _text.clear();
       _drafts = const [];
       widget.onSent(id);
@@ -976,7 +987,8 @@ class _NewChatState extends State<_NewChat> {
 }
 
 class _TaskChat extends StatefulWidget {
-  const _TaskChat({super.key, required this.repo, required this.task, required this.projects});
+  const _TaskChat({super.key, required this.repo, required this.task, required this.projects, required this.usage});
+  final CeoUsage? usage;
   final CeoRepository repo;
   final CeoTask task;
   final List<CeoProject> projects;
@@ -998,6 +1010,7 @@ class _TaskChatState extends State<_TaskChat> {
 
   /// Message typed while Sarvi works. Held on this screen only; it goes out when the run ends.
   String? _queued;
+  bool _queuedAfter = false;
   List<CeoDraft> _queuedDrafts = const [];
 
   @override
@@ -1026,11 +1039,15 @@ class _TaskChatState extends State<_TaskChat> {
     _queued = null;
     _drafts = _queuedDrafts;
     _queuedDrafts = const [];
-    _act('changes', text: q);
+    _act('changes', text: q, afterReset: _queuedAfter);
   }
 
-  void _queueMessage() {
+  Future<void> _queueMessage() async {
+    // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
+    final after = await askLimit(context, widget.usage);
+    if (after == null || !mounted) return;
     setState(() {
+      _queuedAfter = after;
       _queued = _text.text.trim();
       _queuedDrafts = _drafts;
       _text.clear();
@@ -1054,7 +1071,12 @@ class _TaskChatState extends State<_TaskChat> {
 
   CeoProject? get _project => widget.projects.where((p) => p.id == widget.task.projectId).firstOrNull;
 
-  Future<void> _act(String action, {String? text, String? projectId}) async {
+  Future<void> _act(String action, {String? text, String? projectId, bool? afterReset}) async {
+    // A change message starts work: with the 5-hour limit nearly full, ask first (unless already decided when it was queued).
+    if (action == 'changes' && afterReset == null) {
+      afterReset = await askLimit(context, widget.usage);
+      if (afterReset == null || !mounted) return;
+    }
     setState(() => _acting = action);
     try {
       final files = action == 'changes' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
@@ -1066,6 +1088,7 @@ class _TaskChatState extends State<_TaskChat> {
         files: files,
         model: action == 'changes' ? _pick.model : null,
         effort: action == 'changes' ? _pick.effort : null,
+        startAfterReset: afterReset ?? false,
       );
       if (action == 'changes') {
         _text.clear();
