@@ -1471,9 +1471,7 @@ function ChatList({
                       <span className="tabular-nums">{items.length}</span>
                     </button>
                     {open &&
-                      (!items.length ? (
-                        <p className="px-2.5 py-1.5 text-xs text-muted">{t("ceo.sec.empty")}</p>
-                      ) : k === "ready" ? (
+                      (k === "ready" ? (
                         readyByProject.map(({ id, name, list }) => (
                           <div key={id} className="mt-0.5">
                             <div className="flex items-center gap-1.5 px-2.5">
