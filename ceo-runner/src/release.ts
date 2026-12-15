@@ -67,7 +67,19 @@ export async function buildApk(p: Project, dir: string, taskId: string, kind: "p
   const appDir = path.join(dir, p.mobile!.dir);
   const abi = kind === "preview" ? " --target-platform android-arm64" : "";
   log(`📦 flutter build apk --release${abi}`);
-  await run(`flutter build apk --release${abi}`, appDir);
+  // GitHub runners share IPs: Maven Central / Gradle Plugin Portal sometimes answer 429 (Too Many Requests) and
+  // Gradle gives up at once. Network errors get two more tries after a pause; other build errors fail right away.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await run(`flutter build apk --release${abi}`, appDir);
+      break;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (attempt >= 3 || !/429|Too Many Requests|Could not GET|Could not resolve|downloading artifacts from the network/i.test(msg)) throw e;
+      log(`🔁 Gradle download fail (network) — ${attempt * 60} s nantar punha (${attempt + 1}/3)`);
+      await new Promise((r) => setTimeout(r, attempt * 60_000));
+    }
+  }
   const file = path.join(appDir, "build/app/outputs/flutter-apk/app-release.apk");
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
   const dest = `ceo/${taskId}/${p.id}-${kind}-${stamp}.apk`;

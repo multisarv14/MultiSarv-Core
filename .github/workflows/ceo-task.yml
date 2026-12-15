@@ -48,6 +48,11 @@ jobs:
         with:
           channel: stable
           cache: true
+      # Gradle downloads (plugins, Kotlin, AndroidX) cache madhun — pratyek APK la Maven Central varun sagla
+      # parat download nahi, mhanun 429 "Too Many Requests" kami.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - uses: google-github-actions/auth@v2
         with:
