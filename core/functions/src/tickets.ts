@@ -434,14 +434,20 @@ async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "ho
   await taskAction(task.id, "reject", null, null, `${me.name} (ticket ${why})`);
 }
 
-/** UAT → Closed = approve (merge + deploy). Preview nasel (fail / radd) tar sadha close. */
-async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
+/**
+ * UAT → Closed on a Sarvi ticket = "Approved". Only marks the Sarvi task approved; the ticket stays in UAT until the
+ * project's "Deploy approved" button merges it (then it closes by itself). No task to approve (failed / discarded) = plain close.
+ * Returns true when the ticket must NOT change status now.
+ */
+async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Promise<boolean> {
   const task = await ceoTaskOf(t);
-  if (!task) return;
+  if (!task) return false;
   if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
-  if (task.status !== "preview") return;
+  if (task.status === "approved") return true;
+  if (task.status !== "preview") return false;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   await taskAction(task.id, "approve", null, null, me.name);
+  return true;
 }
 
 /** Hold → In Process — task radd / fail zala asel tar navin task (status badlalyavar `startCeo`). */
@@ -625,6 +631,7 @@ const TICKET_FOR_TASK: Record<string, Status | undefined> = {
   deploying: "inProcess",
   releasing: "inProcess",
   preview: "uat",
+  approved: "uat",
   deployed: "closed",
   failed: "hold",
   waitingLimit: "hold",
@@ -832,8 +839,12 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
   // CEO cha ticket: Closed = deploy, Hold = radd, Hold → In Process = punha suru.
   let restart = false;
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && NEXT[data.status as Status]?.includes(to)) {
-    if (to === "closed") await approveCeo(data, me);
-    else if (to === "hold") await stopCeo(data, me, "hold");
+    if (to === "closed") {
+      if (await approveCeo(data, me)) {
+        await ceoSay(ref, `✔ Approved by ${me.name}. The ticket stays in UAT and closes by itself when "Deploy approved" merges it.`);
+        return { ok: true, approved: true };
+      }
+    } else if (to === "hold") await stopCeo(data, me, "hold");
     else if (data.status === "hold") restart = await needsNewCeo(data, me);
   }
   const from = await db.runTransaction(async (tx) => {

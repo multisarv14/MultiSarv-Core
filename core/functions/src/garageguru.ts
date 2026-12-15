@@ -11,13 +11,12 @@
 import type { App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
-import { defineSecret } from "firebase-functions/params";
 import nodemailer from "nodemailer";
 
 import { appForFirebaseProject, KEYS_SECRET } from "./projects.js";
 import { callable, db, fail, now } from "./shared.js";
 
-export const SMTP_URL = defineSecret("SMTP_URL");
+import { SMTP_URL } from "./mail.js";
 const MAIL_FROM = "Garage Guru <no-reply@multisarv.com>";
 
 const FIREBASE_PROJECT = "multisarv-mobileapps";

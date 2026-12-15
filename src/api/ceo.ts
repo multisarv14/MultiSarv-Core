@@ -13,6 +13,8 @@ export type CeoStatus =
   | "needsProject"
   | "working"
   | "preview"
+  /** Approved after UAT — waits for the project's "Deploy approved" button (nothing merged yet). */
+  | "approved"
   | "deploying"
   | "deployed"
   | "releasing"
@@ -52,6 +54,7 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   deploying: "inProcess",
   releasing: "inProcess",
   preview: "uat",
+  approved: "uat",
   deployed: "closed",
   done: "closed",
   rejected: "closed",
@@ -320,6 +323,9 @@ export async function ceoFileUrl(path: string) {
 
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
+
+/** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
+export const ceoDeployApproved = (projectId: string) => callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {

@@ -13,7 +13,8 @@ import type { Auth } from "firebase-admin/auth";
 import { getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { mailResetLink, SMTP_URL } from "./garageguru.js";
+import { mailResetLink } from "./garageguru.js";
+import { SMTP_URL } from "./mail.js";
 import { getProject, KEYS_SECRET, projectAuth } from "./projects.js";
 import { audit, callable, fail, loadAdmin, str, type AdminDoc } from "./shared.js";
 

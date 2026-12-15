@@ -16,7 +16,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { Timestamp } from "firebase-admin/firestore";
 import nodemailer from "nodemailer";
 
-import { SMTP_URL } from "./garageguru.js";
+import { SMTP_URL } from "./mail.js";
 import { db, TEST } from "./shared.js";
 
 export const ACTIVITY_TO = "ceomultisarv@gmail.com";
