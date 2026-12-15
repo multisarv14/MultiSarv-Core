@@ -1210,8 +1210,15 @@ function ChatList({
   const inProject = (task: CeoTask, id: string) => !id || (id === NO_PROJECT ? !task.projectId : task.projectId === id);
   const q = search.trim().toLowerCase();
   const matchesSearch = (task: CeoTask) => !q || task.command.toLowerCase().includes(q) || (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
-  // Project counts respect the search, so the numbers match what the list will show.
-  const projectCount = (id: string) => rows.filter((r) => matchesSearch(r.task) && inProject(r.task, id)).length;
+  // Counts use the SAME rules as the list for each tab (Active sections, Done, Discarded) and respect the search,
+  // so a number next to a project is exactly what that tab shows for it.
+  const countIn = (v: "active" | "done" | "discarded", id: string) => {
+    const mine = rows.filter((r) => matchesSearch(r.task) && inProject(r.task, id));
+    if (v !== "active") return mine.filter((r) => groupOf(r.bucket) === v).length;
+    const secs = mine.map((r) => sectionOf(r.task, projects).sec);
+    return secs.filter((s) => s && s !== "recent").length + Math.min(5, secs.filter((s) => s === "recent").length);
+  };
+  const projectCount = (id: string) => countIn(view, id);
   const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
   const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
@@ -1387,7 +1394,12 @@ function ChatList({
                     className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2", filters.project === o.id && "bg-accent/10 font-semibold text-accent")}
                   >
                     <span className="min-w-0 flex-1 truncate">{o.name}</span>
-                    <span className="tabular-nums text-muted">{projectCount(o.id)}</span>
+                    <span
+                      className="tabular-nums text-muted"
+                      title={`${t("ceo.f.cnt.active", { n: countIn("active", o.id) })} · ${t("ceo.f.cnt.done", { n: countIn("done", o.id) })} · ${t("ceo.f.cnt.discarded", { n: countIn("discarded", o.id) })}`}
+                    >
+                      {t(`ceo.f.cnt.${view}` as MsgKey, { n: projectCount(o.id) })}
+                    </span>
                   </button>
                 </li>
               ))}
@@ -1414,6 +1426,21 @@ function ChatList({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {view !== "active" && !shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
+          {view === "active" && filters.project && countIn("active", filters.project) === 0 && (countIn("done", filters.project) > 0 || countIn("discarded", filters.project) > 0) && (
+            <div className="mx-1 mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-surface-2 px-2.5 py-2 text-xs text-muted">
+              <span>{t("ceo.f.noActive")}</span>
+              {(["done", "discarded"] as const).map((v) => {
+                const n = countIn(v, filters.project);
+                return (
+                  n > 0 && (
+                    <button key={v} type="button" onClick={() => setView(v)} className="rounded-md bg-accent/10 px-2 py-0.5 font-semibold text-accent hover:bg-accent/20">
+                      {t(v === "done" ? "ceo.f.inDone" : "ceo.f.inDiscarded", { n })}
+                    </button>
+                  )
+                );
+              })}
+            </div>
+          )}
           {view === "active"
             ? SECTIONS.map((k) => {
                 const items = secRows[k];

@@ -257,7 +257,7 @@ class _ChatListState extends State<_ChatList> {
                               dense: true,
                               selected: o.$1 == _project,
                               title: Text(o.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              trailing: Text('${count(o.$1)}'),
+                              trailing: Text('${count(o.$1)} listed'),
                               onTap: () => Navigator.pop(ctx, o.$1),
                             ),
                         ],
@@ -416,8 +416,11 @@ class _ChatListState extends State<_ChatList> {
   Widget build(BuildContext context) {
     final all = widget.tasks;
     final rows = [for (final t in all ?? const <CeoTask>[]) (task: t, bucket: _bucketOf(t, projects))];
-    // Project counts respect the search, so they match what the list will show.
-    int projectCount(String p) => rows.where((r) => _inSearch(r.task) && _inProject(r.task, p)).length;
+    // Project counts use the same rules as the list: only chats that land in a section, RECENT capped at 5, search applied.
+    int projectCount(String p) {
+      final secs = [for (final r in rows) if (_inSearch(r.task) && _inProject(r.task, p)) _sectionOf(r.task, projects).sec].whereType<String>().toList();
+      return secs.where((s) => s != 'recent').length + secs.where((s) => s == 'recent').take(5).length;
+    }
     final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
     final projectChips = [
       ('', 'All projects'),
