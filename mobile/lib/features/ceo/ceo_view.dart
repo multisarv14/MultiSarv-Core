@@ -127,7 +127,7 @@ String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
   'preview' => 'preview',
   'waitingLimit' => 'waiting',
   'routing' || 'working' || 'deploying' || 'releasing' => 'working',
-  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && (t.webPending ?? t.liveAt == null)) ? 'webNotLive' : 'deployed',
+  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && t.webReleasePending) ? 'webNotLive' : 'deployed',
   _ => null,
 };
 
@@ -141,7 +141,15 @@ String? _rowAction(CeoTask t, String? b) => switch (b) {
 
 /// List sections, top to bottom — same as the web Sarvi list. Each task is in ONE section only.
 /// `discarded` stays at the bottom (collapsed) so rejected chats can still be opened.
-const _sections = [('needs', 'NEEDS YOU'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT'), ('discarded', 'DISCARDED')];
+const _sections = [('needs', 'NEEDS YOU'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT')];
+const _tabs = [('active', 'Active'), ('done', 'Done'), ('discarded', 'Discarded')];
+
+/// Same grouping as the web list: which tab a chat belongs to.
+String _tabOf(CeoTask t, List<CeoProject> ps) => switch (_bucketOf(t, ps)) {
+  'attention' || 'preview' || 'webNotLive' || 'working' || 'waiting' => 'active',
+  'rejected' => 'discarded',
+  _ => 'done',
+};
 const _sectionsKey = 'sarvi.listSections';
 
 /// Section of a task (null = none, e.g. a project-added chat) and the release buttons it needs.
@@ -186,9 +194,10 @@ class _ChatList extends StatefulWidget {
 
 class _ChatListState extends State<_ChatList> {
   String _project = '';
+  String _tab = 'active';
   String _q = '';
-  // RECENT and DISCARDED start collapsed; what the CEO collapses is remembered.
-  final Map<String, bool> _open = {'needs': true, 'pending': true, 'progress': true, 'recent': false, 'discarded': false};
+  // RECENT starts collapsed; what the CEO collapses is remembered.
+  final Map<String, bool> _open = {'needs': true, 'pending': true, 'progress': true, 'recent': false};
 
   @override
   void initState() {
@@ -219,8 +228,8 @@ class _ChatListState extends State<_ChatList> {
     return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
   }
 
-  /// Searchable project list with counts (bottom sheet).
-  Future<void> _pickProject(List<(String, String)> options, int Function(String) count) async {
+  /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
+  Future<void> _pickProject(List<(String, String)> options) async {
     final picked = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -257,7 +266,6 @@ class _ChatListState extends State<_ChatList> {
                               dense: true,
                               selected: o.$1 == _project,
                               title: Text(o.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              trailing: Text('${count(o.$1)} listed'),
                               onTap: () => Navigator.pop(ctx, o.$1),
                             ),
                         ],
@@ -391,11 +399,8 @@ class _ChatListState extends State<_ChatList> {
     }
   }
 
-  /// One section's body: "Nothing here" when empty; PENDING DEPLOY rows are grouped by project.
+  /// One section's body (sections are never empty); PENDING DEPLOY rows are grouped by project.
   List<Widget> _sectionBody(String key, List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> items) {
-    if (items.isEmpty) {
-      return [Padding(padding: const EdgeInsets.fromLTRB(14, 4, 12, 8), child: Text('Nothing here', style: TextStyle(fontSize: 12, color: Wa.muted(context))))];
-    }
     if (key != 'pending') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
     final names = {for (final r in items) _projectName(projects, r.task.projectId)}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return [
@@ -415,19 +420,33 @@ class _ChatListState extends State<_ChatList> {
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
-    final rows = [for (final t in all ?? const <CeoTask>[]) (task: t, bucket: _bucketOf(t, projects))];
-    // Project counts use the same rules as the list: only chats that land in a section, RECENT capped at 5, search applied.
-    int projectCount(String p) {
-      final secs = [for (final r in rows) if (_inSearch(r.task) && _inProject(r.task, p)) _sectionOf(r.task, projects).sec].whereType<String>().toList();
-      return secs.where((s) => s != 'recent').length + secs.where((s) => s == 'recent').take(5).length;
+    // ONE function decides what each tab lists for a project; tab counts and the list both use it, so a number
+    // always equals the rows shown. RECENT keeps the last 5 per project (the same cap in the list and every count).
+    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(String tab, String project) {
+      final mine = [
+        for (final t in all ?? const <CeoTask>[])
+          if (_inSearch(t) && _inProject(t, project)) (task: t, info: _sectionOf(t, projects)),
+      ];
+      if (tab != 'active') {
+        return [for (final r in mine) if (_tabOf(r.task, projects) == tab) (task: r.task, info: (sec: null, web: false, apk: false))];
+      }
+      final recent = mine.where((r) => r.info.sec == 'recent').toList()
+        ..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
+      final seen = <String, int>{};
+      final capped = [
+        for (final r in recent)
+          if ((seen[r.task.projectId ?? _noProject] = (seen[r.task.projectId ?? _noProject] ?? 0) + 1) <= 5) r,
+      ];
+      return [for (final r in mine) if (r.info.sec != null && r.info.sec != 'recent' && r.info.sec != 'discarded') r, ...capped];
     }
+    final tabRows = rowsFor(_tab, _project);
+    final tabCount = {for (final tb in _tabs) tb.$1: rowsFor(tb.$1, _project).length};
     final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
     final projectChips = [
       ('', 'All projects'),
       for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
-    final shown = all == null ? null : [for (final r in rows) if (_inProject(r.task, _project) && _inSearch(r.task)) r];
     final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
     final searching = _q.trim().isNotEmpty;
     return Column(
@@ -473,7 +492,7 @@ class _ChatListState extends State<_ChatList> {
                     visualDensity: VisualDensity.compact,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
-                  onPressed: () => _pickProject(projectChips, projectCount),
+                  onPressed: () => _pickProject(projectChips),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -486,29 +505,70 @@ class _ChatListState extends State<_ChatList> {
             ],
           ),
         ),
+        // Three text tabs with the count on the tab itself; the chosen project stays when switching tabs.
+        Row(
+          children: [
+            for (final tb in _tabs)
+              Expanded(
+                child: InkWell(
+                  onTap: () => setState(() => _tab = tb.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(width: 2, color: _tab == tb.$1 ? Theme.of(context).colorScheme.primary : Colors.transparent)),
+                    ),
+                    child: Text(
+                      '${tb.$2} ${tabCount[tb.$1]}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _tab == tb.$1 ? Theme.of(context).colorScheme.primary : Wa.muted(context)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
         Expanded(
-          child: shown == null
+          child: all == null
               ? const Center(child: CircularProgressIndicator())
-              : shown.isEmpty
+              : all.isEmpty
+              ? Padding(padding: const EdgeInsets.all(16), child: Text('No commands yet', style: TextStyle(color: Wa.muted(context))))
+              : tabRows.isEmpty
+              // One empty message only (never empty sections), with a button to each other tab that has chats.
               ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(all!.isEmpty ? 'No commands yet' : 'No chats match these filters', style: TextStyle(color: Wa.muted(context))),
+                  padding: const EdgeInsets.all(14),
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        _project.isEmpty ? 'No $_tab chats' : 'No $_tab chats for $currentName',
+                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                      ),
+                      for (final tb in _tabs)
+                        if (tb.$1 != _tab && (tabCount[tb.$1] ?? 0) > 0)
+                          TextButton(
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                            onPressed: () => setState(() => _tab = tb.$1),
+                            child: Text('${tabCount[tb.$1]} in ${tb.$2}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                    ],
+                  ),
                 )
               : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
-                    for (final g in _sections)
-                      ...() {
-                        var items = [for (final r in shown) (task: r.task, info: _sectionOf(r.task, projects))].where((r) => r.info.sec == g.$1).toList();
-                        if (g.$1 == 'recent') {
-                          items.sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
-                          items = items.take(5).toList();
-                        }
-                        // A search opens every section, so a match is never hidden in a collapsed one.
-                        final open = (_open[g.$1] ?? false) || searching;
-                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
-                      }(),
-                  ],
+                  children: _tab == 'active'
+                      ? [
+                          for (final g in _sections)
+                            ...() {
+                              final items = tabRows.where((r) => r.info.sec == g.$1).toList();
+                              if (items.isEmpty) return <Widget>[];
+                              // A search opens every section, so a match is never hidden in a collapsed one.
+                              final open = (_open[g.$1] ?? false) || searching;
+                              return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
+                            }(),
+                        ]
+                      : [for (final r in tabRows) _row(r.task, _bucketOf(r.task, projects))],
                 ),
         ),
       ],
