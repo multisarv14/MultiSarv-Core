@@ -39,6 +39,7 @@ import {
   CEO_MAX_FILE,
   CEO_MAX_FILES,
   ceoAction,
+  ceoDeployApproved,
   ceoFileUrl,
   listCeoRepos,
   newCeoProject,
@@ -156,6 +157,7 @@ function bucketOf(task: CeoTask, projects: CeoProject[]): Bucket | null {
     case "needsProject":
       return "attention";
     case "preview":
+    case "approved":
       return "preview";
     // Own bucket: not "Working" (Sarvi is idle until the reset) and not "Needs attention" (nothing for you to do).
     case "waitingLimit":
@@ -179,7 +181,7 @@ const groupOf = (b: Bucket | null): Group =>
 
 /** The one action shown on the right of a row (opens the chat, where the action lives). */
 function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
-  if (b === "preview") return "ceo.act.review";
+  if (b === "preview") return task.status === "approved" ? null : "ceo.act.review";
   if (b === "webNotLive") return "ceo.next.live";
   if (b === "attention") return task.status === "needsProject" ? "ceo.next.choose" : "ceo.next.fix";
   return null;
@@ -187,11 +189,11 @@ function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
 
 
 // ── Sarvi list sections (top to bottom). Each task is in ONE section only. ──
-type Section = "needs" | "pending" | "progress" | "recent";
-const SECTIONS: Section[] = ["needs", "pending", "progress", "recent"];
+type Section = "needs" | "ready" | "pending" | "progress" | "recent";
+const SECTIONS: Section[] = ["needs", "ready", "pending", "progress", "recent"];
 const SECTION_KEY = "sarvi.listSections";
 const loadSections = (): Record<Section, boolean> => {
-  const def = { needs: true, pending: true, progress: true, recent: false };
+  const def = { needs: true, ready: true, pending: true, progress: true, recent: false };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(SECTION_KEY) ?? "{}") };
   } catch {
@@ -212,6 +214,9 @@ function sectionOf(task: CeoTask, projects: CeoProject[]): { sec: Section | null
     case "needsProject":
     case "preview":
       return { sec: "needs", ...none };
+    // Approved after UAT: waits for the project's "Deploy approved" button.
+    case "approved":
+      return { sec: "ready", ...none };
     case "routing":
     case "working":
     case "deploying":
@@ -1173,6 +1178,7 @@ function ChatList({
   const [searchOpen, setSearchOpen] = useState(false);
   const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
   const [releasing, setReleasing] = useState<string | null>(null);
+  const [deployFor, setDeployFor] = useState<{ id: string; name: string; n: number } | null>(null);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
@@ -1232,17 +1238,25 @@ function ChatList({
   const bySec = (k: Section) => inSec.filter((r) => r.sec === k);
   const secRows: Record<Section, typeof inSec> = {
     needs: bySec("needs"),
+    ready: bySec("ready"),
     pending: bySec("pending"),
     progress: bySec("progress"),
     recent: bySec("recent")
       .sort((x, y) => (y.task.updatedAt?.getTime() ?? 0) - (x.task.updatedAt?.getTime() ?? 0))
       .slice(0, 5),
   };
-  const pendingName = (r: (typeof inSec)[number]) => projectName(projects, r.task.projectId) ?? t("ceo.f.noProject");
-  const pendingByProject = [...new Set(secRows.pending.map(pendingName))].sort((x, y) => x.localeCompare(y)).map((name) => [name, secRows.pending.filter((r) => pendingName(r) === name)] as const);
+  const groupByProject = (list: typeof inSec) =>
+    [...new Set(list.map((r) => r.task.projectId ?? NO_PROJECT))]
+      .map((id) => ({ id, name: id === NO_PROJECT ? t("ceo.f.noProject") : (projectName(projects, id) ?? id), list: list.filter((r) => (r.task.projectId ?? NO_PROJECT) === id) }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  const readyByProject = groupByProject(secRows.ready);
+  const pendingByProject = groupByProject(secRows.pending);
+  // "Deploy approved (N)": N counts every approved task of the project, whatever the search box hides.
+  const approvedCount = (id: string) => tasks.filter((x) => x.kind === "command" && x.status === "approved" && x.projectId === id).length;
 
+  /** Web live / APK are ONE action per project: the first pending task carries it and the runner clears every pending task. */
   const release = async (task: CeoTask, action: "live" | "apk") => {
-    setReleasing(`${task.id}:${action}`);
+    setReleasing(`${task.projectId}:${action}`);
     try {
       await ceoAction(task.id, action);
       setLiveTask(null);
@@ -1252,12 +1266,22 @@ function ChatList({
       setReleasing(null);
     }
   };
+  const deployApproved = async (projectId: string) => {
+    setReleasing(`${projectId}:deploy`);
+    try {
+      await ceoDeployApproved(projectId);
+      setDeployFor(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setReleasing(null);
+    }
+  };
 
   const renderRow = ({ task, bucket, web, apk }: (typeof inSec)[number]) => {
-    // Pending-deploy rows show their own Web live / APK buttons, not the single "Make web live" action.
+    // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
     const act = web || apk ? null : rowAction(task, bucket);
     const title = shortTitle(task, ticketTitles);
-    const btn = "h-6 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50";
     return (
       <li key={task.id} className="group relative flex items-center">
         <button
@@ -1288,19 +1312,6 @@ function ChatList({
             >
               {t(act)}
             </button>
-          ) : web || apk ? (
-            <>
-              {web && (
-                <button type="button" disabled={!!releasing} onClick={() => setLiveTask(task)} className={btn}>
-                  {releasing === `${task.id}:live` ? "…" : t("ceo.pd.web")}
-                </button>
-              )}
-              {apk && (
-                <button type="button" disabled={!!releasing} onClick={() => release(task, "apk")} className={btn}>
-                  {releasing === `${task.id}:apk` ? "…" : t("ceo.pd.apk")}
-                </button>
-              )}
-            </>
           ) : bucket === "waiting" ? (
             <span className="text-[11px] whitespace-nowrap text-muted">{t("ceo.g.waitLimit")}</span>
           ) : null}
@@ -1462,15 +1473,45 @@ function ChatList({
                     {open &&
                       (!items.length ? (
                         <p className="px-2.5 py-1.5 text-xs text-muted">{t("ceo.sec.empty")}</p>
-                      ) : k === "pending" ? (
-                        pendingByProject.map(([name, list]) => (
-                          <div key={name} className="mt-0.5">
-                            <p className="px-2.5 text-[11px] font-semibold text-fg">
-                              {name} <span className="tabular-nums text-muted">({list.length})</span>
-                            </p>
+                      ) : k === "ready" ? (
+                        readyByProject.map(({ id, name, list }) => (
+                          <div key={id} className="mt-0.5">
+                            <div className="flex items-center gap-1.5 px-2.5">
+                              <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">{name}</p>
+                              {id !== NO_PROJECT && (
+                                <button type="button" disabled={!!releasing} onClick={() => setDeployFor({ id, name, n: approvedCount(id) })} className={projectBtn}>
+                                  {releasing === `${id}:deploy` ? "…" : t("ceo.deployApproved", { n: approvedCount(id) })}
+                                </button>
+                              )}
+                            </div>
                             <ul className="space-y-0.5">{list.map(renderRow)}</ul>
                           </div>
                         ))
+                      ) : k === "pending" ? (
+                        pendingByProject.map(({ id, name, list }) => {
+                          const webTask = list.find((r) => r.web)?.task;
+                          const apkTask = list.find((r) => r.apk)?.task;
+                          return (
+                            <div key={id} className="mt-0.5">
+                              <div className="flex items-center gap-1.5 px-2.5">
+                                <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">
+                                  {name} <span className="tabular-nums text-muted">({list.length})</span>
+                                </p>
+                                {webTask && (
+                                  <button type="button" disabled={!!releasing} onClick={() => setLiveTask(webTask)} className={projectBtn}>
+                                    {releasing === `${id}:live` ? "…" : t("ceo.pd.web")}
+                                  </button>
+                                )}
+                                {apkTask && (
+                                  <button type="button" disabled={!!releasing} onClick={() => release(apkTask, "apk")} className={projectBtn}>
+                                    {releasing === `${id}:apk` ? "…" : t("ceo.pd.apk")}
+                                  </button>
+                                )}
+                              </div>
+                              <ul className="space-y-0.5">{list.map(renderRow)}</ul>
+                            </div>
+                          );
+                        })
                       ) : (
                         <ul className="space-y-0.5">{items.map(renderRow)}</ul>
                       ))}
@@ -1499,6 +1540,16 @@ function ChatList({
         </div>
       )}
       <ConfirmDialog
+        open={!!deployFor}
+        onClose={() => setDeployFor(null)}
+        onConfirm={() => deployFor && deployApproved(deployFor.id)}
+        title={t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
+        description={t("ceo.deployApprovedBody", { project: deployFor?.name ?? "", branch: projects.find((p) => p.id === deployFor?.id)?.branch ?? "main" })}
+        confirmLabel={t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
+        tone="success"
+        loading={!!releasing}
+      />
+      <ConfirmDialog
         open={!!liveTask}
         onClose={() => setLiveTask(null)}
         onConfirm={() => liveTask && release(liveTask, "live")}
@@ -1511,6 +1562,7 @@ function ChatList({
   );
 }
 
+const projectBtn = "h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50";
 const iconBtn = "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition";
 const idleBtn = "border-border bg-surface text-fg hover:border-accent/60";
 
@@ -1627,7 +1679,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const project = projects.find((p) => p.id === task.projectId) ?? null;
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
-  const [confirm, setConfirm] = useState<"approve" | "reject" | "live" | null>(null);
+  const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
   const drafts = useDrafts();
@@ -1664,14 +1716,14 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
   // Stop only exists for a normal command that is routing / working (the server checks the same).
   const stoppable = task.kind === "command" && ["routing", "working"].includes(task.status);
-  const typing = stoppable || (!busy && ["preview", "failed", "deployed"].includes(task.status));
+  const typing = stoppable || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status));
   const queue = () => {
     setQueued({ text: changes.trim(), files: drafts.drafts.map((d) => d.file) });
     setChanges("");
     drafts.clear();
   };
 
-  const canChange = !busy && ["preview", "failed", "deployed"].includes(task.status);
+  const canChange = !busy && ["preview", "approved", "failed", "deployed"].includes(task.status);
 
   // Run finished → send the queued message once.
   useEffect(() => {
@@ -1753,8 +1805,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const deployed = task.status === "deployed";
   const webPending = task.webPending ?? !task.liveAt;
   const apkPending = task.apkPending ?? !task.apkAt;
-  const showLiveBtn = deployed && !!project?.web && webPending;
-  const showApkBtn = deployed && !!project?.mobile && apkPending;
+  // Web live / APK are one button per project (in the list, under "Pending deploy") — not per ticket.
+  const waitsForProject = (deployed && !!project?.web && webPending) || (deployed && !!project?.mobile && apkPending);
   const webLiveAt = deployed && project?.web && !webPending ? task.liveAt : null;
   const apkReadyAt = deployed && project?.mobile && !apkPending ? task.apkAt : null;
   const hasActions =
@@ -1763,9 +1815,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       task.status === "waitingLimit" ||
       showLinks ||
       task.status === "preview" ||
+      task.status === "approved" ||
       task.status === "failed" ||
-      showLiveBtn ||
-      showApkBtn ||
+      waitsForProject ||
       !!webLiveAt ||
       !!apkReadyAt);
 
@@ -1822,7 +1874,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </div>
             </li>
           )}
-          {!busy && ["preview", "failed", "deployed"].includes(task.status) && (
+          {!busy && ["preview", "approved", "failed", "deployed"].includes(task.status) && (
             <li id="sarvi-changes">
               <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} />
             </li>
@@ -1897,20 +1949,21 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 {t("ceo.reject")}
               </Button>
             )}
-            {showLiveBtn && (
-              <Button variant="primary" icon={<Globe className="size-4" />} onClick={() => setConfirm("live")}>
-                {t("ceo.live")}
-              </Button>
+            {task.status === "approved" && (
+              <>
+                <Badge tone="green">
+                  <Rocket className="mr-1 size-3.5" /> {t("ceo.approvedNote")}
+                </Badge>
+                <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
+                  {t("ceo.reject")}
+                </Button>
+              </>
             )}
+            {waitsForProject && <Badge tone="neutral">{t("ceo.releaseByProject")}</Badge>}
             {webLiveAt && (
               <Badge tone="green">
                 <Globe className="mr-1 size-3.5" /> {t("ceo.webIsLive", { time: dateTime(webLiveAt) })}
               </Badge>
-            )}
-            {showApkBtn && (
-              <Button icon={<Smartphone className="size-4" />} loading={acting === "apk"} onClick={() => act("apk")}>
-                {t("ceo.apk")}
-              </Button>
             )}
             {apkReadyAt && (
               <Badge tone="green">
@@ -1979,15 +2032,6 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         confirmLabel={t("ceo.reject")}
         tone="danger"
         loading={acting === "reject"}
-      />
-      <ConfirmDialog
-        open={confirm === "live"}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => act("live")}
-        title={t("ceo.live")}
-        description={t("ceo.liveBody", { branch })}
-        confirmLabel={t("ceo.live")}
-        loading={acting === "live"}
       />
     </>
   );

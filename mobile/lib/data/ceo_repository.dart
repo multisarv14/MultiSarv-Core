@@ -23,6 +23,7 @@ const ceoTicketStatus = {
   'deploying': 'inProcess',
   'releasing': 'inProcess',
   'preview': 'uat',
+  'approved': 'uat',
   'deployed': 'closed',
   'done': 'closed',
   'rejected': 'closed',
@@ -40,6 +41,7 @@ const ceoStatusLabel = {
   'needsProject': 'Choose project',
   'working': 'Working',
   'preview': 'Ready for review',
+  'approved': 'Approved',
   'deploying': 'Deploying',
   'deployed': 'Deployed',
   'releasing': 'Releasing',
@@ -133,7 +135,7 @@ class CeoTask {
 
   bool get busy => waiting || ceoBusy.contains(status);
   bool get stoppable => kind == 'command' && const {'routing', 'working'}.contains(status);
-  bool get canChange => !busy && const {'preview', 'failed', 'deployed'}.contains(status);
+  bool get canChange => !busy && const {'preview', 'approved', 'failed', 'deployed'}.contains(status);
 }
 
 /// Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`).
@@ -262,6 +264,9 @@ class CeoRepository {
     });
     return '${r['id']}';
   }
+
+  /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
+  Future<void> deployApproved(String projectId) => callCore<Object?>('ceoDeployApproved', {'projectId': projectId});
 
   Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,
