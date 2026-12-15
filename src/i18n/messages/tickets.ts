@@ -46,6 +46,7 @@ export const ticketsMsgs = defineMessages({
 
   // ── Status ──
   "tickets.status.open": { en: "Open", hi: "Open", mr: "Open", gu: "Open" },
+  "tickets.status.waitLimit": { en: "Waiting for limit reset", hi: "Waiting for limit reset", mr: "Waiting for limit reset", gu: "Waiting for limit reset" },
   "tickets.status.inProcess": { en: "In Process", hi: "In Process", mr: "In Process", gu: "In Process" },
   "tickets.status.uat": { en: "UAT", hi: "UAT", mr: "UAT", gu: "UAT" },
   "tickets.status.hold": { en: "Hold", hi: "Hold", mr: "Hold", gu: "Hold" },

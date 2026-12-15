@@ -71,7 +71,7 @@ import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/Sa
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
-import { ago, dateTime } from "@/lib/format";
+import { ago, dateTime, limitTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isSuper, useAdmin } from "@/context/session";
 import { useTickets } from "@/api/tickets";
@@ -79,9 +79,18 @@ import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
 const statusTone = (s: CeoStatus): Tone => ticketStatusTone(CEO_TICKET_STATUS[s]);
-const statusText = (s: CeoStatus) => ticketStatusLabel(CEO_TICKET_STATUS[s]);
+/** `waitingLimit` reads "Waiting for limit reset · 10:10 pm" (the reset time Claude reported); the rest use the ticket wording. */
+const statusText = (s: CeoStatus, resetAt?: Date | null) =>
+  s === "waitingLimit" ? `${t("ceo.status.waitingLimit")}${resetAt ? ` · ${limitTime(resetAt)}` : ""}` : ticketStatusLabel(CEO_TICKET_STATUS[s]);
 
-const StatusBadge = ({ status }: { status: CeoStatus }) => <TicketStatusBadge status={CEO_TICKET_STATUS[status]} />;
+const StatusBadge = ({ status, resetAt }: { status: CeoStatus; resetAt?: Date | null }) =>
+  status === "waitingLimit" ? (
+    <Badge tone="amber" dot>
+      {statusText(status, resetAt)}
+    </Badge>
+  ) : (
+    <TicketStatusBadge status={CEO_TICKET_STATUS[status]} />
+  );
 
 const isBusy = (task: CeoTask) => task.waiting || CEO_BUSY.includes(task.status);
 
@@ -1272,7 +1281,7 @@ function ChatList({
           <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
-            <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>{statusText(task.status)}</span>
+            <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>{statusText(task.status, task.limitResetAt)}</span>
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>
@@ -1778,7 +1787,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           </p>
           <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
-            <StatusBadge status={task.status} />
+            <StatusBadge status={task.status} resetAt={task.limitResetAt} />
           </span>
         </div>
       </ChatTop>

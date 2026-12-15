@@ -93,6 +93,7 @@ class Ticket {
     required this.updatedAt,
     this.releaseWeb,
     this.releaseApk,
+    this.limitWait,
   });
 
   /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
@@ -113,8 +114,11 @@ class Ticket {
     updatedAt: _when(d['updatedAt']),
     releaseWeb: _stage(d['release'] is Map ? (d['release'] as Map)['web'] : null),
     releaseApk: _stage(d['release'] is Map ? (d['release'] as Map)['apk'] : null),
+    limitWait: d['limitWait'] is Map ? _when((d['limitWait'] as Map)['at']) : null,
   );
 
+  /// Set by the server while Sarvi waits for the Claude limit reset: when it resumes.
+  final DateTime? limitWait;
   final String? releaseWeb;
   final String? releaseApk;
   final String id;

@@ -53,6 +53,13 @@ const dayFmt = memo((l) => new Intl.DateTimeFormat(l, { timeZone: IST, day: "2-d
 
 export const date = (d: Date | null | undefined) => (d ? dateFmt().format(d) : "—");
 export const dateTime = (d: Date | null | undefined) => (d ? `${dateTimeFmt().format(d)} IST` : "—");
+/** Reset time for "Waiting for limit reset · 10:10 pm" (IST, 12-hour; the day is added when it is not today). */
+export function limitTime(d: Date | null | undefined): string {
+  if (!d) return "";
+  const time = new Intl.DateTimeFormat("en-IN", { timeZone: IST, hour: "numeric", minute: "2-digit", hour12: true }).format(d).toLowerCase();
+  const sameDay = (a: Date, b: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: IST }).format(a) === new Intl.DateTimeFormat("en-CA", { timeZone: IST }).format(b);
+  return sameDay(d, new Date()) ? time : `${new Intl.DateTimeFormat("en-IN", { timeZone: IST, day: "numeric", month: "short" }).format(d)}, ${time}`;
+}
 /** Chart axis — "12 Oct" / "12 ऑक्टो". */
 export const dayLabel = (d: Date) => dayFmt().format(d);
 

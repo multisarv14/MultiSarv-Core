@@ -57,6 +57,8 @@ export interface Ticket {
   status: TicketStatus;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
   release: { web: ReleaseStage; apk: ReleaseStage };
+  /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
+  limitWait: Date | null;
   raisedBy: Person;
   assignedTo: Person | null;
   createdAt: Date | null;
@@ -102,6 +104,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
+  limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),

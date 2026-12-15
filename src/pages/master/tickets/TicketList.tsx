@@ -97,7 +97,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "raisedBy", header: t("tickets.col.raisedBy"), cell: (tk) => <PersonCell person={tk.raisedBy} />, hideSm: true, hideMd: true },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} /> },
-    { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} /> },
+    { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} /> },
     {
       key: "created",
       header: t("tickets.col.created"),
@@ -225,7 +225,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} release={tk.release} />
+                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">

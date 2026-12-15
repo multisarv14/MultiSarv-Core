@@ -12,7 +12,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, hasModule, loadAdmin, now, requireSuper, str, type AdminDoc } from "./shared.js";
+import { callable, db, FieldValue, fail, hasModule, loadAdmin, now, requireSuper, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
   client: { prefix: "CLT", module: "clientTickets", path: "/client-tickets", label: "Client ticket" },
@@ -540,10 +540,32 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
+  // "Waiting for limit reset · time": the ticket stays In Process (never Hold) and carries the reset time.
+  if (after.status === "waitingLimit" || before.status === "waitingLimit") {
+    await ref.update({ limitWait: after.status === "waitingLimit" ? { at: after.limitResetAt ?? null } : FieldValue.delete() });
+  }
   let to: Status | null = null;
   let headline: string;
   let text: string;
   switch (after.status) {
+    case "waitingLimit": {
+      const at = (after.limitResetAt?.toDate?.() as Date | undefined) ?? null;
+      const when = at ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(at).replace(/\b(am|pm)\b/i, (m) => m.toLowerCase()) + " IST" : "";
+      to = t.status === "hold" ? "inProcess" : null;
+      headline = "Sarvi Waiting for Limit Reset";
+      text = [
+        `⏳ Waiting for limit reset${when ? ` · ${when}` : ""}. The Claude usage limit was reached.`,
+        `Sarvi continues on the same branch (${after.branch ?? `ceo/${event.params.id}`}) from its last commit — retry ${after.limitWaits ?? 1} of 3. It stops at UAT; nothing is deployed and no APK is built without you.`,
+        link,
+      ].join("\n\n");
+      break;
+    }
+    case "working":
+      // Only the scheduler's restart after a limit wait; every other "working" is a normal run start.
+      if (before.status !== "waitingLimit") return;
+      headline = "Sarvi Resumed";
+      text = [`🤖 Resumed after limit reset (retry ${after.limitWaits ?? 1} of 3).`, link].join("\n\n");
+      break;
     case "preview":
       to = t.status === "inProcess" ? "uat" : null;
       headline = "Ticket Ready for UAT";
@@ -627,7 +649,7 @@ const TICKET_FOR_TASK: Record<string, Status | undefined> = {
   preview: "uat",
   deployed: "closed",
   failed: "hold",
-  waitingLimit: "hold",
+  waitingLimit: "inProcess",
 };
 
 /**
