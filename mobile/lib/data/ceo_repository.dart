@@ -93,7 +93,8 @@ class CeoTask {
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
-      createdAt = _when(d.data()?['createdAt']);
+      createdAt = _when(d.data()?['createdAt']),
+      updatedAt = _when(d.data()?['updatedAt']);
 
   final String id;
   final String command;
@@ -124,6 +125,7 @@ class CeoTask {
   final DateTime? apkAt;
   final bool? apkPending;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   /// Deployed and not released yet (old tasks without the flag: not released = no liveAt / apkAt). Same rule as web.
   bool get webReleasePending => status == 'deployed' && (webPending ?? liveAt == null);

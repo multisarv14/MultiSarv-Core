@@ -74,7 +74,7 @@ import { t, type MsgKey } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isSuper, useAdmin } from "@/context/session";
-import { KIND_META, useTickets } from "@/api/tickets";
+import { useTickets } from "@/api/tickets";
 import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
@@ -185,6 +185,55 @@ function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
   return null;
 }
 
+
+// ── Sarvi list sections (top to bottom). Each task is in ONE section only. ──
+type Section = "needs" | "pending" | "progress" | "recent";
+const SECTIONS: Section[] = ["needs", "pending", "progress", "recent"];
+const SECTION_KEY = "sarvi.listSections";
+const loadSections = (): Record<Section, boolean> => {
+  const def = { needs: true, pending: true, progress: true, recent: false };
+  try {
+    return { ...def, ...JSON.parse(localStorage.getItem(SECTION_KEY) ?? "{}") };
+  } catch {
+    return def;
+  }
+};
+
+/**
+ * Which section a task belongs to (null = none, e.g. rejected or a project-added chat), and which release
+ * buttons it needs. Closed tasks are never in "needs"; a deployed task with nothing left to release goes to "recent".
+ */
+function sectionOf(task: CeoTask, projects: CeoProject[]): { sec: Section | null; bucket: Bucket | null; web: boolean; apk: boolean } {
+  const bucket = bucketOf(task, projects);
+  const none = { bucket, web: false, apk: false };
+  if (task.kind !== "command") return { sec: null, ...none };
+  switch (task.status) {
+    case "failed":
+    case "needsProject":
+    case "preview":
+      return { sec: "needs", ...none };
+    case "routing":
+    case "working":
+    case "deploying":
+    case "releasing":
+    case "waitingLimit":
+      return { sec: "progress", ...none };
+    case "deployed": {
+      const p = projects.find((pr) => pr.id === task.projectId);
+      const web = !!p?.web && (task.webPending ?? !task.liveAt);
+      const apk = !!p?.mobile && (task.apkPending ?? !task.apkAt);
+      return web || apk ? { sec: "pending", bucket, web, apk } : { sec: "recent", ...none };
+    }
+    default:
+      return { sec: null, ...none };
+  }
+}
+
+/** Ticket title when known; else the first line of the prompt, cut short. */
+function shortTitle(task: CeoTask, titles: Map<string, string>): string {
+  const text = (task.ticketId && titles.get(task.ticketId)) || task.command.split("\n")[0].trim();
+  return text.length > 70 ? `${text.slice(0, 67)}…` : text;
+}
 
 function loadFilters(): { project: string } {
   try {
@@ -1122,17 +1171,21 @@ function ChatList({
 }) {
   const [view, setView] = useState<"active" | "done" | "discarded">("active");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [pendingOpen, setPendingOpen] = useState(true);
   const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
   const [releasing, setReleasing] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
-  const [expanded, setExpanded] = useState<Record<Group, boolean>>({ needs: true, working: true, done: false, discarded: false });
-  const [ticketsOpen, setTicketsOpen] = useState(true);
-  const navigate = useNavigate();
+  const [secOpen, setSecOpen] = useState(loadSections);
+  const toggleSec = (k: Section) =>
+    setSecOpen((o) => {
+      const next = { ...o, [k]: !o[k] };
+      localStorage.setItem(SECTION_KEY, JSON.stringify(next));
+      return next;
+    });
   const me = useAdmin();
-  const recent = useTickets("dev", !isSuper(me)).data?.slice(0, 5) ?? [];
+  // Short ticket titles for the rows (the task's own text is the whole prompt).
+  const ticketTitles = new Map((useTickets("dev", !isSuper(me)).data ?? []).map((tk) => [tk.id, tk.title]));
   const pickRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1167,20 +1220,19 @@ function ChatList({
   const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
   const shown = rows.filter((r) => inProject(r.task, filters.project) && matchesSearch(r.task));
 
-  // Deployed tasks whose web / APK release is still pending, per project. Each task is released on its own.
-  const pending = tasks
-    .filter((x) => x.status === "deployed" && inProject(x, filters.project))
-    .map((task) => {
-      const p = projects.find((pr) => pr.id === task.projectId);
-      return { task, web: !!p?.web && (task.webPending ?? !task.liveAt), apk: !!p?.mobile && (task.apkPending ?? !task.apkAt) };
-    })
-    .filter((x) => x.web || x.apk);
-  const byName = new Map<string, typeof pending>();
-  for (const x of pending) {
-    const name = projectName(projects, x.task.projectId) ?? t("ceo.f.noProject");
-    byName.set(name, [...(byName.get(name) ?? []), x]);
-  }
-  const pendingByProject = [...byName].sort((a, b) => a[0].localeCompare(b[0]));
+  // Each task lands in exactly ONE section (see sectionOf). Section counts are the lengths of what is listed.
+  const inSec = shown.map((r) => ({ ...r, ...sectionOf(r.task, projects) })).filter((r) => r.sec);
+  const bySec = (k: Section) => inSec.filter((r) => r.sec === k);
+  const secRows: Record<Section, typeof inSec> = {
+    needs: bySec("needs"),
+    pending: bySec("pending"),
+    progress: bySec("progress"),
+    recent: bySec("recent")
+      .sort((x, y) => (y.task.updatedAt?.getTime() ?? 0) - (x.task.updatedAt?.getTime() ?? 0))
+      .slice(0, 5),
+  };
+  const pendingName = (r: (typeof inSec)[number]) => projectName(projects, r.task.projectId) ?? t("ceo.f.noProject");
+  const pendingByProject = [...new Set(secRows.pending.map(pendingName))].sort((x, y) => x.localeCompare(y)).map((name) => [name, secRows.pending.filter((r) => pendingName(r) === name)] as const);
 
   const release = async (task: CeoTask, action: "live" | "apk") => {
     setReleasing(`${task.id}:${action}`);
@@ -1194,8 +1246,11 @@ function ChatList({
     }
   };
 
-  const renderRow = ({ task, bucket }: (typeof rows)[number]) => {
-    const act = rowAction(task, bucket);
+  const renderRow = ({ task, bucket, web, apk }: (typeof inSec)[number]) => {
+    // Pending-deploy rows show their own Web live / APK buttons, not the single "Make web live" action.
+    const act = web || apk ? null : rowAction(task, bucket);
+    const title = shortTitle(task, ticketTitles);
+    const btn = "h-6 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50";
     return (
       <li key={task.id} className="group relative flex items-center">
         <button
@@ -1203,11 +1258,11 @@ function ChatList({
           onClick={() => onSelect(task.id)}
           title={task.command}
         >
-          <p className="line-clamp-2 text-[13px] leading-snug break-words">{task.command}</p>
-          <p className="truncate text-[11px] leading-snug font-medium text-muted">
-            {task.ticketId && <span className="text-accent">{task.ticketId} · </span>}
-            {projectName(projects, task.projectId) ?? t("ceo.f.noProject")}
+          <p className="line-clamp-2 text-[13px] leading-snug break-words">
+            {task.ticketId && <span className="font-medium text-accent">{task.ticketId} · </span>}
+            {title}
           </p>
+          <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
             <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>{statusText(task.status)}</span>
@@ -1226,6 +1281,19 @@ function ChatList({
             >
               {t(act)}
             </button>
+          ) : web || apk ? (
+            <>
+              {web && (
+                <button type="button" disabled={!!releasing} onClick={() => setLiveTask(task)} className={btn}>
+                  {releasing === `${task.id}:live` ? "…" : t("ceo.pd.web")}
+                </button>
+              )}
+              {apk && (
+                <button type="button" disabled={!!releasing} onClick={() => release(task, "apk")} className={btn}>
+                  {releasing === `${task.id}:apk` ? "…" : t("ceo.pd.apk")}
+                </button>
+              )}
+            </>
           ) : bucket === "waiting" ? (
             <span className="text-[11px] whitespace-nowrap text-muted">{t("ceo.g.waitLimit")}</span>
           ) : null}
@@ -1345,115 +1413,55 @@ function ChatList({
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {recent.length > 0 && !q && view === "active" && (
-            <section className="mb-1.5 rounded-xl border border-border bg-surface-2/40 p-1.5">
-              <button
-                type="button"
-                aria-expanded={ticketsOpen}
-                onClick={() => setTicketsOpen((o) => !o)}
-                className="flex w-full items-center gap-1 px-1.5 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
-              >
-                {ticketsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                <span>{t("ceo.rt.title")}</span>
-                <span className="tabular-nums">{recent.length}</span>
-              </button>
-              {ticketsOpen && (
-                <ul className="space-y-0.5">
-                  {recent.map((tk) => (
-                    <li key={tk.id}>
-                      <button
-                        type="button"
-                        className="block w-full rounded-lg px-1.5 py-1 text-left hover:bg-surface"
-                        title={tk.title}
-                        onClick={() => navigate(`${KIND_META[tk.kind].path}/${tk.id}`)}
-                      >
-                        <p className="truncate text-xs">
-                          <span className="font-medium text-accent">{tk.id}</span> · {tk.title}
-                        </p>
-                        <p className="flex items-center gap-1 text-[11px] leading-snug">
-                          <span className={cn("size-1.5 shrink-0 rounded-full", DOT[ticketStatusTone(tk.status)])} />
-                          <span className={cn("truncate font-medium", TEXT[ticketStatusTone(tk.status)])}>{ticketStatusLabel(tk.status)}</span>
-                          <span className="shrink-0 text-muted">· {ago(tk.createdAt)}</span>
-                        </p>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
-          {pending.length > 0 && !q && view === "active" && (
-            <section className="mb-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-1.5">
-              <button
-                type="button"
-                aria-expanded={pendingOpen}
-                onClick={() => setPendingOpen((o) => !o)}
-                className="flex w-full items-center gap-1 px-1.5 py-1 text-left text-[11px] font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-400"
-              >
-                {pendingOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                <Rocket className="size-3.5" />
-                <span>{t("ceo.pd.title")}</span>
-                <span className="tabular-nums">{pending.length}</span>
-              </button>
-              {pendingOpen &&
-                pendingByProject.map(([name, list]) => {
-                  // One release ships every merged task of the project, so one button per project (not per task).
-                  const webTask = list.find((p) => p.web)?.task;
-                  const apkTask = list.find((p) => p.apk)?.task;
-                  const btn = "h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50";
-                  return (
-                    <div key={name} className="mt-1">
-                      <div className="flex items-center gap-1 px-1.5">
-                        <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">
-                          {name} <span className="tabular-nums text-muted">({list.length})</span>
-                        </p>
-                        {webTask && (
-                          <button type="button" disabled={!!releasing} onClick={() => setLiveTask(webTask)} className={btn}>
-                            {releasing === `${webTask.id}:live` ? "…" : t("ceo.pd.web")}
-                          </button>
-                        )}
-                        {apkTask && (
-                          <button type="button" disabled={!!releasing} onClick={() => release(apkTask, "apk")} className={btn}>
-                            {releasing === `${apkTask.id}:apk` ? "…" : t("ceo.pd.apk")}
-                          </button>
-                        )}
-                      </div>
-                      <ul className="space-y-0.5">
-                        {list.map((p) => (
-                          <li key={p.task.id} className="rounded-lg px-1.5 py-1 hover:bg-surface">
-                            <button type="button" className="block w-full truncate text-left text-xs" title={p.task.command} onClick={() => onSelect(p.task.id)}>
-                              {p.task.command}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })}
-            </section>
-          )}
-          {!shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
-          {GROUPS.filter((g) => q || (view === "active" ? g === "needs" || g === "working" : g === view)).map((g) => {
-            const items = shown.filter((r) => groupOf(r.bucket) === g);
-            if (!items.length) return null;
-            // A search always opens every group, so a match is never hidden in a collapsed one.
-            const open = expanded[g] || !!q || view !== "active";
-            return (
-              <section key={g} className="mb-1">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => setExpanded((e) => ({ ...e, [g]: !e[g] }))}
-                  className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
-                >
-                  {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                  <span className={cn(g === "needs" && "text-accent")}>{t(`ceo.g.${g}` as MsgKey)}</span>
-                  <span className="tabular-nums">{items.length}</span>
-                </button>
-                {open && <ul className="space-y-0.5">{items.map(renderRow)}</ul>}
-              </section>
-            );
-          })}
+          {view !== "active" && !shown.length && <p className="px-2 py-3 text-xs text-muted">{t("ceo.f.noMatch")}</p>}
+          {view === "active"
+            ? SECTIONS.map((k) => {
+                const items = secRows[k];
+                // A search opens every section, so a match is never hidden in a collapsed one.
+                const open = secOpen[k] || !!q;
+                return (
+                  <section key={k} className="mb-1">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => toggleSec(k)}
+                      className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
+                    >
+                      {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                      {k === "pending" && <Rocket className="size-3.5" />}
+                      <span className={cn(k === "needs" && items.length > 0 && "text-accent")}>{t(`ceo.sec.${k}` as MsgKey)}</span>
+                      <span className="tabular-nums">{items.length}</span>
+                    </button>
+                    {open &&
+                      (!items.length ? (
+                        <p className="px-2.5 py-1.5 text-xs text-muted">{t("ceo.sec.empty")}</p>
+                      ) : k === "pending" ? (
+                        pendingByProject.map(([name, list]) => (
+                          <div key={name} className="mt-0.5">
+                            <p className="px-2.5 text-[11px] font-semibold text-fg">
+                              {name} <span className="tabular-nums text-muted">({list.length})</span>
+                            </p>
+                            <ul className="space-y-0.5">{list.map(renderRow)}</ul>
+                          </div>
+                        ))
+                      ) : (
+                        <ul className="space-y-0.5">{items.map(renderRow)}</ul>
+                      ))}
+                  </section>
+                );
+              })
+            : GROUPS.filter((g) => g === view).map((g) => {
+                const items = shown.map((r) => ({ ...r, ...sectionOf(r.task, projects), web: false, apk: false })).filter((r) => groupOf(r.bucket) === g);
+                if (!items.length) return null;
+                return (
+                  <section key={g} className="mb-1">
+                    <p className="px-2 py-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                      {t(`ceo.g.${g}` as MsgKey)} <span className="tabular-nums">{items.length}</span>
+                    </p>
+                    <ul className="space-y-0.5">{items.map(renderRow)}</ul>
+                  </section>
+                );
+              })}
           {canMore && (
             <div className="p-1">
               <Button size="sm" variant="ghost" className="w-full" onClick={onMore}>

@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:mime/mime.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -130,16 +131,6 @@ String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
   _ => null,
 };
 
-/// Chat list groups, in display order — what the CEO must do.
-const _groups = [('needs', 'NEEDS YOU'), ('working', 'WORKING'), ('done', 'DONE'), ('discarded', 'DISCARDED')];
-
-String _groupOf(String? b) => switch (b) {
-  'attention' || 'preview' || 'webNotLive' => 'needs',
-  'working' || 'waiting' => 'working',
-  'rejected' => 'discarded',
-  _ => 'done',
-};
-
 /// The one action shown on the right of a row (it opens the chat, where the action lives).
 String? _rowAction(CeoTask t, String? b) => switch (b) {
   'preview' => 'Review',
@@ -147,6 +138,37 @@ String? _rowAction(CeoTask t, String? b) => switch (b) {
   'attention' => t.status == 'needsProject' ? 'Choose project' : 'Fix error',
   _ => null,
 };
+
+/// List sections, top to bottom — same as the web Sarvi list. Each task is in ONE section only.
+/// `discarded` stays at the bottom (collapsed) so rejected chats can still be opened.
+const _sections = [('needs', 'NEEDS YOU'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT'), ('discarded', 'DISCARDED')];
+const _sectionsKey = 'sarvi.listSections';
+
+/// Section of a task (null = none, e.g. a project-added chat) and the release buttons it needs.
+/// Closed tasks are never in `needs`; a deployed task with nothing left to release goes to `recent`.
+({String? sec, bool web, bool apk}) _sectionOf(CeoTask t, List<CeoProject> ps) {
+  if (t.status == 'rejected') return (sec: 'discarded', web: false, apk: false);
+  if (t.kind != 'command') return (sec: null, web: false, apk: false);
+  switch (t.status) {
+    case 'failed' || 'needsProject' || 'preview':
+      return (sec: 'needs', web: false, apk: false);
+    case 'routing' || 'working' || 'deploying' || 'releasing' || 'waitingLimit':
+      return (sec: 'progress', web: false, apk: false);
+    case 'deployed':
+      final p = ps.where((p) => p.id == t.projectId).firstOrNull;
+      final web = p?.web == true && t.webReleasePending;
+      final apk = p?.mobile == true && t.apkReleasePending;
+      return (sec: web || apk ? 'pending' : 'recent', web: web, apk: apk);
+    default:
+      return (sec: null, web: false, apk: false);
+  }
+}
+
+/// Short row title: the first line of the prompt, cut short (the whole prompt is too long for a list).
+String _shortTitle(CeoTask t) {
+  final s = t.command.split('\n').first.trim();
+  return s.length > 70 ? '${s.substring(0, 67)}…' : s;
+}
 
 const _noProject = '__none';
 
@@ -165,8 +187,27 @@ class _ChatList extends StatefulWidget {
 class _ChatListState extends State<_ChatList> {
   String _project = '';
   String _q = '';
-  // DONE and DISCARDED start collapsed.
-  final Map<String, bool> _open = {'needs': true, 'working': true, 'done': false, 'discarded': false};
+  // RECENT and DISCARDED start collapsed; what the CEO collapses is remembered.
+  final Map<String, bool> _open = {'needs': true, 'pending': true, 'progress': true, 'recent': false, 'discarded': false};
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      final saved = p.getStringList(_sectionsKey);
+      if (saved == null || !mounted) return;
+      setState(() {
+        for (final k in _open.keys) {
+          _open[k] = saved.contains(k);
+        }
+      });
+    });
+  }
+
+  void _toggle(String key) {
+    setState(() => _open[key] = !(_open[key] ?? false));
+    SharedPreferences.getInstance().then((p) => p.setStringList(_sectionsKey, [for (final e in _open.entries) if (e.value) e.key]));
+  }
 
   List<CeoProject> get projects => widget.projects;
   String? get selected => widget.selected;
@@ -234,7 +275,7 @@ class _ChatListState extends State<_ChatList> {
   }
 
   Widget _groupHeader(String key, String label, int n, bool open) => InkWell(
-    onTap: () => setState(() => _open[key] = !(_open[key] ?? false)),
+    onTap: () => _toggle(key),
     child: Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: Row(
@@ -249,9 +290,15 @@ class _ChatListState extends State<_ChatList> {
     ),
   );
 
-  Widget _row(CeoTask x, String? bucket) {
+  Widget _row(CeoTask x, String? bucket, {bool web = false, bool apk = false}) {
     final on = x.id == selected;
-    final action = _rowAction(x, bucket);
+    // Pending-deploy rows show their own Web live / APK buttons, not the single "Make web live" action.
+    final action = web || apk ? null : _rowAction(x, bucket);
+    Widget relBtn(String label, String act) => TextButton(
+      style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      onPressed: _releasing != null ? null : () => _release(x, act),
+      child: Text(_releasing == '${x.id}:$act' ? '…' : label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+    );
     final cs = Theme.of(context).colorScheme;
     final danger = bucket == 'attention';
     return Material(
@@ -268,7 +315,7 @@ class _ChatListState extends State<_ChatList> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(x.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                    Text('${x.ticketId != null ? '${x.ticketId} · ' : ''}${_shortTitle(x)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
                     const SizedBox(height: 2),
                     Row(
                       children: [
@@ -280,7 +327,7 @@ class _ChatListState extends State<_ChatList> {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '${x.ticketId != null ? '${x.ticketId} · ' : ''}${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
+                            '${ceoStatusText(x.status)} · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11, color: Wa.muted(context)),
@@ -301,7 +348,10 @@ class _ChatListState extends State<_ChatList> {
                   ),
                   child: Text(action, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: danger ? Colors.red : cs.primary)),
                 )
-              else if (bucket == 'waiting')
+              else if (web || apk) ...[
+                if (web) relBtn('Web live', 'live'),
+                if (apk) relBtn('APK', 'apk'),
+              ] else if (bucket == 'waiting')
                 Text('Waiting for reset', style: TextStyle(fontSize: 11, color: Wa.muted(context))),
             ],
           ),
@@ -341,55 +391,24 @@ class _ChatListState extends State<_ChatList> {
     }
   }
 
-  /// "Release pending": deployed tasks not yet live, grouped by project, one button per project.
-  List<Widget> _pendingSection(List<CeoTask> all) {
-    final byProject = <String, List<CeoTask>>{};
-    for (final t in all) {
-      final p = projects.where((p) => p.id == t.projectId).firstOrNull;
-      if (p == null || !_inProject(t, _project)) continue;
-      if ((p.web && t.webReleasePending) || (p.mobile && t.apkReleasePending)) (byProject[p.id] ??= []).add(t);
+  /// One section's body: "Nothing here" when empty; PENDING DEPLOY rows are grouped by project.
+  List<Widget> _sectionBody(String key, List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> items) {
+    if (items.isEmpty) {
+      return [Padding(padding: const EdgeInsets.fromLTRB(14, 4, 12, 8), child: Text('Nothing here', style: TextStyle(fontSize: 12, color: Wa.muted(context))))];
     }
-    if (byProject.isEmpty) return const [];
-    final ids = byProject.keys.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()));
+    if (key != 'pending') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
+    final names = {for (final r in items) _projectName(projects, r.task.projectId)}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-        child: Text('RELEASE PENDING', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6, color: Colors.green.shade700)),
-      ),
-      for (final id in ids) ...() {
-        final list = byProject[id]!;
-        final p = projects.firstWhere((p) => p.id == id);
-        final webTask = p.web ? list.where((t) => t.webReleasePending).firstOrNull : null;
-        final apkTask = p.mobile ? list.where((t) => t.apkReleasePending).firstOrNull : null;
-        return <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
-            child: Row(
-              children: [
-                Expanded(child: Text('${p.name} (${list.length})', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-                if (webTask != null)
-                  TextButton(
-                    onPressed: _releasing != null ? null : () => _release(webTask, 'live'),
-                    child: Text(_releasing == '${webTask.id}:live' ? '…' : 'Web live'),
-                  ),
-                if (apkTask != null)
-                  TextButton(
-                    onPressed: _releasing != null ? null : () => _release(apkTask, 'apk'),
-                    child: Text(_releasing == '${apkTask.id}:apk' ? '…' : 'APK'),
-                  ),
-              ],
-            ),
+      for (final n in names) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
+          child: Text(
+            '${n.isEmpty ? 'No project' : n} (${items.where((r) => _projectName(projects, r.task.projectId) == n).length})',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           ),
-          for (final t in list)
-            InkWell(
-              onTap: () => onSelect(t.id),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
-                child: Text(t.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
-              ),
-            ),
-        ];
-      }(),
+        ),
+        for (final r in items.where((r) => _projectName(projects, r.task.projectId) == n)) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk),
+      ],
     ];
   }
 
@@ -475,14 +494,16 @@ class _ChatListState extends State<_ChatList> {
               : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   children: [
-                    if (!searching) ..._pendingSection(all ?? const <CeoTask>[]),
-                    for (final g in _groups)
+                    for (final g in _sections)
                       ...() {
-                        final items = [for (final r in shown) if (_groupOf(r.bucket) == g.$1) r];
-                        if (items.isEmpty) return <Widget>[];
-                        // A search opens every group, so a match is never hidden in a collapsed one.
+                        var items = [for (final r in shown) (task: r.task, info: _sectionOf(r.task, projects))].where((r) => r.info.sec == g.$1).toList();
+                        if (g.$1 == 'recent') {
+                          items.sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
+                          items = items.take(5).toList();
+                        }
+                        // A search opens every section, so a match is never hidden in a collapsed one.
                         final open = (_open[g.$1] ?? false) || searching;
-                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) for (final r in items) _row(r.task, r.bucket)];
+                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
                       }(),
                   ],
                 ),

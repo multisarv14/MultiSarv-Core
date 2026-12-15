@@ -466,7 +466,8 @@ async function approve(ctx: Ctx) {
   const ran = await deployBackend(p, dir, files, ctx.log);
   // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
-  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when));
+  // The runner itself, CI config and docs are not part of the web app, so they never make "Web live" pending.
+  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
   const webPending = ctx.task.webPending === true || (!!p.web && files.some((f) => !inMobile(f) && !isBackend(f)));
   const apkPending = ctx.task.apkPending === true || (!!p.mobile && files.some(inMobile));
   const head = (await run("git rev-parse --short HEAD", dir)).trim();
