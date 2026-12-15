@@ -469,11 +469,11 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
     return true;
   }
   // No task, or the last one ended (discarded / deployed): the comment starts a new Sarvi task.
-  if (ceoEnded(task) && !(task && task.status === "failed")) {
+  if (ceoEnded(task) && !(task && ["failed", "done"].includes(String(task.status)))) {
     await startCeo(ref, by, ask.slice(0, 4000));
     return true;
   }
-  if (!task || ceoBusy(task) || !["preview", "failed"].includes(String(task.status))) {
+  if (!task || ceoBusy(task) || !["preview", "failed", "done"].includes(String(task.status))) {
     // Not actionable right now, but the Sarvi chat screen must still show what was said on the ticket.
     if (task) await db.collection("ceoTasks").doc(task.id).collection("events").add({ role: "you", text: ask.slice(0, 4000), byName: by.name, at: now() });
     if (task && ceoBusy(task)) {
@@ -580,6 +580,20 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         .join("\n\n");
       break;
     }
+    case "done":
+      // Sarvi replied without changing code (an answer, a check or a plan) — not a failure. The CEO reads it in UAT.
+      if (before.status !== "working") return;
+      to = t.status === "inProcess" || t.status === "hold" ? "uat" : null;
+      headline = "Sarvi Replied";
+      text = [
+        "🤖 Sarvi replied (no code change).",
+        last("ceo").slice(0, 3000),
+        "Read it, then: close the ticket if this answers it · or comment what to do next (Sarvi continues here).",
+        link,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      break;
     case "rejected":
       headline = "Sarvi Work Discarded";
       text = "🗑 Sarvi's work discarded (its branch was deleted).";
@@ -601,7 +615,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     line: `Sarvi:${text.split("\n")[0]}`,
     extra: typeof after.createdBy === "string" ? [after.createdBy] : [],
   });
-  if (after.status === "preview" || after.status === "failed") await runQueued(ref, event.params.id);
+  if (after.status === "preview" || after.status === "failed" || after.status === "done") await runQueued(ref, event.params.id);
 });
 
 /** Ticket status each Sarvi task status must show (same table as `CEO_TICKET_STATUS` in src/api/ceo.ts). */

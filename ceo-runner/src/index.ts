@@ -413,7 +413,9 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   await saveTaskBranch(p, dir, ctx.id);
   const stat = (await diffStat(p, dir)).trim();
   if (!stat) {
-    await ctx.set({ status: "failed", progress: null });
+    // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
+    // Pahile he "failed" hota, mhanun pratyek uttar ticket var "Hold / Fix error" dakhavat hota.
+    await ctx.set({ status: "done", progress: null });
     await ctx.say("ceo", `${res.text}\n\n(Code madhe kahich badal nahit.)`);
     return;
   }

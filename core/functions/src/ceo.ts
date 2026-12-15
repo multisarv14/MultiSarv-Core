@@ -40,7 +40,8 @@ const choice = <T extends string>(v: unknown, list: readonly T[]): T | null => (
 /** Konti action kontya status madhun chalte (runner pan hech tapasto). */
 export const ALLOWED: Record<Action, CeoStatus[]> = {
   pick: ["needsProject"],
-  changes: ["preview", "failed", "deployed"],
+  /** `done` — Sarvi replied without code changes; a follow-up continues the same task (same branch / session). */
+  changes: ["preview", "failed", "deployed", "done"],
   approve: ["preview"],
   reject: ["needsProject", "preview", "failed"],
   apk: ["deployed"],

@@ -80,7 +80,7 @@ export const ceoMsgs = defineMessages({
   "ceo.status.rejected": { en: "Discarded", hi: "रद्द", mr: "रद्द", gu: "રદ" },
   "ceo.status.failed": { en: "Needs attention", hi: "ध्यान दें", mr: "लक्ष द्या", gu: "ધ્યાન આપો" },
 
-  "ceo.status.done": { en: "Project added", hi: "प्रोजेक्ट जुड़ा", mr: "प्रोजेक्ट जोडला", gu: "પ્રોજેક્ટ ઉમેરાયો" },
+  "ceo.status.done": { en: "Done", hi: "पूरा", mr: "पूर्ण", gu: "પૂર્ણ" },
   "ceo.needKey": {
     en: "Add a Claude API key or subscription token to start — every command runs in the cloud with it.",
     hi: "शुरू करने के लिए Claude API key या subscription token जोड़ें — हर कमांड उसी से क्लाउड में चलता है।",

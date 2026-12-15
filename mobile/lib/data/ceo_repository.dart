@@ -46,7 +46,7 @@ const ceoStatusLabel = {
   'rejected': 'Discarded',
   'failed': 'Needs attention',
   'waitingLimit': 'Waiting for limit reset',
-  'done': 'Project added',
+  'done': 'Done',
 };
 
 DateTime? _when(Object? v) => v is Timestamp ? v.toDate() : null;
