@@ -1724,6 +1724,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   };
 
   const canChange = !busy && ["preview", "approved", "failed", "deployed"].includes(task.status);
+  // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
+  const deployHold = (events ?? []).findLast((e) => e.error)?.text?.includes("Not deployed — Hold") === true;
 
   // Run finished → send the queued message once.
   useEffect(() => {
@@ -1943,6 +1945,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   {t("ceo.reject")}
                 </Button>
               </>
+            )}
+            {task.status === "failed" && deployHold && !busy && (
+              <Button variant="success" icon={<Rocket className="size-4" />} loading={acting === "retryDeploy"} onClick={() => act("retryDeploy")}>
+                {t("ceo.retryDeploy")}
+              </Button>
             )}
             {task.status === "failed" && (
               <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>

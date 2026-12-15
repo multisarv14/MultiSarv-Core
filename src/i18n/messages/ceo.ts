@@ -56,6 +56,7 @@ export const ceoMsgs = defineMessages({
   "ceo.sec.ready": { en: "Ready to deploy", hi: "Ready to deploy", mr: "Ready to deploy", gu: "Ready to deploy" },
   "ceo.changes": { en: "Ask for changes", hi: "बदलाव माँगें", mr: "बदल सांगा", gu: "ફેરફાર કહો" },
   "ceo.changesPlaceholder": { en: "What else should change?", hi: "और क्या बदलना है?", mr: "अजून काय बदलायचे?", gu: "બીજું શું બદલવું?" },
+  "ceo.retryDeploy": { en: "Retry deploy", hi: "Retry deploy", mr: "Retry deploy", gu: "Retry deploy" },
   "ceo.reject": { en: "Discard", hi: "रद्द करें", mr: "रद्द करा", gu: "રદ કરો" },
   "ceo.rejectBody": {
     en: "The branch and all its changes will be deleted. Nothing is deployed.",
