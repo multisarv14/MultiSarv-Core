@@ -96,16 +96,30 @@ export async function buildApk(p: Project, dir: string, taskId: string, kind: "p
   return `https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o/${encodeURIComponent(dest)}?alt=media&token=${token}`;
 }
 
-/** Approve nantar — badallelya files nusar backend deploy. Kay chalavla te parat. */
-export async function deployBackend(p: Project, dir: string, files: string[], log: Log): Promise<string[]> {
+/**
+ * Approve nantar — badallelya files nusar backend deploy. Kay chalavla te parat.
+ *
+ * `holdRules` (DEV-000168): the rules part of each command (`firestore:rules`, `storage`) is NOT published now; it is
+ * returned in `held` and goes live with "Web live", together with the website that matches it. The rest of the command
+ * (functions, and Firestore indexes, which only add and never break the live website) still runs now.
+ * Every command that publishes `firestore:rules` also publishes `firestore:indexes`.
+ */
+export async function deployBackend(p: Project, dir: string, files: string[], log: Log, holdRules = false): Promise<{ ran: string[]; held: string[] }> {
   const ran: string[] = [];
-  for (const d of p.deploy ?? []) {
-    if (!files.some((f) => f.startsWith(d.when))) continue;
-    log(`🚀 ${d.run}`);
-    await run(d.run, dir);
-    ran.push(d.run);
+  const held: string[] = [];
+  for (const d of matchingDeploys(p, files)) {
+    const cmd = withIndexes(d.run);
+    const { now, later } = holdRules ? splitRules(cmd) : { now: cmd, later: null };
+    if (later) {
+      log(`⏸ held until Web live: ${later}`);
+      held.push(later);
+    }
+    if (!now) continue;
+    log(`🚀 ${now}`);
+    await run(now, dir);
+    ran.push(now);
   }
-  return ran;
+  return { ran, held };
 }
 
 // ── Safe deploy (DEV-000168) ─────────────────────────────────────────
@@ -225,9 +239,10 @@ const norm = (s: string) => s.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").tr
 /**
  * "Drift": the Firestore rules in the production branch are NOT what is live — e.g. rules rolled back by hand in the
  * Firebase console (DEV-000167, 16 Dec 2026). Any later backend deploy from the branch would silently publish the
- * branch's rules again. Returns the deploy commands affected (empty = no drift or unknown).
+ * branch's rules again. `ref` = the production branch as it was BEFORE this deploy's merge (so the merge's own
+ * rules change is not counted). Returns the affected rules files (empty = no drift, or unknown).
  */
-export async function rulesDrift(p: Project, dir: string, log: Log): Promise<{ project: string; file: string }[]> {
+export async function rulesDrift(p: Project, dir: string, ref: string, log: Log): Promise<{ project: string; file: string }[]> {
   const out: { project: string; file: string }[] = [];
   for (const d of p.deploy ?? []) {
     if (!publishesRules(d.run)) continue;
@@ -235,19 +250,60 @@ export async function rulesDrift(p: Project, dir: string, log: Log): Promise<{ p
     if (only && !only.some((o) => o === "firestore" || o === "firestore:rules")) continue;
     const project = cmdProject(d.run);
     const sub = cmdDir(d.run);
-    const cfgFile = path.join(dir, sub, "firebase.json");
-    if (!project || !fs.existsSync(cfgFile)) continue;
-    const cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8")) as { firestore?: { rules?: string } | unknown[] };
+    const show = async (rel: string) => {
+      const r = await sh(`git show ${q(`${ref}:${path.posix.join(sub === "." ? "" : sub, rel)}`)}`, dir);
+      return r.code === 0 ? r.out : null;
+    };
+    const cfgText = project ? await show("firebase.json") : null;
+    if (!project || cfgText === null) continue;
+    const cfg = JSON.parse(cfgText) as { firestore?: { rules?: string } | unknown[] };
     const rulesRel = !Array.isArray(cfg.firestore) ? cfg.firestore?.rules : undefined;
     if (!rulesRel) continue;
-    const local = path.join(dir, sub, rulesRel);
-    if (!fs.existsSync(local)) continue;
+    const local = await show(rulesRel);
+    if (local === null) continue;
     const live = await liveFirestoreRules(project);
     if (live === null) {
       log(`⚠ could not read live Firestore rules of ${project} — drift check skipped`);
       continue;
     }
-    if (norm(live) !== norm(fs.readFileSync(local, "utf8"))) out.push({ project, file: path.posix.join(sub, rulesRel) });
+    if (norm(live) !== norm(local)) out.push({ project, file: path.posix.join(sub, rulesRel) });
   }
   return out;
+}
+
+const RULE_TARGET = (o: string) => o === "firestore:rules" || o === "storage" || o.startsWith("storage:");
+
+/**
+ * Split a deploy command into what can go now (functions, indexes, hosting of other things) and the rules part that
+ * must wait for the website. A command without `--only` deploys everything, so all of it waits.
+ */
+export function splitRules(cmd: string): { now: string | null; later: string | null } {
+  if (!publishesRules(cmd)) return { now: cmd, later: null };
+  const only = onlyList(cmd);
+  if (!only) return { now: null, later: cmd };
+  // `firestore` = rules + indexes: indexes now, rules later.
+  const expanded = only.flatMap((o) => (o === "firestore" ? ["firestore:rules", "firestore:indexes"] : [o]));
+  const later = expanded.filter(RULE_TARGET);
+  const now = expanded.filter((o) => !RULE_TARGET(o));
+  return { now: now.length ? withOnly(cmd, now) : null, later: later.length ? withOnly(cmd, later) : null };
+}
+
+/**
+ * Firestore indexes of every rules-publishing deploy command — run by "Web live" before the website goes out, so a
+ * new screen never meets "A Firestore index is needed". Adding indexes never breaks the live website.
+ */
+export function indexCommands(p: Project, dir: string): string[] {
+  const out: string[] = [];
+  for (const d of p.deploy ?? []) {
+    if (!publishesRules(d.run)) continue;
+    const only = onlyList(d.run);
+    if (only && !only.some((o) => o === "firestore" || o.startsWith("firestore:"))) continue;
+    const project = cmdProject(d.run);
+    const cfgFile = path.join(dir, cmdDir(d.run), "firebase.json");
+    if (!project || !fs.existsSync(cfgFile)) continue;
+    const cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8")) as { firestore?: { indexes?: string } | unknown[] };
+    if (Array.isArray(cfg.firestore) || !cfg.firestore?.indexes) continue;
+    out.push(`cd ${q(cmdDir(d.run))} && firebase deploy --only firestore:indexes --project ${q(project)} --non-interactive`);
+  }
+  return [...new Set(out)];
 }
