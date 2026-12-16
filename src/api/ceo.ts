@@ -108,6 +108,10 @@ export interface CeoTask {
   apkPending: boolean | null;
   /** When the runner merged it (used to tell old tasks that a later release already shipped). */
   deployedAt: Date | null;
+  /** Manual steps Sarvi listed at preview; "Deploy approved" asks the CEO to confirm them (DEV-000168). */
+  manualSteps: string[];
+  /** Rules deploy commands held back at "Deploy" — "Web live" publishes them with the website (DEV-000168). */
+  heldDeploy: string[];
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -136,6 +140,7 @@ export interface CeoEvent {
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
 
 const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
@@ -158,6 +163,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   webPending: typeof d.webPending === "boolean" ? d.webPending : null,
   apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
   deployedAt: toDate(d.deployedAt),
+  manualSteps: strList(d.manualSteps),
+  heldDeploy: strList(d.heldDeploy),
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
@@ -382,7 +389,9 @@ export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: str
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
-export const ceoDeployApproved = (projectId: string) => callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId });
+/** `confirmSteps`: the CEO saw and confirmed the batch's manual steps (required when any task has them). */
+export const ceoDeployApproved = (projectId: string, confirmSteps = false) =>
+  callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId, ...(confirmSteps && { confirmSteps: true }) });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {
