@@ -13,7 +13,7 @@ import '../projects/projects_view.dart';
 import '../tickets/ticket_detail_view.dart';
 import '../tickets/tickets_view.dart';
 
-/// After login — bottom tabs: Home, (Sarvi), Projects, Tickets (Dev / Client), Chats. Account opens from the avatar.
+/// After login — bottom tabs: Home, Chats, (Sarvi), Tickets (Dev / Client), Projects. Account opens from the avatar.
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
 
@@ -46,17 +46,17 @@ class _HomeViewState extends State<HomeView> {
     super.dispose();
   }
 
-  // Same names and order as the web menu: Home, Sarvi, Projects, Tickets. Chats comes last.
+  // Order: Home, Chats, (Sarvi), Tickets, Projects. Indexes match tabHome/tabChats/tabTickets/tabProjects in locator.dart.
   static const _tabs = [
     (Icons.home_outlined, Icons.home_rounded, 'Home'),
-    (Icons.folder_copy_outlined, Icons.folder_copy_rounded, 'Projects'),
-    (Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, 'Tickets'),
     (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chats'),
+    (Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, 'Tickets'),
+    (Icons.folder_copy_outlined, Icons.folder_copy_rounded, 'Projects'),
   ];
 
-  /// Sarvi button sits right after Home — super admin only, same as the Sarvi entry in Profile.
+  /// Sarvi button sits in the centre, after Home and Chats — super admin only.
   /// One tap = a new, empty Sarvi chat.
-  static const _sarviSlot = 1;
+  static const _sarviSlot = 2;
 
   void _openSarvi() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView()));
 
@@ -67,7 +67,7 @@ class _HomeViewState extends State<HomeView> {
       valueListenable: homeTab,
       builder: (context, tab, _) => Scaffold(
         // Sagle tabs jivant (chat stream, tickets list scroll) — WhatsApp sarkha.
-        body: IndexedStack(index: tab, children: const [DashboardView(), ProjectsView(), TicketsView(), ChatsView()]),
+        body: IndexedStack(index: tab, children: const [DashboardView(), ChatsView(), TicketsView(), ProjectsView()]),
         bottomNavigationBar: NavigationBar(
           selectedIndex: sarvi && tab >= _sarviSlot ? tab + 1 : tab,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,

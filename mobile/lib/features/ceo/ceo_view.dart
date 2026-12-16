@@ -66,7 +66,7 @@ class _CeoViewState extends State<CeoView> {
       backgroundColor: Wa.bg(context),
       appBar: AppBar(
         titleSpacing: 0,
-        // Back arrow first (returns to the previous screen / tab), then the chats menu. System back closes the drawer
+        // Back arrow first (returns to the previous screen / tab), then New chat; the chats menu is on the right (end drawer). System back closes the drawer
         // first (Scaffold does that itself), otherwise it leaves this screen.
         automaticallyImplyLeading: false,
         leadingWidth: Sp.touch * 2 + Sp.sm,
@@ -74,7 +74,7 @@ class _CeoViewState extends State<CeoView> {
           children: [
             const SizedBox(width: Sp.xs),
             IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.of(context).maybePop()),
-            Builder(builder: (c) => IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu_rounded), onPressed: () => Scaffold.of(c).openDrawer())),
+            IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null)),
           ],
         ),
         title: Text(
@@ -83,9 +83,9 @@ class _CeoViewState extends State<CeoView> {
           overflow: TextOverflow.ellipsis,
           style: Ty.screenTitle.copyWith(color: Wa.text(context)),
         ),
-        actions: [IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null))],
+        actions: [Builder(builder: (c) => IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu_rounded), onPressed: () => Scaffold.of(c).openEndDrawer()))],
       ),
-      drawer: Drawer(
+      endDrawer: Drawer(
         backgroundColor: Wa.bg(context),
         child: SafeArea(
           child: Builder(
