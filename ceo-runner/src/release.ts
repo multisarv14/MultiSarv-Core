@@ -39,8 +39,26 @@ async function withHosting<T>(p: Project, dir: string, fn: () => Promise<T>): Pr
   }
 }
 
+/**
+ * A web build without its `.env` file (Firebase web config) compiles fine but shows a blank page
+ * (`auth/invalid-api-key`). Stop before any hosting deploy when such a `copy` file is missing, so a
+ * blank site never reaches preview or live. Other `copy` files (keystore etc.) are not checked here.
+ */
+export function requireEnvFiles(p: Project, dir: string) {
+  const missing = (p.copy ?? []).filter((rel) => /(^|\/)\.env(\.|$)/.test(rel) && !fs.existsSync(path.join(dir, rel)));
+  if (!missing.length) return;
+  throw new Error(
+    [
+      `${p.name}: ${missing.join(", ")} is missing, so the web build has no Firebase config and would show a blank page.`,
+      `Upload it to Secret Manager, then run this again:`,
+      ...missing.map((rel) => `  npm run upload-file -- ${p.id} ${rel}`),
+    ].join("\n"),
+  );
+}
+
 export async function webPreview(p: Project, dir: string, taskId: string, log: Log): Promise<string> {
   const web = p.web!;
+  requireEnvFiles(p, dir);
   const channel = `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
@@ -55,6 +73,7 @@ export async function webPreview(p: Project, dir: string, taskId: string, log: L
 /** Web live — production hosting. */
 export async function webLive(p: Project, dir: string, log: Log) {
   const web = p.web!;
+  requireEnvFiles(p, dir);
   log("🚀 hosting deploy");
   await withHosting(p, dir, () => run(`firebase deploy --only ${q(web.only ? `hosting:${web.only}` : "hosting")} --project ${q(web.firebaseProject)}`, dir));
 }
