@@ -14,7 +14,7 @@
     "web": { "firebaseProject": "noai-17bdc" },
     "mobile": { "dir": "mobile" },
     "deploy": [
-      { "when": "core/", "run": "cd core && firebase deploy --only functions,firestore:rules,storage --project multisarv-core" }
+      { "when": "core/", "run": "cd core && firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project multisarv-core" }
     ]
   },
   {
