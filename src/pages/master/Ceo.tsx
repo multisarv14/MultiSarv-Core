@@ -1003,7 +1003,7 @@ function ChatInput({
           }}
           className="block max-h-[220px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-0.5 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
         />
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 px-2 pb-1.5">
+        <div className="flex min-w-0 flex-nowrap items-center gap-1 px-2 pb-1.5">
           <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
           <button
             type="button"

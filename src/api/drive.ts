@@ -145,24 +145,34 @@ export async function uploadDriveVersion(item: DriveItem, file: File) {
 /** "Save to SarvDrive" for a Storage attachment (Corporate / Ticket / Chat). Lands in the "From Core" folder. */
 export const saveToDrive = (path: string, name?: string) => callCore<{ id: string; folderId: string }>("driveImport", { path, name });
 
-const LOAD_LIMIT_MS = 20_000;
+const LOAD_LIMIT_MS = 10_000;
+const RETRY_LIMIT_MS = 6_000;
 
 /**
- * Storage object → Blob, with a hard time limit. If the bucket does not answer this web address (a browser
- * CORS block looks like a request that never ends: the Storage SDK keeps retrying for ~2 minutes), the user gets
- * an error after 20 seconds instead of a spinner that never stops.
+ * Storage object → Blob, with a hard time limit (DEV-000166).
+ * The file bytes come straight from the Storage bucket, so the bucket must allow this web address (CORS). When it
+ * does not, the browser blocks every answer and the Storage SDK keeps retrying for minutes, which looked like a
+ * spinner that never stops. Now retries stop after 6 seconds and the user sees a clear error after 10 at most.
+ * The real fix is the bucket CORS setting in `core/storage.cors.json` (applied by hand, see that file's notes in the PR).
  */
 async function loadStorageBlob(path: string): Promise<Blob> {
   const { storage, ref, getBlob } = await storageFor();
   const s = storage as unknown as { maxOperationRetryTime: number; maxDownloadRetryTime?: number };
-  s.maxOperationRetryTime = LOAD_LIMIT_MS;
-  s.maxDownloadRetryTime = LOAD_LIMIT_MS;
+  s.maxOperationRetryTime = RETRY_LIMIT_MS;
+  s.maxDownloadRetryTime = RETRY_LIMIT_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(t("drive.loadFailed"))), LOAD_LIMIT_MS);
   });
   try {
-    return await Promise.race([getBlob(ref(storage, path)), limit]);
+    return await Promise.race([
+      getBlob(ref(storage, path)).catch((e: { code?: string }) => {
+        // A blocked (CORS) or dropped answer reaches the SDK as "retry limit exceeded" / "unknown": say what to do.
+        if (e?.code === "storage/retry-limit-exceeded" || e?.code === "storage/unknown") throw new Error(t("drive.loadFailed"));
+        throw e;
+      }),
+      limit,
+    ]);
   } finally {
     clearTimeout(timer);
   }

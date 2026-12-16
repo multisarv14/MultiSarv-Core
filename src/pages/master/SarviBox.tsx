@@ -70,14 +70,14 @@ function Chip({ icon, label, title, options, value, onPick }: { icon: React.Reac
     };
   }, [open]);
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative min-w-0">
       <button
         type="button"
         title={title}
         aria-label={title}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 text-xs font-medium text-muted transition hover:text-text"
+        className="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 text-xs font-medium whitespace-nowrap text-muted transition hover:text-text"
       >
         {icon}
         <span className="truncate">{label}</span>
@@ -114,7 +114,7 @@ export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChan
   const modelLabel = (pick.model && names[pick.model]) || (usedModel ? prettyModel(usedModel) : t("ceo.pick.default"));
   const effortLabel = CEO_EFFORTS.find((e) => e.id === pick.effort)?.label ?? t("ceo.pick.default");
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 shrink items-center gap-1.5">
       <Chip
         icon={<Sparkles className="size-3.5 shrink-0" />}
         label={modelLabel}

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
@@ -218,11 +219,6 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
     }
   }
 
-  Widget _chip(String label, {required bool selected, required VoidCallback onTap, IconData? icon}) => Padding(
-    padding: const EdgeInsets.only(right: Sp.sm),
-    child: FilterPill(label: label, selected: selected, onTap: onTap, icon: icon),
-  );
-
   /// Card che subtitle — list fields (title shivay) + computed.
   Widget _tile(CorpRow r) {
     final listFields = _kind.fields.where((f) => f.list).toList();
@@ -279,51 +275,61 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
                 ),
               ),
             ),
+            // One Filter button at the far right (same as the web lists); every filter is inside its sheet.
             SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.sm, 4),
-                child: Row(
-                  children: [
+              child: FilterBar(
+                summary: _archived ? 'Archived records' : 'Active records',
+                button: FilterButton(
+                  active: () =>
+                      boolComputed.where((c) => _filters[c.key] == 'true').length +
+                      filterFields.where((f) => _filters[f.key] != null).length +
+                      (_range != null ? 1 : 0) +
+                      (_archived ? 1 : 0),
+                  onClear: () {
+                    setState(() {
+                      _filters.clear();
+                      _range = null;
+                      _archived = false;
+                    });
+                    _load();
+                  },
+                  entries: () => [
                     for (final c in boolComputed)
-                      _chip(
-                        '${c.label} only',
-                        selected: _filters[c.key] == 'true',
+                      FilterEntry.toggle(
+                        title: '${c.label} only',
                         icon: Icons.warning_amber_rounded,
-                        onTap: () {
-                          setState(() => _filters[c.key] == 'true' ? _filters.remove(c.key) : _filters[c.key] = 'true');
+                        on: _filters[c.key] == 'true',
+                        onToggle: (v) {
+                          setState(() => v ? _filters[c.key] = 'true' : _filters.remove(c.key));
                           _load();
                         },
                       ),
                     for (final f in filterFields)
-                      _chip(
-                        _filters[f.key] == null
-                            ? f.label
-                            : '${f.label}: ${f.type == 'ref' ? '✓' : f.type == 'bool' ? (_filters[f.key] == 'true' ? 'Yes' : 'No') : f.optionLabel(_filters[f.key])}',
-                        selected: _filters[f.key] != null,
+                      FilterEntry.pick(
+                        title: f.label,
                         icon: Icons.filter_list_rounded,
-                        onTap: () => _pickFilter(f),
+                        value: _filters[f.key] == null
+                            ? null
+                            : f.type == 'ref'
+                            ? 'Selected'
+                            : f.type == 'bool'
+                            ? (_filters[f.key] == 'true' ? 'Yes' : 'No')
+                            : f.optionLabel(_filters[f.key]),
+                        onOpen: () => _pickFilter(f),
                       ),
                     if (_kind.dateField != null)
-                      _chip(
-                        _range == null ? (_kind.field(_kind.dateField!)?.label ?? 'Date') : '${DateFormat('d MMM y').format(_range!.start)} – ${DateFormat('d MMM y').format(_range!.end)}',
-                        selected: _range != null,
+                      FilterEntry.pick(
+                        title: _kind.field(_kind.dateField!)?.label ?? 'Date',
                         icon: Icons.date_range_rounded,
-                        onTap: () {
-                          if (_range != null) {
-                            setState(() => _range = null);
-                            _load();
-                          } else {
-                            _pickRange();
-                          }
-                        },
+                        value: _range == null ? null : '${DateFormat('d MMM y').format(_range!.start)} – ${DateFormat('d MMM y').format(_range!.end)}',
+                        onOpen: _pickRange,
                       ),
-                    _chip(
-                      'Archived',
-                      selected: _archived,
+                    FilterEntry.toggle(
+                      title: 'Archived',
                       icon: Icons.archive_outlined,
-                      onTap: () {
-                        setState(() => _archived = !_archived);
+                      on: _archived,
+                      onToggle: (v) {
+                        setState(() => _archived = v);
                         _load();
                       },
                     ),

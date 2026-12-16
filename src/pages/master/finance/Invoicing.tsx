@@ -181,7 +181,8 @@ export function Invoicing() {
             count: all.filter((i) => pass(i, f)).length,
           }))}
         />
-        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+        {/* Search sits after the tabs; the Filter button alone at the far right (ml-auto inside FilterMenu). */}
+        <div className="flex w-full min-w-0 items-center gap-2 sm:contents">
           <div className="min-w-0 flex-1 sm:w-60 sm:flex-none">
             <Input value={q} placeholder="Search number, client, GSTIN, item" onChange={(e) => setQ(e.target.value)} />
           </div>

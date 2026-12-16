@@ -238,7 +238,7 @@ export function VoiceControl({ voice, disabled }: { voice: ReturnType<typeof use
   if (!supported) return null;
   const label = error ? t(`ceo.voice.err.${error}` as never) : t(`ceo.voice.${status}` as never);
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 shrink items-center gap-1">
       {on && (
         <button
           type="button"
@@ -264,7 +264,7 @@ export function VoiceControl({ voice, disabled }: { voice: ReturnType<typeof use
         title={on ? t("ceo.voice.end") : t("ceo.voice.start")}
         aria-label={on ? t("ceo.voice.end") : t("ceo.voice.start")}
         className={cn(
-          "flex size-9 shrink-0 items-center justify-center rounded-full transition hover:bg-surface-2 disabled:opacity-40",
+          "flex size-8 shrink-0 items-center justify-center rounded-full transition hover:bg-surface-2 disabled:opacity-40",
           on ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "text-muted hover:text-text",
         )}
       >

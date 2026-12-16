@@ -49,7 +49,7 @@ export function RegistryHistory() {
   return (
     <>
       <PageHeader title="History" description="Commits, CI runs, deployments, store releases, mapping and integration changes — newest first." />
-      <div className="mb-3 flex items-center justify-end gap-2">
+      <div className="mb-3 flex items-center gap-2">
         <Input placeholder="Search actor" value={f.actor ?? ""} onChange={set("actor")} className="md:w-60" />
         <FilterMenu active={Object.keys(f).filter((k) => k !== "actor").length} onReset={() => setF((x): Record<string, string> => (x.actor ? { actor: x.actor } : {}))}>
           <FilterField label="Project">
