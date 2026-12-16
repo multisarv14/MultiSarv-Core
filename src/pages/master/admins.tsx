@@ -21,7 +21,8 @@ export function useAdmins(enabled = true) {
       collection(core().db, "admins"),
       (snap) => {
         const list = snap.docs.map((d) => toProfile(d.id, d.data()));
-        list.sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "superAdmin" ? -1 : 1));
+        const rank = { master: 0, superAdmin: 1, admin: 2 } as const;
+        list.sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : rank[a.role] - rank[b.role]));
         setAdmins(list);
       },
       (err) => setError(errorMessage(err)),
@@ -35,7 +36,23 @@ export interface AuditRow {
   action: string;
   byEmail: string;
   targetEmail: string | null;
+  /** What changed, in words (role from → to, projects added / removed). */
+  detail: string | null;
   at: Date | null;
+}
+
+const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+
+/** Readable "what" line of an access / role audit entry. */
+function auditDetail(x: Record<string, unknown>): string | null {
+  if (x.action === "roleChange") return `Role: ${String(x.from ?? "none")} → ${String(x.to ?? "")}`;
+  if (x.action === "projectAccessUpdate") {
+    const added = list(x.added);
+    const removed = list(x.removed);
+    const parts = [added.length ? `added ${added.join(", ")}` : "", removed.length ? `removed ${removed.join(", ")}` : ""].filter(Boolean);
+    return `Projects: ${parts.join("; ") || (Array.isArray(x.after) ? `set to ${list(x.after).join(", ") || "none"}` : "no change")}`;
+  }
+  return null;
 }
 
 export function useAudit(enabled: boolean) {
@@ -53,6 +70,7 @@ export function useAudit(enabled: boolean) {
               action: String(x.action),
               byEmail: String(x.byEmail ?? ""),
               targetEmail: (x.targetEmail as string | null) ?? null,
+              detail: auditDetail(x),
               at: toDate(x.at),
             };
           }),

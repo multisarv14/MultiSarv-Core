@@ -50,6 +50,19 @@ export function RequireSuper() {
   return <Outlet />;
 }
 
+/** Master only (Project Access). Everyone else goes back to the dashboard. */
+export function RequireMaster() {
+  const session = useSession();
+  if (session.status === "loading")
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  if (session.status !== "ready" || session.profile.role !== "master") return <Navigate to="/" replace />;
+  return <Outlet />;
+}
+
 /** Master module (Client / Dev Tickets) — Module Access madhe "view" asel tar. */
 export function RequireModule({ module }: { module: ModuleKey }) {
   const session = useSession();

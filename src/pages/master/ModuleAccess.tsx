@@ -28,7 +28,7 @@ export function ModuleAccess() {
   const [modules, setModules] = useState<Modules>({});
   const [saving, setSaving] = useState(false);
 
-  const selectedId = params.get("admin") ?? admins?.find((a) => a.role !== "superAdmin")?.uid ?? admins?.[0]?.uid;
+  const selectedId = params.get("admin") ?? admins?.find((a) => a.role === "admin")?.uid ?? admins?.[0]?.uid;
   const selected = admins?.find((a) => a.uid === selectedId) ?? null;
   const savedKey = selected ? key(selected.projects) + key(selected.modules) : "";
 
@@ -110,7 +110,7 @@ export function ModuleAccess() {
                         <span className={cn("block truncate text-sm font-medium", active && "text-accent")}>{shownName(a)}</span>
                         <span className="block truncate text-[11px] text-muted">{a.email}</span>
                       </span>
-                      {a.role === "superAdmin" ? (
+                      {a.role !== "admin" ? (
                         <Crown className="size-3.5 shrink-0 text-violet-500" />
                       ) : (
                         <span className="text-[11px] text-muted tabular">{count}</span>
@@ -129,9 +129,9 @@ export function ModuleAccess() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-semibold">{shownName(selected)}</p>
-                    {selected.role === "superAdmin" ? (
-                      <Badge tone="violet">
-                        <Crown className="size-3" /> {t("access.role.superAdmin")}
+                    {selected.role !== "admin" ? (
+                      <Badge tone={selected.role === "master" ? "amber" : "violet"}>
+                        <Crown className="size-3" /> {t(selected.role === "master" ? "access.role.master" : "access.role.superAdmin")}
                       </Badge>
                     ) : (
                       <Badge tone="blue">{t("access.role.admin")}</Badge>
@@ -142,7 +142,7 @@ export function ModuleAccess() {
                 </div>
               </div>
 
-              {selected.role === "superAdmin" ? (
+              {selected.role !== "admin" ? (
                 <div className="flex items-center gap-3 rounded-xl border border-dashed border-violet-500/40 bg-violet-500/5 p-4 text-sm">
                   <Sparkles className="size-5 shrink-0 text-violet-500" />
                   {t("access.editor.superAll")}

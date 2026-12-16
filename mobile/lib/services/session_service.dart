@@ -9,11 +9,28 @@ import '../core/env.dart';
 
 /// Logged-in Core User (`admins/{uid}`) — web panel sarkha email + password.
 class Me {
-  const Me({required this.uid, required this.name, required this.email, required this.superAdmin, this.modules = const {}, this.projects = const []});
+  const Me({required this.uid, required this.name, required this.email, required this.superAdmin, this.master = false, this.projectAccess, this.modules = const {}, this.projects = const []});
   final String uid;
   final String name;
   final String email;
+
+  /// Super admin level or above (Master counts as a super admin).
   final bool superAdmin;
+
+  /// Master: the only role that sees every project and manages Project Access.
+  final bool master;
+
+  /// Project Access (set by Master in the web panel). null = not migrated yet → keeps what the user could reach before.
+  final List<String>? projectAccess;
+
+  /// Same rule as the server `projectAllowed` and the web `canProject`: Master any project; everyone else only
+  /// Project Access (super admins too). Without it (not migrated) the old rules apply, so nobody is locked out.
+  bool canProject(String id) {
+    if (master) return true;
+    final pa = projectAccess;
+    if (pa != null) return pa.contains(id);
+    return superAdmin || id == 'multisarv' || projects.contains(id);
+  }
 
   /// Module Access (`clientTickets` / `devTickets` → view, raise, edit, assign, status).
   final Map<String, List<String>> modules;
@@ -83,7 +100,9 @@ class SessionService with ListenableServiceMixin {
         uid: user.uid,
         name: '${x['name'] ?? ''}',
         email: '${x['email'] ?? user.email ?? ''}',
-        superAdmin: x['role'] == 'superAdmin',
+        superAdmin: x['role'] == 'superAdmin' || x['role'] == 'master',
+        master: x['role'] == 'master',
+        projectAccess: x['projectAccess'] is List ? (x['projectAccess'] as List).map((p) => '$p').toList() : null,
         modules: modules,
         projects: [
           for (final e in ((x['projects'] as Map?) ?? const {}).entries)
@@ -94,7 +113,7 @@ class SessionService with ListenableServiceMixin {
       _state.value = SessionState.signedIn;
       // Web `session.tsx` sarkha: role badalla (super admin kela / kadhla) pan token madhe juna
       // `superAdmin` claim — Firestore rules (tickets) nakartat. Token ekda taja.
-      unawaited(_syncClaim(user, x['role'] == 'superAdmin'));
+      unawaited(_syncClaim(user, x['role'] == 'superAdmin' || x['role'] == 'master', x['role'] == 'master'));
     } catch (e) {
       blockedReason = errorText(e);
       await _auth.signOut();
@@ -124,10 +143,10 @@ class SessionService with ListenableServiceMixin {
   /// Offline screen cha Retry.
   Future<void> retry() => _onUser(_auth.currentUser);
 
-  Future<void> _syncClaim(User user, bool superAdmin) async {
+  Future<void> _syncClaim(User user, bool superAdmin, bool master) async {
     try {
       final r = await user.getIdTokenResult();
-      if ((r.claims?['superAdmin'] == true) != superAdmin) await user.getIdToken(true);
+      if ((r.claims?['superAdmin'] == true) != superAdmin || (r.claims?['master'] == true) != master) await user.getIdToken(true);
     } catch (_) {}
   }
 

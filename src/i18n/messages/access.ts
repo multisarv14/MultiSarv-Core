@@ -143,6 +143,13 @@ export const access = defineMessages({
   // ── Roles ──
   "access.role.superAdmin": { en: "Super admin", hi: "सुपर एडमिन", mr: "सुपर ॲडमिन", gu: "સુપર એડમિન" },
   "access.role.admin": { en: "Admin", hi: "एडमिन", mr: "ॲडमिन", gu: "એડમિન" },
+  "access.role.master": { en: "Master", hi: "Master", mr: "Master", gu: "Master" },
+  "access.role.masterHint": {
+    en: "Above Super admin. Sees every project, manages Project Access and the Master role",
+    hi: "Above Super admin. Sees every project, manages Project Access and the Master role",
+    mr: "Above Super admin. Sees every project, manages Project Access and the Master role",
+    gu: "Above Super admin. Sees every project, manages Project Access and the Master role",
+  },
   "access.role.superAdminHint": {
     en: "Every project and menu, can manage admins",
     hi: "हर प्रोजेक्ट और मेनू, एडमिन मैनेज कर सकते हैं",
@@ -200,6 +207,8 @@ export const access = defineMessages({
   "access.activity.create": { en: "added", hi: "ने जोड़ा", mr: "यांनी ॲड केले", gu: "એ ઉમેર્યા" },
   "access.activity.update": { en: "changed access of", hi: "ने एक्सेस बदला", mr: "यांनी ॲक्सेस बदलला", gu: "એ ઍક્સેસ બદલ્યો" },
   "access.activity.delete": { en: "removed", hi: "ने हटाया", mr: "यांनी काढले", gu: "એ દૂર કર્યા" },
+  "access.activity.roleChange": { en: "changed the role of", hi: "changed the role of", mr: "changed the role of", gu: "changed the role of" },
+  "access.activity.projectAccessUpdate": { en: "changed project access of", hi: "changed project access of", mr: "changed project access of", gu: "changed project access of" },
 
   // ── Editor ──
   "access.editor.newHint": {

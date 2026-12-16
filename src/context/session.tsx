@@ -16,7 +16,8 @@ import { callCore, core, services } from "@/lib/firebase";
 
 import { getProjects, resetProjects, startProjects, useProjects } from "./projects";
 
-export type AdminRole = "superAdmin" | "admin";
+/** master > superAdmin > admin. Master is the only role that sees every project and manages Project Access. */
+export type AdminRole = "master" | "superAdmin" | "admin";
 
 /** Master modules (projects chya baher) — core `shared.ts` MODULES sobat same. */
 export type ModuleKey = "clientTickets" | "devTickets" | "projectRegistry" | "companyProfile" | "directors" | "drive";
@@ -45,6 +46,8 @@ export interface AdminProfile {
   active: boolean;
   projects: Record<string, MenuKey[]>;
   modules: Partial<Record<ModuleKey, ModulePerm[]>>;
+  /** Project Access (set by Master). null = not migrated yet → keeps what the user could reach before. */
+  projectAccess: string[] | null;
   createdAt?: Date | null;
   lastSeenAt?: Date | null;
 }
@@ -72,11 +75,12 @@ export function toProfile(uid: string, d: Record<string, unknown>): AdminProfile
     uid,
     name: String(d.name ?? ""),
     email: String(d.email ?? ""),
-    role: d.role === "superAdmin" ? "superAdmin" : "admin",
+    role: d.role === "master" ? "master" : d.role === "superAdmin" ? "superAdmin" : "admin",
     roleId: typeof d.roleId === "string" && d.roleId ? d.roleId : null,
     active: d.active !== false,
     projects: (d.projects as AdminProfile["projects"]) ?? {},
     modules: (d.modules as AdminProfile["modules"]) ?? {},
+    projectAccess: Array.isArray(d.projectAccess) ? (d.projectAccess as string[]) : null,
     createdAt: toDate(d.createdAt),
     lastSeenAt: toDate(d.lastSeenAt),
   };
@@ -118,7 +122,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             .getIdTokenResult()
             .then((r) => {
               const key = `${user.uid}:${profile.role}`;
-              if ((r.claims.superAdmin === true) === (profile.role === "superAdmin") || refreshed.has(key)) return;
+              const okSuper = (r.claims.superAdmin === true) === (profile.role !== "admin");
+              const okMaster = (r.claims.master === true) === (profile.role === "master");
+              if ((okSuper && okMaster) || refreshed.has(key)) return;
               refreshed.add(key);
               return user.getIdToken(true);
             })
@@ -177,7 +183,20 @@ export function useAdmin(): AdminProfile {
   return s.profile;
 }
 
-export const isSuper = (p: AdminProfile | null | undefined) => p?.role === "superAdmin";
+/** Super admin level or above — Master counts as a super admin. */
+export const isSuper = (p: AdminProfile | null | undefined) => p?.role === "superAdmin" || p?.role === "master";
+export const isMaster = (p: AdminProfile | null | undefined) => p?.role === "master";
+
+/**
+ * May this user see this project? Master: every project. Everyone else (super admins and admins too): only the projects
+ * in Project Access. Without Project Access yet (not migrated) the old rules apply, so a rollout locks nobody out.
+ */
+export function canProject(p: AdminProfile | null | undefined, projectId: string): boolean {
+  if (!p?.active) return false;
+  if (p.role === "master") return true;
+  if (p.projectAccess) return p.projectAccess.includes(projectId);
+  return p.role === "superAdmin" || projectId === "multisarv" || !!p.projects[projectId]?.length;
+}
 
 /** Settings → Roles madhla "Developer" role (server `testEnv.ts` pan hech tapasto). */
 export const isDevRoleName = (name: unknown) => /develop/i.test(String(name ?? ""));
@@ -205,15 +224,15 @@ export function useCanTest(p: AdminProfile | null | undefined) {
 
 /** Ya project che menus — super admin `*`, access nasel tar null. */
 export function projectMenus(p: AdminProfile | null | undefined, projectId: string): string[] | null {
-  if (!p?.active) return null;
-  if (p.role === "superAdmin") return ["*"];
+  if (!p?.active || !canProject(p, projectId)) return null;
+  if (p.role !== "admin") return ["*"];
   const menus = p.projects[projectId];
   return menus?.length ? menus : null;
 }
 
 /** Master module permission (super admin la sagle). Server pan hech tapasto. */
 export const canModule = (p: AdminProfile | null | undefined, module: ModuleKey, perm: ModulePerm) =>
-  !!p?.active && (p.role === "superAdmin" || !!p.modules[module]?.includes(perm));
+  !!p?.active && (p.role !== "admin" || !!p.modules[module]?.includes(perm));
 
 /** Admin la access aslele projects (live — super admin ne navin add kela ki lagech). */
 export function useVisibleProjects(p: AdminProfile) {

@@ -130,10 +130,10 @@ export function useTickets(kind: TicketKind, scoped = false, enabled = true): Li
   useEffect(() => {
     setState({ data: null, error: null });
     if (!enabled) return;
-    if (kind === "dev" && scoped) {
+    if (scoped) {
       let alive = true;
       const load = () =>
-        callCore<Record<string, unknown>[]>("listDevTickets", {})
+        callCore<Record<string, unknown>[]>("listDevTickets", { kind })
           .then((rows) => alive && setState({ data: rows.map((r) => toTicket(String(r.id), r)), error: null }))
           .catch((err) => alive && setState({ data: null, error: errorMessage(err) }));
       load();

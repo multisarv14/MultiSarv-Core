@@ -34,6 +34,8 @@ export interface NavTab {
   icon?: LucideIcon;
   /** Fakt super admin la. */
   superOnly?: boolean;
+  /** Master only (Project Access). */
+  masterOnly?: boolean;
   /** Ya module cha "view" asel tar disto (Module Access). */
   module?: ModuleKey;
   /** Other path prefixes that keep this tab selected (defaults to `to`). */
@@ -157,12 +159,13 @@ export const MASTER_NAV: MasterNavItem[] = [
         to: "/settings/users",
         label: "master.nav.usersAccess",
         icon: Users,
-        match: ["/settings/users", "/settings/roles", "/settings/access"],
-        // Users, Roles and Module Access stay under one tab (Registry-style second row).
+        match: ["/settings/users", "/settings/roles", "/settings/access", "/settings/project-access"],
+        // Users, Roles, Module Access and Project Access stay under one tab (Registry-style second row).
         children: [
           { to: "/settings/users", label: "master.nav.users" },
           { to: "/settings/roles", label: "master.nav.roles" },
           { to: "/settings/access", label: "master.nav.access" },
+          { to: "/settings/project-access", label: "master.nav.projectAccess", masterOnly: true },
         ],
       },
       { to: "/settings/sarvi", label: "master.nav.ceo", icon: Bot },

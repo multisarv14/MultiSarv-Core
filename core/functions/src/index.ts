@@ -10,7 +10,7 @@ import { type CallableRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 
 import { parseRoleId } from "./roles.js";
-import { getProject, listProjects, panelUid, PROJECT_SECRETS, projectAuth, type CoreProject } from "./projects.js";
+import { getProject, listProjects, MULTISARV_ID, panelUid, PROJECT_SECRETS, projectAuth, type CoreProject } from "./projects.js";
 import {
   auth,
   callable as baseCallable,
@@ -21,8 +21,14 @@ import {
   now,
   parseModules,
   requireSuper,
+  requireMaster,
   audit,
   str,
+  claimsFor,
+  isSuperRole,
+  projectAllowed,
+  allowedProjectIds,
+  FIRST_MASTER_EMAIL,
   type Access,
   type AdminDoc,
   type Role,
@@ -50,7 +56,26 @@ const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>) => 
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const role = (v: unknown): Role => (v === "superAdmin" ? "superAdmin" : "admin");
+const role = (v: unknown): Role => (v === "master" ? "master" : v === "superAdmin" ? "superAdmin" : "admin");
+
+/** Active Masters — the last one can never be removed or demoted. */
+async function otherActiveMasters(exceptUid: string): Promise<number> {
+  const snap = await db.collection("admins").where("role", "==", "master").where("active", "==", true).get();
+  return snap.docs.filter((d) => d.id !== exceptUid).length;
+}
+
+/** Only a Master may touch the Master role: give it, remove it, or edit / reset / delete a Master account. */
+function guardMaster(by: { me: AdminDoc }, target: AdminDoc | null, nextRole?: Role) {
+  if (by.me.role === "master") return;
+  if (target?.role === "master" || nextRole === "master") fail("permission-denied", "masterOnly");
+}
+
+/** Project ids Project Access may hold: connected-or-not core projects, Multisarv Core and every Sarvi (CEO) project key. */
+async function knownProjectIds(): Promise<Set<string>> {
+  const ids = new Set<string>([MULTISARV_ID, ...(await listProjects()).map((p) => p.id)]);
+  for (const d of (await db.collection("ceoProjects").get()).docs) ids.add(String(d.get("ticketProjectId") || d.id));
+  return ids;
+}
 
 /** Fakt mahit aslele projects ani tyache menus — baki sagla gal. */
 async function parseAccess(v: unknown): Promise<Access> {
@@ -68,7 +93,9 @@ async function parseAccess(v: unknown): Promise<Access> {
 
 const menusOf = (a: AdminDoc | null, projectId: string): string[] | null => {
   if (!a?.active) return null;
-  if (a.role === "superAdmin") return ["*"];
+  // Project Access applies to everyone except Master (super admins and admins included).
+  if (!projectAllowed(a, projectId)) return null;
+  if (isSuperRole(a)) return ["*"];
   return a.projects?.[projectId]?.length ? a.projects[projectId] : null;
 };
 
@@ -179,16 +206,20 @@ export const createAdmin = callable<{
       active: true,
       projects: await parseAccess(req.data.projects),
       modules: parseModules(req.data.modules),
+      // Project Access starts empty: only Master assigns projects (Settings > Users & Access > Project Access).
+      projectAccess: [],
     };
+    guardMaster(by, null, doc.role);
 
     const user = await auth.createUser({ email, password, displayName: name }).catch((e: { code?: string }) => {
       if (e.code === "auth/email-already-exists") fail("already-exists", "emailExists");
       if (e.code === "auth/invalid-password") fail("invalid-argument", "weakPassword");
       throw e;
     });
-    await auth.setCustomUserClaims(user.uid, { superAdmin: doc.role === "superAdmin" });
+    await auth.setCustomUserClaims(user.uid, claimsFor(doc.role));
     await db.collection("admins").doc(user.uid).set({ ...doc, createdAt: now(), createdBy: by.uid, updatedAt: now() });
     await audit(by, "create", { uid: user.uid, email }, { role: doc.role, projects: doc.projects });
+    if (doc.role === "master") await audit(by, "roleChange", { uid: user.uid, email }, { from: null, to: "master" });
     return { uid: user.uid };
   },
 );
@@ -208,6 +239,7 @@ export const updateAdmin = callable<{
     const before = await loadAdmin(uid);
     if (!before) fail("not-found", "adminNotFound");
 
+    guardMaster(by, before, req.data.role !== undefined ? role(req.data.role) : undefined);
     const patch: Partial<AdminDoc> = {};
     if (req.data.name !== undefined) patch.name = str(req.data.name, "badName", 2, 60);
     if (req.data.role !== undefined) patch.role = role(req.data.role);
@@ -217,15 +249,21 @@ export const updateAdmin = callable<{
     if (req.data.modules !== undefined) patch.modules = parseModules(req.data.modules);
 
     // Swatahla chukun lock-out hou naye.
-    if (uid === by.uid && ((patch.role && patch.role !== "superAdmin") || patch.active === false)) {
+    if (uid === by.uid && ((patch.role && !isSuperRole({ role: patch.role } as AdminDoc)) || patch.active === false)) {
       fail("failed-precondition", "cannotLockSelf");
+    }
+    // The last active Master can be neither demoted nor disabled.
+    if (before!.role === "master" && before!.active && (patch.role && patch.role !== "master" || patch.active === false) && (await otherActiveMasters(uid)) === 0) {
+      fail("failed-precondition", "lastMaster");
     }
 
     const after: AdminDoc = { ...before!, ...patch };
     await db.collection("admins").doc(uid).set({ ...patch, updatedAt: now() }, { merge: true });
 
     if (patch.role && patch.role !== before!.role) {
-      await auth.setCustomUserClaims(uid, { superAdmin: patch.role === "superAdmin" });
+      await auth.setCustomUserClaims(uid, claimsFor(patch.role));
+      // Old tokens still carry the old claims for up to an hour — end them so a demoted Master loses access now.
+      await auth.revokeRefreshTokens(uid);
     }
     if (patch.name && patch.name !== before!.name) await auth.updateUser(uid, { displayName: patch.name });
     if (patch.active !== undefined && patch.active !== before!.active) {
@@ -235,6 +273,9 @@ export const updateAdmin = callable<{
 
     await syncAll(uid, before, after);
     await audit(by, "update", { uid, email: before!.email }, { changes: patch });
+    if (patch.role && patch.role !== before!.role) {
+      await audit(by, "roleChange", { uid, email: before!.email }, { from: before!.role, to: patch.role });
+    }
     return { ok: true };
   },
 );
@@ -248,6 +289,7 @@ export const adminResetPassword = callable<{ uid?: string }>(async (req) => {
   const uid = str(req.data.uid, "badUid", 1, 128);
   const target = await loadAdmin(uid);
   if (!target) fail("not-found", "adminNotFound");
+  guardMaster(by, target);
   const user = await auth.getUser(uid).catch(() => null);
   if (!user?.email) fail("not-found", "adminNotFound");
   if (user!.disabled) fail("failed-precondition", "resetDisabledUser");
@@ -265,6 +307,8 @@ export const deleteAdmin = callable<{ uid?: string }>(async (req) => {
   if (uid === by.uid) fail("failed-precondition", "cannotLockSelf");
   const before = await loadAdmin(uid);
   if (!before) fail("not-found", "adminNotFound");
+  guardMaster(by, before);
+  if (before!.role === "master" && before!.active && (await otherActiveMasters(uid)) === 0) fail("failed-precondition", "lastMaster");
 
   await syncAll(uid, before, null);
   const projects = (await listProjects()).filter((p) => p.connected);
@@ -273,6 +317,95 @@ export const deleteAdmin = callable<{ uid?: string }>(async (req) => {
   await db.collection("admins").doc(uid).delete();
   await audit(by, "delete", { uid, email: before!.email });
   return { ok: true };
+});
+
+// ── Project Access (Master only) ─────────────────────────────────────
+
+/** The projects a user can reach right now (what the Project Access tab shows as ticked). */
+async function effectiveProjectIds(a: AdminDoc): Promise<string[]> {
+  if (Array.isArray(a.projectAccess)) return a.projectAccess;
+  return allowedProjectIds(a) ?? [...(await knownProjectIds())];
+}
+
+/** Project Access tab: every project that can be assigned (core projects, Multisarv Core, Sarvi projects), with names. */
+export const projectAccessOptions = callable(async (req) => {
+  await requireMaster(req);
+  const out = new Map<string, string>([[MULTISARV_ID, "MultiSarv Core"]]);
+  for (const p of await listProjects()) out.set(p.id, p.name);
+  for (const d of (await db.collection("ceoProjects").get()).docs) {
+    const key = String(d.get("ticketProjectId") || d.id);
+    if (!out.has(key)) out.set(key, String(d.get("name") ?? key));
+  }
+  return [...out].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+});
+
+/**
+ * Settings > Users & Access > Project Access: Master picks a user and the projects that user may see.
+ * Applies to every role except Master. Every change is written to `auditLogs` (who, whom, before / after, when).
+ */
+export const setProjectAccess = callable<{ uid?: string; projects?: unknown }>(async (req) => {
+  const by = await requireMaster(req);
+  const uid = str(req.data.uid, "badUid", 1, 128);
+  const before = await loadAdmin(uid);
+  if (!before) fail("not-found", "adminNotFound");
+  if (before!.role === "master") fail("failed-precondition", "masterAllProjects");
+  if (!Array.isArray(req.data.projects)) fail("invalid-argument", "badProjects");
+  const known = await knownProjectIds();
+  const next = [...new Set((req.data.projects as unknown[]).filter((p): p is string => typeof p === "string"))];
+  if (next.some((p) => !known.has(p))) fail("invalid-argument", "badProjects");
+
+  const prev = await effectiveProjectIds(before!);
+  const after: AdminDoc = { ...before!, projectAccess: next };
+  await db.collection("admins").doc(uid).set({ projectAccess: next, updatedAt: now() }, { merge: true });
+  // Project sessions of the projects that were added / removed are refreshed (same as a Module Access change).
+  await syncAll(uid, before, after);
+  await audit(by, "projectAccessUpdate", { uid, email: before!.email }, {
+    before: prev,
+    after: next,
+    added: next.filter((p) => !prev.includes(p)),
+    removed: prev.filter((p) => !next.includes(p)),
+  });
+  return { ok: true };
+});
+
+/**
+ * One-time rollout (dry run by default — nothing is written until `dryRun: false`):
+ *  1. gives the Master role to FIRST_MASTER_EMAIL (only while no Master exists, or when a Master calls it);
+ *  2. pre-fills `projectAccess` for every user that has none yet, with what they can reach today
+ *     (super admin → every project, admin → Multisarv Core + their Module Access projects), so nobody is locked out.
+ * Master then removes what they should not have. Safe to run again: users that already have `projectAccess` are skipped.
+ */
+export const rolloutMaster = callable<{ dryRun?: boolean }>(async (req) => {
+  const by = await requireSuper(req);
+  const dryRun = req.data?.dryRun !== false;
+  const masters = (await db.collection("admins").where("role", "==", "master").limit(5).get()).docs;
+  if (masters.length && by.me.role !== "master") fail("permission-denied", "masterOnly");
+
+  const email = FIRST_MASTER_EMAIL.toLowerCase();
+  const target = (await db.collection("admins").where("email", "==", email).limit(1).get()).docs[0];
+  if (!target) fail("not-found", "adminNotFound");
+  const giveMaster = target!.get("role") !== "master";
+
+  const known = [...(await knownProjectIds())];
+  const prefill: { uid: string; email: string; role: string; projectAccess: string[] }[] = [];
+  for (const d of (await db.collection("admins").get()).docs) {
+    const a = d.data() as AdminDoc;
+    if (Array.isArray(a.projectAccess) || d.id === target!.id) continue;
+    const projectAccess = a.role === "master" ? [] : (allowedProjectIds(a) ?? known);
+    prefill.push({ uid: d.id, email: a.email, role: a.role, projectAccess });
+  }
+  if (dryRun) return { dryRun: true, master: { uid: target!.id, email, change: giveMaster }, prefill };
+
+  if (giveMaster) {
+    await db.collection("admins").doc(target!.id).set({ role: "master", active: true, projectAccess: [], updatedAt: now() }, { merge: true });
+    await auth.setCustomUserClaims(target!.id, claimsFor("master"));
+    await audit(by, "roleChange", { uid: target!.id, email }, { from: target!.get("role"), to: "master", reason: "rollout" });
+  }
+  for (const p of prefill) {
+    await db.collection("admins").doc(p.uid).set({ projectAccess: p.projectAccess, updatedAt: now() }, { merge: true });
+    await audit(by, "projectAccessUpdate", { uid: p.uid, email: p.email }, { before: null, after: p.projectAccess, reason: "rollout prefill" });
+  }
+  return { dryRun: false, master: { uid: target!.id, email, change: giveMaster }, prefill };
 });
 export * from "./finance.js";
 export * from "./registry.js";

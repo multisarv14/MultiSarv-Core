@@ -12,7 +12,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { pushTo } from "./push.js";
-import { callable, db, fail, now, requireSuper, str } from "./shared.js";
+import { callable, db, fail, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
 
 export type CeoStatus =
   | "routing"
@@ -107,6 +107,26 @@ export async function dispatchCloud(taskId: string, fresh: boolean) {
 const projectId = (v: unknown) =>
   typeof v === "string" && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail("invalid-argument", "ceoBadProject");
 
+/** Project Access key of a Sarvi project: the ticket / core project it maps to (`ticketProjectId`), else its own id. */
+export async function ceoAccessKey(ceoProjectId: string): Promise<string> {
+  const mapped = (await db.collection("ceoProjects").doc(ceoProjectId).get()).get("ticketProjectId");
+  return typeof mapped === "string" && mapped ? mapped : ceoProjectId;
+}
+
+/** The signed-in super admin may work in this Sarvi project (Master: any; others: Project Access). */
+async function requireCeoProject(by: Awaited<ReturnType<typeof requireSuper>>, ceoProjectId: string) {
+  if (!projectAllowed(by.me, await ceoAccessKey(ceoProjectId))) fail("permission-denied", "projectDenied");
+}
+
+/** Same for an existing task. A task without a project (new project / routing) belongs to Master and its creator. */
+async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
+  const t = await db.collection("ceoTasks").doc(taskId).get();
+  if (!t.exists) fail("not-found", "ceoBadTask");
+  const pid = t.get("projectId");
+  if (typeof pid === "string" && pid) return requireCeoProject(by, pid);
+  if (by.me.role !== "master" && t.get("createdBy") !== by.uid) fail("permission-denied", "projectDenied");
+}
+
 /** Command sobat jodleli files (Storage `ceo/{uid}/{batch}/{naav}`) — runner agent la deto. */
 export interface CeoFile {
   path: string;
@@ -145,6 +165,7 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (!pid) fail("failed-precondition", "ceoNeedProject");
   if (!(await db.collection("ceoProjects").doc(pid!).get()).exists) fail("not-found", "ceoBadProject");
+  await requireCeoProject(by, pid!);
   await requireKey();
   const owner = who(by);
   const startAt = req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
@@ -220,7 +241,8 @@ export async function createTask(
 
 /** Juna GitHub repo CEO madhe — agent repo vachun setting (checks, preview, deploy) lihito. */
 export const ceoAddProject = callable<{ github?: string; branch?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  // Adding a project is Master only: a new project is invisible to everyone else until Master assigns it.
+  const by = await requireMaster(req);
   const repo = str(req.data.github, "ceoBadRepo", 3, 140);
   if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) fail("invalid-argument", "ceoBadRepo");
   const branch = req.data.branch ? str(req.data.branch, "ceoBadRepo", 1, 100) : null;
@@ -232,7 +254,7 @@ const KINDS = ["website", "webapp", "mobile", "webMobile"] as const;
 
 /** Navin project — GitHub repo + Firebase project + code; mag pahila version preview la. */
 export const ceoNewProject = callable<{ name?: string; kind?: string; idea?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   const name = str(req.data.name, "ceoBadName", 3, 40);
   if (!/^[\p{L}\p{N} ._-]+$/u.test(name) || name.replace(/[^A-Za-z0-9]/g, "").length < 3) fail("invalid-argument", "ceoBadName");
   const kind = req.data.kind as (typeof KINDS)[number];
@@ -242,9 +264,30 @@ export const ceoNewProject = callable<{ name?: string; kind?: string; idea?: str
   return { id: await newTask(who(by), `Navin project: ${name} (${kind})\n\n${idea}`, { kind: "newProject", spec: { name, kind, idea } }) };
 }, [GITHUB_TOKEN]);
 
+/**
+ * Sarvi projects this super admin may see (Project Access). Master reads the collection directly; everyone else
+ * gets this server-filtered list because Firestore rules cannot filter a collection query by project.
+ */
+export const ceoProjectList = callable(async (req) => {
+  const by = await requireSuper(req);
+  const snap = await db.collection("ceoProjects").get();
+  return snap.docs
+    .filter((d) => projectAllowed(by.me, String(d.get("ticketProjectId") || d.id)))
+    .map((d) => ({
+      id: d.id,
+      name: String(d.get("name") ?? d.id),
+      type: d.get("type") ?? null,
+      context: String(d.get("context") ?? ""),
+      branch: String(d.get("branch") ?? "main"),
+      github: (d.get("github") as string | undefined) ?? null,
+      web: d.get("web") === true,
+      mobile: d.get("mobile") === true,
+    }));
+});
+
 /** Token la distat te repos, je ajun CEO madhe nahit — "Project joda" chi yadi. */
 export const ceoRepos = callable(async (req) => {
-  await requireSuper(req);
+  await requireMaster(req);
   const res = await github("/user/repos?per_page=100&sort=pushed&affiliation=owner").catch(() => null);
   if (!res?.ok) fail("unavailable", "ceoCloudDispatch");
   const repos = (await res!.json()) as { full_name: string; default_branch: string; size: number; private: boolean; pushed_at: string; description: string | null }[];
@@ -287,6 +330,7 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
   const pid = projectId(req.data.projectId);
   const proj = await db.collection("ceoProjects").doc(pid).get();
   if (!proj.exists) fail("not-found", "ceoBadProject");
+  await requireCeoProject(by, pid);
   const topics = Array.isArray(req.data.topics) ? [...new Set(req.data.topics.filter((x): x is (typeof TOPICS)[number] => TOPICS.includes(x as (typeof TOPICS)[number]) && x !== "pending" && x !== "rules"))] : [];
   if (!topics.length) fail("invalid-argument", "ceoBadAction");
   await requireKey();
@@ -298,6 +342,7 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
 export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
+  if (pid) await requireCeoProject(by, pid);
   const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
   if (req.data.action === "delete") {
     await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
@@ -337,7 +382,9 @@ export const ceoKnow = callable<{
   if (action === "setTopic" || action === "clearTopic") {
     const topic = oneOf(req.data.topic, TOPICS);
     if (!topic) fail("invalid-argument", "ceoBadAction");
-    const ref = db.collection("ceoProjects").doc(projectId(req.data.projectId)).collection("knowledge").doc(topic!);
+    const kpid = projectId(req.data.projectId);
+    await requireCeoProject(by, kpid);
+    const ref = db.collection("ceoProjects").doc(kpid).collection("knowledge").doc(topic!);
     if (action === "clearTopic") {
       await ref.delete();
       return { ok: true };
@@ -374,6 +421,8 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
   // discardFile: `text` is the repo path (the runner only acts on paths the task really changed).
   const text = action === "changes" ? str(req.data.text, "ceoBadCommand", 3, 4000) : action === "discardFile" ? str(req.data.text, "ceoBadAction", 1, 500) : null;
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
+  await requireCeoTask(by, taskId);
+  if (pid) await requireCeoProject(by, pid);
   const files = action === "changes" ? ceoFiles(req.data.files, by.uid) : [];
   if (action === "cancel") {
     await cancelWait(taskId, by.me.name);
@@ -593,6 +642,7 @@ async function retryDeployTask(taskId: string, byName?: string) {
 export const ceoDeployApproved = callable<{ projectId?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = projectId(req.data.projectId);
+  await requireCeoProject(by, pid);
   await requireKey();
   const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
   const mine = snap.docs

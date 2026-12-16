@@ -78,7 +78,7 @@ import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type T
 import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, limitTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
-import { isSuper, useAdmin } from "@/context/session";
+import { isMaster, useAdmin } from "@/context/session";
 import { useTickets } from "@/api/tickets";
 import { cn } from "@/lib/utils";
 
@@ -1260,7 +1260,7 @@ function ChatList({
     });
   const me = useAdmin();
   // Short ticket titles for the rows (the task's own text is the whole prompt).
-  const ticketTitles = new Map((useTickets("dev", !isSuper(me)).data ?? []).map((tk) => [tk.id, tk.title]));
+  const ticketTitles = new Map((useTickets("dev", !isMaster(me)).data ?? []).map((tk) => [tk.id, tk.title]));
   const pickRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

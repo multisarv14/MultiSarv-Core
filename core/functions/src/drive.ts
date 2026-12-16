@@ -19,7 +19,7 @@ import { FieldPath, Timestamp, type DocumentReference, type DocumentSnapshot } f
 import { getStorage } from "firebase-admin/storage";
 import { logger } from "firebase-functions";
 
-import { callable, canDeleteFile, db, fail, FieldValue, hasModule, loadAdmin, now, requireSuper, STORAGE_PREFIX, type AdminDoc } from "./shared.js";
+import { callable, canDeleteFile, db, fail, FieldValue, hasModule, isSuperRole, loadAdmin, now, requireSuper, STORAGE_PREFIX, type AdminDoc } from "./shared.js";
 import { ticketVisibleTo } from "./tickets.js";
 
 type Data = Record<string, unknown>;
@@ -88,7 +88,7 @@ const validId = (v: unknown): v is string => typeof v === "string" && /^[\w-]{1,
 
 /** Owner and super admin: full control. Others: their level in the item's effective acl, or null (no access). */
 function roleOf(d: Data, by: By): Role | null {
-  if (by.me.role === "superAdmin" || d.ownerUid === by.uid) return "owner";
+  if (isSuperRole(by.me) || d.ownerUid === by.uid) return "owner";
   const r = (d.acl as Acl | undefined)?.[by.uid];
   return r === "editor" || r === "viewer" ? r : null;
 }
@@ -636,7 +636,7 @@ export const driveImport = callable<{ path?: string; name?: string }>(async (req
   let allowed = false;
   if (parts[0] === "corporate") {
     const mod = { company: "companyProfile", directors: "directors" }[parts[1] as "company" | "directors"];
-    allowed = by.me.role === "superAdmin" || (!!mod && hasModule(by.me, mod, "view"));
+    allowed = isSuperRole(by.me) || (!!mod && hasModule(by.me, mod, "view"));
   } else if (parts[0] === "tickets") {
     allowed = await ticketVisibleTo(parts[1], by.uid, by.me);
   } else if (parts[0] === "chat") {

@@ -173,16 +173,16 @@ class ProjectOption {
 class TicketRepository {
   final _db = AppEnv.db;
 
-  /// Client Tickets ani super admin: live query. Dev Tickets (non-super): `listDevTickets`
-  /// (server scope lavto — rules thet list deny kartat), [refresh] ne / 20s la taje.
-  Stream<List<Ticket>> tickets(TicketKind kind, {required bool superAdmin}) {
-    if (kind == TicketKind.dev && !superAdmin) {
+  /// Master: live query. Everyone else (Client and Dev, super admins too): `listDevTickets` — the server applies
+  /// Project Access and the Dev rules (Firestore rules deny a direct list query), [refresh] / every 20s reloads.
+  Stream<List<Ticket>> tickets(TicketKind kind, {required bool master}) {
+    if (!master) {
       late StreamController<List<Ticket>> c;
       Timer? timer;
       Future<void> load() async {
         try {
           // Server thamla tar spinner kayamcha nako — error + pull-to-refresh.
-          final rows = await callCore<List<Object?>>('listDevTickets').timeout(
+          final rows = await callCore<List<Object?>>('listDevTickets', {'kind': kind.name}).timeout(
             const Duration(seconds: 30),
             onTimeout: () => throw AppError("Couldn't reach the server. Check your connection and pull down to retry."),
           );
