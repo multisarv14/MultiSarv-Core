@@ -1,8 +1,8 @@
-import { collection, doc, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { toDate } from "@/context/session";
+import { toDate, useSession } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 import type { TicketStatus } from "./tickets";
@@ -114,6 +114,10 @@ export interface CeoTask {
   apkPending: boolean | null;
   /** When the runner merged it (used to tell old tasks that a later release already shipped). */
   deployedAt: Date | null;
+  /** Manual steps Sarvi listed at preview; "Deploy approved" asks the CEO to confirm them (DEV-000168). */
+  manualSteps: string[];
+  /** Rules deploy commands held back at "Deploy" — "Web live" publishes them with the website (DEV-000168). */
+  heldDeploy: string[];
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -142,6 +146,7 @@ export interface CeoEvent {
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
 
 const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
@@ -164,6 +169,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   webPending: typeof d.webPending === "boolean" ? d.webPending : null,
   apkPending: typeof d.apkPending === "boolean" ? d.apkPending : null,
   deployedAt: toDate(d.deployedAt),
+  manualSteps: strList(d.manualSteps),
+  heldDeploy: strList(d.heldDeploy),
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
@@ -206,33 +213,89 @@ function useLive<T>(subscribe: (set: (v: T) => void) => () => void, deps: unknow
   return value;
 }
 
-export const useCeoProjects = () =>
-  useLive<CeoProject[]>(
-    (set) =>
-      onSnapshot(collection(core().db, "ceoProjects"), (snap) =>
-        set(
-          snap.docs
-            .map((d) => {
-              const x = d.data();
-              return { id: d.id, name: String(x.name ?? d.id), type: x.type, context: String(x.context ?? ""), branch: String(x.branch ?? "main"), github: str(x.github), web: x.web === true, mobile: x.mobile === true };
-            })
-            .sort((a, b) => a.name.localeCompare(b.name)),
-        ),
-        showError,
-      ),
-    [],
+/** Only Master reads the Sarvi collections directly; everyone else is limited to their Project Access (rules + server). */
+const useIsMaster = () => {
+  const s = useSession();
+  return s.status === "ready" && s.profile.role === "master";
+};
+
+const toCeoProject = (id: string, x: Record<string, unknown>): CeoProject => ({
+  id,
+  name: String(x.name ?? id),
+  type: x.type as CeoProject["type"],
+  context: String(x.context ?? ""),
+  branch: String(x.branch ?? "main"),
+  github: str(x.github),
+  web: x.web === true,
+  mobile: x.mobile === true,
+});
+
+export const useCeoProjects = () => {
+  const master = useIsMaster();
+  return useLive<CeoProject[]>(
+    (set) => {
+      if (master)
+        return onSnapshot(collection(core().db, "ceoProjects"), (snap) =>
+          set(snap.docs.map((d) => toCeoProject(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name))),
+          showError,
+        );
+      // Not Master: the server returns only the Sarvi projects in this user's Project Access.
+      let alive = true;
+      const load = () =>
+        callCore<Record<string, unknown>[]>("ceoProjectList", {})
+          .then((rows) => alive && set(rows.map((r) => toCeoProject(String(r.id), r)).sort((a, b) => a.name.localeCompare(b.name))))
+          .catch(showError);
+      load();
+      window.addEventListener("focus", load);
+      return () => {
+        alive = false;
+        window.removeEventListener("focus", load);
+      };
+    },
+    [master],
   );
+};
 
 /** Newest `max` chats; the chat list raises `max` to load older ones. */
-export const useCeoTasks = (max = 200) =>
-  useLive<CeoTask[]>(
-    (set) =>
-      onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(max)), (snap) =>
-        set(resolveLegacyRelease(snap.docs.map((d) => toTask(d.id, d.data())))),
-        showError,
-      ),
-    [max],
+export const useCeoTasks = (max = 200) => {
+  const master = useIsMaster();
+  return useLive<CeoTask[]>(
+    (set) => {
+      if (master)
+        return onSnapshot(query(collection(core().db, "ceoTasks"), orderBy("createdAt", "desc"), limit(max)), (snap) =>
+          set(resolveLegacyRelease(snap.docs.map((d) => toTask(d.id, d.data())))),
+          showError,
+        );
+      // Not Master: one query per allowed project (rules only allow a query that names its project), merged newest first.
+      let alive = true;
+      const offs: (() => void)[] = [];
+      const rows = new Map<string, CeoTask[]>();
+      callCore<{ id: string }[]>("ceoProjectList", {})
+        .then((projects) => {
+          if (!alive) return;
+          if (!projects.length) return set([]);
+          for (const p of projects)
+            offs.push(
+              onSnapshot(
+                query(collection(core().db, "ceoTasks"), where("projectId", "==", p.id), orderBy("createdAt", "desc"), limit(max)),
+                (snap) => {
+                  rows.set(p.id, snap.docs.map((d) => toTask(d.id, d.data())));
+                  const all = [...rows.values()].flat().sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+                  set(resolveLegacyRelease(all.slice(0, max)));
+                },
+                showError,
+              ),
+            );
+        })
+        .catch(showError);
+      return () => {
+        alive = false;
+        offs.forEach((f) => f());
+      };
+    },
+    [master, max],
   );
+};
 
 export const useCeoEvents = (taskId: string) =>
   useLive<CeoEvent[]>(
@@ -332,7 +395,9 @@ export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: str
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
 /** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
-export const ceoDeployApproved = (projectId: string) => callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId });
+/** `confirmSteps`: the CEO saw and confirmed the batch's manual steps (required when any task has them). */
+export const ceoDeployApproved = (projectId: string, confirmSteps = false) =>
+  callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId, ...(confirmSteps && { confirmSteps: true }) });
 
 /** CEO agent cha Claude API key (`ceoSettings/claude`). Key swatah Secret Manager madhe — ithe fakt shevatche 4 akshar. */
 export interface CeoClaude {

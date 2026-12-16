@@ -1,0 +1,158 @@
+import { Check, Crown, Layers, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+
+import { PageHeader } from "@/components/ui/data";
+import { Avatar, Badge, Button, Card, EmptyState, Label, Select, Skeleton } from "@/components/ui/primitives";
+import { type AdminProfile } from "@/context/session";
+import { t } from "@/i18n";
+import { callCore, errorMessage } from "@/lib/firebase";
+
+import { shownName, useAdmins } from "./admins";
+
+interface Option {
+  id: string;
+  name: string;
+}
+
+const key = (ids: string[]) => [...ids].sort().join("|");
+
+/** What a user can reach today when Project Access was never saved for them (server `legacyProjectIds`). */
+function currentIds(a: AdminProfile, options: Option[]): string[] {
+  if (a.projectAccess) return a.projectAccess;
+  if (a.role !== "admin") return options.map((o) => o.id);
+  return ["multisarv", ...Object.keys(a.projects).filter((id) => a.projects[id]?.length)];
+}
+
+/**
+ * Settings > Users & Access > Project Access (Master only).
+ * Pick a user, tick the projects they may access, Save. Applies to everyone except Master, super admins included.
+ * The server (`setProjectAccess`) and the Firestore / Storage rules enforce it; every change is written to the audit log.
+ */
+export function ProjectAccess() {
+  const { admins } = useAdmins();
+  const [options, setOptions] = useState<Option[] | null>(null);
+  const [uid, setUid] = useState("");
+  const [draft, setDraft] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    callCore<Option[]>("projectAccessOptions", {})
+      .then(setOptions)
+      .catch((err) => {
+        toast.error(errorMessage(err));
+        setOptions([]);
+      });
+  }, []);
+
+  // Master has every project, so only the other users are listed.
+  const users = useMemo(() => (admins ?? []).filter((a) => a.role !== "master"), [admins]);
+  const selected = users.find((a) => a.uid === uid) ?? null;
+  const saved = useMemo(() => (selected && options ? currentIds(selected, options) : []), [selected, options]);
+  const savedKey = key(saved);
+
+  // Another user picked, or the server changed the saved list: reset the ticks.
+  useEffect(() => {
+    setDraft(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.uid, savedKey]);
+
+  const dirty = !!selected && (key(draft) !== savedKey || selected.projectAccess === null);
+
+  const toggle = (id: string) => setDraft((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
+
+  const save = async () => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await callCore("setProjectAccess", { uid: selected.uid, projects: draft });
+      toast.success(t("master.projectAccess.saved", { name: shownName(selected) }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader title={t("master.nav.projectAccess")} description={t("master.projectAccess.subtitle")} />
+
+      {!admins || !options ? (
+        <Skeleton className="h-80 rounded-2xl" />
+      ) : (
+        <div className="max-w-2xl space-y-5">
+          <div>
+            <Label>{t("master.projectAccess.user")}</Label>
+            <Select value={uid} onChange={(e) => setUid(e.target.value)} aria-label={t("master.projectAccess.user")}>
+              <option value="">{t("master.projectAccess.pickUser")}</option>
+              {users.map((a) => (
+                <option key={a.uid} value={a.uid}>
+                  {shownName(a)} ({a.email}){a.active ? "" : ` — ${t("access.filter.disabled")}`}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          {selected && (
+            <Card className="p-4">
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <Avatar name={selected.name || selected.email} seed={selected.uid} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-semibold">{shownName(selected)}</p>
+                    {selected.role === "superAdmin" ? (
+                      <Badge tone="violet">
+                        <Crown className="size-3" /> {t("access.role.superAdmin")}
+                      </Badge>
+                    ) : (
+                      <Badge tone="blue">{t("access.role.admin")}</Badge>
+                    )}
+                  </div>
+                  <p className="truncate text-xs text-muted">{selected.email}</p>
+                </div>
+              </div>
+
+              {selected.projectAccess === null && <p className="mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">{t("master.projectAccess.legacy")}</p>}
+
+              <div className="mb-2 flex items-baseline justify-between gap-3">
+                <span className="flex items-center gap-1.5 text-xs font-medium">
+                  <Layers className="size-3.5" /> {t("master.projectAccess.projects")}
+                </span>
+                <span className="text-[11px] text-muted">{t("master.projectAccess.selected", { n: draft.length, total: options.length })}</span>
+              </div>
+
+              {options.length === 0 ? (
+                <EmptyState icon={<Layers className="size-5" />} title={t("master.projectAccess.empty")} />
+              ) : (
+                <ul className="divide-y divide-border rounded-xl border border-border">
+                  {options.map((o) => (
+                    <li key={o.id}>
+                      <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm hover:bg-surface-2/60">
+                        <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={draft.includes(o.id)} onChange={() => toggle(o.id)} />
+                        <span className="min-w-0 flex-1 truncate font-medium">{o.name}</span>
+                        <span className="text-[11px] text-muted">{o.id}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {draft.length === 0 && <p className="mt-3 text-xs text-muted">{t("master.projectAccess.none")}</p>}
+
+              <div className="mt-5 flex items-center justify-end gap-2">
+                {dirty && <span className="mr-auto text-xs text-amber-600 dark:text-amber-400">{t("master.access.unsaved")}</span>}
+                <Button icon={<RotateCcw className="size-3.5" />} disabled={!dirty || saving} onClick={() => setDraft(saved)}>
+                  {t("master.access.reset")}
+                </Button>
+                <Button variant="primary" icon={<Check className="size-4" />} loading={saving} disabled={!dirty} onClick={save}>
+                  {t("act.save")}
+                </Button>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

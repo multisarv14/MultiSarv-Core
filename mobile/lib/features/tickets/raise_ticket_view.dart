@@ -37,9 +37,14 @@ class _RaiseTicketViewState extends State<RaiseTicketView> {
   void initState() {
     super.initState();
     _repo.projects().then((p) {
-      // Dev: fakt mala allowed projects (Multisarv sagle Core users); server pan tapasto.
-      final list = widget.kind == TicketKind.dev && !_me.superAdmin ? p.where((x) => x.id == multisarvId || _me.projects.contains(x.id)).toList() : p;
-      if (mounted) setState(() => _projects = list);
+      // Only my allowed projects (Project Access, super admins too; Master: all). The server checks it as well.
+      final list = p.where((x) => _me.canProject(x.id)).toList();
+      if (!mounted) return;
+      setState(() {
+        _projects = list;
+        // The default (Multisarv Core) may not be one of my projects.
+        if (list.isNotEmpty && !list.any((x) => x.id == _project)) _project = list.first.id;
+      });
     });
     _loadAssignees();
   }

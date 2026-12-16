@@ -41,6 +41,8 @@ import { shownName, useAdmins, useAudit, type AuditRow } from "./admins";
 
 type Filter = "all" | "active" | "disabled";
 
+const ROLE_RANK: Record<AdminRole, number> = { admin: 0, superAdmin: 1, master: 2 };
+
 /** Settings → Users: admins add / edit / disable / remove, ani activity. Access → Module Access. */
 export function Users() {
   const me = useAdmin();
@@ -69,7 +71,7 @@ export function Users() {
   const stats = {
     total: admins?.length ?? 0,
     active: admins?.filter((a) => a.active).length ?? 0,
-    supers: admins?.filter((a) => a.role === "superAdmin").length ?? 0,
+    supers: admins?.filter((a) => a.role !== "admin").length ?? 0,
   };
 
   const setActive = async (a: AdminProfile, active: boolean) => {
@@ -215,13 +217,20 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   }, []);
 
   const [detail, setDetail] = useState<AdminProfile | null>(null);
+  // Only Master may touch a Master account (the server enforces it too).
+  const meIsMaster = useAdmin().role === "master";
+  const locked = (a: AdminProfile) => a.role === "master" && !meIsMaster;
 
   /** Role tags: "Super admin" (if super) + the Settings → Roles name (Owner / Developer / Support Executive…). */
   const roleTags = (a: AdminProfile) => {
     const custom = roles?.find((r) => r.id === a.roleId)?.name;
     return (
       <div className="flex flex-wrap items-center gap-1">
-        {a.role === "superAdmin" ? (
+        {a.role === "master" ? (
+          <Badge tone="amber">
+            <Crown className="size-3" /> {t("access.role.master")}
+          </Badge>
+        ) : a.role === "superAdmin" ? (
           <Badge tone="violet">
             <Crown className="size-3" /> {t("access.role.superAdmin")}
           </Badge>
@@ -236,7 +245,7 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   const projectsOf = (a: AdminProfile) => Object.entries(a.projects).filter(([, m]) => m.length);
 
   const accessCell = (a: AdminProfile) => {
-    if (a.role === "superAdmin")
+    if (a.role !== "admin")
       return (
         <span className="inline-flex items-center gap-1.5 text-xs text-muted">
           <Sparkles className="size-3.5 text-violet-500" /> {t("access.admins.everything")}
@@ -285,19 +294,19 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
       <Button size="icon" variant="ghost" className="size-8" title={t("master.nav.access")} aria-label={t("master.nav.access")} onClick={() => onAccess(a)}>
         <KeyRound className="size-4" />
       </Button>
-      <Button size="icon" variant="ghost" className="size-8" title={t("reset.title")} aria-label={t("reset.title")} disabled={!a.active} onClick={() => onReset(a)}>
+      <Button size="icon" variant="ghost" className="size-8" title={t("reset.title")} aria-label={t("reset.title")} disabled={!a.active || locked(a)} onClick={() => onReset(a)}>
         <LockKeyhole className="size-4" />
       </Button>
-      <Button size="icon" variant="ghost" className="size-8" title={t("master.users.edit")} aria-label={t("master.users.edit")} onClick={() => onEdit(a)}>
+      <Button size="icon" variant="ghost" className="size-8" title={t("master.users.edit")} aria-label={t("master.users.edit")} disabled={locked(a)} onClick={() => onEdit(a)}>
         <Pencil className="size-4" />
       </Button>
-      <Button size="icon" variant="ghost" className="size-8 text-rose-500 hover:text-rose-600" disabled={a.uid === meUid} title={t("access.admins.delete")} aria-label={t("access.admins.delete")} onClick={() => onDelete(a)}>
+      <Button size="icon" variant="ghost" className="size-8 text-rose-500 hover:text-rose-600" disabled={a.uid === meUid || locked(a)} title={t("access.admins.delete")} aria-label={t("access.admins.delete")} onClick={() => onDelete(a)}>
         <Trash2 className="size-4" />
       </Button>
     </div>
   );
 
-  const toggle = (a: AdminProfile) => <Toggle checked={a.active} disabled={a.uid === meUid || busy === a.uid} onChange={(v) => onToggle(a, v)} size="sm" />;
+  const toggle = (a: AdminProfile) => <Toggle checked={a.active} disabled={a.uid === meUid || busy === a.uid || locked(a)} onChange={(v) => onToggle(a, v)} size="sm" />;
 
   const columns: Column<AdminProfile>[] = [
     { key: "name", header: "Name", cell: nameCell, className: "min-w-48" },
@@ -350,7 +359,7 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   );
 }
 
-const ACTION_ICON: Record<string, typeof UserPlus> = { create: UserPlus, update: Pencil, delete: UserX, passwordReset: LockKeyhole };
+const ACTION_ICON: Record<string, typeof UserPlus> = { create: UserPlus, update: Pencil, delete: UserX, passwordReset: LockKeyhole, roleChange: Crown, projectAccessUpdate: Layers };
 
 /**
  * Super admin → password reset: reset email (Firebase Auth) pathavto ani
@@ -460,6 +469,7 @@ function ActivityList({ rows }: { rows: AuditRow[] | null }) {
                   <span className="text-muted">{tMaybe(`access.activity.${r.action}`, humanizeAction(r.action))}</span>{" "}
                   <span className="font-medium">{r.targetEmail ?? "—"}</span>
                 </p>
+                {r.detail && <p className="text-xs break-words text-muted">{r.detail}</p>}
                 <p className="text-[11px] text-muted" title={dateTime(r.at)}>
                   {ago(r.at)}
                 </p>
@@ -491,6 +501,7 @@ function AdminEditor({
   roles: CoreRole[] | null;
 }) {
   const navigate = useNavigate();
+  const meIsMaster = useAdmin().role === "master";
   const isNew = target === "new";
   const existing = target && target !== "new" ? target : null;
   const [name, setName] = useState("");
@@ -589,9 +600,10 @@ function AdminEditor({
 
           <section className="animate-rise" style={rise(2)}>
             <Label>{t("access.editor.level")}</Label>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(["admin", "superAdmin"] as const).map((r) => {
-                const lock = existing?.uid === self && r === "admin";
+            <div className={cn("grid gap-2", meIsMaster ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+              {/* Only Master can give (or remove) the Master role. */}
+              {((meIsMaster ? ["admin", "superAdmin", "master"] : ["admin", "superAdmin"]) as AdminRole[]).map((r) => {
+                const lock = existing?.uid === self && ROLE_RANK[r] < ROLE_RANK[existing.role];
                 return (
                   <button
                     key={r}
@@ -603,8 +615,8 @@ function AdminEditor({
                       role === r ? "border-accent bg-accent/5 ring-3 ring-[var(--ring)]" : "border-border hover:bg-surface-2",
                     )}
                   >
-                    <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", r === "superAdmin" ? "bg-violet-500/10 text-violet-500" : "bg-sky-500/10 text-sky-500")}>
-                      {r === "superAdmin" ? <Crown className="size-4" /> : <ShieldCheck className="size-4" />}
+                    <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", r === "master" ? "bg-amber-500/10 text-amber-500" : r === "superAdmin" ? "bg-violet-500/10 text-violet-500" : "bg-sky-500/10 text-sky-500")}>
+                      {r === "admin" ? <ShieldCheck className="size-4" /> : <Crown className="size-4" />}
                     </span>
                     <span>
                       <span className="block text-sm font-semibold">{t(`access.role.${r}`)}</span>

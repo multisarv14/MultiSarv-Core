@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -67,6 +68,14 @@ class CeoProject {
       web = d.data()?['web'] == true,
       mobile = d.data()?['mobile'] == true;
 
+  /// A row of the server-filtered `ceoProjectList` (everyone except Master).
+  CeoProject.fromMap(Map<Object?, Object?> m)
+    : id = '${m['id']}',
+      name = '${m['name'] ?? m['id']}',
+      branch = '${m['branch'] ?? 'main'}',
+      web = m['web'] == true,
+      mobile = m['mobile'] == true;
+
   final String id;
   final String name;
   final String branch;
@@ -98,6 +107,7 @@ class CeoTask {
         _ => null,
       },
       deployedAt = _when(d.data()?['deployedAt']),
+      manualSteps = [for (final x in (d.data()?['manualSteps'] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x],
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
@@ -133,6 +143,9 @@ class CeoTask {
   final DateTime? apkAt;
   final bool? apkPending;
   final DateTime? deployedAt;
+
+  /// Manual steps Sarvi listed at preview; "Deploy approved" asks to confirm them (DEV-000168).
+  final List<String> manualSteps;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -299,13 +312,62 @@ class CeoRepository {
       .snapshots()
       .map((s) => s.docs.map(CeoChange.fromDoc).toList()..sort((a, b) => a.path.compareTo(b.path)));
 
-  Stream<List<CeoProject>> projects() => AppEnv.db
-      .collection('ceoProjects')
-      .snapshots()
-      .map((s) => s.docs.map(CeoProject.fromDoc).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
+  /// Project Access: Master reads the collection; everyone else gets the server-filtered `ceoProjectList`
+  /// (Firestore rules cannot filter a collection query by project).
+  Stream<List<CeoProject>> projects({required bool master}) {
+    if (!master) {
+      return Stream.fromFuture(_allowed()).map((rows) => rows.map(CeoProject.fromMap).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
+    }
+    return AppEnv.db
+        .collection('ceoProjects')
+        .snapshots()
+        .map((s) => s.docs.map(CeoProject.fromDoc).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
+  }
 
-  Stream<List<CeoTask>> tasks() =>
-      AppEnv.db.collection('ceoTasks').orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => CeoTask.resolveLegacyRelease(s.docs.map(CeoTask.fromDoc).toList()));
+  Future<List<Map<Object?, Object?>>> _allowed() async =>
+      (await callCore<List<Object?>>('ceoProjectList')).map((r) => r as Map<Object?, Object?>).toList();
+
+  /// Master: newest 100. Others: one query per allowed project (rules only allow a query that names its project), merged newest first.
+  Stream<List<CeoTask>> tasks({required bool master}) {
+    final tasks = AppEnv.db.collection('ceoTasks');
+    if (master) {
+      return tasks.orderBy('createdAt', descending: true).limit(100).snapshots().map((s) => CeoTask.resolveLegacyRelease(s.docs.map(CeoTask.fromDoc).toList()));
+    }
+    late StreamController<List<CeoTask>> c;
+    final subs = <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
+    final rows = <String, List<CeoTask>>{};
+    c = StreamController<List<CeoTask>>(
+      onListen: () async {
+        try {
+          final projects = await _allowed();
+          if (c.isClosed) return;
+          if (projects.isEmpty) c.add(const []);
+          for (final p in projects) {
+            final id = '${p['id']}';
+            subs.add(
+              tasks.where('projectId', isEqualTo: id).orderBy('createdAt', descending: true).limit(100).snapshots().listen(
+                (s) {
+                  rows[id] = s.docs.map(CeoTask.fromDoc).toList();
+                  final all = rows.values.expand((x) => x).toList()..sort((a, b) => (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)));
+                  c.add(CeoTask.resolveLegacyRelease(all.take(100).toList()));
+                },
+                onError: c.addError,
+              ),
+            );
+          }
+        } catch (e) {
+          if (!c.isClosed) c.addError(e);
+        }
+      },
+      onCancel: () async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+        await c.close();
+      },
+    );
+    return c.stream;
+  }
 
   Stream<List<CeoEvent>> events(String taskId) =>
       AppEnv.db.collection('ceoTasks').doc(taskId).collection('events').orderBy('at').snapshots().map((s) => s.docs.map(CeoEvent.fromDoc).toList());
@@ -347,7 +409,9 @@ class CeoRepository {
   }
 
   /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
-  Future<void> deployApproved(String projectId) => callCore<Object?>('ceoDeployApproved', {'projectId': projectId});
+  /// [confirmSteps]: the CEO saw and confirmed the batch's manual steps (required when any task has them).
+  Future<void> deployApproved(String projectId, {bool confirmSteps = false}) =>
+      callCore<Object?>('ceoDeployApproved', {'projectId': projectId, if (confirmSteps) 'confirmSteps': true});
 
     Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,

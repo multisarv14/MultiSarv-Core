@@ -12,7 +12,7 @@ import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
 import { useCompany } from "@/context/company";
 import { allows } from "@/context/project";
-import { canModule, isSuper, useAdmin, useRoleName, useVisibleProjects } from "@/context/session";
+import { canModule, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 
 import { WhatNeedsMe } from "./HomeToday";
@@ -133,8 +133,9 @@ export function Dashboard() {
 
   const seeClient = canModule(me, "clientTickets", "view");
   const seeDev = canModule(me, "devTickets", "view");
-  const client = useTicketStats("client", seeClient, false, me.uid);
-  const dev = useTicketStats("dev", seeDev, !sup, me.uid);
+  // Only Master reads the tickets collection directly; everyone else gets the server-scoped list (Project Access).
+  const client = useTicketStats("client", seeClient, !isMaster(me), me.uid);
+  const dev = useTicketStats("dev", seeDev, !isMaster(me), me.uid);
 
   const mine = [...(dev?.mine ?? []), ...(client?.mine ?? [])].sort(
     (a, b) => PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority] || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0),

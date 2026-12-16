@@ -41,7 +41,7 @@ import { ErrorState } from "@/components/ui/data";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { applyView, loadView } from "./view";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
-import { isSuper, useAdmin } from "@/context/session";
+import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { ago, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -255,7 +255,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const { data: tk, error, missing } = useTicket(ticketId);
   const comments = useTicketComments(ticketId);
   const me = useAdmin();
-  const list = useTickets(kind, !isSuper(me)).data;
+  const list = useTickets(kind, !isMaster(me)).data;
   // `@mention` — only people who can see this ticket.
   const people = useTicketPeople(ticketId).map((p) => ({ uid: p.uid, name: p.name }));
   const [text, setText] = useState("");

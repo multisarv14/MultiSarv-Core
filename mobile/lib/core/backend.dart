@@ -47,6 +47,7 @@ class AppError implements Exception {
 /// Core functions che error keys (`core.err.*`, web `src/i18n/messages/coreAdmin.ts`) → text.
 const _errors = {
   'signIn': 'Please sign in again.',
+  'ceoConfirmSteps': 'This deploy has manual steps. Open Deploy approved on the web, read them and confirm.',
   'disabled': 'Your account is disabled. Contact the super admin.',
   'chatBadUser': 'Select an active Core user.',
   'chatTooLong': 'Message is too long (max 4000 characters).',

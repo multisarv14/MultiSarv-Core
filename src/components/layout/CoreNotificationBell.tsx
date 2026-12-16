@@ -85,7 +85,7 @@ export function CoreNotificationBell() {
         <div className="animate-pop absolute top-full right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-pop">
           <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
             <p className="text-sm font-semibold">{t("bell.title")}</p>
-            {me.role === "superAdmin" && (
+            {me.role !== "admin" && (
               <button
                 onClick={() => {
                   setOpen(false);

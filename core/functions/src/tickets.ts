@@ -12,7 +12,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { pushTo } from "./push.js";
-import { callable, db, FieldValue, fail, hasModule, loadAdmin, now, requireSuper, str, type AdminDoc } from "./shared.js";
+import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
   client: { prefix: "CLT", module: "clientTickets", path: "/client-tickets", label: "Client ticket" },
@@ -68,7 +68,7 @@ export const CEO_UID = "ceo-agent";
 const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
 
 /** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Closed (deploy) / Hold (radd) karu shakto. */
-const canRunCeo = (a: AdminDoc) => a.role === "superAdmin" || hasModule(a, "devTickets", "assign");
+const canRunCeo = (a: AdminDoc) => isSuperRole(a) || hasModule(a, "devTickets", "assign");
 
 function kindOf(v: unknown): Kind {
   if (v !== "client" && v !== "dev") fail("invalid-argument", "badTicketKind");
@@ -90,14 +90,18 @@ async function requirePerm(req: CallableRequest<unknown>, kind: Kind, perm: stri
 // madhe menus, kinva Multisarv — sagle Core users) AANI (assign permission,
 // kinva swatahla assigned, kinva swatah raise kelela). Client Tickets la lagu nahi.
 
-/** Ha project ya admin la allowed (Multisarv sagle Core users sathi). */
-const projectOk = (a: AdminDoc, projectId: string) => projectId === MULTISARV_ID || !!a.projects?.[projectId]?.length;
+/**
+ * Project Access (Master assigns it): applies to every role except Master, super admins and admins included.
+ * A user without `projectAccess` yet keeps today's access (see `projectAllowed`), so a rollout locks nobody out.
+ */
+const projectOk = projectAllowed;
 
 type TicketData = { kind?: string; projectId?: string; assignedTo?: Person | null; raisedBy?: Person | null };
 
 export function devVisible(uid: string, me: AdminDoc, t: TicketData): boolean {
-  if (t.kind !== "dev" || me.role === "superAdmin") return true;
+  // Project first, for Client and Dev tickets and for super admins too.
   if (!projectOk(me, String(t.projectId ?? ""))) return false;
+  if (t.kind !== "dev" || isSuperRole(me)) return true;
   return hasModule(me, "devTickets", "assign") || t.assignedTo?.uid === uid || t.raisedBy?.uid === uid;
 }
 
@@ -116,7 +120,7 @@ async function assignee(kind: Kind, uid: unknown, projectId: string, me?: AdminD
   }
   const a = await loadAdmin(id);
   if (!hasModule(a, KINDS[kind].module, "view")) fail("failed-precondition", "badAssignee");
-  if (kind === "dev" && a!.role !== "superAdmin" && !projectOk(a!, projectId)) fail("failed-precondition", "badAssignee");
+  if (!projectOk(a!, projectId)) fail("failed-precondition", "badAssignee");
   return person(id, a!);
 }
 
@@ -721,7 +725,7 @@ export const raiseTicket = callable<{
   const title = str(req.data.title, "badTitle", 3, 150);
   const description = str(req.data.description, "badDescription", 3, DESCRIPTION_MAX);
   const projectId = await project(req.data.projectId);
-  if (kind === "dev" && me.role !== "superAdmin" && !projectOk(me, projectId)) fail("permission-denied", "badProject");
+  if (!projectOk(me, projectId)) fail("permission-denied", "badProject");
   const priority = priorityOf(req.data.priority);
   const module = await moduleOf(projectId, req.data.module);
   // Raise kartana assign — fakt assign permission asel tar.
@@ -781,9 +785,9 @@ export const updateTicket = callable<{
   async (req) => {
     const { ref, data, kind, me, by } = await ticketFor(req, req.data.id, "edit");
     const projectId = await project(req.data.projectId);
+    if (projectId !== data.projectId && !projectOk(me, projectId)) fail("permission-denied", "badProject");
     if (kind === "dev" && projectId !== data.projectId) {
       // Navin project: editor la allowed, ani assignee la pan tyacha access.
-      if (me.role !== "superAdmin" && !projectOk(me, projectId)) fail("permission-denied", "badProject");
       const a = (data.assignedTo as Person | null)?.uid;
       // CEO cha kaam juna project chya repo var — adhi dusryala assign kara.
       if (a === CEO_UID) fail("failed-precondition", "ceoTicketBusy");
@@ -973,7 +977,7 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
     .filter((d) => {
       const a = d.data() as AdminDoc;
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
-      return kind !== "dev" || !projectId || a.role === "superAdmin" || projectOk(a, projectId);
+      return !projectId || projectOk(a, projectId);
     })
     .map((d) => person(d.id, d.data() as AdminDoc))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -981,20 +985,22 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
 });
 
 /**
- * Dev Tickets list (non-super) — server var scope lavun fakt allowed tickets.
- * Firestore rules non-super la `tickets` (dev) chi thet list query deny kartat.
+ * Tickets list for everyone except Master (Client and Dev; `kind` defaults to "dev") — the server applies the scope
+ * and returns only allowed tickets (Project Access first, then the Dev assign / raised rules).
+ * Firestore rules deny a direct list query to non-Master users.
  */
-export const listDevTickets = callable(async (req) => {
-  const { uid, me } = await requirePerm(req, "dev", "view");
-  const col = db.collection("tickets").where("kind", "==", "dev");
+export const listDevTickets = callable<{ kind?: string }>(async (req) => {
+  const kind = req.data?.kind === undefined ? "dev" : kindOf(req.data.kind);
+  const { uid, me } = await requirePerm(req, kind, "view");
+  const col = db.collection("tickets").where("kind", "==", kind);
+  const allowed = allowedProjectIds(me);
   let docs: FirebaseFirestore.QueryDocumentSnapshot[];
-  if (me.role === "superAdmin") {
+  if (allowed === null) {
     docs = (await col.orderBy("createdAt", "desc").limit(1000).get()).docs;
-  } else if (hasModule(me, "devTickets", "assign")) {
-    // Allowed projects che sagle (`in` max 30 — tukde).
-    const ids = [MULTISARV_ID, ...Object.keys(me.projects ?? {}).filter((id) => me.projects[id]?.length)];
+  } else if (kind === "client" || isSuperRole(me) || hasModule(me, "devTickets", "assign")) {
+    // Allowed projects (`in` max 30 — chunks).
     const parts = await Promise.all(
-      Array.from({ length: Math.ceil(ids.length / 30) }, (_, i) => col.where("projectId", "in", ids.slice(i * 30, i * 30 + 30)).limit(1000).get()),
+      Array.from({ length: Math.ceil(allowed.length / 30) }, (_, i) => col.where("projectId", "in", allowed.slice(i * 30, i * 30 + 30)).limit(1000).get()),
     );
     docs = parts.flatMap((p) => p.docs);
   } else {

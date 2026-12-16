@@ -16,7 +16,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { mailResetLink } from "./garageguru.js";
 import { SMTP_URL } from "./mail.js";
 import { getProject, KEYS_SECRET, projectAuth } from "./projects.js";
-import { audit, callable, fail, loadAdmin, str, type AdminDoc } from "./shared.js";
+import { audit, callable, fail, isSuperRole, loadAdmin, projectAllowed, str, type AdminDoc } from "./shared.js";
 
 type Menu = "dashboard" | "garages" | "users";
 
@@ -41,7 +41,9 @@ async function access(req: CallableRequest<{ projectId?: unknown }>, menu: Menu)
   if (!project!.connected) fail("failed-precondition", "projectNotConnected");
   const me = await loadAdmin(uid!);
   if (!me?.active) fail("permission-denied", "disabled");
-  const menus = me!.role === "superAdmin" ? ["*"] : (me!.projects?.[project!.id] ?? []);
+  // Project Access applies to super admins too (Master: every project).
+  if (!projectAllowed(me, project!.id)) fail("permission-denied", "noProjectAccess");
+  const menus = isSuperRole(me) ? ["*"] : (me!.projects?.[project!.id] ?? []);
   if (!menus.includes("*") && !menus.includes(menu)) fail("permission-denied", "noProjectAccess");
   const pAuth = await projectAuth(project!);
   const fs = project!.databaseId ? getFirestore(pAuth.app, project!.databaseId) : getFirestore(pAuth.app);

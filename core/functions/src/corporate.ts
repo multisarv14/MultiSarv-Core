@@ -17,7 +17,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { KIND_MAP, KINDS, PATTERNS, SECTIONS, type Field, type Kind, type KindDef } from "./corporateSchema.js";
-import { callable, db, fail, hasModule, loadAdmin, now, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
+import { callable, db, fail, hasModule, isSuperRole, loadAdmin, now, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 type By = { uid: string; me: AdminDoc };
 type Data = Record<string, unknown>;
@@ -42,7 +42,7 @@ async function requireCorp(req: Parameters<typeof requireSuper>[0], kind: unknow
   if (!uid) fail("unauthenticated", "signIn");
   const me = await loadAdmin(uid!);
   if (!me?.active) fail("permission-denied", "superOnly");
-  if (me!.role === "superAdmin") return requireSuper(req);
+  if (isSuperRole(me)) return requireSuper(req);
   const mod = typeof kind === "string" ? CORP_MODULE[kind] : undefined;
   if (!mod || !hasModule(me, mod, perm)) fail("permission-denied", "superOnly");
   return { uid: uid!, me: me! };
@@ -408,7 +408,7 @@ export const corpSchema = callable(async (req) => {
   if (!uid) fail("unauthenticated", "signIn");
   const me = await loadAdmin(uid!);
   if (!me?.active) fail("permission-denied", "superOnly");
-  if (me!.role === "superAdmin") {
+  if (isSuperRole(me)) {
     await requireSuper(req);
     return { sections: SECTIONS, kinds: KINDS, patterns: PATTERNS };
   }
@@ -540,7 +540,7 @@ export const corpGet = callable<{ kind?: string; id?: string }>(async (req) => {
     }),
   );
   // Related rows of other kinds (shareholders …) only for users who may view that kind.
-  const canSee = (k: string) => by.me.role === "superAdmin" || (!!CORP_MODULE[k] && hasModule(by.me, CORP_MODULE[k]!, "view"));
+  const canSee = (k: string) => isSuperRole(by.me) || (!!CORP_MODULE[k] && hasModule(by.me, CORP_MODULE[k]!, "view"));
   return { record, history: items, related: related.filter((r) => r.rows.length && canSee(r.kind)) };
 });
 
@@ -864,7 +864,7 @@ export const corpReminders = onSchedule({ schedule: "0 9 * * *", timeZone: "Asia
   if (body.length > 500) body = body.slice(0, 497) + "…";
   const title = overdue.length ? `Corporate compliance: ${overdue.length} overdue` : "Corporate compliance reminder";
 
-  const supers = await db.collection("admins").where("role", "==", "superAdmin").where("active", "==", true).get();
+  const supers = await db.collection("admins").where("role", "in", ["superAdmin", "master"]).where("active", "==", true).get();
   const batch = db.batch();
   for (const s of supers.docs) {
     batch.set(s.ref.collection("inbox").doc(`corp-${today}`), {
