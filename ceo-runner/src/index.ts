@@ -23,7 +23,7 @@ import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, hea
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, requireEnvFiles, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { q, run, sh } from "./sh.ts";
@@ -877,6 +877,8 @@ async function live(ctx: Ctx) {
   const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
+  // Before the build and before any rules or indexes go live: no Firebase web config means a blank site.
+  requireEnvFiles(p, dir);
   // Production copy cha build — firebase.json madhe predeploy build nasel (Website, JobSarv) tar hosting folder
   // (`dist`) nasto ani deploy "Directory 'dist' … does not exist" ne fail hoto. Checks madhech web build ahe.
   const failed = await runChecks(p, dir, ctx.log);
