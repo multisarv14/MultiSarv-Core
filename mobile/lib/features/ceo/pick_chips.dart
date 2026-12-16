@@ -57,21 +57,21 @@ class PickChips extends StatelessWidget {
       builder: (context, _) {
         final m = ceoModels.where((x) => x.id == pick.model).firstOrNull;
         final e = ceoEfforts.where((x) => x.id == pick.effort).firstOrNull;
-        return Wrap(
-          spacing: Sp.sm,
-          runSpacing: 0,
+        return Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             _Chip(
               icon: Icons.memory_rounded,
-              label: m?.label ?? (usedModel ?? 'Default model'),
+              label: m?.label ?? (usedModel ?? 'Model'),
               enabled: enabled,
               options: [for (final x in ceoModels) (id: x.id, label: x.label)],
               selected: pick.model,
               onPick: (id) => pick.set(model: id, clearModel: id == null),
             ),
+            const SizedBox(width: Sp.sm),
             _Chip(
               icon: Icons.speed_rounded,
-              label: e?.label ?? 'Default effort',
+              label: e?.label ?? 'Effort',
               enabled: enabled,
               options: [for (final x in ceoEfforts) (id: x.id, label: x.label)],
               selected: pick.effort,
@@ -105,11 +105,11 @@ class _Chip extends StatelessWidget {
       ],
       // 44px touch height; the pill inside stays compact.
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: Sp.touch),
+        constraints: const BoxConstraints(minHeight: 36),
         child: Center(
           widthFactor: 1,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: 6),
             decoration: BoxDecoration(color: Wa.bg(context), borderRadius: BorderRadius.circular(Rad.pill), border: Border.all(color: Wa.border(context))),
             child: Row(
               mainAxisSize: MainAxisSize.min,

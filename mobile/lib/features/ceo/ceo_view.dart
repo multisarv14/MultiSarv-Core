@@ -660,8 +660,6 @@ class _ChatListState extends State<_ChatList> {
                       : [for (final r in tabRows) _row(r.task, _bucketOf(r.task, projects))],
                 ),
               ),
-              // New chat — the one floating action button style.
-              Positioned(right: Sp.lg, bottom: Sp.md, child: AppFab(heroTag: 'sarvi-new-chat', label: 'New chat', icon: Icons.edit_square, onPressed: () => onSelect(null))),
             ],
           ),
         ),
@@ -760,7 +758,7 @@ class _ComposerState extends State<_Composer> {
           borderRadius: BorderRadius.circular(Rad.sheet),
           border: Border.all(color: focused ? Wa.accent : Colors.transparent, width: focused ? 1.5 : 1),
         ),
-        padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
+        padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -855,12 +853,15 @@ class _ComposerState extends State<_Composer> {
             if (widget.tools != null || widget.leading != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: Sp.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [?widget.leading, ?widget.tools],
+                // One compact line that scrolls sideways instead of stacking into a tall block.
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      ?widget.leading,
+                      if (widget.leading != null && widget.tools != null) const SizedBox(width: Sp.sm),
+                      ?widget.tools,
+                    ],
                   ),
                 ),
               ),
@@ -1115,7 +1116,7 @@ class _NewChatState extends State<_NewChat> {
           hint: 'Message Sarvi…',
           tools: PickChips(pick: _pick, enabled: sending == null),
           leading: Container(
-              constraints: const BoxConstraints(minHeight: Sp.touch),
+              constraints: const BoxConstraints(minHeight: 36),
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
               decoration: BoxDecoration(color: Wa.bg(context), borderRadius: BorderRadius.circular(Rad.pill), border: Border.all(color: Wa.border(context))),
               child: DropdownButtonHideUnderline(
