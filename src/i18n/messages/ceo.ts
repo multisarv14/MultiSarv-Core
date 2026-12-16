@@ -46,6 +46,19 @@ export const ceoMsgs = defineMessages({
     mr: "{project}: Sarvi ताजी {branch} पुल करून प्रत्येक approved तिकीट approval क्रमाने मर्ज करेल, चेक एकदा चालवेल, एकदा पुश करेल आणि गरज असल्यास बॅकएंड डिप्लॉय करेल. conflict किंवा चेक फेल असलेले तिकीट कारणासह Hold मध्ये जाईल; बाकी तरीही जातील. मर्ज झालेली तिकिटे आपोआप बंद होतात. Web live आणि APK वेगळी बटणे आहेत.",
     gu: "{project}: Sarvi તાજી {branch} પુલ કરી દરેક approved ટિકિટ approval ક્રમમાં મર્જ કરશે, ચેક એકવાર ચલાવશે, એકવાર પુશ કરશે અને જરૂર હોય તો બૅકએન્ડ ડિપ્લૉય કરશે. conflict કે ફેલ ચેકવાળી ટિકિટ કારણ સાથે Hold માં જશે; બાકીની જશે. મર્જ થયેલી ટિકિટ આપમેળે બંધ થાય છે. Web live અને APK અલગ બટન છે.",
   },
+  "ceo.manualSteps": {
+    en: "Manual steps for this deploy — do the \"Before deploy\" ones first:",
+    hi: "इस डिप्लॉय के हाथ से करने वाले स्टेप — \"Before deploy\" वाले पहले करें:",
+    mr: "या डिप्लॉयच्या हाताने करायच्या पायऱ्या — \"Before deploy\" वाल्या आधी करा:",
+    gu: "આ ડિપ્લૉયના હાથે કરવાના સ્ટેપ — \"Before deploy\" વાળા પહેલા કરો:",
+  },
+  "ceo.manualStepsConfirm": { en: "Steps checked — deploy", hi: "स्टेप देख लिए — डिप्लॉय", mr: "पायऱ्या तपासल्या — डिप्लॉय", gu: "સ્ટેપ જોયા — ડિપ્લૉય" },
+  "ceo.liveWithRules": {
+    en: "New Firestore / Storage rules are waiting for this release. Web live publishes the indexes, then the rules, then the website, in one go. Phones on the old APK get the new rules too.",
+    hi: "नए Firestore / Storage नियम इस रिलीज़ का इंतज़ार कर रहे हैं। Web live पहले indexes, फिर नियम, फिर वेबसाइट एक साथ लाइव करता है। पुराने APK वाले फ़ोन पर भी नए नियम लागू होंगे।",
+    mr: "नवे Firestore / Storage नियम या रिलीजची वाट पाहत आहेत. Web live आधी indexes, मग नियम, मग वेबसाइट एकाच वेळी लाइव्ह करते. जुन्या APK वाल्या फोनवरही नवे नियम लागू होतील.",
+    gu: "નવા Firestore / Storage નિયમો આ રિલીઝની રાહ જુએ છે. Web live પહેલા indexes, પછી નિયમો, પછી વેબસાઇટ એકસાથે લાઇવ કરે છે. જૂના APK વાળા ફોન પર પણ નવા નિયમો લાગુ થશે.",
+  },
   "ceo.approvedNote": { en: "Approved — waiting for Deploy approved", hi: "Approved — Deploy approved का इंतज़ार", mr: "Approved — Deploy approved ची वाट", gu: "Approved — Deploy approved ની રાહ" },
   "ceo.releaseByProject": {
     en: "Web live / APK: use the project's button under Pending deploy",
@@ -336,6 +349,12 @@ export const ceoMsgs = defineMessages({
     hi: "यह एक्शन अभी उपलब्ध नहीं है।",
     mr: "ही ॲक्शन आत्ता उपलब्ध नाही.",
     gu: "આ ઍક્શન હમણાં ઉપલબ્ધ નથી.",
+  },
+  "core.err.ceoConfirmSteps": {
+    en: "This deploy has manual steps. Open Deploy approved on the web, read them and confirm.",
+    hi: "इस डिप्लॉय में हाथ से करने वाले स्टेप हैं। वेब पर Deploy approved खोलकर उन्हें पढ़ें और पुष्टि करें।",
+    mr: "या डिप्लॉयमध्ये हाताने करायच्या पायऱ्या आहेत. वेबवर Deploy approved उघडून त्या वाचा आणि खात्री करा.",
+    gu: "આ ડિપ્લૉયમાં હાથે કરવાના સ્ટેપ છે. વેબ પર Deploy approved ખોલી વાંચો અને પુષ્ટિ કરો.",
   },
   "core.err.ceoBusy": {
     en: "Sarvi is still working on this — wait for it to finish.",

@@ -1345,10 +1345,13 @@ function ChatList({
       setReleasing(null);
     }
   };
+  // DEV-000168: the manual steps of every approved task of the project; the dialog lists them and confirming sends them.
+  const stepsFor = (id: string) => tasks.filter((x) => x.kind === "command" && x.status === "approved" && x.projectId === id).flatMap((x) => x.manualSteps.map((m) => ({ m, title: shortTitle(x, ticketTitles) })));
+  const heldFor = (id: string | null | undefined) => [...new Set(tasks.filter((x) => x.status === "deployed" && x.projectId === id).flatMap((x) => x.heldDeploy))];
   const deployApproved = async (projectId: string) => {
     setReleasing(`${projectId}:deploy`);
     try {
-      await ceoDeployApproved(projectId);
+      await ceoDeployApproved(projectId, stepsFor(projectId).length > 0);
       setDeployFor(null);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -1603,8 +1606,25 @@ function ChatList({
         onClose={() => setDeployFor(null)}
         onConfirm={() => deployFor && deployApproved(deployFor.id)}
         title={t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
-        description={t("ceo.deployApprovedBody", { project: deployFor?.name ?? "", branch: projects.find((p) => p.id === deployFor?.id)?.branch ?? "main" })}
-        confirmLabel={t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
+        description={
+          <div className="space-y-2">
+            <p>{t("ceo.deployApprovedBody", { project: deployFor?.name ?? "", branch: projects.find((p) => p.id === deployFor?.id)?.branch ?? "main" })}</p>
+            {deployFor && stepsFor(deployFor.id).length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-amber-700 dark:text-amber-300">
+                <p className="font-semibold">{t("ceo.manualSteps")}</p>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  {stepsFor(deployFor.id).map((s, i) => (
+                    <li key={i}>
+                      <span className="text-muted">{s.title}: </span>
+                      {s.m}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        }
+        confirmLabel={deployFor && stepsFor(deployFor.id).length > 0 ? t("ceo.manualStepsConfirm") : t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
         tone="success"
         loading={!!releasing}
       />
@@ -1613,7 +1633,14 @@ function ChatList({
         onClose={() => setLiveTask(null)}
         onConfirm={() => liveTask && release(liveTask, "live")}
         title={t("ceo.live")}
-        description={t("ceo.liveBody", { branch: projects.find((p) => p.id === liveTask?.projectId)?.branch ?? "main" })}
+        description={
+          <div className="space-y-2">
+            <p>{t("ceo.liveBody", { branch: projects.find((p) => p.id === liveTask?.projectId)?.branch ?? "main" })}</p>
+            {heldFor(liveTask?.projectId).length > 0 && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-amber-700 dark:text-amber-300">{t("ceo.liveWithRules")}</p>
+            )}
+          </div>
+        }
         confirmLabel={t("ceo.live")}
         loading={!!releasing}
       />

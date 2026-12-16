@@ -639,7 +639,7 @@ async function retryDeployTask(taskId: string, byName?: string) {
  * (hosted on the first approved task) merges them in approval order, checks once, pushes once and deploys the
  * backend if needed. Nothing here runs unless the CEO calls this.
  */
-export const ceoDeployApproved = callable<{ projectId?: string }>(async (req) => {
+export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: boolean }>(async (req) => {
   const by = await requireSuper(req);
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
@@ -649,6 +649,10 @@ export const ceoDeployApproved = callable<{ projectId?: string }>(async (req) =>
     .filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true)
     .sort((a, b) => (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0));
   if (!mine.length) fail("failed-precondition", "ceoBadAction");
+  // DEV-000168: Sarvi lists manual steps at preview (one-time setup, migrations, rules + website order…). The batch
+  // starts only after the CEO saw that list and confirmed it — a missed step (DEV-000167's Master setup) broke access.
+  const steps = mine.flatMap((d) => ((d.get("manualSteps") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim()));
+  if (steps.length && req.data.confirmSteps !== true) fail("failed-precondition", "ceoConfirmSteps");
   const ids = mine.map((d) => d.id);
   const lead = mine[0].ref;
   const claimed = await db.runTransaction(async (tx) => {
@@ -664,7 +668,16 @@ export const ceoDeployApproved = callable<{ projectId?: string }>(async (req) =>
         updatedAt: now(),
         ...(isLead && { pending: { action: "deployApproved", text: null, projectId: pid, batch: ids, files: [] }, needsRunner: true, runner: "cloud" }),
       });
-      tx.set(d.ref.collection("events").doc(), { role: "you", action: "deployApproved", text: `Deploy approved (${ids.length})`, projectId: pid, byName: by.me.name, at: now() });
+      const own = ((d.get("manualSteps") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim());
+      tx.set(d.ref.collection("events").doc(), {
+        role: "you",
+        action: "deployApproved",
+        text: own.length ? `Deploy approved (${ids.length}) — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : `Deploy approved (${ids.length})`,
+        projectId: pid,
+        byName: by.me.name,
+        at: now(),
+      });
+      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: by.me.name });
     }
     return true;
   });

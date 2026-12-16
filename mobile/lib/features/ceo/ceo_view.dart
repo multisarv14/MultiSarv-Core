@@ -436,27 +436,33 @@ class _ChatListState extends State<_ChatList> {
 
   /// "Deploy approved (N)": one batch for the whole project. N counts every approved task of it (search does not change it).
   Future<void> _deployApproved(String projectId) async {
-    final n = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == projectId) t].length;
+    final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == projectId) t];
+    final n = approved.length;
+    // DEV-000168: manual steps of the batch; confirming sends them (the server refuses the batch without it).
+    final steps = [for (final t in approved) ...t.manualSteps];
     final name = _projectName(projects, projectId);
     final branch = projects.where((p) => p.id == projectId).firstOrNull?.branch ?? 'main';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Deploy approved ($n)'),
-        content: Text(
-          '$name: Sarvi pulls the latest $branch, merges every approved ticket in approval order, runs the checks once, pushes once and deploys the backend if needed. '
-          'A ticket with a conflict or a failing check goes to Hold with the reason; the others still ship. Merged tickets close by themselves. Web live and APK stay separate buttons.',
+        content: SingleChildScrollView(
+          child: Text(
+            '$name: Sarvi pulls the latest $branch, merges every approved ticket in approval order, runs the checks once, pushes once and deploys the backend if needed. '
+            'A ticket with a conflict or a failing check goes to Hold with the reason; the others still ship. Merged tickets close by themselves. Web live and APK stay separate buttons.'
+            '${steps.isEmpty ? '' : '\n\nManual steps for this deploy — do the "Before deploy" ones first:\n${steps.map((s) => '• $s').join('\n')}'}',
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Deploy approved ($n)')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(steps.isEmpty ? 'Deploy approved ($n)' : 'Steps checked — deploy')),
         ],
       ),
     );
     if (ok != true) return;
     setState(() => _releasing = '$projectId:deploy');
     try {
-      await widget.repo.deployApproved(projectId);
+      await widget.repo.deployApproved(projectId, confirmSteps: steps.isNotEmpty);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {

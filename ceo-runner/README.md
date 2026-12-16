@@ -40,6 +40,20 @@ Suruvaticha seed `projects.json` (12 repos): `npm run seed-projects` (badal kela
 | `mobile.dir` | Flutter app folder — preview APK + production APK |
 | `deploy[]` | `{ when, run }` — badallelya file `when` ne survat hotat tarach `run` |
 
+## Safe deploy (DEV-000168)
+
+16 Dec 2026 la DEV-000167 che navin Firestore rules "Deploy" la lagech live zale, pan tyanchi website "Web live" chi vaat pahat hoti — juni website navin rules var chalali ani tickets disne band zale. Aata:
+
+| Kadhi | Kay hota |
+|---|---|
+| Preview | Badallele rules / indexes `firebase deploy --dry-run` ne compile (check fail = preview nahi). Mag te **test** database la (`firebase.test.json`) — preview link cha `/test/` navin rules var chalto. Live database la hat nahi. |
+| Preview | Sarvi "Manual steps" chi yadi banavto (`manualSteps`: one-time setup, migration, secrets, release order). |
+| Deploy approved | Yadi asel tar dialog madhe dakhavto; CEO ne confirm kelyashivay batch suru hot nahi (`ceoConfirmSteps`). |
+| Deploy | Functions + indexes lagech. Rules (`firestore:rules`, `storage`) **thambtat** (`heldDeploy`) — rules badalle, adhichech rules thamble ahet, kinva live rules ani branch vegle asle (hatane badal = drift). Web live pending hote. |
+| Web live | Ekach job madhe: indexes → thamblele rules → website. Rules fail tar website pan nahi. |
+
+`firestore:rules` deploy karnarya pratyek command la `firestore:indexes` apoap jodla jato (Firestore madhla `config` juna asla tari).
+
 ## Shikne
 
 Pratyek "ajun badal", Deploy ani Radd nantar agent sambhashanatun 0–3 niyam kadhto (`lessons.ts`):

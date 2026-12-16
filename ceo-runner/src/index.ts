@@ -23,10 +23,10 @@ import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, hea
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
-import { buildApk, deployBackend, runChecks, webLive, webPreview } from "./release.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
-import { run, sh } from "./sh.ts";
+import { q, run, sh } from "./sh.ts";
 
 type Action = "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "discardFile";
 
@@ -55,6 +55,12 @@ interface Task {
   /** Merge zala pan web ajun live nahi / production APK ajun banla nahi. */
   webPending?: boolean;
   apkPending?: boolean;
+  /**
+   * DEV-000168: rules deploy commands held back at "Deploy" — "Web live" publishes them together with the website.
+   */
+  heldDeploy?: string[];
+  /** DEV-000168: manual steps for the CEO before / after deploy (shown at preview; "Deploy approved" asks to confirm). */
+  manualSteps?: string[];
   /** Ticket raised from this command: rewrite its title + description in short English once. */
   ticketId?: string | null;
   tidyTicket?: boolean;
@@ -409,13 +415,15 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   let res = await agent(ctx, p, dir, instruction + attached);
 
   ctx.checkStop();
-  let failed = await runChecks(p, dir, ctx.log);
+  // DEV-000168: the checks include a dry run of changed Firestore / Storage rules and indexes (compiled by Firebase).
+  const checkAll = async () => (await runChecks(p, dir, ctx.log)) ?? (await checkRules(p, dir, await touched(p, dir), ctx.log));
+  let failed = await checkAll();
   for (let i = 0; failed && i < 2; i++) {
     ctx.checkStop();
     ctx.log("🔁 checks fail — agent sodvat ahe");
     res = await agent(ctx, p, dir, `The checks failed. Fix the cause (do not disable checks):\n\n${failed}`);
     ctx.checkStop();
-    failed = await runChecks(p, dir, ctx.log);
+    failed = await checkAll();
   }
   ctx.checkStop();
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
@@ -438,6 +446,13 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   let previewUrl: string | null = null;
   let apkUrl: string | null = null;
   const notes: string[] = [];
+  // DEV-000168: UAT must run on the NEW rules. Publish them (and indexes) to the project's TEST database only; the
+  // preview link's /test/ (and core.multisarv.com/test/) use it. The live database is not touched before "Deploy".
+  if (files.some(isRulesFile)) {
+    const tested = await rulesToTestDb(p, dir, files, ctx.log).catch((e) => (notes.push(`Rules to test database fail: ${e.message}`), null));
+    if (tested?.length) notes.push("New rules + indexes are on the TEST database: open the preview link with /test/ to try them. The live database still has the old rules.");
+    else if (tested) notes.push("This change touches Firestore / Storage rules, but this project has no test database (firebase.test.json), so the new rules were only compiled (dry run), not tried. Try them carefully after Web live.");
+  }
   if (p.web && files.some((f) => !inMobile(f))) {
     previewUrl = await webPreview(p, dir, ctx.id, ctx.log).catch((e) => (notes.push(`Web preview fail: ${e.message}`), null));
   }
@@ -445,9 +460,98 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
     apkUrl = await buildApk(p, dir, ctx.id, "preview", ctx.log).catch((e) => (notes.push(`Preview APK fail: ${e.message}`), null));
   }
 
+  const manualSteps = await planSteps(ctx, p, dir, files, res.text);
   ctx.stopLog();
-  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id) });
-  await ctx.say("ceo", [res.text, "```\n" + stat + "\n```", ...notes.map((n) => `⚠ ${n.slice(0, 1500)}`)].join("\n\n"));
+  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps });
+  await ctx.say(
+    "ceo",
+    [
+      res.text,
+      "```\n" + stat + "\n```",
+      ...notes.map((n) => `⚠ ${n.slice(0, 1500)}`),
+      manualSteps.length ? `Manual steps (you confirm these when you press "Deploy approved"):\n${manualSteps.map((m) => `• ${m}`).join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
+}
+
+// ── Safe deploy (DEV-000168) ─────────────────────────────────────────
+
+/** Files changed on the task branch, committed or not (the checks run before the commit). */
+async function touched(p: Project, dir: string): Promise<string[]> {
+  const committed = await changedFiles(p, dir);
+  const open = (await run("git status --porcelain", dir))
+    .split("\n")
+    .map((l) => l.slice(3).split(" -> ").pop()!.trim())
+    .filter(Boolean);
+  return [...new Set([...committed, ...open])];
+}
+
+/**
+ * Manual steps the CEO must do (or know) before / after this change goes live: one-time setup functions, data
+ * migrations, secrets, roles, console settings, release order. Some come from fixed rules (rules / indexes / APK),
+ * the rest from Claude reading the change. If Claude cannot answer, the CEO is asked to read the change — the safe
+ * default, because a missed step (DEV-000167's Master setup) is what broke access.
+ */
+async function planSteps(ctx: Ctx, p: Project, dir: string, files: string[], summary: string): Promise<string[]> {
+  const steps: string[] = [];
+  const rules = files.some(isRulesFile);
+  if (rules && p.web) steps.push('Rules / indexes change: "Deploy" will NOT publish the new rules. They go live with "Web live", together with the website, so press "Web live" right after "Deploy".');
+  if (rules && p.mobile) steps.push("Rules change: phones still run the old APK after Web live. Check the old APK still works with the new rules (try the preview /test/ link's rules with it), or release the new APK right after Web live.");
+  if (files.some((f) => /(^|\/)firestore\.indexes\.json$/.test(f))) steps.push("New Firestore indexes take a few minutes to build after they are deployed; until then those screens may say an index is needed.");
+  try {
+    const diff = (await sh(`git diff ${q(`${p.remotes[0]}/${p.branch}`)}...HEAD -- . ':(exclude)**/package-lock.json'`, dir)).out.slice(0, 60_000);
+    const r = await askJson<{ steps: string[] }>(
+      [
+        "You review a code change before it is deployed to production. List ONLY the manual steps a person must do outside this deploy for the change to work and not break the live app, e.g.:",
+        "- one-time functions / scripts to run (say dry run first if it has one), data migrations or backfills;",
+        "- secrets, env vars, API keys or console settings (Firebase, Google Cloud, stores) to set;",
+        "- roles / claims / user setup that must exist before users open the new screens;",
+        "- an order that must be kept (e.g. backend before website, website before APK).",
+        "Do NOT list the normal deploy, Web live or APK buttons, tests, or code review. Each step: one short plain-English sentence starting with 'Before deploy:' or 'After deploy:'. Max 6. Return an empty list when nothing is needed.",
+        `\n# Project\n${p.name}: ${p.context}`,
+        `\n# What the agent said it did\n${summary.slice(0, 4000)}`,
+        `\n# Diff\n${diff}`,
+      ].join("\n"),
+      { type: "object", properties: { steps: { type: "array", items: { type: "string" } } }, required: ["steps"] },
+      dir,
+      { read: true },
+    );
+    if (!r || !Array.isArray(r.steps)) throw new Error("no answer");
+    steps.push(...r.steps.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim().slice(0, 400)).slice(0, 6));
+  } catch (e) {
+    ctx.log(`⚠ manual steps: ${e instanceof Error ? e.message : e}`);
+    steps.push("Sarvi could not list the manual steps for this change by itself. Read the change and check nothing must be set up by hand before deploying.");
+  }
+  return steps;
+}
+
+/**
+ * Should the rules part of this backend deploy wait for "Web live"? (DEV-000168)
+ *  - web project: yes when this deploy changes rules / indexes, when rules are already waiting, or when the live
+ *    Firestore rules differ from the production branch (changed by hand — the next deploy would overwrite them).
+ *    Rules and the website then go live together in the "Web live" job.
+ *  - other projects: only on drift (nothing would publish them later, so they are skipped with a warning).
+ * `ref` = the production branch before this merge.
+ */
+async function rulesPlan(ctx: Ctx, p: Project, dir: string, files: string[], ref: string): Promise<{ hold: boolean; notes: string[] }> {
+  const notes: string[] = [];
+  const mine = await db.collection("ceoTasks").where("projectId", "==", p.id).where("status", "==", "deployed").get();
+  const waiting = mine.docs.some((d) => ((d.get("heldDeploy") as string[] | undefined) ?? []).length > 0);
+  const drift = await rulesDrift(p, dir, ref, ctx.log);
+  if (drift.length) {
+    notes.push(
+      `Live Firestore rules differ from ${p.branch} (${drift.map((d) => `${d.project}: ${d.file}`).join(", ")}) — probably changed by hand in the Firebase console. ` +
+        (p.web
+          ? `Sarvi did NOT publish ${p.branch}'s rules now. "Web live" will publish them together with the website — check that is what you want first.`
+          : `Sarvi did NOT publish ${p.branch}'s rules. Put the live rules into ${p.branch} (or restore them in Firebase) and deploy again.`),
+    );
+  }
+  const changes = files.some(isRulesFile);
+  const hold = p.web ? changes || waiting || drift.length > 0 : drift.length > 0;
+  if (hold && p.web && (changes || waiting)) notes.push('Rules wait for "Web live": they go live together with the website, so the live website never runs against rules it was not built for.');
+  return { hold, notes };
 }
 
 // ── Approve → merge → checks → push → deploy ─────────────────────────
@@ -472,24 +576,27 @@ async function approve(ctx: Ctx) {
   if (failed) throw new Error(`Merge nantar checks fail — deploy kela nahi:\n${failed}`);
 
   const files = await changedFiles(p, dir);
+  const plan = await rulesPlan(ctx, p, dir, files, `${p.remotes[0]}/${p.branch}`);
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir, ctx.id, ctx.log);
-  const ran = await deployBackend(p, dir, files, ctx.log);
+  const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
   // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
   // The runner itself, CI config and docs are not part of the web app, so they never make "Web live" pending.
   const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
-  const webPending = ctx.task.webPending === true || (!!p.web && files.some((f) => !inMobile(f) && !isBackend(f)));
+  const webPending = ctx.task.webPending === true || (!!p.web && (held.length > 0 || files.some((f) => !inMobile(f) && !isBackend(f))));
   const apkPending = ctx.task.apkPending === true || (!!p.mobile && files.some(inMobile));
   const head = (await run("git rev-parse --short HEAD", dir)).trim();
 
   ctx.stopLog();
-  await ctx.set({ status: "deployed", progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending });
+  await ctx.set({ status: "deployed", progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, heldDeploy: held });
   await ctx.say(
     "ceo",
     [
       `✔ ${p.branch} var merge + push (${head}).`,
       ran.length ? `Deploy:\n${ran.map((r) => `• ${r}`).join("\n")}` : "Backend madhe deploy karaycha badal navhta.",
+      held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((r) => `• ${r}`).join("\n")}` : "",
+      ...plan.notes.map((n) => `⚠ ${n}`),
       [p.web && "Web live karaycha asel tar \"Web live\"", p.mobile && "production APK sathi \"APK\""].filter(Boolean).join(", ") || "",
     ]
       .filter(Boolean)
@@ -571,10 +678,11 @@ async function deployApproved(ctx: Ctx) {
       const odd = await privateEmails(p, dir);
       if (odd.length) ctx.log(`⚠ commits with a non-noreply email: ${odd.join(" | ")}`);
       const files = await changedFiles(p, dir);
+      const plan = await rulesPlan(ctx, p, dir, files, start);
       ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
       await pushAll(p, dir, ctx.id, ctx.log);
       pushed = true;
-      const ran = await deployBackend(p, dir, files, ctx.log);
+      const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
       const head = (await run("git rev-parse --short HEAD", dir)).trim();
       const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
       const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
@@ -582,18 +690,23 @@ async function deployApproved(ctx: Ctx) {
       for (const t of done) {
         const own = await mergedFiles(dir, t.sha).catch(() => [] as string[]);
         const cur = (await ref(t.id).get()).data() ?? {};
-        const webPending = cur.webPending === true || (!!p.web && own.some((f) => !inMobile(f) && !isBackend(f)));
+        // Held rules make "Web live" pending for every ticket of the batch: rules and website go out together.
+        const webPending = cur.webPending === true || (!!p.web && (held.length > 0 || own.some((f) => !inMobile(f) && !isBackend(f))));
         const apkPending = cur.apkPending === true || (!!p.mobile && own.some(inMobile));
         await ref(t.id).collection("events").add({
           role: "ceo",
           text: [
             `✔ Merged into ${p.branch} with ${done.length} approved ticket${done.length > 1 ? "s" : ""} (${head}).`,
             ran.length ? `Backend deploy (once for the batch):\n${ran.map((r) => `• ${r}`).join("\n")}` : "No backend deploy was needed.",
+            held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((r) => `• ${r}`).join("\n")}` : "",
+            ...plan.notes.map((n) => `⚠ ${n}`),
             "The ticket is closed. Web live / APK stay manual — one button per project.",
-          ].join("\n\n"),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
           at: now(),
         });
-        await ref(t.id).update({ status: "deployed", pending: null, needsRunner: false, progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, updatedAt: now() });
+        await ref(t.id).update({ status: "deployed", pending: null, needsRunner: false, progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, heldDeploy: held, updatedAt: now() });
         settled.add(t.id);
       }
     }
@@ -768,11 +881,34 @@ async function live(ctx: Ctx) {
   // (`dist`) nasto ani deploy "Directory 'dist' … does not exist" ne fail hoto. Checks madhech web build ahe.
   const failed = await runChecks(p, dir, ctx.log);
   if (failed) throw new Error(`Web live adhi build / checks fail:\n${failed}`);
+  // DEV-000168: rules and website go live together, in this one job. Order: indexes (only add, never break the old
+  // website) → rules held back at "Deploy" → website. If the rules fail, the website is not deployed either.
+  const waiting = (await db.collection("ceoTasks").where("projectId", "==", p.id).where("status", "==", "deployed").get()).docs.filter(
+    (d) => ((d.get("heldDeploy") as string[] | undefined) ?? []).length > 0,
+  );
+  const held = [...new Set(waiting.flatMap((d) => d.get("heldDeploy") as string[]))];
+  const done: string[] = [];
+  for (const cmd of [...indexCommands(p, dir), ...held]) {
+    ctx.log(`🚀 ${cmd}`);
+    await run(cmd, dir);
+    done.push(cmd);
+  }
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
+  await Promise.all(waiting.map((d) => d.ref.update({ heldDeploy: [], rulesLiveAt: now() })));
   await clearPending(p.id, "webPending", startedAt);
   await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
-  await ctx.say("ceo", `🌍 ${p.name} live zala (${p.branch}).`);
+  const drift = held.length ? [] : await rulesDrift(p, dir, "HEAD", ctx.log);
+  await ctx.say(
+    "ceo",
+    [
+      `🌍 ${p.name} live zala (${p.branch}).`,
+      done.length ? `Together with the website:\n${done.map((r) => `• ${r}`).join("\n")}` : "",
+      drift.length ? `⚠ Live Firestore rules still differ from ${p.branch} (${drift.map((d) => d.file).join(", ")}). Web live did not publish them. The next "Deploy" of this project will hold them, and the "Web live" after it will publish them with the website — fix that first if the live rules are the right ones.` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
 }
 
 // ── Cloud job — ekach task, mag band ──────────────────────────────────
