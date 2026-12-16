@@ -107,6 +107,7 @@ class CeoTask {
         _ => null,
       },
       deployedAt = _when(d.data()?['deployedAt']),
+      manualSteps = [for (final x in (d.data()?['manualSteps'] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x],
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
@@ -142,6 +143,9 @@ class CeoTask {
   final DateTime? apkAt;
   final bool? apkPending;
   final DateTime? deployedAt;
+
+  /// Manual steps Sarvi listed at preview; "Deploy approved" asks to confirm them (DEV-000168).
+  final List<String> manualSteps;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -405,7 +409,9 @@ class CeoRepository {
   }
 
   /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
-  Future<void> deployApproved(String projectId) => callCore<Object?>('ceoDeployApproved', {'projectId': projectId});
+  /// [confirmSteps]: the CEO saw and confirmed the batch's manual steps (required when any task has them).
+  Future<void> deployApproved(String projectId, {bool confirmSteps = false}) =>
+      callCore<Object?>('ceoDeployApproved', {'projectId': projectId, if (confirmSteps) 'confirmSteps': true});
 
     Future<void> action(String taskId, String action, {String? text, String? projectId, List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) => callCore<Object?>('ceoAction', {
     'taskId': taskId,
