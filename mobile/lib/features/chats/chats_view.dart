@@ -6,6 +6,7 @@ import 'package:stacked/stacked.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/chat_repository.dart';
@@ -15,7 +16,6 @@ import '../../services/session_service.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/widgets/avatar.dart';
 import '../groups/new_group_view.dart';
-import '../notifications/notifications_view.dart';
 
 /// List madhli ek line — 1:1 (`user`) kinva group (`user` null, `chat.isGroup`).
 class ChatRow {
@@ -175,53 +175,38 @@ class ChatsView extends StatelessWidget {
         final rows = vm.visible;
         final loading = vm.users == null;
         return Scaffold(
-          floatingActionButton: Rise(
-            index: 3,
-            child: FloatingActionButton.extended(
-              onPressed: vm.newGroup,
-              backgroundColor: Wa.accent,
-              foregroundColor: Wa.accentFg,
-              elevation: 2,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-              icon: const Icon(Icons.group_add_rounded),
-              label: const Text('New group', style: TextStyle(fontWeight: FontWeight.w700)),
-            ),
-          ),
+          appBar: SearchTopBar(hint: 'Search people', onChanged: vm.search),
+          floatingActionButton: Rise(index: 3, child: AppFab(onPressed: vm.newGroup, icon: Icons.group_add_rounded, label: 'New group')),
           body: RefreshIndicator(
             onRefresh: () => vm.load(fresh: true),
-            edgeOffset: 120,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               slivers: [
-                _Header(vm: vm),
-                SliverToBoxAdapter(child: _SearchBar(onChanged: vm.search)),
                 SliverToBoxAdapter(child: _Filters(vm: vm)),
                 if (loading)
                   SliverList.builder(itemCount: 8, itemBuilder: (_, _) => const _SkeletonTile())
                 else if (rows.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
-                    child: _Empty(
-                      icon: switch (vm.filter) {
-                        'unread' => Icons.mark_chat_read_outlined,
-                        'groups' => Icons.groups_outlined,
-                        _ => Icons.forum_outlined,
-                      },
-                      title: vm.message != null
-                          ? "Couldn't load people"
-                          : switch (vm.filter) {
+                    child: vm.message != null
+                        ? Center(child: ErrorCard(title: "Couldn't load people", message: vm.message, onRetry: () => vm.load(fresh: true)))
+                        : EmptyState(
+                            icon: switch (vm.filter) {
+                              'unread' => Icons.mark_chat_read_outlined,
+                              'groups' => Icons.groups_outlined,
+                              _ => Icons.forum_outlined,
+                            },
+                            title: switch (vm.filter) {
                               'unread' => 'All caught up',
                               'groups' => 'No groups yet',
                               _ => 'No one found',
                             },
-                      body:
-                          vm.message ??
-                          switch (vm.filter) {
-                            'unread' => 'You have no unread messages.',
-                            'groups' => 'Tap "New group" to create one.',
-                            _ => 'Try a different name or email.',
-                          },
-                    ),
+                            body: switch (vm.filter) {
+                              'unread' => 'You have no unread messages.',
+                              'groups' => 'Tap "New group" to create one.',
+                              _ => 'Try a different name or email.',
+                            },
+                          ),
                   )
                 else
                   SliverList.builder(
@@ -233,7 +218,7 @@ class ChatsView extends StatelessWidget {
                     ),
                   ),
                 // FAB khali shevatchi row lapu naye.
-                const SliverToBoxAdapter(child: SafeArea(top: false, child: SizedBox(height: 88))),
+                const SliverToBoxAdapter(child: SafeArea(top: false, child: SizedBox(height: fabClearance))),
               ],
             ),
           ),
@@ -243,233 +228,22 @@ class ChatsView extends StatelessWidget {
   }
 }
 
-/// Mothha "Chats" title — scroll kela ki lahan hoto ani var chiktun rahato.
-class _Header extends StatelessWidget {
-  const _Header({required this.vm});
-  final ChatsViewModel vm;
-
-  @override
-  Widget build(BuildContext context) {
-    final top = MediaQuery.paddingOf(context).top;
-    return SliverAppBar(
-      pinned: true,
-      expandedHeight: 112,
-      backgroundColor: Wa.bg(context),
-      shape: const Border(),
-      automaticallyImplyLeading: false,
-      titleSpacing: 16,
-      title: const Row(
-        children: [
-          Logo(size: 28),
-          SizedBox(width: 10),
-          Text('MultiSarv', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, letterSpacing: -.2)),
-        ],
-      ),
-      actions: [
-        const NotificationBell(),
-        const ThemeToggle(),
-        Padding(
-          padding: const EdgeInsets.only(right: 12, left: 4),
-          child: Pressable(
-            onTap: () => homeTab.value = tabProfile,
-            child: Avatar(name: vm.me.name.isEmpty ? vm.me.email : vm.me.name, seed: vm.me.uid, radius: 17),
-          ),
-        ),
-      ],
-      flexibleSpace: LayoutBuilder(
-        builder: (context, c) {
-          // 1 = poorna ughda, 0 = collapse.
-          final t = ((c.maxHeight - kToolbarHeight - top) / (112 - kToolbarHeight)).clamp(0.0, 1.0);
-          return Stack(
-            children: [
-              Positioned(
-                left: 16,
-                bottom: 6,
-                child: Opacity(
-                  opacity: t,
-                  child: Transform.translate(
-                    offset: Offset(0, 8 * (1 - t)),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          'Chats',
-                          style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1, color: Wa.text(context)),
-                        ),
-                        if (vm.unread > 0) ...[const SizedBox(width: 10), Padding(padding: const EdgeInsets.only(bottom: 9), child: _CountPill(vm.unread))],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Opacity(
-                  opacity: 1 - t,
-                  child: Divider(height: 1, color: Wa.border(context)),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _CountPill extends StatelessWidget {
-  const _CountPill(this.n);
-  final int n;
-
-  @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    key: ValueKey(n),
-    tween: Tween(begin: .6, end: 1),
-    duration: const Duration(milliseconds: 400),
-    curve: Curves.elasticOut,
-    builder: (context, s, child) => Transform.scale(scale: s, child: child),
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
-      child: Text(
-        '$n new',
-        style: const TextStyle(color: Wa.accent, fontSize: 12, fontWeight: FontWeight.w700),
-      ),
-    ),
-  );
-}
-
-class _SearchBar extends StatefulWidget {
-  const _SearchBar({required this.onChanged});
-  final ValueChanged<String> onChanged;
-
-  @override
-  State<_SearchBar> createState() => _SearchBarState();
-}
-
-class _SearchBarState extends State<_SearchBar> {
-  final _c = TextEditingController();
-  final _f = FocusNode();
-
-  @override
-  void initState() {
-    super.initState();
-    _f.addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    _f.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final focused = _f.hasFocus;
-    final muted = Wa.muted(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        height: 46,
-        decoration: BoxDecoration(
-          color: Wa.surface(context),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: focused ? Wa.accent : Wa.border(context), width: focused ? 1.5 : 1),
-          boxShadow: focused ? [BoxShadow(color: Wa.accent.withValues(alpha: .15), blurRadius: 0, spreadRadius: 3)] : null,
-        ),
-        child: Row(
-          children: [
-            const SizedBox(width: 12),
-            Icon(Icons.search_rounded, size: 20, color: focused ? Wa.accent : muted),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _c,
-                focusNode: _f,
-                onChanged: (v) {
-                  widget.onChanged(v);
-                  setState(() {});
-                },
-                textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(
-                  hintText: 'Search people',
-                  filled: false,
-                  isDense: true,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 150),
-              transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-              child: _c.text.isEmpty
-                  ? const SizedBox(width: 12)
-                  : IconButton(
-                      icon: Icon(Icons.close_rounded, size: 18, color: muted),
-                      onPressed: () {
-                        _c.clear();
-                        widget.onChanged('');
-                        setState(() {});
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _Filters extends StatelessWidget {
   const _Filters({required this.vm});
   final ChatsViewModel vm;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.xs),
     child: Row(
       children: [
-        _Chip(label: 'All', selected: vm.filter == 'all', onTap: () => vm.setFilter('all')),
-        const SizedBox(width: 8),
-        _Chip(label: vm.unread > 0 ? 'Unread  ${vm.unread}' : 'Unread', selected: vm.filter == 'unread', onTap: () => vm.setFilter('unread')),
-        const SizedBox(width: 8),
-        _Chip(label: 'Groups', selected: vm.filter == 'groups', onTap: () => vm.setFilter('groups')),
+        FilterPill(label: 'All', selected: vm.filter == 'all', onTap: () => vm.setFilter('all')),
+        const SizedBox(width: Sp.sm),
+        FilterPill(label: vm.unread > 0 ? 'Unread  ${vm.unread}' : 'Unread', selected: vm.filter == 'unread', onTap: () => vm.setFilter('unread')),
+        const SizedBox(width: Sp.sm),
+        FilterPill(label: 'Groups', selected: vm.filter == 'groups', onTap: () => vm.setFilter('groups')),
       ],
-    ),
-  );
-}
-
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.selected, required this.onTap});
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Pressable(
-    onTap: onTap,
-    scale: .94,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: easeOutSoft,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-      decoration: BoxDecoration(
-        color: selected ? Wa.accent : Wa.surface(context),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: selected ? Wa.accent : Wa.border(context)),
-      ),
-      child: AnimatedDefaultTextStyle(
-        duration: const Duration(milliseconds: 220),
-        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? Wa.accentFg : Wa.muted(context)),
-        child: Text(label),
-      ),
     ),
   );
 }
@@ -486,111 +260,79 @@ class _ChatTile extends StatelessWidget {
     final unread = c?.unread ?? false;
     final muted = Wa.muted(context);
     final mineLast = c != null && c.lastBy == me;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            children: [
-              row.isGroup ? GroupAvatar(seed: c!.id, radius: 26, hero: true, photo: c.photo) : Avatar(name: row.title, seed: row.user!.uid, radius: 26, hero: true),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            row.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontWeight: unread ? FontWeight.w700 : FontWeight.w600, fontSize: 16, letterSpacing: -.2, color: Wa.text(context)),
-                          ),
-                        ),
-                        if (c?.updatedAt != null)
-                          Text(
-                            listTime(c!.updatedAt!),
-                            style: TextStyle(fontSize: 12, color: unread ? Wa.accent : muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        if (mineLast && !c.lastSystem && !c.lastDeleted) ...[
-                          // Kharech ✓ / ✓✓ / blue ✓✓ (shevatcha majha message).
-                          Builder(
-                            builder: (_) {
-                              final r = c.lastReceipt(me);
-                              return Icon(
-                                r == Receipt.sent ? Icons.done_rounded : Icons.done_all_rounded,
-                                size: 16,
-                                color: r == Receipt.read ? const Color(0xFF38BDF8) : muted,
-                              );
-                            },
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        Expanded(
-                          child: Text(
-                            c == null
-                                ? (row.user!.role ?? row.user!.email)
-                                // Group: "Naav: message" (system / swatahcha sodun).
-                                : (c.isGroup && !c.lastSystem && !mineLast && c.lastByName.isNotEmpty
-                                      ? '${c.lastByName.split(' ').first}: ${c.preview}'
-                                      : c.preview),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 14, color: unread ? Wa.text(context) : muted, fontWeight: unread ? FontWeight.w600 : FontWeight.w400),
-                          ),
-                        ),
-                        // Notifications band (group) — web sarkha.
-                        if (c != null && c.isGroup && c.notifyFor(me) == 'off') ...[
-                          const SizedBox(width: 6),
-                          Icon(Icons.notifications_off_outlined, size: 16, color: muted),
-                        ],
-                        // Mala mention.
-                        if (c != null && c.mentioned)
-                          Container(
-                            margin: const EdgeInsets.only(left: 6),
-                            width: 20,
-                            height: 20,
-                            decoration: const BoxDecoration(color: Wa.accent, shape: BoxShape.circle),
-                            child: const Icon(Icons.alternate_email_rounded, size: 13, color: Colors.white),
-                          ),
-                        // Na vachlele — kiti (WhatsApp sarkha). Notifications band asel tar fikat.
-                        AnimatedScale(
-                          scale: unread ? 1 : 0,
-                          duration: const Duration(milliseconds: 350),
-                          curve: unread ? Curves.elasticOut : Curves.easeIn,
-                          child: Container(
-                            margin: const EdgeInsets.only(left: 6),
-                            constraints: const BoxConstraints(minWidth: 20),
-                            height: 20,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: c != null && c.isGroup && c.notifyFor(me) == 'off' ? muted.withValues(alpha: .45) : Wa.accent,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              (c?.unreadCount ?? 0) > 99 ? '99+' : '${c?.unreadCount ?? 0}',
-                              style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+    final off = c != null && c.isGroup && c.notifyFor(me) == 'off';
+    final preview = c == null
+        ? (row.user!.role ?? row.user!.email)
+        // Group: "Naav: message" (system / swatahcha sodun).
+        : (c.isGroup && !c.lastSystem && !mineLast && c.lastByName.isNotEmpty ? '${c.lastByName.split(' ').first}: ${c.preview}' : c.preview);
+    return AppRow(
+      onTap: onTap,
+      bold: unread,
+      leading: row.isGroup ? GroupAvatar(seed: c!.id, radius: 20, hero: true, photo: c.photo) : Avatar(name: row.title, seed: row.user!.uid, radius: 20, hero: true),
+      title: Text(row.title),
+      lines: [
+        Row(
+          children: [
+            if (mineLast && !c.lastSystem && !c.lastDeleted) ...[
+              // Kharech ✓ / ✓✓ / blue ✓✓ (shevatcha majha message).
+              Builder(
+                builder: (_) {
+                  final r = c.lastReceipt(me);
+                  return Icon(r == Receipt.sent ? Icons.done_rounded : Icons.done_all_rounded, size: 16, color: r == Receipt.read ? const Color(0xFF38BDF8) : muted);
+                },
               ),
+              const SizedBox(width: 4),
             ],
-          ),
+            Expanded(
+              child: Text(
+                preview,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Ty.caption.copyWith(color: unread ? Wa.text(context) : muted, fontWeight: unread ? FontWeight.w600 : FontWeight.w400),
+              ),
+            ),
+          ],
         ),
-      ),
+      ],
+      trailing: c?.updatedAt == null
+          ? null
+          : Text(listTime(c!.updatedAt!), style: Ty.small.copyWith(color: unread ? Wa.accent : muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500)),
+      trailingBottom: c == null
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Notifications band (group) — web sarkha.
+                if (off) Icon(Icons.notifications_off_outlined, size: 16, color: muted),
+                // Mala mention.
+                if (c.mentioned)
+                  Container(
+                    margin: const EdgeInsets.only(left: 6),
+                    width: 20,
+                    height: 20,
+                    decoration: const BoxDecoration(color: Wa.accent, shape: BoxShape.circle),
+                    child: const Icon(Icons.alternate_email_rounded, size: 13, color: Colors.white),
+                  ),
+                // Na vachlele — kiti. Notifications band asel tar fikat.
+                AnimatedScale(
+                  scale: unread ? 1 : 0,
+                  duration: const Duration(milliseconds: 350),
+                  curve: unread ? Curves.elasticOut : Curves.easeIn,
+                  child: Container(
+                    margin: const EdgeInsets.only(left: 6),
+                    constraints: const BoxConstraints(minWidth: 20),
+                    height: 20,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: off ? muted.withValues(alpha: .45) : Wa.accent, borderRadius: BorderRadius.circular(10)),
+                    child: Text(
+                      c.unreadCount > 99 ? '99+' : '${c.unreadCount}',
+                      style: Ty.small.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -601,11 +343,11 @@ class _SkeletonTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const Shimmer(
     child: Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
       child: Row(
         children: [
-          Bone(width: 52, height: 52, radius: 26),
-          SizedBox(width: 14),
+          Bone(width: 40, height: 40, radius: 20),
+          SizedBox(width: Sp.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -622,52 +364,5 @@ class _SkeletonTile extends StatelessWidget {
   );
 }
 
-class _Empty extends StatelessWidget {
-  const _Empty({required this.icon, required this.title, required this.body});
-  final IconData icon;
-  final String title;
-  final String body;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 48, 32, 48),
-    child: Rise(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Float(
-            child: Container(
-              width: 76,
-              height: 76,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(colors: [Wa.logoFrom.withValues(alpha: .15), Wa.logoTo.withValues(alpha: .15)]),
-              ),
-              child: Icon(icon, size: 34, color: Wa.accent),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Text(
-            title,
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Wa.text(context)),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            body,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Wa.muted(context), height: 1.4),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// Aaj → vel, kal → Yesterday, ya athvadyat → var, nahi tar tarikh (WhatsApp sarkha).
-String listTime(DateTime d) {
-  final diff = istDaysAgo(d);
-  if (diff == 0) return istTime(d);
-  if (diff == 1) return 'Yesterday';
-  if (diff < 7) return istWeekday(d);
-  return istShortDate(d);
-}
+/// Same list date as every other list: time today, `07 Dec` this year, `07 Dec 2025` older.
+String listTime(DateTime d) => istListDate(d);

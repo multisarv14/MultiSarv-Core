@@ -98,16 +98,16 @@ class _Offline extends StatelessWidget {
     body: SafeArea(
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.all(Sp.xl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Logo(size: 56),
-              const SizedBox(height: 20),
-              const Text("Can't reach MultiSarv Core", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Text('Check your internet connection and try again.', textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))),
-              const SizedBox(height: 20),
+              const SizedBox(height: Sp.xl),
+              Text("Can't reach MultiSarv Core", style: Ty.screenTitle.copyWith(color: Wa.text(context))),
+              const SizedBox(height: Sp.sm),
+              Text('Check your internet connection and try again.', textAlign: TextAlign.center, style: Ty.body.copyWith(color: Wa.muted(context))),
+              const SizedBox(height: Sp.xl),
               FilledButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded), label: const Text('Retry')),
             ],
           ),

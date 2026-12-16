@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/drive_repository.dart';
@@ -222,23 +223,23 @@ class _DriveViewState extends State<DriveView> {
     final inTrash = _view == 'trash';
     final sub = [
       if (!it.isFolder) _size(it.size),
-      istDate(inTrash ? it.trashedAt : it.updatedAt),
+      istListDate(inTrash ? it.trashedAt : it.updatedAt),
       if (_view == 'shared') it.ownerName,
     ].join(' · ');
-    return ListTile(
+    return AppRow(
       leading: Container(
         width: 40,
         height: 40,
-        decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
-        child: Icon(icon, color: color, size: 22),
+        decoration: BoxDecoration(color: color.withValues(alpha: .12), shape: BoxShape.circle),
+        child: Icon(icon, color: color, size: 20),
       ),
       title: Row(
         children: [
-          Flexible(child: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+          Flexible(child: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
           if (it.shared) ...[const SizedBox(width: 6), Icon(Icons.people_outline_rounded, size: 15, color: Wa.muted(context))],
         ],
       ),
-      subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Wa.muted(context), fontSize: 12)),
+      lines: [Text(sub)],
       onTap: inTrash ? null : () => _menu(it, 'open'),
       trailing: PopupMenuButton<String>(
         onSelected: (a) => _menu(it, a),
@@ -265,56 +266,43 @@ class _DriveViewState extends State<DriveView> {
         if (!didPop) _up();
       },
       child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: Wa.bg(context),
-          title: const Text('SarvDrive', style: TextStyle(fontWeight: FontWeight.w700)),
+        appBar: subBar(
+          context,
+          'SarvDrive',
+          // "New folder" lives in the app bar so the one floating button (Upload) stays alone.
+          actions: [
+            if (_canEdit && _view == 'folder') IconButton(tooltip: 'New folder', onPressed: _busy ? null : _newFolder, icon: const Icon(Icons.create_new_folder_outlined)),
+          ],
           bottom: PreferredSize(
             preferredSize: Size.fromHeight(_busy ? 3 : 0),
             child: _busy ? const LinearProgressIndicator(minHeight: 3) : const SizedBox.shrink(),
           ),
         ),
-        floatingActionButton: _canEdit && _view == 'folder'
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  FloatingActionButton.small(heroTag: 'folder', onPressed: _busy ? null : _newFolder, tooltip: 'New folder', child: const Icon(Icons.create_new_folder_outlined)),
-                  const SizedBox(height: 10),
-                  FloatingActionButton(heroTag: 'upload', onPressed: _busy ? null : _upload, tooltip: 'Upload', child: const Icon(Icons.upload_rounded)),
-                ],
-              )
-            : null,
+        floatingActionButton: _canEdit && _view == 'folder' ? AppFab(heroTag: 'upload', onPressed: _busy ? null : _upload, icon: Icons.upload_rounded, label: 'Upload') : null,
         body: Column(
           children: [
             SizedBox(
-              height: 48,
+              height: 52,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: 4),
                 children: [
                   for (final v in _views)
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        avatar: Icon(v.$3, size: 16),
-                        label: Text(v.$2),
-                        selected: _view == v.$1,
-                        onSelected: (_) => _goView(v.$1),
-                      ),
+                      padding: const EdgeInsets.only(right: Sp.sm),
+                      child: FilterPill(label: v.$2, icon: v.$3, selected: _view == v.$1, onTap: () => _goView(v.$1)),
                     ),
                 ],
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, 6),
               child: TextField(
                 controller: _search,
                 textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   hintText: 'Search in Drive',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  isDense: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  prefixIcon: Icon(Icons.search_rounded),
                 ),
                 onChanged: (v) {
                   _debounce?.cancel();
@@ -327,53 +315,42 @@ class _DriveViewState extends State<DriveView> {
             ),
             if (_view == 'folder' && _q.isEmpty && path.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, 4),
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('My Drive  ›  ${path.map((p) => p.name).join('  ›  ')}', style: TextStyle(color: Wa.muted(context), fontSize: 12)),
+                  child: Text('My Drive  ›  ${path.map((p) => p.name).join('  ›  ')}', style: Ty.small.copyWith(color: Wa.muted(context))),
                 ),
               ),
             Expanded(
               child: _error != null && data == null
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)),
-                          OutlinedButton(onPressed: _load, child: const Text('Retry')),
-                        ],
-                      ),
-                    )
+                  ? Center(child: ErrorCard(title: "Couldn't load SarvDrive", message: _error, onRetry: _load))
                   : data == null
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const LoadingState()
                       : RefreshIndicator(
                           onRefresh: _load,
                           child: rows.isEmpty
                               ? ListView(
                                   children: [
                                     Padding(
-                                      padding: const EdgeInsets.only(top: 80),
-                                      child: Center(
-                                        child: Text(
-                                          _q.isNotEmpty
-                                              ? 'Nothing matches your search.'
-                                              : switch (_view) {
-                                                  'trash' => 'Trash is empty.',
-                                                  'shared' => 'Nothing has been shared with you yet.',
-                                                  'starred' => 'No starred items.',
-                                                  'recent' => 'No files yet.',
-                                                  _ => 'This folder is empty.',
-                                                },
-                                          style: TextStyle(color: Wa.muted(context)),
-                                        ),
+                                      padding: const EdgeInsets.only(top: 48),
+                                      child: EmptyState(
+                                        icon: Icons.folder_open_rounded,
+                                        title: _q.isNotEmpty
+                                            ? 'Nothing matches your search.'
+                                            : switch (_view) {
+                                                'trash' => 'Trash is empty.',
+                                                'shared' => 'Nothing has been shared with you yet.',
+                                                'starred' => 'No starred items.',
+                                                'recent' => 'No files yet.',
+                                                _ => 'This folder is empty.',
+                                              },
                                       ),
                                     ),
                                   ],
                                 )
-                              : ListView.separated(
-                                  padding: const EdgeInsets.only(bottom: 120),
+                              : ListView.builder(
+                                  padding: const EdgeInsets.only(bottom: fabClearance),
                                   itemCount: rows.length,
-                                  separatorBuilder: (_, _) => Divider(height: 1, color: Wa.border(context)),
                                   itemBuilder: (_, i) => _row(rows[i]),
                                 ),
                         ),

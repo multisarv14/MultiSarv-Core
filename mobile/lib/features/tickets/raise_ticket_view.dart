@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
+import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
@@ -76,11 +78,11 @@ class _RaiseTicketViewState extends State<RaiseTicketView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Raise ${widget.kind == TicketKind.dev ? 'dev' : 'client'} ticket')),
+      appBar: subBar(context, 'Raise ${widget.kind == TicketKind.dev ? 'dev' : 'client'} ticket'),
       body: Form(
         key: _form,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(Sp.side),
           children: [
             TextFormField(
               controller: _title,
@@ -150,13 +152,8 @@ class _RaiseTicketViewState extends State<RaiseTicketView> {
             const SizedBox(height: 24),
             FilledButton(
               onPressed: _busy ? null : _submit,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              ),
-              child: _busy
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Raise ticket', style: TextStyle(fontWeight: FontWeight.w700)),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Raise ticket'),
             ),
           ],
         ),

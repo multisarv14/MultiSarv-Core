@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
@@ -62,21 +63,30 @@ class _CeoViewState extends State<CeoView> {
   Widget build(BuildContext context) {
     final task = _task;
     return Scaffold(
-      backgroundColor: Wa.surface(context),
+      backgroundColor: Wa.bg(context),
       appBar: AppBar(
-        backgroundColor: Wa.surface(context),
-        surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
+        // Back arrow first (returns to the previous screen / tab), then the chats menu. System back closes the drawer
+        // first (Scaffold does that itself), otherwise it leaves this screen.
+        automaticallyImplyLeading: false,
+        leadingWidth: Sp.touch * 2 + Sp.sm,
+        leading: Row(
+          children: [
+            const SizedBox(width: Sp.xs),
+            IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.of(context).maybePop()),
+            Builder(builder: (c) => IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu_rounded), onPressed: () => Scaffold.of(c).openDrawer())),
+          ],
+        ),
         title: Text(
-          task == null ? 'Sarvi' : task.command,
+          task == null ? 'Sarvi' : _clean(task.command),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          style: Ty.screenTitle.copyWith(color: Wa.text(context)),
         ),
         actions: [IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null))],
       ),
       drawer: Drawer(
-        backgroundColor: Wa.surface2(context),
+        backgroundColor: Wa.bg(context),
         child: SafeArea(
           child: Builder(
             builder: (dc) => _ChatList(
@@ -103,6 +113,31 @@ class _CeoViewState extends State<CeoView> {
   }
 }
 
+final _ansi = RegExp(r'(?:\x1B)?\[(?:\d{1,3}(?:;\d{1,3})*)?[mK]');
+final _inlineMark = RegExp(r'\*\*(.+?)\*\*|`([^`\n]+)`');
+
+/// Display only: drops terminal colour codes (ESC[1m, [1m, [0m ...) and stray ``` fences. Stored text is never changed.
+String _clean(String s) => s.replaceAll(_ansi, '').replaceAll('```', '');
+
+/// Display only: **bold** becomes bold text and `code` becomes monospace, so no raw ** or backticks show.
+TextSpan _inline(String text, TextStyle base) {
+  final s = _clean(text);
+  final spans = <InlineSpan>[];
+  var at = 0;
+  for (final m in _inlineMark.allMatches(s)) {
+    if (m.start > at) spans.add(TextSpan(text: s.substring(at, m.start)));
+    if (m.group(1) != null) {
+      spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w700)));
+    } else {
+      spans.add(TextSpan(text: m.group(2), style: Ty.body.copyWith(fontFamily: 'monospace')));
+    }
+    at = m.end;
+  }
+  if (at < s.length) spans.add(TextSpan(text: s.substring(at)));
+  // Unpaired markers left over (for example a lone **) are removed too.
+  return TextSpan(style: base, children: [for (final sp in spans) sp is TextSpan && sp.children == null && sp.text != null ? TextSpan(text: sp.text!.replaceAll('**', ''), style: sp.style) : sp]);
+}
+
 String _projectName(List<CeoProject> ps, String? id) => id == null ? '' : (ps.where((p) => p.id == id).firstOrNull?.name ?? id);
 
 /// Same colours as the ticket statuses on web (Open blue, In Process amber, UAT cyan, Closed green, Hold violet).
@@ -120,6 +155,8 @@ String _ago(DateTime? d) {
   if (m < 1) return 'now';
   if (m < 60) return '${m}m';
   if (m < 60 * 24) return '${m ~/ 60}h';
+  // Older than a week: the same list date as everywhere else ('07 Dec' this year, '07 Dec 2025' older).
+  if (m >= 60 * 24 * 7) return istListDate(d);
   return '${m ~/ (60 * 24)}d';
 }
 
@@ -181,7 +218,7 @@ const _sectionsKey = 'sarvi.listSections';
 
 /// Short row title: the first line of the prompt, cut short (the whole prompt is too long for a list).
 String _shortTitle(CeoTask t) {
-  final s = t.command.split('\n').first.trim();
+  final s = _clean(t.command).split('\n').first.replaceAll('**', '').replaceAll('`', '').trim();
   return s.length > 70 ? '${s.substring(0, 67)}…' : s;
 }
 
@@ -204,7 +241,6 @@ class _ChatListState extends State<_ChatList> {
   String _project = '';
   String _tab = 'active';
   String _q = '';
-  bool _searchOpen = false;
   // RECENT starts collapsed; what the CEO collapses is remembered.
     final Map<String, bool> _open = {'needs': true, 'ready': true, 'pending': true, 'progress': true, 'recent': false};
 
@@ -254,29 +290,20 @@ class _ChatListState extends State<_ChatList> {
                 height: MediaQuery.of(ctx).size.height * 0.6,
                 child: Column(
                   children: [
+                    const SheetHeader('Project'),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.sm),
+                      // The keyboard opens only when the field is tapped.
                       child: TextField(
-                        autofocus: true,
                         onChanged: (v) => setS(() => q = v.trim().toLowerCase()),
-                        decoration: InputDecoration(
-                          hintText: 'Search projects',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          isDense: true,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
+                        decoration: const InputDecoration(hintText: 'Search projects', prefixIcon: Icon(Icons.search, size: 20)),
                       ),
                     ),
                     Expanded(
                       child: ListView(
                         children: [
                           for (final o in list)
-                            ListTile(
-                              dense: true,
-                              selected: o.$1 == _project,
-                              title: Text(o.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              onTap: () => Navigator.pop(ctx, o.$1),
-                            ),
+                            SheetOption(icon: Icons.folder_copy_outlined, label: o.$2, selected: o.$1 == _project, onTap: () => Navigator.pop(ctx, o.$1)),
                         ],
                       ),
                     ),
@@ -293,16 +320,19 @@ class _ChatListState extends State<_ChatList> {
 
   Widget _groupHeader(String key, String label, int n, bool open) => InkWell(
     onTap: () => _toggle(key),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Row(
-        children: [
-          Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: Wa.muted(context)),
-          const SizedBox(width: 4),
-          Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6, color: key == 'needs' ? Theme.of(context).colorScheme.primary : Wa.muted(context))),
-          const SizedBox(width: 6),
-          Text('$n', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Wa.muted(context))),
-        ],
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Sp.touch),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Sp.side),
+        child: Row(
+          children: [
+            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: Wa.muted(context)),
+            const SizedBox(width: Sp.xs),
+            Text(label, style: Ty.label.copyWith(color: key == 'needs' ? Wa.accent : Wa.muted(context))),
+            const SizedBox(width: 6),
+            Text('$n', style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: Wa.muted(context))),
+          ],
+        ),
       ),
     ),
   );
@@ -311,58 +341,58 @@ class _ChatListState extends State<_ChatList> {
     final on = x.id == selected;
     // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
     final action = web || apk ? null : _rowAction(x, bucket);
-    final cs = Theme.of(context).colorScheme;
     final danger = bucket == 'attention';
+    final color = _statusColor(x.status);
+    final muted = Wa.muted(context);
+    final age = _ago(x.createdAt);
+    final pill = action != null
+        ? Tag(action, danger ? Colors.red : Wa.accent)
+        : (bucket == 'waiting' ? Text('Waiting for reset', style: Ty.small.copyWith(color: muted)) : null);
+    // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status · project · age,
+    // Review / Fix error pill on the right. The ticket number shows once.
     return Material(
-      color: on ? Wa.surface(context) : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
+      color: on ? Wa.accent.withValues(alpha: .08) : Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
         onTap: () => onSelect(x.id),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${x.ticketId != null ? '${x.ticketId} · ' : ''}${_shortTitle(x)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(color: _statusColor(x.status), shape: BoxShape.circle),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Sp.touch),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            if (x.ticketId != null) TextSpan(text: '${x.ticketId}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)),
+                            TextSpan(text: _shortTitle(x)),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            '${ceoStatusText(x.status, x.limitResetAt)} · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'} · ${_ago(x.createdAt)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: Wa.muted(context)),
-                          ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Ty.title.copyWith(color: Wa.text(context)),
+                      ),
+                      const SizedBox(height: 2),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: ceoStatusText(x.status, x.limitResetAt), style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
+                            TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
+                          ],
                         ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (action != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: (danger ? Colors.red : cs.primary).withValues(alpha: .12),
-                    borderRadius: BorderRadius.circular(8),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Ty.caption.copyWith(color: muted),
+                      ),
+                    ],
                   ),
-                  child: Text(action, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: danger ? Colors.red : cs.primary)),
-                )
-              else if (bucket == 'waiting')
-                Text('Waiting for reset', style: TextStyle(fontSize: 11, color: Wa.muted(context))),
-            ],
+                ),
+                if (pill != null) ...[const SizedBox(width: Sp.sm), pill],
+              ],
+            ),
           ),
         ),
       ),
@@ -431,15 +461,15 @@ class _ChatListState extends State<_ChatList> {
   }
 
   Widget _projectBtn(String label, String key, VoidCallback onTap) => TextButton(
-    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, Sp.touch)),
     onPressed: _releasing != null ? null : onTap,
-    child: Text(_releasing == key ? '…' : label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+    child: Text(_releasing == key ? '…' : label, style: Ty.small.copyWith(fontWeight: FontWeight.w700)),
   );
 
   /// One section's body: "Nothing here" when empty; PENDING DEPLOY rows are grouped by project.
   List<Widget> _sectionBody(String key, List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> items) {
     if (items.isEmpty) {
-      return [Padding(padding: const EdgeInsets.fromLTRB(14, 4, 12, 8), child: Text('Nothing here', style: TextStyle(fontSize: 12, color: Wa.muted(context))))];
+      return [Padding(padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.sm), child: Text('Nothing here', style: Ty.small.copyWith(color: Wa.muted(context))))];
     }
     if (key != 'pending' && key != 'ready') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
     // READY TO DEPLOY and PENDING DEPLOY: grouped by project, with the project's own buttons on the header.
@@ -453,7 +483,7 @@ class _ChatListState extends State<_ChatList> {
         final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == id) t].length;
         return <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
+            padding: const EdgeInsets.fromLTRB(Sp.side, 2, Sp.sm, 2),
             child: Row(
               children: [
                 Expanded(
@@ -461,7 +491,7 @@ class _ChatListState extends State<_ChatList> {
                     key == 'pending' ? '${name.isEmpty ? 'No project' : name} (${mine.length})' : (name.isEmpty ? 'No project' : name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)),
                   ),
                 ),
                 if (key == 'ready' && id != _noProject) _projectBtn('Deploy approved ($approved)', '$id:deploy', () => _deployApproved(id)),
@@ -511,83 +541,60 @@ class _ChatListState extends State<_ChatList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Same toolbar as web: New chat icon, Search icon (toggles the search box), project dropdown.
+        // Rounded search bar (always visible) with the account avatar on the right.
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Row(
-            children: [
-              Tooltip(
-                message: 'New chat',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => onSelect(null),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(12)),
-                    child: const Icon(Icons.edit_square, size: 20, color: Colors.white),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: 'Search chats',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => setState(() {
-                    if (_searchOpen) _q = '';
-                    _searchOpen = !_searchOpen;
-                  }),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: _searchOpen || searching ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1) : Wa.surface(context),
-                      border: Border.all(color: _searchOpen || searching ? Theme.of(context).colorScheme.primary : Theme.of(context).dividerColor),
-                      borderRadius: BorderRadius.circular(12),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.sm, 0),
+          child: Container(
+            height: 48,
+            decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.pill)),
+            padding: const EdgeInsets.only(left: Sp.lg, right: 2),
+            child: Row(
+              children: [
+                Icon(Icons.search_rounded, size: 22, color: Wa.muted(context)),
+                const SizedBox(width: Sp.md),
+                Expanded(
+                  child: TextField(
+                    onChanged: (v) => setState(() => _q = v),
+                    textInputAction: TextInputAction.search,
+                    decoration: const InputDecoration(
+                      hintText: 'Search chats',
+                      filled: false,
+                      isDense: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: 14),
                     ),
-                    child: Icon(Icons.search, size: 20, color: _searchOpen || searching ? Theme.of(context).colorScheme.primary : null),
                   ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 40),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    backgroundColor: _project.isEmpty ? Wa.surface(context) : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-                  ),
-                  onPressed: () => _pickProject(projectChips),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.folder_copy_outlined, size: 18),
-                      const SizedBox(width: 6),
-                      Expanded(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
-                      const Icon(Icons.expand_more, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+                const AccountAvatar(),
+              ],
+            ),
           ),
         ),
-        if (_searchOpen)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: TextField(
-              autofocus: true,
-              onChanged: (v) => setState(() => _q = v),
-              decoration: InputDecoration(
-                hintText: 'Search chats',
-                prefixIcon: const Icon(Icons.search, size: 18),
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        // Project filter: one 44px pill, the chosen project stays across Active / Done / Discarded.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xs),
+          child: SizedBox(
+            height: Sp.touch,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+                minimumSize: const Size(0, Sp.touch),
+                backgroundColor: _project.isEmpty ? Colors.transparent : Wa.accent.withValues(alpha: .1),
+              ),
+              onPressed: () => _pickProject(projectChips),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder_copy_outlined, size: 18),
+                  const SizedBox(width: Sp.sm),
+                  Expanded(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(fontWeight: FontWeight.w600))),
+                  const Icon(Icons.expand_more, size: 20),
+                ],
               ),
             ),
           ),
+        ),
         // Three text tabs with the count on the tab itself; the chosen project stays when switching tabs.
         Row(
           children: [
@@ -596,50 +603,49 @@ class _ChatListState extends State<_ChatList> {
                 child: InkWell(
                   onTap: () => setState(() => _tab = tb.$1),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    constraints: const BoxConstraints(minHeight: Sp.touch),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(width: 2, color: _tab == tb.$1 ? Theme.of(context).colorScheme.primary : Colors.transparent)),
+                      border: Border(bottom: BorderSide(width: 2, color: _tab == tb.$1 ? Wa.accent : Colors.transparent)),
                     ),
                     child: Text(
                       '${tb.$2} ${tabCount[tb.$1]}',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _tab == tb.$1 ? Theme.of(context).colorScheme.primary : Wa.muted(context)),
+                      style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: _tab == tb.$1 ? Wa.accent : Wa.muted(context)),
                     ),
                   ),
                 ),
               ),
           ],
         ),
+        Divider(height: 1, color: Wa.border(context)),
         Expanded(
-          child: all == null
-              ? const Center(child: CircularProgressIndicator())
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: all == null
+              ? const LoadingState()
               : all.isEmpty
-              ? Padding(padding: const EdgeInsets.all(16), child: Text('No commands yet', style: TextStyle(color: Wa.muted(context))))
+              ? const EmptyState(icon: Icons.smart_toy_outlined, title: 'No commands yet')
               : tabRows.isEmpty
               // One empty message only (never empty sections), with a button to each other tab that has chats.
-              ? Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 4,
+              ? EmptyState(
+                  icon: Icons.inbox_outlined,
+                  title: _project.isEmpty ? 'No $_tab chats' : 'No $_tab chats for $currentName',
+                  action: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: Sp.sm,
                     children: [
-                      Text(
-                        _project.isEmpty ? 'No $_tab chats' : 'No $_tab chats for $currentName',
-                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
-                      ),
                       for (final tb in _tabs)
                         if (tb.$1 != _tab && (tabCount[tb.$1] ?? 0) > 0)
-                          TextButton(
-                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                          OutlinedButton(
                             onPressed: () => setState(() => _tab = tb.$1),
-                            child: Text('${tabCount[tb.$1]} in ${tb.$2}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            child: Text('${tabCount[tb.$1]} in ${tb.$2}'),
                           ),
                     ],
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.only(bottom: fabClearance),
                   children: _tab == 'active'
                       ? [
                           for (final g in _sections)
@@ -653,8 +659,13 @@ class _ChatListState extends State<_ChatList> {
                         ]
                       : [for (final r in tabRows) _row(r.task, _bucketOf(r.task, projects))],
                 ),
+              ),
+              // New chat — the one floating action button style.
+              Positioned(right: Sp.lg, bottom: Sp.md, child: AppFab(heroTag: 'sarvi-new-chat', label: 'New chat', icon: Icons.edit_square, onPressed: () => onSelect(null))),
+            ],
+          ),
         ),
-        const Divider(height: 1),
+        Divider(height: 1, color: Wa.border(context)),
         UsagePanel(usage: widget.usage),
       ],
     );
@@ -740,17 +751,14 @@ class _ComposerState extends State<_Composer> {
   Widget build(BuildContext context) {
     final focused = _focus.hasFocus;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.md),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,
         decoration: BoxDecoration(
-          color: Wa.surface(context),
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: focused ? Wa.accent.withValues(alpha: .4) : Wa.border(context)),
-          boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: focused ? .09 : .05), blurRadius: focused ? 20 : 12, offset: const Offset(0, 4)),
-          ],
+          color: Wa.surface2(context),
+          borderRadius: BorderRadius.circular(Rad.sheet),
+          border: Border.all(color: focused ? Wa.accent : Colors.transparent, width: focused ? 1.5 : 1),
         ),
         padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
         child: Column(
@@ -797,18 +805,17 @@ class _ComposerState extends State<_Composer> {
               children: [
                 IconButton(
                   tooltip: 'Attach files',
-                  visualDensity: VisualDensity.compact,
                   onPressed: widget.enabled && !widget.sending && widget.drafts.length < ceoMaxFiles ? _pick : null,
                   icon: const Icon(Icons.attach_file_rounded, size: 20),
                 ),
                 MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
-                Expanded(child: widget.leading ?? const SizedBox()),
+                const Spacer(),
                 if (widget.onStop != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: SizedBox(
-                      width: 38,
-                      height: 38,
+                      width: Sp.touch,
+                      height: Sp.touch,
                       child: IconButton.filled(
                         tooltip: 'Stop',
                         padding: EdgeInsets.zero,
@@ -828,11 +835,11 @@ class _ComposerState extends State<_Composer> {
                       scale: ok || widget.sending ? 1 : .92,
                       duration: const Duration(milliseconds: 180),
                       child: SizedBox(
-                        width: 38,
-                        height: 38,
+                        width: Sp.touch,
+                        height: Sp.touch,
                         child: IconButton.filled(
                           padding: EdgeInsets.zero,
-                          style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: widget.sending ? Wa.accent : Wa.surface2(context)),
+                          style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: widget.sending ? Wa.accent : Wa.border(context)),
                           onPressed: ok ? widget.onSend : null,
                           icon: widget.sending
                               ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -844,10 +851,18 @@ class _ComposerState extends State<_Composer> {
                 ),
               ],
             ),
-            if (widget.tools != null)
+            // Project chip and model / effort chips share one wrapping line, so no label is ever cut off.
+            if (widget.tools != null || widget.leading != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 0, 0),
-                child: Align(alignment: Alignment.centerLeft, child: widget.tools),
+                padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: Sp.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [?widget.leading, ?widget.tools],
+                  ),
+                ),
               ),
           ],
         ),
@@ -912,9 +927,9 @@ class _FileChips extends StatelessWidget {
                               f.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              style: Ty.caption.copyWith(fontWeight: FontWeight.w600),
                             ),
-                            Text(_kb(f.size), style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+                            Text(_kb(f.size), style: Ty.small.copyWith(color: Wa.muted(context))),
                           ],
                         ),
                       ),
@@ -1069,20 +1084,20 @@ class _NewChatState extends State<_NewChat> {
                     const Text(
                       'What should we build today?',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                      style: Ty.hero,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Describe the change. Sarvi works on a separate branch, shows a preview and deploys only after you approve.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: Wa.muted(context), height: 1.4),
+                      style: Ty.body.copyWith(color: Wa.muted(context)),
                     ),
                     if (!widget.hasKey) ...[
                       const SizedBox(height: 14),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         decoration: BoxDecoration(color: Colors.amber.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
-                        child: const Text('Add a Claude key in the web panel Settings to start.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+                        child: Text('Add a Claude key in the web panel Settings to start.', style: Ty.caption.copyWith(color: const Color(0xFFB45309))),
                       ),
                     ],
                   ],
@@ -1099,25 +1114,44 @@ class _NewChatState extends State<_NewChat> {
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
           tools: PickChips(pick: _pick, enabled: sending == null),
-          leading: Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
+          leading: Container(
+              constraints: const BoxConstraints(minHeight: Sp.touch),
+              padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+              decoration: BoxDecoration(color: Wa.bg(context), borderRadius: BorderRadius.circular(Rad.pill), border: Border.all(color: Wa.border(context))),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String?>(
                   value: _project,
                   isDense: true,
-                  style: TextStyle(fontSize: 12, color: Wa.text(context)),
+                  // The chip takes the width its label needs: 'Project (required)' is always shown in full.
+                  hint: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
+                      const SizedBox(width: 6),
+                      Text('Project (required)', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                  style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
                   items: [
                     const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
                     for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
+                  ],
+                  selectedItemBuilder: (ctx) => [
+                    const SizedBox.shrink(),
+                    for (final p in widget.projects)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
+                          const SizedBox(width: 6),
+                          Text(p.name, maxLines: 1),
+                        ],
+                      ),
                   ],
                   onChanged: (v) => setState(() => _project = v),
                 ),
               ),
             ),
-          ),
         ),
       ],
     );
@@ -1357,7 +1391,7 @@ class _TaskChatState extends State<_TaskChat> {
       children: [
         Expanded(
           child: events == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const LoadingState()
               : ListView(
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -1380,7 +1414,7 @@ class _TaskChatState extends State<_TaskChat> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Which project is this for?', style: TextStyle(fontWeight: FontWeight.w600)),
+                Text('Which project is this for?', style: Ty.title.copyWith(color: Wa.text(context))),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
@@ -1399,10 +1433,10 @@ class _TaskChatState extends State<_TaskChat> {
         if (task.status == 'waitingLimit')
           Container(
             margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(Sp.md),
             decoration: BoxDecoration(
               color: Colors.orange.withValues(alpha: .08),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(Rad.lg),
               border: Border.all(color: Colors.orange.withValues(alpha: .4)),
             ),
             child: Row(
@@ -1411,13 +1445,13 @@ class _TaskChatState extends State<_TaskChat> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Waiting for limit reset', style: TextStyle(fontWeight: FontWeight.w600)),
+                      Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
                       const SizedBox(height: 2),
                       Text(
                         task.limitResetAt != null
                             ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
                             : 'Claude did not report the reset time.',
-                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                        style: Ty.caption.copyWith(color: Wa.muted(context)),
                       ),
                     ],
                   ),
@@ -1445,10 +1479,9 @@ class _TaskChatState extends State<_TaskChat> {
               children: [
                 const Icon(Icons.schedule_send_rounded, size: 16),
                 const SizedBox(width: 6),
-                Expanded(child: Text('Queued: $_queued', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                Expanded(child: Text('Queued: $_queued', maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption)),
                 IconButton(
                   tooltip: 'Remove queued message',
-                  visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() {
                     _text.text = _queued ?? '';
                     _drafts = _queuedDrafts;
@@ -1496,8 +1529,8 @@ class _Bubble extends StatelessWidget {
     child: Container(
       margin: const EdgeInsets.only(bottom: 14, left: 48),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
-      child: SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.4)),
+      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.sheet)),
+      child: SelectableText.rich(_inline(text, Ty.body.copyWith(color: Wa.text(context)))),
     ),
   );
 }
@@ -1527,15 +1560,11 @@ class _Message extends StatelessWidget {
       );
     }
     if (e.role == 'system') {
+      if (e.error) return _ErrorEvent(text: e.text ?? '');
       return Container(
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: e.error ? BoxDecoration(color: Colors.red.withValues(alpha: .08), borderRadius: BorderRadius.circular(12)) : null,
-        child: SelectableText(
-          (e.text ?? '').replaceAll('```', ''),
-          textAlign: e.error ? TextAlign.start : TextAlign.center,
-          style: TextStyle(fontSize: 12, color: e.error ? Colors.red.shade700 : Wa.muted(context)),
-        ),
+        child: SelectableText.rich(_inline(e.text ?? '', Ty.small.copyWith(color: Wa.muted(context))), textAlign: TextAlign.center),
       );
     }
     return Padding(
@@ -1561,6 +1590,53 @@ class _Message extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// An error message from Sarvi as a short readable card. The full text (often a long log) is behind "Show log".
+class _ErrorEvent extends StatefulWidget {
+  const _ErrorEvent({required this.text});
+  final String text;
+
+  @override
+  State<_ErrorEvent> createState() => _ErrorEventState();
+}
+
+class _ErrorEventState extends State<_ErrorEvent> {
+  bool _log = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final full = _clean(widget.text).replaceAll('**', '').replaceAll('`', '').trim();
+    final lines = [for (final l in full.split('\n')) if (l.trim().isNotEmpty) l.trim()];
+    var title = lines.isEmpty ? 'Something went wrong' : lines.first;
+    if (title.length > 120) title = '${title.substring(0, 117)}…';
+    final more = lines.length > 1 || full.length > title.length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 0),
+            child: ErrorCard(
+              title: title,
+              action: more ? TextButton(onPressed: () => setState(() => _log = !_log), child: Text(_log ? 'Hide log' : 'Show log')) : null,
+            ),
+          ),
+          if (_log)
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: Sp.side),
+              padding: const EdgeInsets.all(Sp.md),
+              constraints: const BoxConstraints(maxHeight: 240),
+              decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.md)),
+              child: SingleChildScrollView(
+                child: SelectableText(full, style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context))),
+              ),
+            ),
         ],
       ),
     );
@@ -1605,13 +1681,13 @@ class _Rich extends StatelessWidget {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: SelectableText(
-                  parts[i].replaceFirst(RegExp(r'^\w*\n'), '').trim(),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5),
+                  _clean(parts[i]).replaceFirst(RegExp(r'^\w*\n'), '').trim(),
+                  style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5),
                 ),
               ),
             )
           else if (parts[i].trim().isNotEmpty)
-            SelectableText(parts[i].trim(), style: const TextStyle(fontSize: 14, height: 1.5)),
+            SelectableText.rich(_inline(parts[i].trim(), Ty.body.copyWith(height: 1.5, color: Wa.text(context)))),
       ],
     );
   }
@@ -1637,7 +1713,7 @@ class _Thinking extends StatelessWidget {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  Text(label, style: Ty.title),
                   const SizedBox(width: 8),
                   const _Dots(),
                 ],
@@ -1652,8 +1728,8 @@ class _Thinking extends StatelessWidget {
                   child: SingleChildScrollView(
                     reverse: true,
                     child: Text(
-                      text!,
-                      style: TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5, color: Wa.muted(context)),
+                      _clean(text!),
+                      style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context)),
                     ),
                   ),
                 ),

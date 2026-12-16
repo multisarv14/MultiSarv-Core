@@ -34,7 +34,7 @@ class Avatar extends StatelessWidget {
 }
 
 /// Group — photo asel tar photo, nahitar gradient var "lok" icon (web `GroupAvatar` sarkha).
-class GroupAvatar extends StatelessWidget {
+class GroupAvatar extends StatefulWidget {
   const GroupAvatar({super.key, required this.seed, this.radius = 20, this.hero = false, this.photo});
   final String seed;
   final double radius;
@@ -44,7 +44,34 @@ class GroupAvatar extends StatelessWidget {
   final String? photo;
 
   @override
+  State<GroupAvatar> createState() => _GroupAvatarState();
+}
+
+class _GroupAvatarState extends State<GroupAvatar> {
+  // The URL future is created once per photo path (not on every rebuild), so rows do not flash blank
+  // while the chat list is searched or scrolled.
+  Future<String>? _url;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(GroupAvatar old) {
+    super.didUpdateWidget(old);
+    if (old.photo != widget.photo) _load();
+  }
+
+  void _load() {
+    final p = widget.photo;
+    _url = p == null || p.isEmpty ? null : locator<ChatRepository>().photoUrl(p);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final seed = widget.seed, radius = widget.radius, hero = widget.hero;
     final fallback = Container(
       width: radius * 2,
       height: radius * 2,
@@ -54,11 +81,10 @@ class GroupAvatar extends StatelessWidget {
       ),
       child: Icon(Icons.groups_rounded, color: Colors.white, size: radius * 1.05),
     );
-    final p = photo;
-    final circle = p == null || p.isEmpty
+    final circle = _url == null
         ? fallback
         : FutureBuilder<String>(
-            future: locator<ChatRepository>().photoUrl(p),
+            future: _url,
             builder: (_, snap) => snap.data == null || snap.data!.isEmpty
                 ? fallback
                 : ClipOval(
@@ -67,6 +93,9 @@ class GroupAvatar extends StatelessWidget {
                       width: radius * 2,
                       height: radius * 2,
                       fit: BoxFit.cover,
+                      // Placeholder until the picture has really loaded (and when it fails): never a blank circle.
+                      frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : fallback,
+                      loadingBuilder: (_, child, progress) => progress == null ? child : fallback,
                       errorBuilder: (_, _, _) => fallback,
                     ),
                   ),

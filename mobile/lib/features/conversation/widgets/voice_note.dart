@@ -98,7 +98,7 @@ class _VoiceNoteState extends State<VoiceNote> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(_failed ? "Couldn't load audio" : mmss(pos > Duration.zero ? pos : len), style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+                    Text(_failed ? "Couldn't load audio" : mmss(pos > Duration.zero ? pos : len), style: Ty.small.copyWith(color: Wa.muted(context))),
                   ],
                 );
               },

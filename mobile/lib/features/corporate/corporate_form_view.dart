@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../data/corporate_repository.dart';
 
@@ -145,7 +146,7 @@ class _CorporateFormViewState extends State<CorporateFormView> {
       case 'date':
         final d = corpDate(_form[f.key]);
         return InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(Rad.md),
           onTap: () async {
             final picked = await showDatePicker(context: context, initialDate: d ?? DateTime.now(), firstDate: DateTime(1950), lastDate: DateTime(2100));
             if (picked != null) _set(f.key, DateFormat('yyyy-MM-dd').format(picked));
@@ -189,12 +190,12 @@ class _CorporateFormViewState extends State<CorporateFormView> {
   Widget build(BuildContext context) {
     final editing = widget.row != null || (_kind.singleton && widget.preset == null);
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Wa.bg(context),
-        title: Text(editing ? 'Edit ${_kind.singular}' : 'New ${_kind.singular}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      appBar: subBar(
+        context,
+        editing ? 'Edit ${_kind.singular}' : 'New ${_kind.singular}',
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 8),
+            padding: const EdgeInsets.only(right: Sp.sm),
             child: FilledButton(
               onPressed: _saving ? null : _save,
               child: _saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save'),
@@ -204,9 +205,9 @@ class _CorporateFormViewState extends State<CorporateFormView> {
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.md, Sp.side, Sp.xl),
           children: [
-            for (final f in _visible) Padding(padding: const EdgeInsets.only(bottom: 14), child: _control(f)),
+            for (final f in _visible) Padding(padding: const EdgeInsets.only(bottom: Sp.lg), child: _control(f)),
           ],
         ),
       ),

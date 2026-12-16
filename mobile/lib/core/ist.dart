@@ -61,6 +61,16 @@ String istDayMonth(Object? v) {
   return '${_two(t.day)} ${_months[t.month - 1]}';
 }
 
+/// The one date shown on list rows: time today (`3:45 pm`), `07 Dec` this year, `07 Dec 2025` older (all IST).
+String istListDate(Object? v) {
+  final d = parseWhen(v);
+  if (d == null) return '—';
+  if (istDaysAgo(d) == 0) return istTime(d);
+  final t = _ist(d);
+  final now = _ist(DateTime.now().toUtc());
+  return t.year == now.year ? istDayMonth(d) : istDate(d);
+}
+
 /// `12/12/26` (IST).
 String istShortDate(Object? v) {
   final d = parseWhen(v);

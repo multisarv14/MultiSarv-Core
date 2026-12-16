@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../app/ui.dart';
+
 /// Group photo nivadne — camera / gallery (WhatsApp sarkha), 512px JPEG (server pan image tapasto).
 
 enum PhotoSource { camera, gallery, remove }
@@ -16,15 +18,10 @@ Future<PhotoSource?> pickPhotoSource(BuildContext context, {bool canRemove = fal
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const ListTile(title: Text('Group photo', style: TextStyle(fontWeight: FontWeight.w700))),
-        ListTile(leading: const Icon(Icons.photo_camera_rounded), title: const Text('Camera'), onTap: () => Navigator.pop(ctx, PhotoSource.camera)),
-        ListTile(leading: const Icon(Icons.photo_library_rounded), title: const Text('Gallery'), onTap: () => Navigator.pop(ctx, PhotoSource.gallery)),
-        if (canRemove)
-          ListTile(
-            leading: Icon(Icons.delete_outline_rounded, color: Theme.of(ctx).colorScheme.error),
-            title: Text('Remove photo', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
-            onTap: () => Navigator.pop(ctx, PhotoSource.remove),
-          ),
+        const Align(alignment: Alignment.centerLeft, child: SheetHeader('Group photo')),
+        SheetOption(icon: Icons.photo_camera_rounded, label: 'Camera', onTap: () => Navigator.pop(ctx, PhotoSource.camera)),
+        SheetOption(icon: Icons.photo_library_rounded, label: 'Gallery', onTap: () => Navigator.pop(ctx, PhotoSource.gallery)),
+        if (canRemove) SheetOption(icon: Icons.delete_outline_rounded, label: 'Remove photo', danger: true, onTap: () => Navigator.pop(ctx, PhotoSource.remove)),
       ],
     ),
   ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../../app/theme.dart';
 import '../../services/call_service.dart';
 import '../conversation/widgets/avatar.dart';
 
@@ -108,7 +109,7 @@ class _CallViewState extends State<CallView> {
                     style: TextStyle(color: Colors.white, fontSize: showRemote ? 17 : 26, fontWeight: FontWeight.w700, shadows: const [Shadow(blurRadius: 8)]),
                   ),
                   const SizedBox(height: 6),
-                  Text(_status, style: const TextStyle(color: Colors.white70, fontSize: 15, shadows: [Shadow(blurRadius: 8)])),
+                  Text(_status, style: Ty.body.copyWith(color: Colors.white70, shadows: const [Shadow(blurRadius: 8)])),
                   const Spacer(),
                   _controls(),
                   const SizedBox(height: 28),

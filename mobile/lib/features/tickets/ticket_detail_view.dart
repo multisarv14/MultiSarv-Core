@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ticket_repository.dart';
@@ -97,18 +98,11 @@ class _TicketDetailViewState extends State<TicketDetailView> {
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text('Move to', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            ),
-            for (final s in t.status.next)
-              ListTile(
-                leading: Icon(Icons.circle, size: 12, color: s.color),
-                title: Text(s.label),
-                onTap: () => Navigator.pop(ctx, s),
-              ),
-            const SizedBox(height: 8),
+            const SheetHeader('Move to'),
+            for (final s in t.status.next) SheetOption(icon: Icons.circle, label: s.label, onTap: () => Navigator.pop(ctx, s)),
+            const SizedBox(height: Sp.sm),
           ],
         ),
       ),
@@ -128,28 +122,18 @@ class _TicketDetailViewState extends State<TicketDetailView> {
           child: FutureBuilder<List<Person>>(
             future: list,
             builder: (ctx, snap) {
-              if (snap.hasError) return Padding(padding: const EdgeInsets.all(24), child: Text(errorText(snap.error!)));
-              if (!snap.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              }
+              if (snap.hasError) return ErrorCard(title: "Couldn't load people", message: errorText(snap.error!));
+              if (!snap.hasData) return const LoadingState();
               return ListView(
                 shrinkWrap: true,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: Center(
-                      child: Text('Assign to', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                    ),
-                  ),
-                  ListTile(leading: const Icon(Icons.person_off_outlined), title: const Text('Unassigned'), onTap: () => Navigator.pop(ctx, (p: null))),
+                  const SheetHeader('Assign to'),
+                  SheetOption(icon: Icons.person_off_outlined, label: 'Unassigned', onTap: () => Navigator.pop(ctx, (p: null))),
                   for (final p in snap.data!)
                     ListTile(
-                      leading: Avatar(name: p.label, seed: p.uid, radius: 16),
-                      title: Text(p.label),
-                      subtitle: Text(p.email),
+                      leading: Avatar(name: p.label, seed: p.uid, radius: 22),
+                      title: Text(p.label, style: Ty.title.copyWith(fontWeight: FontWeight.w500, color: Wa.text(ctx))),
+                      subtitle: Text(p.email, style: Ty.caption.copyWith(color: Wa.muted(ctx))),
                       trailing: p.uid == t.assignedTo?.uid ? const Icon(Icons.check_rounded, color: Wa.accent) : null,
                       onTap: () => Navigator.pop(ctx, (p: p)),
                     ),
@@ -185,57 +169,32 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     final t = _t;
     return Scaffold(
       backgroundColor: Wa.bg(context),
-      appBar: AppBar(
-        title: Text(widget.id, style: const TextStyle(fontWeight: FontWeight.w700)),
-      ),
+      appBar: subBar(context, widget.id),
       body: t == null
-          ? Center(
-              child: _missing || _error != null
-                  ? Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Text(
-                        _error ?? 'Ticket not found.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Wa.muted(context)),
-                      ),
-                    )
-                  : const CircularProgressIndicator(),
-            )
+          ? (_missing || _error != null
+                ? EmptyState(icon: Icons.error_outline_rounded, title: _error == null ? 'Ticket not found' : "Couldn't load ticket", body: _error)
+                : const LoadingState())
           : Column(
               children: [
                 if (_busy) const LinearProgressIndicator(minHeight: 2),
                 Expanded(
                   child: ListView(
                     controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.lg),
                     children: [
                       Row(
                         children: [
-                          StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait),
-                          const SizedBox(width: 10),
+                          Flexible(child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait)),
+                          const SizedBox(width: Sp.md),
                           PriorityTag(t.priority),
                           const Spacer(),
-                          Text(t.kind.label, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                          Text(t.kind.label, style: Ty.small.copyWith(color: Wa.muted(context))),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        t.title,
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -.3, color: Wa.text(context)),
-                      ),
-                      const SizedBox(height: 10),
-                      SelectableText(t.description, style: TextStyle(fontSize: 14.5, height: 1.45, color: Wa.text(context))),
-                      const SizedBox(height: 16),
-                      _Card(
-                        children: [
-                          _Row('Project', _project ?? t.projectId),
-                          if (t.module != null) _Row('Module', t.module!),
-                          _Row('Raised by', t.raisedBy?.label ?? '—'),
-                          _Row('Assigned to', t.assignedTo?.label ?? 'Unassigned'),
-                          if (t.createdAt != null) _Row('Created', istDateTime(t.createdAt!)),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: Sp.md),
+                      Text(t.title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
+                      const SizedBox(height: Sp.md),
+                      // Status and Assign sit right under the title.
                       Row(
                         children: [
                           if (_me.can(t.kind.module, 'status') && t.status.next.isNotEmpty)
@@ -246,7 +205,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                                 label: const Text('Change status'),
                               ),
                             ),
-                          if (_me.can(t.kind.module, 'status') && t.status.next.isNotEmpty && _me.can(t.kind.module, 'assign')) const SizedBox(width: 10),
+                          if (_me.can(t.kind.module, 'status') && t.status.next.isNotEmpty && _me.can(t.kind.module, 'assign')) const SizedBox(width: Sp.md),
                           if (_me.can(t.kind.module, 'assign'))
                             Expanded(
                               child: OutlinedButton.icon(
@@ -257,12 +216,23 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                             ),
                         ],
                       ),
-                      const SizedBox(height: 20),
-                      Text(
-                        'Comments & updates',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Wa.text(context)),
+                      const SizedBox(height: Sp.lg),
+                      _Card(
+                        children: [
+                          _Row('Project', _project ?? t.projectId),
+                          if (t.module != null) _Row('Module', t.module!),
+                          _Row('Raised by', t.raisedBy?.label ?? '—'),
+                          _Row('Assigned to', t.assignedTo?.label ?? 'Unassigned'),
+                          if (t.createdAt != null) _Row('Created', istDateTime(t.createdAt!)),
+                        ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: Sp.xl),
+                      Text('Description', style: Ty.title.copyWith(color: Wa.text(context))),
+                      const SizedBox(height: Sp.sm),
+                      _DescriptionBlocks(t.description),
+                      const SizedBox(height: Sp.xl),
+                      Text('Comments & updates', style: Ty.title.copyWith(color: Wa.text(context))),
+                      const SizedBox(height: Sp.sm),
                       for (final c in _comments) _CommentTile(c),
                     ],
                   ),
@@ -274,16 +244,38 @@ class _TicketDetailViewState extends State<TicketDetailView> {
   }
 }
 
+/// Description shown as short blocks: paragraphs split on blank lines (text itself unchanged).
+class _DescriptionBlocks extends StatelessWidget {
+  const _DescriptionBlocks(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = text.split(RegExp(r'\n\s*\n')).map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return Text('No description.', style: Ty.body.copyWith(color: Wa.muted(context)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final p in parts)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Sp.md),
+            child: SizedBox(width: double.infinity, child: SelectableText(p, style: Ty.body.copyWith(height: 1.5, color: Wa.text(context)))),
+          ),
+      ],
+    );
+  }
+}
+
 class _Card extends StatelessWidget {
   const _Card({required this.children});
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: 6),
     decoration: BoxDecoration(
       color: Wa.surface(context),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(Rad.lg),
       border: Border.all(color: Wa.border(context)),
     ),
     child: Column(children: children),
@@ -303,12 +295,12 @@ class _Row extends StatelessWidget {
       children: [
         SizedBox(
           width: 100,
-          child: Text(label, style: TextStyle(color: Wa.muted(context), fontSize: 13)),
+          child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context))),
         ),
         Expanded(
           child: Text(
             value,
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: Wa.text(context)),
+            style: Ty.body.copyWith(fontWeight: FontWeight.w500, color: Wa.text(context)),
           ),
         ),
       ],
@@ -351,10 +343,10 @@ class _CommentTile extends StatelessWidget {
                     TextSpan(text: ' $_update'),
                   ],
                 ),
-                style: TextStyle(fontSize: 12.5, color: muted),
+                style: Ty.caption.copyWith(color: muted),
               ),
             ),
-            Text(when, style: TextStyle(fontSize: 11, color: muted)),
+            Text(when, style: Ty.small.copyWith(color: muted)),
           ],
         ),
       );
@@ -382,14 +374,14 @@ class _CommentTile extends StatelessWidget {
                       Expanded(
                         child: Text(
                           who,
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Wa.text(context)),
+                          style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)),
                         ),
                       ),
-                      Text(when, style: TextStyle(fontSize: 11, color: muted)),
+                      Text(when, style: Ty.small.copyWith(color: muted)),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  SelectableText(c.text ?? '', style: TextStyle(fontSize: 14, height: 1.4, color: Wa.text(context))),
+                  SelectableText(c.text ?? '', style: Ty.body.copyWith(color: Wa.text(context))),
                 ],
               ),
             ),
@@ -412,10 +404,11 @@ class _CommentBar extends StatelessWidget {
       color: Wa.surface(context),
       border: Border(top: BorderSide(color: Wa.border(context))),
     ),
-    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+    padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.sm, Sp.sm),
     child: SafeArea(
       top: false,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
             child: TextField(
@@ -429,7 +422,7 @@ class _CommentBar extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           IconButton.filled(
-            style: IconButton.styleFrom(backgroundColor: Wa.accent, foregroundColor: Wa.accentFg),
+            style: IconButton.styleFrom(backgroundColor: Wa.accent, foregroundColor: Wa.accentFg, minimumSize: const Size(48, 48)),
             onPressed: sending ? null : onSend,
             icon: sending
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))

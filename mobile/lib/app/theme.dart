@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'motion.dart';
@@ -20,9 +21,10 @@ class Wa {
   static bool _dark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
   static bool _onAccent(BuildContext c) => c.dependOnInheritedWidgetOfExactType<OnAccent>() != null;
 
-  static Color bg(BuildContext c) => _dark(c) ? const Color(0xFF0B0D12) : const Color(0xFFF6F7FB);
+  // Light mode: plain white page (Gmail-like). Cards / rows are separated by hairlines, not tinted grey.
+  static Color bg(BuildContext c) => _dark(c) ? const Color(0xFF0B0D12) : Colors.white;
   static Color surface(BuildContext c) => _dark(c) ? const Color(0xFF12151D) : Colors.white;
-  static Color surface2(BuildContext c) => _dark(c) ? const Color(0xFF191D28) : const Color(0xFFF1F3F8);
+  static Color surface2(BuildContext c) => _dark(c) ? const Color(0xFF191D28) : const Color(0xFFF1F3F9);
   static Color border(BuildContext c) => _dark(c) ? const Color(0xFF252A37) : const Color(0xFFE4E7EF);
   static Color text(BuildContext c) => _dark(c) ? const Color(0xFFE8EAF2) : const Color(0xFF0F1222);
 
@@ -57,6 +59,55 @@ class Wa {
   }
 
   static Color person(String seed) => personGradient(seed).first;
+}
+
+/// Design tokens — spacing, radius and type scale in one place. Screens use these, not raw numbers.
+class Sp {
+  /// Left / right edge of every screen.
+  static const side = 16.0;
+  static const xs = 4.0;
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 16.0;
+  static const xl = 24.0;
+
+  /// Smallest touch target (44px).
+  static const touch = 44.0;
+  static const pageH = EdgeInsets.symmetric(horizontal: side);
+}
+
+class Rad {
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 16.0;
+  static const sheet = 24.0;
+  static const pill = 28.0;
+}
+
+/// Type scale. Colour comes from `Wa.text` / `Wa.muted` at the call site.
+class Ty {
+  // Sizes are sp and follow the system font size (no text scale clamp anywhere).
+  /// Screen title 18sp.
+  static const screenTitle = TextStyle(fontSize: 18, fontWeight: FontWeight.w600, letterSpacing: -.2);
+
+  /// Home company name 20sp.
+  static const hero = TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -.3);
+
+  /// List title 14sp medium.
+  static const title = TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.3);
+
+  /// Body 14sp.
+  static const body = TextStyle(fontSize: 14, height: 1.4);
+
+  /// Secondary text 12sp.
+  static const caption = TextStyle(fontSize: 12, height: 1.35);
+
+  /// Date / pill 11sp.
+  static const small = TextStyle(fontSize: 11, height: 1.3);
+  static const label = TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .5);
+
+  /// Buttons, chips, tabs 13sp.
+  static const control = TextStyle(fontSize: 13, fontWeight: FontWeight.w600);
 }
 
 /// Accent (mine) bubble chya aat — `Wa.muted` / `Wa.quote` pandhre hotat.
@@ -148,9 +199,9 @@ class _LogoPainter extends CustomPainter {
 
 ThemeData buildTheme(Brightness b) {
   final dark = b == Brightness.dark;
-  final bg = dark ? const Color(0xFF0B0D12) : const Color(0xFFF6F7FB);
+  final bg = dark ? const Color(0xFF0B0D12) : Colors.white;
   final surface = dark ? const Color(0xFF12151D) : Colors.white;
-  final surface2 = dark ? const Color(0xFF191D28) : const Color(0xFFF1F3F8);
+  final surface2 = dark ? const Color(0xFF191D28) : const Color(0xFFF1F3F9);
   final border = dark ? const Color(0xFF252A37) : const Color(0xFFE4E7EF);
   final text = dark ? const Color(0xFFE8EAF2) : const Color(0xFF0F1222);
   final muted = dark ? const Color(0xFF8A91A6) : const Color(0xFF646B80);
@@ -172,17 +223,31 @@ ThemeData buildTheme(Brightness b) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    // Type scale for built-in widgets (list tiles, dialogs, inputs) — same sizes as `Ty`.
+    textTheme: const TextTheme(
+      titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+      titleMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+      titleSmall: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      bodyLarge: TextStyle(fontSize: 14),
+      bodyMedium: TextStyle(fontSize: 14),
+      bodySmall: TextStyle(fontSize: 12),
+      labelLarge: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      labelMedium: TextStyle(fontSize: 12),
+      labelSmall: TextStyle(fontSize: 11),
+    ).apply(bodyColor: text, displayColor: text),
     scaffoldBackgroundColor: bg,
     canvasColor: surface,
     dividerColor: border,
     dividerTheme: DividerThemeData(color: border, space: 1, thickness: 1),
     appBarTheme: AppBarTheme(
-      backgroundColor: surface,
+      backgroundColor: bg,
       foregroundColor: text,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      shape: Border(bottom: BorderSide(color: border)),
+      centerTitle: false,
+      titleTextStyle: Ty.screenTitle.copyWith(color: text),
+      systemOverlayStyle: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: surface,
@@ -216,29 +281,83 @@ ThemeData buildTheme(Brightness b) {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: bg,
-      hintStyle: TextStyle(color: muted.withValues(alpha: .8)),
+      // One input style: soft grey fill, 12px radius, hairline border, accent on focus.
+      fillColor: surface2,
+      hintStyle: TextStyle(color: muted.withValues(alpha: .85)),
       prefixIconColor: WidgetStateColor.resolveWith((st) => st.contains(WidgetState.focused) ? Wa.accent : muted),
       suffixIconColor: muted,
-      // Web input: `border-border`, focus la accent. (Border nako aslelya fields ne
-      // `enabledBorder` / `focusedBorder` pan `InputBorder.none` dyave.)
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: border),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: border),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Wa.accent, width: 1.5),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      // Fields that need no border set `InputBorder.none` on enabledBorder / focusedBorder.
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rad.md), borderSide: BorderSide(color: border)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rad.md), borderSide: BorderSide(color: border)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rad.md), borderSide: const BorderSide(color: Wa.accent, width: 1.5)),
+      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rad.md), borderSide: BorderSide(color: scheme.error)),
+      focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rad.md), borderSide: BorderSide(color: scheme.error, width: 1.5)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: 14),
     ),
+    // One button style: 48px high, 12px radius (never under 44px).
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(backgroundColor: Wa.accent, foregroundColor: Wa.accentFg),
+      style: FilledButton.styleFrom(
+        backgroundColor: Wa.accent,
+        foregroundColor: Wa.accentFg,
+        minimumSize: const Size(64, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md)),
+        textStyle: Ty.control,
+      ),
     ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: text,
+        side: BorderSide(color: border),
+        minimumSize: const Size(64, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md)),
+        textStyle: Ty.control,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: Wa.accent,
+        minimumSize: const Size(48, Sp.touch),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md)),
+        textStyle: Ty.control,
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(minimumSize: const Size(Sp.touch, Sp.touch))),
+    // One floating action button style (Raise ticket, New chat, New group, Upload).
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: Wa.accent,
+      foregroundColor: Wa.accentFg,
+      elevation: 3,
+      highlightElevation: 4,
+      extendedTextStyle: Ty.control,
+      // 48dp high, everywhere.
+      extendedSizeConstraints: const BoxConstraints.tightFor(height: 48),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.lg)),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: bg,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      height: 64,
+      indicatorColor: Wa.accent.withValues(alpha: .14),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (st) => TextStyle(
+          fontSize: 11,
+          fontWeight: st.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
+          color: st.contains(WidgetState.selected) ? text : muted,
+        ),
+      ),
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: Wa.accent,
+      unselectedLabelColor: muted,
+      indicatorColor: Wa.accent,
+      dividerColor: border,
+      labelStyle: Ty.control.copyWith(fontWeight: FontWeight.w700),
+      unselectedLabelStyle: Ty.control,
+    ),
+    listTileTheme: const ListTileThemeData(minTileHeight: 56, contentPadding: EdgeInsets.symmetric(horizontal: Sp.side)),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: Wa.accent),
   );
 }

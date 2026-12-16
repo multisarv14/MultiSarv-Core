@@ -94,7 +94,6 @@ class _MicButtonState extends State<MicButton> {
       children: [
         IconButton(
           tooltip: _on ? 'Stop listening' : 'Speak',
-          visualDensity: VisualDensity.compact,
           onPressed: widget.enabled ? _toggle : null,
           icon: Icon(_on ? Icons.stop_circle_rounded : Icons.mic_none_rounded, size: 22, color: _on ? Colors.red : null),
         ),
@@ -102,12 +101,15 @@ class _MicButtonState extends State<MicButton> {
         InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: _on || !widget.enabled ? null : () => setState(() => _lang = _lang == 'mr' ? 'en' : 'mr'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Text(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Center(child: Text(
               _on ? 'Listening…' : (_lang == 'mr' ? 'मराठी' : 'English'),
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _on ? Colors.red : Wa.accent),
-            ),
+              style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: _on ? Colors.red : Wa.accent),
+            )),
+          ),
           ),
         ),
       ],

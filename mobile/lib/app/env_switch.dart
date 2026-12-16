@@ -12,6 +12,7 @@ import '../data/ticket_repository.dart';
 import '../services/call_service.dart';
 import '../services/session_service.dart';
 import 'locator.dart';
+import 'theme.dart';
 
 /// Live ⇄ Test switch — web `EnvTransition.tsx` sarkha.
 ///  1. tap chya jagetun rang pasarto (Test = naranji, Live = hirva), "LIVE → TEST" dakhavto
@@ -246,7 +247,7 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
                         Text(
                           test ? 'Separate test database. Live data, real e-mails and push stay untouched.' : 'Back on live data.',
                           textAlign: TextAlign.center,
-                          style: white.copyWith(fontSize: 14, color: Colors.white.withValues(alpha: .88)),
+                          style: Ty.body.merge(white).copyWith(color: Colors.white.withValues(alpha: .88)),
                         ),
                       ],
                     ),

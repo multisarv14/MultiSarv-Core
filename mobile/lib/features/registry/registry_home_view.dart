@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/ist.dart';
 import '../../data/registry_repository.dart';
 import 'registry_history_view.dart';
@@ -22,7 +23,7 @@ class RegistryHomeView extends StatelessWidget {
     final repo = RegistryRepository();
     return Scaffold(
       backgroundColor: Wa.bg(context),
-      appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('Project Registry', style: TextStyle(fontWeight: FontWeight.w800))),
+      appBar: subBar(context, 'Project Registry'),
       body: RegLoader<Map<String, dynamic>>(
         load: repo.overview,
         builder: (context, data, reload) {
@@ -31,23 +32,23 @@ class RegistryHomeView extends StatelessWidget {
           final none = ints.isNotEmpty && ints.every((i) => i['status'] == 'notConnected');
           Widget stat(String label, String key, IconData icon, VoidCallback onTap, {Color? tone}) => _Stat(label: label, value: '${c[key] ?? 0}', icon: icon, tone: tone, onTap: onTap);
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+            padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              Text('Live technical picture of every Core project — read from Google Cloud, Firebase, GitHub and the stores. Last sync: ${istDateTime(data['lastSync'])}', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
-              const SizedBox(height: 12),
+              Text('Live technical picture of every Core project — read from Google Cloud, Firebase, GitHub and the stores. Last sync: ${istDateTime(data['lastSync'])}', style: Ty.caption.copyWith(color: Wa.muted(context))),
+              const SizedBox(height: Sp.md),
               if (none)
                 RegCard(
                   tint: Colors.amber,
                   onTap: () => _go(context, const RegistryIntegrationsView()),
-                  child: const Text('No integration is connected yet, so nothing is shown as verified. Tap to connect Google Cloud and GitHub →', style: TextStyle(fontSize: 13)),
+                  child: Text('No integration is connected yet, so nothing is shown as verified. Tap to connect Google Cloud and GitHub →', style: Ty.caption.copyWith(color: Wa.text(context))),
                 ),
               GridView.count(
                 crossAxisCount: 2,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
+                mainAxisSpacing: Sp.sm,
+                crossAxisSpacing: Sp.sm,
                 childAspectRatio: 2.1,
                 children: [
                   stat('Core projects', 'coreProjects', Icons.folder_copy_outlined, () => _go(context, const RegistryProjectsView())),
@@ -86,13 +87,13 @@ class RegistryHomeView extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Expanded(child: Text(regProviderLabel['${i['provider']}'] ?? '${i['provider']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                          Expanded(child: Text(regProviderLabel['${i['provider']}'] ?? '${i['provider']}', style: Ty.title.copyWith(color: Wa.text(context)))),
                           IntegrationBadge('${i['status']}'),
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text('Last success ${istAgo(i['lastSuccessAt'])}', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
-                      if (str(i['lastError']) != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${i['lastError']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.red))),
+                      Text('Last success ${istAgo(i['lastSuccessAt'])}', style: Ty.small.copyWith(color: Wa.muted(context))),
+                      if (str(i['lastError']) != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${i['lastError']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: Ty.small.copyWith(color: Colors.red))),
                     ],
                   ),
                 ),
@@ -117,24 +118,24 @@ class _Stat extends StatelessWidget {
     final c = tone ?? Wa.accent;
     return Material(
       color: Wa.surface(context),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(Rad.lg),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(Rad.lg),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: Wa.border(context))),
+          padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.sm),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(Rad.lg), border: Border.all(color: Wa.border(context))),
           child: Row(
             children: [
               Icon(icon, color: c, size: 22),
-              const SizedBox(width: 10),
+              const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                    Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+                    Text(value, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
+                    Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.small.copyWith(color: Wa.muted(context))),
                   ],
                 ),
               ),
@@ -154,10 +155,9 @@ class _Nav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListTile(
-    dense: true,
     contentPadding: EdgeInsets.zero,
     leading: Icon(icon, color: Wa.accent),
-    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+    title: Text(title, style: Ty.title.copyWith(color: Wa.text(context))),
     trailing: Icon(Icons.chevron_right_rounded, color: Wa.muted(context)),
     onTap: onTap,
   );

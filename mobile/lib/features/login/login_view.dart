@@ -74,177 +74,115 @@ class LoginView extends StatelessWidget {
         final err = vm.message ?? vm.blocked;
         final muted = Wa.muted(context);
         return Scaffold(
-          body: Stack(
-            children: [
-              const Positioned.fill(child: Aurora()),
-              SafeArea(
-                child: Stack(
-                  children: [
-                    Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
-                          child: AutofillGroup(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Center(
-                                  child: Float(
-                                    child: PulseRing(color: Wa.accent, size: 72, radius: 20, child: _GlowLogo()),
-                                  ),
-                                ),
-                                const SizedBox(height: 28),
-                                Rise(
-                                  index: 1,
-                                  child: Text(
-                                    'Welcome back',
-                                    textAlign: TextAlign.center,
-                                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -.5),
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Rise(
-                                  index: 2,
-                                  child: Text(
-                                    'Sign in to MultiSarv Chat with your Core account',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(color: muted, height: 1.4),
-                                  ),
-                                ),
-                                const SizedBox(height: 28),
-                                Rise(
-                                  index: 3,
-                                  child: Shake(
-                                    trigger: vm.errors,
-                                    child: _Card(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                                        children: [
-                                          _Label('Email'),
-                                          TextField(
-                                            controller: vm.email,
-                                            keyboardType: TextInputType.emailAddress,
-                                            autofillHints: const [AutofillHints.email],
-                                            textInputAction: TextInputAction.next,
-                                            decoration: const InputDecoration(
-                                              hintText: 'you@company.com',
-                                              prefixIcon: Icon(Icons.alternate_email_rounded, size: 20),
-                                            ),
+          body: SafeArea(
+            child: Stack(
+              children: [
+                Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(Sp.side, 56, Sp.side, Sp.xl),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: AutofillGroup(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Center(child: Logo(size: 64)),
+                            const SizedBox(height: Sp.xl),
+                            Rise(
+                              index: 1,
+                              child: Text('Welcome back', textAlign: TextAlign.center, style: Ty.hero.copyWith(color: Wa.text(context))),
+                            ),
+                            const SizedBox(height: 6),
+                            Rise(
+                              index: 2,
+                              child: Text('Sign in to MultiSarv Core with your Core account', textAlign: TextAlign.center, style: Ty.body.copyWith(color: muted)),
+                            ),
+                            const SizedBox(height: Sp.xl),
+                            Rise(
+                              index: 3,
+                              child: Shake(
+                                trigger: vm.errors,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    const _Label('Email'),
+                                    TextField(
+                                      controller: vm.email,
+                                      keyboardType: TextInputType.emailAddress,
+                                      autofillHints: const [AutofillHints.email],
+                                      textInputAction: TextInputAction.next,
+                                      decoration: const InputDecoration(hintText: 'you@company.com', prefixIcon: Icon(Icons.alternate_email_rounded, size: 20)),
+                                    ),
+                                    const SizedBox(height: Sp.lg),
+                                    const _Label('Password'),
+                                    TextField(
+                                      controller: vm.password,
+                                      obscureText: vm.hidden,
+                                      autofillHints: const [AutofillHints.password],
+                                      textInputAction: TextInputAction.done,
+                                      onSubmitted: (_) => vm.signIn(),
+                                      decoration: InputDecoration(
+                                        hintText: '••••••••',
+                                        prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                                        suffixIcon: IconButton(
+                                          icon: AnimatedSwitcher(
+                                            duration: const Duration(milliseconds: 200),
+                                            transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                                            child: Icon(vm.hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, key: ValueKey(vm.hidden), size: 20),
                                           ),
-                                          const SizedBox(height: 14),
-                                          _Label('Password'),
-                                          TextField(
-                                            controller: vm.password,
-                                            obscureText: vm.hidden,
-                                            autofillHints: const [AutofillHints.password],
-                                            textInputAction: TextInputAction.done,
-                                            onSubmitted: (_) => vm.signIn(),
-                                            decoration: InputDecoration(
-                                              hintText: '••••••••',
-                                              prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                                              suffixIcon: IconButton(
-                                                icon: AnimatedSwitcher(
-                                                  duration: const Duration(milliseconds: 200),
-                                                  transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-                                                  child: Icon(
-                                                    vm.hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                                                    key: ValueKey(vm.hidden),
-                                                    size: 20,
-                                                  ),
-                                                ),
-                                                onPressed: vm.toggleHidden,
-                                              ),
-                                            ),
-                                          ),
-                                          AnimatedSize(
-                                            duration: const Duration(milliseconds: 250),
-                                            curve: easeOutSoft,
-                                            child: err == null ? const SizedBox(width: double.infinity) : _Error(err),
-                                          ),
-                                          const SizedBox(height: 20),
-                                          _GradientButton(busy: vm.isBusy, onPressed: vm.signIn, label: 'Sign in'),
-                                          const SizedBox(height: 4),
-                                          TextButton(
-                                            onPressed: () async {
-                                              final msg = await vm.reset();
-                                              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                                            },
-                                            child: const Text('Forgot password?', style: TextStyle(fontWeight: FontWeight.w600)),
-                                          ),
-                                        ],
+                                          onPressed: vm.toggleHidden,
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                    AnimatedSize(
+                                      duration: const Duration(milliseconds: 250),
+                                      curve: easeOutSoft,
+                                      child: err == null ? const SizedBox(width: double.infinity) : _Error(err),
+                                    ),
+                                    const SizedBox(height: Sp.xl),
+                                    FilledButton(
+                                      onPressed: vm.isBusy ? null : vm.signIn,
+                                      child: vm.isBusy
+                                          ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                                          : const Text('Sign in'),
+                                    ),
+                                    const SizedBox(height: Sp.xs),
+                                    TextButton(
+                                      onPressed: () async {
+                                        final msg = await vm.reset();
+                                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                                      },
+                                      child: const Text('Forgot password?'),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 24),
-                                Rise(
-                                  index: 4,
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.verified_user_outlined, size: 14, color: muted),
-                                      const SizedBox(width: 6),
-                                      Text('Secured by MultiSarv Core', style: TextStyle(fontSize: 12, color: muted)),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
+                            const SizedBox(height: Sp.xl),
+                            Rise(
+                              index: 4,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.verified_user_outlined, size: 14, color: muted),
+                                  const SizedBox(width: 6),
+                                  Text('Secured by MultiSarv Core', style: Ty.small.copyWith(color: muted)),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    // Scroll area chya var — nahi tar tap pochat nahi.
-                    const Positioned(top: 4, right: 4, child: ThemeToggle()),
-                  ],
+                  ),
                 ),
-              ),
-            ],
+                // Scroll area chya var — nahi tar tap pochat nahi.
+                const Positioned(top: 4, right: 4, child: ThemeToggle()),
+              ],
+            ),
           ),
         );
       },
-    );
-  }
-}
-
-class _GlowLogo extends StatelessWidget {
-  const _GlowLogo();
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      boxShadow: [BoxShadow(color: Wa.accent.withValues(alpha: .45), blurRadius: 28, offset: const Offset(0, 10))],
-    ),
-    child: const Logo(size: 72),
-  );
-}
-
-/// Kanchesarkha (glass) card — aurora magun halka disto.
-class _Card extends StatelessWidget {
-  const _Card({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
-      decoration: BoxDecoration(
-        color: Wa.surface(context).withValues(alpha: dark ? .82 : .9),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Wa.border(context)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .4 : .08),
-            blurRadius: 40,
-            offset: const Offset(0, 16),
-            spreadRadius: -12,
-          ),
-        ],
-      ),
-      child: child,
     );
   }
 }
@@ -255,11 +193,8 @@ class _Label extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: 4, bottom: 6),
-    child: Text(
-      text,
-      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Wa.text(context)),
-    ),
+    padding: const EdgeInsets.only(left: 2, bottom: 6),
+    child: Text(text, style: Ty.caption.copyWith(fontWeight: FontWeight.w600, color: Wa.text(context))),
   );
 }
 
@@ -272,66 +207,17 @@ class _Error extends StatelessWidget {
     final c = Theme.of(context).colorScheme.error;
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(color: c.withValues(alpha: .1), borderRadius: BorderRadius.circular(12)),
+      margin: const EdgeInsets.only(top: Sp.md),
+      padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: 10),
+      decoration: BoxDecoration(color: c.withValues(alpha: .1), borderRadius: BorderRadius.circular(Rad.md)),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(Icons.error_outline_rounded, size: 18, color: c),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(text, style: TextStyle(color: c, fontSize: 13, height: 1.35)),
-          ),
+          const SizedBox(width: Sp.sm),
+          Expanded(child: Text(text, style: Ty.caption.copyWith(color: c))),
         ],
       ),
     );
   }
-}
-
-/// Logo che rang — indigo → cyan gradient button.
-class _GradientButton extends StatelessWidget {
-  const _GradientButton({required this.busy, required this.onPressed, required this.label});
-  final bool busy;
-  final VoidCallback onPressed;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Pressable(
-    onTap: busy ? null : onPressed,
-    child: AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
-      opacity: busy ? .8 : 1,
-      child: Container(
-        height: 52,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: const LinearGradient(colors: [Wa.logoFrom, Color(0xFF4F7BEA), Wa.logoTo]),
-          boxShadow: [BoxShadow(color: Wa.accent.withValues(alpha: .35), blurRadius: 18, offset: const Offset(0, 8), spreadRadius: -4)],
-        ),
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: busy
-              ? const SizedBox.square(
-                  key: ValueKey(1),
-                  dimension: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-                )
-              : Row(
-                  key: const ValueKey(0),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: .2),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 20),
-                  ],
-                ),
-        ),
-      ),
-    ),
-  );
 }
