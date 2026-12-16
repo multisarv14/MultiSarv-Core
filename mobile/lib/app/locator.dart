@@ -21,7 +21,7 @@ final homeTab = ValueNotifier<int>(0);
 
 /// Bottom-bar tab indexes (same names / order as the web menu: Home, Sarvi, Projects, Tickets, then Chats).
 /// The Sarvi button sits between Home and Projects and is not a tab. Account opens from the avatar.
-const tabHome = 0, tabProjects = 1, tabTickets = 2, tabChats = 3;
+const tabHome = 0, tabChats = 1, tabTickets = 2, tabProjects = 3;
 
 void setupLocator() {
   locator
