@@ -65,7 +65,13 @@ class _HomeViewState extends State<HomeView> {
     final sarvi = locator<SessionService>().me.superAdmin;
     return ValueListenableBuilder<int>(
       valueListenable: homeTab,
-      builder: (context, tab, _) => Scaffold(
+      // System back on Chats / Tickets / Projects goes to Home first. Only Home itself lets the app close.
+      builder: (context, tab, _) => PopScope(
+        canPop: tab == tabHome,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) homeTab.value = tabHome;
+        },
+        child: Scaffold(
         // Sagle tabs jivant (chat stream, tickets list scroll) — WhatsApp sarkha.
         body: IndexedStack(index: tab, children: const [DashboardView(), ChatsView(), TicketsView(), ProjectsView()]),
         bottomNavigationBar: NavigationBar(
@@ -85,6 +91,7 @@ class _HomeViewState extends State<HomeView> {
               ),
             ],
           ],
+        ),
         ),
       ),
     );
