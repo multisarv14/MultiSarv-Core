@@ -1,5 +1,4 @@
 import {
-  Bot,
   Briefcase,
   Building2,
   CreditCard,
@@ -8,14 +7,16 @@ import {
   Home,
   Landmark,
   Megaphone,
-  Network,
   Newspaper,
+  Radar,
   ReceiptText,
   Settings,
   Share2,
   SlidersHorizontal,
   Ticket,
-  FolderKanban,
+  Folders,
+  Headset,
+  Sparkles,
   UserRound,
   Users,
   Wallet,
@@ -64,18 +65,18 @@ export interface MasterNavItem {
  */
 export const MASTER_NAV: MasterNavItem[] = [
   { to: "/", label: "master.nav.home", icon: Home },
-  { to: "/ceo", label: "master.nav.ceo", icon: Bot, superOnly: true },
+  { to: "/ceo", label: "master.nav.ceo", icon: Sparkles, superOnly: true },
   {
     to: "/projects",
     label: "master.nav.projects",
-    icon: FolderKanban,
+    icon: Folders,
     match: ["/projects", "/registry"],
     tabs: [
-      { to: "/projects", label: "master.nav.projects", icon: FolderKanban },
+      { to: "/projects", label: "master.nav.projects", icon: Folders },
       {
         to: "/registry",
         label: "master.nav.registry",
-        icon: Network,
+        icon: Radar,
         module: "projectRegistry",
         children: [
           { to: "/registry", label: "reg.nav.dashboard", end: true },
@@ -89,14 +90,15 @@ export const MASTER_NAV: MasterNavItem[] = [
     ],
   },
   {
-    to: "/client-tickets",
+    to: "/dev-tickets",
     label: "master.nav.tickets",
     icon: Ticket,
     anyModule: ["clientTickets", "devTickets"],
     match: ["/client-tickets", "/dev-tickets"],
+    // Dev Tickets first = the default tab.
     tabs: [
-      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Ticket, module: "clientTickets" },
       { to: "/dev-tickets", label: "master.nav.devTickets", icon: Wrench, module: "devTickets" },
+      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Headset, module: "clientTickets" },
     ],
   },
   {
@@ -165,7 +167,7 @@ export const MASTER_NAV: MasterNavItem[] = [
           { to: "/settings/access", label: "master.nav.access" },
         ],
       },
-      { to: "/settings/sarvi", label: "master.nav.ceo", icon: Bot },
+      { to: "/settings/sarvi", label: "master.nav.ceo", icon: Sparkles },
       { to: "/settings/marketing", label: "master.nav.marketing", icon: Megaphone },
     ],
   },

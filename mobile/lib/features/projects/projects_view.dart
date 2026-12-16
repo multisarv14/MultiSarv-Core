@@ -93,7 +93,12 @@ class ProjectMark extends StatelessWidget {
   Widget build(BuildContext context) => ClipOval(
     child: SizedBox.square(
       dimension: size,
-      child: project.logo != null ? Image.memory(project.logo!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter()) : _letter(),
+      child: project.id == multisarvCore.id
+          // MultiSarv Core is not a document in `projects`, so its logo is the app logo (same as the web favicon).
+          ? Image.asset('assets/icon/icon.png', fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter())
+          : project.logo != null
+          ? Image.memory(project.logo!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter())
+          : _letter(),
     ),
   );
 

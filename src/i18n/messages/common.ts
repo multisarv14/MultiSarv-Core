@@ -21,6 +21,8 @@ export const common = defineMessages({
   // ── Header / shell ──
   "shell.search": { en: "Search…", hi: "खोजें…", mr: "शोधा…", gu: "શોધો…" },
   "shell.refresh": { en: "Refresh data", hi: "डेटा रीफ़्रेश करें", mr: "डेटा रिफ्रेश करा", gu: "ડેટા રિફ્રેશ કરો" },
+  "shell.menuCollapse": { en: "Collapse menu", hi: "मेनू छोटा करें", mr: "मेनू लहान करा", gu: "મેનૂ નાનું કરો" },
+  "shell.menuExpand": { en: "Expand menu", hi: "मेनू बड़ा करें", mr: "मेनू मोठा करा", gu: "મેનૂ મોટું કરો" },
   "shell.theme": { en: "Theme", hi: "थीम", mr: "थीम", gu: "થીમ" },
   "shell.language": { en: "Language", hi: "भाषा", mr: "भाषा", gu: "ભાષા" },
   "shell.signOut": { en: "Sign out", hi: "साइन आउट", mr: "साइन आउट", gu: "સાઇન આઉટ" },
@@ -63,7 +65,7 @@ export const common = defineMessages({
   "act.viewAll": { en: "View all", hi: "सब देखें", mr: "सर्व पाहा", gu: "બધું જુઓ" },
   "act.clear": { en: "Clear", hi: "हटाएँ", mr: "काढा", gu: "દૂર કરો" },
   "word.all": { en: "All", hi: "सभी", mr: "सर्व", gu: "બધા" },
-  "word.filters": { en: "Filters", hi: "फ़िल्टर", mr: "फिल्टर", gu: "ફિલ્ટર" },
+  "word.filters": { en: "Filter", hi: "फ़िल्टर", mr: "फिल्टर", gu: "ફિલ્ટર" },
   "word.yes": { en: "Yes", hi: "हाँ", mr: "हो", gu: "હા" },
   "word.no": { en: "No", hi: "नहीं", mr: "नाही", gu: "ના" },
   "word.none": { en: "None", hi: "कोई नहीं", mr: "काहीही नाही", gu: "કોઈ નહીં" },

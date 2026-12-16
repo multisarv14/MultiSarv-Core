@@ -25,7 +25,7 @@ import {
   type Invoice,
   type InvoiceLine,
 } from "@/api/fin";
-import { FilterMenu } from "@/components/ui/FilterMenu";
+import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
 import { Button, Card, EmptyState, Input, KV, Segmented, Select, Skeleton, Textarea } from "@/components/ui/primitives";
@@ -193,12 +193,16 @@ export function Invoicing() {
               setTo("");
             }}
           >
-            <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
-            <div className="flex items-center gap-1.5">
-              <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-              <span className="text-xs text-muted">–</span>
-              <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
-            </div>
+            <FilterField label="Project">
+              <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
+            </FilterField>
+            <FilterField label="Date">
+              <div className="flex items-center gap-1.5">
+                <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+                <span className="text-xs text-muted">–</span>
+                <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+              </div>
+            </FilterField>
           </FilterMenu>
         </div>
       </div>

@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { cancelReceipt, finError, fmtDate, inr, MODE_LABEL, todayIso, useFinRefresh, useReceipts, type PayMode, type Receipt } from "@/api/fin";
-import { FilterMenu } from "@/components/ui/FilterMenu";
+import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { Badge, Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
@@ -184,20 +184,26 @@ export function Receipts() {
               setTo("");
             }}
           >
-            <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
-            <Select value={mode} onChange={(e) => setMode(e.target.value as PayMode | "")} aria-label="Mode">
-              <option value="">All modes</option>
-              {Object.entries(MODE_LABEL).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </Select>
-            <div className="flex items-center gap-1.5">
-              <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-              <span className="text-xs text-muted">–</span>
-              <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
-            </div>
+            <FilterField label="Project">
+              <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
+            </FilterField>
+            <FilterField label="Mode">
+              <Select value={mode} onChange={(e) => setMode(e.target.value as PayMode | "")} aria-label="Mode">
+                <option value="">All modes</option>
+                {Object.entries(MODE_LABEL).map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+            <FilterField label="Date">
+              <div className="flex items-center gap-1.5">
+                <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+                <span className="text-xs text-muted">–</span>
+                <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+              </div>
+            </FilterField>
           </FilterMenu>
         </div>
       </div>

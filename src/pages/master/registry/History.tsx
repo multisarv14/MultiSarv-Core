@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { PROVIDER_LABEL, shortDate, useRegHistory, useRegProjects, type Activity } from "@/api/registry";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Input, Select } from "@/components/ui/primitives";
 
 const TYPES = ["commit", "pullRequest", "actionsRun", "deploy", "storeRelease", "mapping", "integration", "sync", "error"];
@@ -48,37 +49,52 @@ export function RegistryHistory() {
   return (
     <>
       <PageHeader title="History" description="Commits, CI runs, deployments, store releases, mapping and integration changes — newest first." />
-      <div className="mb-3 grid grid-cols-2 gap-2 md:flex md:flex-wrap">
-        <Select value={f.projectId ?? ""} onChange={set("projectId")} className="md:w-48">
-          <option value="">All projects</option>
-          {projects.data?.projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-        <Select value={f.type ?? ""} onChange={set("type")} className="md:w-40">
-          <option value="">All types</option>
-          {TYPES.map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </Select>
-        <Select value={f.provider ?? ""} onChange={set("provider")} className="md:w-48">
-          <option value="">All providers</option>
-          {["gcp", "github", "play", "asc"].map((p) => (
-            <option key={p} value={p}>
-              {PROVIDER_LABEL[p]}
-            </option>
-          ))}
-        </Select>
-        <Select value={f.source ?? ""} onChange={set("source")} className="md:w-36">
-          <option value="">Any source</option>
-          <option value="provider">Provider</option>
-          <option value="system">System</option>
-        </Select>
-        <Input placeholder="Actor" value={f.actor ?? ""} onChange={set("actor")} className="md:w-40" />
-        <Input type="date" value={f.from ?? ""} onChange={set("from")} className="md:w-40" />
-        <Input type="date" value={f.to ?? ""} onChange={set("to")} className="md:w-40" />
+      <div className="mb-3 flex items-center justify-end gap-2">
+        <Input placeholder="Search actor" value={f.actor ?? ""} onChange={set("actor")} className="md:w-60" />
+        <FilterMenu active={Object.keys(f).filter((k) => k !== "actor").length} onReset={() => setF((x): Record<string, string> => (x.actor ? { actor: x.actor } : {}))}>
+          <FilterField label="Project">
+            <Select value={f.projectId ?? ""} onChange={set("projectId")}>
+              <option value="">All projects</option>
+              {projects.data?.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+          <FilterField label="Type">
+            <Select value={f.type ?? ""} onChange={set("type")}>
+              <option value="">All types</option>
+              {TYPES.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </Select>
+          </FilterField>
+          <FilterField label="Provider">
+            <Select value={f.provider ?? ""} onChange={set("provider")}>
+              <option value="">All providers</option>
+              {["gcp", "github", "play", "asc"].map((p) => (
+                <option key={p} value={p}>
+                  {PROVIDER_LABEL[p]}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+          <FilterField label="Source">
+            <Select value={f.source ?? ""} onChange={set("source")}>
+              <option value="">Any source</option>
+              <option value="provider">Provider</option>
+              <option value="system">System</option>
+            </Select>
+          </FilterField>
+          <FilterField label="Dates">
+            <div className="flex items-center gap-1.5">
+              <Input type="date" className="min-w-0 flex-1" value={f.from ?? ""} onChange={set("from")} aria-label="From" />
+              <span className="text-xs text-muted">–</span>
+              <Input type="date" className="min-w-0 flex-1" value={f.to ?? ""} onChange={set("to")} aria-label="To" />
+            </div>
+          </FilterField>
+        </FilterMenu>
       </div>
       <DataTable
         columns={cols}

@@ -2,7 +2,7 @@ import { Check, ChevronDown, Gauge, Mic, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { CEO_EFFORTS, CEO_MODELS, type CeoPick } from "@/api/ceo";
+import { CEO_EFFORTS, CEO_MODELS, useCeoTasks, type CeoPick } from "@/api/ceo";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,20 @@ const prettyModel = (id: string) => {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(id);
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
 };
+
+/**
+ * Version each model name really runs: the newest chat that reported a model id ("claude-sonnet-5-5") decides
+ * "sonnet" → "Sonnet 5.5". A model no chat has used yet shows its plain name — no version is guessed.
+ */
+function useModelLabels(): Record<string, string> {
+  const tasks = useCeoTasks(60);
+  const out: Record<string, string> = {};
+  for (const m of CEO_MODELS) {
+    const used = tasks?.find((x) => x.modelUsed?.toLowerCase().startsWith(`claude-${m.id}-`))?.modelUsed;
+    out[m.id] = used ? prettyModel(used) : m.label;
+  }
+  return out;
+}
 
 /** Small drop-up list (opens above the box, closes on outside click / Esc). */
 function Chip({ icon, label, title, options, value, onPick }: { icon: React.ReactNode; label: string; title: string; options: { id: string | null; label: string }[]; value: string | null; onPick: (id: string | null) => void }) {
@@ -96,7 +110,8 @@ function Chip({ icon, label, title, options, value, onPick }: { icon: React.Reac
 
 /** Model chip + effort chip. `usedModel` = the model name Claude reported for this chat (shown when "Default" is picked). */
 export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChange: (n: Partial<CeoPick>) => void; usedModel?: string | null }) {
-  const modelLabel = CEO_MODELS.find((m) => m.id === pick.model)?.label ?? (usedModel ? prettyModel(usedModel) : t("ceo.pick.default"));
+  const names = useModelLabels();
+  const modelLabel = (pick.model && names[pick.model]) || (usedModel ? prettyModel(usedModel) : t("ceo.pick.default"));
   const effortLabel = CEO_EFFORTS.find((e) => e.id === pick.effort)?.label ?? t("ceo.pick.default");
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -106,7 +121,7 @@ export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChan
         title={t("ceo.pick.model")}
         value={pick.model}
         onPick={(id) => onChange({ model: id })}
-        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: m.label }))]}
+        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: names[m.id] }))]}
       />
       <Chip
         icon={<Gauge className="size-3.5 shrink-0" />}
@@ -206,7 +221,7 @@ export function MicButton({ value, onChange, disabled }: { value: string; onChan
         aria-pressed={on}
         title={on ? t("ceo.mic.stop") : t("ceo.mic.start")}
         aria-label={on ? t("ceo.mic.stop") : t("ceo.mic.start")}
-        className={cn("relative flex size-9 shrink-0 items-center justify-center rounded-full transition hover:bg-surface-2 disabled:opacity-40", on ? "bg-rose-500/10 text-rose-500" : "text-muted hover:text-text")}
+        className={cn("relative flex size-8 shrink-0 items-center justify-center rounded-full transition hover:bg-surface-2 disabled:opacity-40", on ? "bg-rose-500/10 text-rose-500" : "text-muted hover:text-text")}
       >
         <Mic className="size-4" />
         {on && <span className="absolute inset-0 animate-ping rounded-full bg-rose-500/20" />}

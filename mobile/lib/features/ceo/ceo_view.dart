@@ -41,7 +41,12 @@ class _CeoViewState extends State<CeoView> {
   void initState() {
     super.initState();
     _subs
-      ..add(_repo.tasks().listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
+      ..add(
+        _repo.tasks().listen((v) {
+          ceoModelNames.value = modelVersionsOf(v);
+          setState(() => _tasks = v);
+        }, onError: (_) => setState(() => _tasks = const [])),
+      )
       ..add(_repo.projects().listen((v) => setState(() => _projects = v), onError: (_) {}))
       ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}))
       ..add(_repo.usage().listen((v) => setState(() => _usage = v), onError: (_) {}));
@@ -66,14 +71,13 @@ class _CeoViewState extends State<CeoView> {
       backgroundColor: Wa.bg(context),
       appBar: AppBar(
         titleSpacing: 0,
-        // Back arrow first (returns to the previous screen / tab), then New chat; the chats menu is on the right (end drawer). System back closes the drawer
-        // first (Scaffold does that itself), otherwise it leaves this screen.
+        // No on-screen Back button (it was confusing next to New chat). New chat sits first; the chats menu is on the right (end drawer).
+        // System back still works: it closes the drawer first (Scaffold does that itself), otherwise it leaves this screen.
         automaticallyImplyLeading: false,
-        leadingWidth: Sp.touch * 2 + Sp.sm,
+        leadingWidth: Sp.touch + Sp.sm,
         leading: Row(
           children: [
             const SizedBox(width: Sp.xs),
-            IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.of(context).maybePop()),
             IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null)),
           ],
         ),

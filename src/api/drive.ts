@@ -145,6 +145,15 @@ export async function uploadDriveVersion(item: DriveItem, file: File) {
 /** "Save to SarvDrive" for a Storage attachment (Corporate / Ticket / Chat). Lands in the "From Core" folder. */
 export const saveToDrive = (path: string, name?: string) => callCore<{ id: string; folderId: string }>("driveImport", { path, name });
 
+/** File → object URL for the in-app preview (audited as "open", not as a download). Caller revokes the URL. */
+export async function loadDrivePreview(item: DriveItem): Promise<{ url: string; name: string; type: string; previewable: boolean }> {
+  const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: false });
+  const { storage, ref, getBlob } = await storageFor();
+  const blob = await getBlob(ref(storage, meta.path));
+  const url = URL.createObjectURL(new Blob([blob], { type: meta.type }));
+  return { url, name: meta.name, type: meta.type, previewable: /^(application\/pdf|image\/|text\/)/.test(meta.type) };
+}
+
 /** Version / any file → Blob (audited like a download). */
 export async function fetchDriveBlob(item: DriveItem, version?: number): Promise<{ blob: Blob; name: string }> {
   const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: true, version });

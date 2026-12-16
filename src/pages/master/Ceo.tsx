@@ -156,6 +156,24 @@ function useLimitGate() {
 /** Colour of a usage percentage: normal under 70%, amber from 70%, red from 90%. */
 const USAGE_TONE_CLASS = { ok: "text-fg", amber: "text-amber-600 dark:text-amber-400", red: "text-red-600 dark:text-red-400" } as const;
 
+/** Small "Claude usage" box in the chat list: only the title shows until it is clicked (collapsed by default). */
+function UsageBox({ usage }: { usage: CeoUsage | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="border-t border-border px-4 py-1.5">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-8 w-full items-center justify-between text-[11px] font-semibold">
+        {t("ceo.usage.title")}
+        <ChevronDown className={cn("size-3.5 text-muted transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div className="pb-1">
+          <UsageRows usage={usage} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Claude plan usage — always both windows: "5-hour: 99% · resets 10:10 pm". Same wording as the Flutter app. */
 function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude?: ReturnType<typeof useCeoClaude>; detailed?: boolean }) {
   const row = (label: MsgKey, w: CeoUsageWindow | null | undefined) => {
@@ -419,10 +437,7 @@ export function Ceo() {
             canMore={!!tasks && tasks.length >= max}
             onMore={() => setMax((m) => m + 300)}
           />
-          <div className="border-t border-border px-4 py-2.5">
-            <p className="mb-1 text-[11px] font-semibold">{t("ceo.usage.title")}</p>
-            <UsageRows usage={usage ?? null} />
-          </div>
+          <UsageBox usage={usage ?? null} />
         </aside>
         <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
 
@@ -949,9 +964,10 @@ function ChatInput({
           drafts.add(e.dataTransfer.files);
         }}
         className={cn(
-          "relative rounded-3xl border bg-surface shadow-card transition-all duration-200",
-          "focus-within:border-accent/40 focus-within:shadow-[0_6px_24px_-10px_rgb(0_0_0/0.18)]",
-          drag ? "border-accent border-dashed bg-accent/5" : "border-border",
+          // Compact, like the mobile app: filled box, no border until focused.
+          "relative rounded-2xl border bg-surface-2 transition-all duration-200",
+          "focus-within:border-accent",
+          drag ? "border-accent border-dashed bg-accent/5" : "border-transparent",
           disabled && "opacity-60",
         )}
       >
@@ -985,9 +1001,9 @@ function ChatInput({
               if (ok && !sending) onSend();
             }
           }}
-          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
+          className="block max-h-[220px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-0.5 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
         />
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-2.5 pb-2.5">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 px-2 pb-1.5">
           <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
           <button
             type="button"
@@ -995,14 +1011,13 @@ function ChatInput({
             onClick={() => picker.current?.click()}
             aria-label={t("ceo.attach")}
             title={t("ceo.attach")}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-text disabled:opacity-40"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface hover:text-text disabled:opacity-40"
           >
             <Paperclip className="size-4" />
           </button>
-          <div className="min-w-0 flex-1">{left}</div>
-          {tools && <div className="order-last w-full min-w-0 sm:order-none sm:w-auto">{tools}</div>}
-          {voice}
           <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
+          <div className="min-w-0 flex-1" />
+          {voice}
           {onStop && (
             <button
               type="button"
@@ -1010,7 +1025,7 @@ function ChatInput({
               title={stopping ? t("ceo.stopping") : t("ceo.stop")}
               disabled={stopping}
               onClick={onStop}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 dark:text-rose-400"
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 dark:text-rose-400"
             >
               {stopping ? <Spinner className="size-3.5 text-current" /> : <Square className="size-3 fill-current" />}
               {stopping ? t("ceo.stopping") : t("ceo.stop")}
@@ -1023,15 +1038,22 @@ function ChatInput({
             disabled={!ok || sending}
             onClick={onSend}
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-full transition-all duration-200",
-              ok || sending ? "scale-100 bg-accent text-accent-fg shadow-sm hover:scale-105 hover:opacity-95" : "bg-surface-2 text-muted",
+              "flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+              ok || sending ? "scale-100 bg-accent text-accent-fg shadow-sm hover:scale-105 hover:opacity-95" : "bg-border text-muted",
             )}
           >
             {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
           </button>
         </div>
+        {/* Project + model / effort chips on one compact line under the buttons (same layout as the mobile app). */}
+        {(left || tools) && (
+          <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
+            {left}
+            {tools}
+          </div>
+        )}
         {drag && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-3xl text-sm font-medium text-accent">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl text-sm font-medium text-accent">
             <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
           </div>
         )}
@@ -1441,7 +1463,7 @@ function ChatList({
           <X className="size-4" />
         </Button>
         {pickOpen && (
-          <div className="absolute top-[3.25rem] right-3 left-3 z-30rounded-xl border border-border bg-surface p-2 shadow-pop">
+          <div className="absolute top-[3.25rem] right-3 left-3 z-30 rounded-xl border border-border bg-surface p-2 shadow-pop">
             <Input
               icon={<Search className="size-4" />}
               value={pickQ}

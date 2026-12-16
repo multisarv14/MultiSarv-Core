@@ -96,6 +96,9 @@ Uint8List? _bytes(String dataUrl) {
   }
 }
 
+/// MultiSarv Core itself (ticket project id `multisarv`). It has no `projects` document, so ticket rows use this for the logo.
+const multisarvCore = Project(id: 'multisarv', name: 'MultiSarv Core');
+
 /// Code madhle projects (web `BUILT_IN_PROJECTS`).
 const _builtIn = [Project(id: 'noai', name: 'NOAI', tagline: 'Workforce marketplace')];
 
