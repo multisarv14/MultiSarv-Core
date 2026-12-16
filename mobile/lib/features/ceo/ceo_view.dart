@@ -204,6 +204,7 @@ class _ChatListState extends State<_ChatList> {
   String _project = '';
   String _tab = 'active';
   String _q = '';
+  bool _searchOpen = false;
   // RECENT starts collapsed; what the CEO collapses is remembered.
     final Map<String, bool> _open = {'needs': true, 'ready': true, 'pending': true, 'progress': true, 'recent': false};
 
@@ -510,52 +511,61 @@ class _ChatListState extends State<_ChatList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Same toolbar as web: New chat icon, Search icon (toggles the search box), project dropdown.
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              backgroundColor: Wa.surface(context),
-            ),
-            onPressed: () => onSelect(null),
-            icon: const Icon(Icons.edit_square, size: 18),
-            label: const Text('New chat'),
-          ),
-        ),
-        // One row: search box + small project button (opens a searchable list with counts).
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
           child: Row(
             children: [
-              Expanded(
-                child: TextField(
-                  onChanged: (v) => setState(() => _q = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search chats',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              Tooltip(
+                message: 'New chat',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => onSelect(null),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(12)),
+                    child: const Icon(Icons.edit_square, size: 20, color: Colors.white),
                   ),
                 ),
               ),
               const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
+              Tooltip(
+                message: 'Search chats',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() {
+                    if (_searchOpen) _q = '';
+                    _searchOpen = !_searchOpen;
+                  }),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: _searchOpen || searching ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1) : Wa.surface(context),
+                      border: Border.all(color: _searchOpen || searching ? Theme.of(context).colorScheme.primary : Theme.of(context).dividerColor),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.search, size: 20, color: _searchOpen || searching ? Theme.of(context).colorScheme.primary : null),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                    minimumSize: const Size(0, 38),
-                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 40),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    backgroundColor: _project.isEmpty ? Wa.surface(context) : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
                   ),
                   onPressed: () => _pickProject(projectChips),
                   child: Row(
-                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Flexible(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
-                      const Icon(Icons.expand_more, size: 16),
+                      const Icon(Icons.folder_copy_outlined, size: 18),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                      const Icon(Icons.expand_more, size: 18),
                     ],
                   ),
                 ),
@@ -563,6 +573,21 @@ class _ChatListState extends State<_ChatList> {
             ],
           ),
         ),
+        if (_searchOpen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: TextField(
+              autofocus: true,
+              onChanged: (v) => setState(() => _q = v),
+              decoration: InputDecoration(
+                hintText: 'Search chats',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
         // Three text tabs with the count on the tab itself; the chosen project stays when switching tabs.
         Row(
           children: [
