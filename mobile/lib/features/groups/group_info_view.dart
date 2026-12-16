@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/chat_repository.dart';
@@ -167,31 +168,31 @@ class _GroupInfoViewState extends State<GroupInfoView> {
       context: context,
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.md),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Avatar(name: _name(uid), seed: uid, radius: 36),
               const SizedBox(height: 10),
-              Text(_name(uid), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+              Text(_name(uid), style: Ty.screenTitle.copyWith(fontSize: 19, color: Wa.text(ctx))),
               if (u?.role != null) Text(u!.role!, style: TextStyle(color: Wa.muted(ctx))),
               if (u != null) Text(u.email, style: TextStyle(color: Wa.muted(ctx), fontSize: 13)),
               if (u == null) Text('No longer active', style: TextStyle(color: Wa.muted(ctx))),
               if (isAdmin) ...[const SizedBox(height: 8), const _AdminChip()],
               const SizedBox(height: 14),
               if (u != null)
-                ListTile(
-                  leading: const Icon(Icons.chat_rounded, color: Wa.accent),
-                  title: Text('Message ${u.label.split(' ').first}'),
+                SheetOption(
+                  icon: Icons.chat_rounded,
+                  label: 'Message ${u.label.split(' ').first}',
                   onTap: () {
                     Navigator.pop(ctx);
                     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConversationView(other: u)));
                   },
                 ),
               if (_admin) ...[
-                ListTile(
-                  leading: const Icon(Icons.admin_panel_settings_outlined),
-                  title: Text(isAdmin ? 'Dismiss as admin' : 'Make group admin'),
+                SheetOption(
+                  icon: Icons.admin_panel_settings_outlined,
+                  label: isAdmin ? 'Dismiss as admin' : 'Make group admin',
                   onTap: () {
                     Navigator.pop(ctx);
                     _run(
@@ -200,9 +201,10 @@ class _GroupInfoViewState extends State<GroupInfoView> {
                     );
                   },
                 ),
-                ListTile(
-                  leading: Icon(Icons.person_remove_outlined, color: Theme.of(ctx).colorScheme.error),
-                  title: Text('Remove from group', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+                SheetOption(
+                  icon: Icons.person_remove_outlined,
+                  label: 'Remove from group',
+                  danger: true,
                   onTap: () {
                     Navigator.pop(ctx);
                     _remove(uid);
@@ -263,7 +265,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
     final g = _g;
     final muted = Wa.muted(context);
     if (g == null) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
+      return Scaffold(appBar: AppBar(), body: const LoadingState());
     }
     final q = _memberQ.trim().toLowerCase();
     // "You" adhi, mag admins, mag naav.
@@ -280,7 +282,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Group info', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+        title: Text('Group info', style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
         bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
       body: ListView(
@@ -670,14 +672,14 @@ class _Section extends StatelessWidget {
             padding: const EdgeInsets.only(left: 4, bottom: 8),
             child: Text(
               title!,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .8, color: Wa.muted(context)),
+              style: Ty.label.copyWith(color: Wa.muted(context)),
             ),
           ),
         Container(
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: Wa.surface(context),
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(Rad.lg),
             border: Border.all(color: Wa.border(context)),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
@@ -709,7 +711,7 @@ class _Row extends StatelessWidget {
             Expanded(
               child: Text(
                 title,
-                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: titleColor ?? Wa.text(context)),
+                style: Ty.title.copyWith(color: titleColor ?? Wa.text(context)),
               ),
             ),
             ?trailing,

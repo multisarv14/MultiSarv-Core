@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/ist.dart';
 import '../../data/registry_repository.dart';
 import 'registry_shared.dart';
@@ -49,7 +50,7 @@ class _RegistryReportViewState extends State<RegistryReportView> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Wa.bg(context),
-    appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('Registry Report', style: TextStyle(fontWeight: FontWeight.w800))),
+    appBar: subBar(context, 'Registry Report'),
     body: RegLoader<List<Map<String, dynamic>>>(
       load: _projectsAndResources,
       builder: (context, data, reload) {
@@ -76,11 +77,11 @@ class _RegistryReportViewState extends State<RegistryReportView> {
             ? [('Core projects', rows.length), ('With issues', rows.where(issue).length), ('Missing cloud / repo / Play', rows.where((r) => r.missing.isNotEmpty).length), ('Unmapped (suggested)', rows.fold<int>(0, (n, r) => n + r.unmapped)), ('Naming mismatches', rows.where((r) => r.naming > 0).length)]
             : [('Total', rows.length), ('Mapped', rows.where((r) => r.mapping == 'mapped').length), ('Pending', rows.where((r) => r.mapping == 'pending').length), ('Ignored', rows.where((r) => r.mapping == 'ignored').length), ('Missing data', rows.where((r) => r.missing.isNotEmpty).length)];
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            Text('What each provider returned, what is mapped to a Core project and what is missing. Read-only.', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
-            const SizedBox(height: 10),
+            Text('What each provider returned, what is mapped to a Core project and what is missing. Read-only.', style: Ty.caption.copyWith(color: Wa.muted(context))),
+            const SizedBox(height: Sp.md),
             RegFilter(
               label: 'Report',
               value: _tab,
@@ -117,10 +118,10 @@ class _RegistryReportViewState extends State<RegistryReportView> {
                 onChanged: (v) => setState(() => _filter = v),
               ),
               const SizedBox(height: 6),
-              Text('Last synced: ${synced == null ? 'never' : istDateTime(synced)}', style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
-              if (overview) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Unmapped = suggested resources waiting for this project. Missing = no cloud project, no repo, or an Android app without a Play listing.', style: TextStyle(fontSize: 11, color: Wa.muted(context)))),
-              const SizedBox(height: 10),
-              if (shown.isEmpty) Padding(padding: const EdgeInsets.all(32), child: Center(child: Text('Nothing to show — no rows match, or the provider has not returned data yet.', textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))))),
+              Text('Last synced: ${synced == null ? 'never' : istDateTime(synced)}', style: Ty.small.copyWith(color: Wa.muted(context))),
+              if (overview) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Unmapped = suggested resources waiting for this project. Missing = no cloud project, no repo, or an Android app without a Play listing.', style: Ty.small.copyWith(color: Wa.muted(context)))),
+              const SizedBox(height: Sp.md),
+              if (shown.isEmpty) const EmptyState(icon: Icons.table_chart_outlined, title: 'Nothing to show — no rows match, or the provider has not returned data yet.'),
               for (final r in shown) _card(context, r, overview),
             ],
           ],
@@ -138,12 +139,12 @@ class _RegistryReportViewState extends State<RegistryReportView> {
         children: [
           Row(
             children: [
-              Expanded(child: Text(r.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5))),
+              Expanded(child: Text(r.title, style: Ty.title.copyWith(color: Wa.text(context)))),
               if (!overview) RegBadge(r.mapping == 'pending' ? 'Pending' : (r.mapping == 'mapped' ? 'Mapped' : 'Ignored'), r.mapping == 'mapped' ? Colors.green : (r.mapping == 'pending' ? Colors.amber : Colors.grey)),
             ],
           ),
           for (final c in r.cells) KV(c.$2, c.$3, missing: r.missing.contains(c.$1)),
-          if (!overview && r.mapping == 'pending') Padding(padding: const EdgeInsets.only(top: 6), child: Text('Fix in Pending Mappings', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Wa.accent))),
+          if (!overview && r.mapping == 'pending') Padding(padding: const EdgeInsets.only(top: 6), child: Text('Fix in Pending Mappings', style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: Wa.accent))),
         ],
       ),
     );
@@ -331,11 +332,11 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: 104,
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(color: Wa.surface(context), borderRadius: BorderRadius.circular(12), border: Border.all(color: Wa.border(context))),
+    padding: const EdgeInsets.all(Sp.md),
+    decoration: BoxDecoration(color: Wa.surface(context), borderRadius: BorderRadius.circular(Rad.md), border: Border.all(color: Wa.border(context))),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [Text('$value', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Text(label, style: TextStyle(fontSize: 10.5, color: Wa.muted(context)))],
+      children: [Text('$value', style: Ty.screenTitle.copyWith(color: Wa.text(context))), Text(label, style: Ty.small.copyWith(color: Wa.muted(context)))],
     ),
   );
 }

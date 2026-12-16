@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/corporate_repository.dart';
@@ -185,13 +186,14 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
         builder: (context, snap) {
           final rec = snap.data;
           final row = rec?.record;
-          final appBar = AppBar(
-            backgroundColor: Wa.bg(context),
-            title: Column(
+          final appBar = subBar(
+            context,
+            '',
+            titleWidget: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(row?.title ?? _kind.singular, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
-                Text(_kind.singular, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                Text(row?.title ?? _kind.singular, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
+                Text(_kind.singular, style: Ty.small.copyWith(color: Wa.muted(context))),
               ],
             ),
             actions: [
@@ -215,28 +217,17 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
           if (rec == null) {
             return Scaffold(
               appBar: appBar,
-              body: const Center(child: CircularProgressIndicator()),
+              body: const LoadingState(),
             );
           }
           if (row == null) {
             return Scaffold(
               appBar: appBar,
-              body: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.apartment_rounded, size: 44, color: Wa.muted(context)),
-                      const SizedBox(height: 12),
-                      const Text('Company profile not set up', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                      const SizedBox(height: 6),
-                      Text('Add CIN, PAN, GST, registered office and capital.', textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(onPressed: () => _edit(null, preset: widget.preset), icon: const Icon(Icons.add_rounded), label: const Text('Set up')),
-                    ],
-                  ),
-                ),
+              body: EmptyState(
+                icon: Icons.apartment_rounded,
+                title: 'Company profile not set up',
+                body: 'Add CIN, PAN, GST, registered office and capital.',
+                action: FilledButton.icon(onPressed: () => _edit(null, preset: widget.preset), icon: const Icon(Icons.add_rounded), label: const Text('Set up')),
               ),
             );
           }
@@ -245,16 +236,12 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
             length: 4,
             child: Scaffold(
               appBar: AppBar(
-                backgroundColor: appBar.backgroundColor,
+                titleSpacing: 0,
                 title: appBar.title,
                 actions: appBar.actions,
                 bottom: TabBar(
                   isScrollable: true,
                   tabAlignment: TabAlignment.start,
-                  labelColor: Wa.accent,
-                  indicatorColor: Wa.accent,
-                  unselectedLabelColor: Wa.muted(context),
-                  dividerColor: Wa.border(context),
                   tabs: [
                     const Tab(text: 'Details'),
                     Tab(text: 'Documents (${row.files.length})'),
@@ -269,7 +256,7 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
                   _files(row),
                   _related(row, rec),
                   rec.history.isEmpty
-                      ? Center(child: Text('No history yet', style: TextStyle(color: Wa.muted(context))))
+                      ? const EmptyState(icon: Icons.history_rounded, title: 'No history yet')
                       : ListView.separated(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           itemCount: rec.history.length,
@@ -292,39 +279,39 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
     return RefreshIndicator(
       onRefresh: () async => _reload(),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        padding: const EdgeInsets.fromLTRB(Sp.side, Sp.md, Sp.side, Sp.xl),
         children: [
           if (row.archived)
             Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: const Color(0xFFF43F5E).withValues(alpha: .1), borderRadius: BorderRadius.circular(12)),
+              margin: const EdgeInsets.only(bottom: Sp.md),
+              padding: const EdgeInsets.all(Sp.md),
+              decoration: BoxDecoration(color: const Color(0xFFF43F5E).withValues(alpha: .1), borderRadius: BorderRadius.circular(Rad.md)),
               child: Text(
                 'Archived${row['archiveReason'] != null ? ' — ${row['archiveReason']}' : ''}',
-                style: const TextStyle(color: Color(0xFFF43F5E), fontWeight: FontWeight.w600),
+                style: Ty.body.copyWith(color: const Color(0xFFF43F5E), fontWeight: FontWeight.w600),
               ),
             ),
           if (_kind.computed.isNotEmpty)
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: Sp.sm,
+              runSpacing: Sp.sm,
               children: [
                 for (final c in _kind.computed)
                   Container(
-                    width: (MediaQuery.sizeOf(context).width - 48) / 2,
-                    padding: const EdgeInsets.all(12),
+                    width: (MediaQuery.sizeOf(context).width - 2 * Sp.side - Sp.sm) / 2,
+                    padding: const EdgeInsets.all(Sp.md),
                     decoration: BoxDecoration(
                       color: Wa.surface(context),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(Rad.lg),
                       border: Border.all(color: Wa.border(context)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(c.label, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                        Text(c.label, style: Ty.small.copyWith(color: Wa.muted(context))),
                         const SizedBox(height: 4),
                         DefaultTextStyle.merge(
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                          style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context)),
                           child: CorpValue(field: c, row: row),
                         ),
                       ],
@@ -332,28 +319,28 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
                   ),
               ],
             ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Sp.md),
           CorpCard(
             child: Column(
               children: [
                 for (var i = 0; i < short.length; i++) ...[
                   if (i > 0) Divider(height: 1, color: Wa.border(context)),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.md),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
                           width: 130,
-                          child: Text(short[i].label, style: TextStyle(color: Wa.muted(context), fontSize: 13)),
+                          child: Text(short[i].label, style: Ty.caption.copyWith(color: Wa.muted(context))),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: Sp.md),
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: DefaultTextStyle.merge(
                               textAlign: TextAlign.right,
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                              style: Ty.caption.copyWith(fontWeight: FontWeight.w600, color: Wa.text(context)),
                               child: CorpValue(field: short[i], row: row, onRef: _open),
                             ),
                           ),
@@ -368,15 +355,15 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
           for (final f in long) ...[
             CorpLabel(f.label),
             CorpCard(
-              padding: const EdgeInsets.all(14),
-              child: SelectableText('${row[f.key]}'),
+              padding: const EdgeInsets.all(Sp.lg),
+              child: SelectableText('${row[f.key]}', style: Ty.body.copyWith(color: Wa.text(context))),
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: Sp.lg),
           Text(
             'Created ${row.createdAt == null ? '—' : fmt(row.createdAt!)} by ${row['createdByName'] ?? '—'} · '
             'last changed ${row.updatedAt == null ? '—' : fmt(row.updatedAt!)} by ${row['updatedByName'] ?? '—'}',
-            style: TextStyle(fontSize: 11.5, color: Wa.muted(context)),
+            style: Ty.small.copyWith(color: Wa.muted(context)),
           ),
         ],
       ),
@@ -386,12 +373,12 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
   Widget _files(CorpRow row) {
     final files = row.files;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      padding: const EdgeInsets.fromLTRB(Sp.side, Sp.md, Sp.side, Sp.xl),
       children: [
         Row(
           children: [
             Expanded(
-              child: Text('Private — only super admins can open; every view is logged.', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+              child: Text('Private — only super admins can open; every view is logged.', style: Ty.small.copyWith(color: Wa.muted(context))),
             ),
             if (!row.archived)
               FilledButton.tonalIcon(
@@ -403,12 +390,9 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
               ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Sp.md),
         if (files.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(32),
-            child: Center(child: Text('No documents attached', style: TextStyle(color: Wa.muted(context)))),
-          )
+          const EmptyState(icon: Icons.description_outlined, title: 'No documents attached')
         else
           CorpCard(
             child: Column(
@@ -417,10 +401,10 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
                   if (i > 0) Divider(height: 1, indent: 56, color: Wa.border(context)),
                   ListTile(
                     leading: const Icon(Icons.description_outlined, color: Wa.accent),
-                    title: Text(files[i].name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    title: Text(files[i].name, maxLines: 2, overflow: TextOverflow.ellipsis, style: Ty.title.copyWith(color: Wa.text(context))),
                     subtitle: Text(
                       '${corpFileSize(files[i].size)} · ${files[i].byName}${files[i].uploadedAt != null ? ' · ${istDate(files[i].uploadedAt!)}' : ''}',
-                      style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                      style: Ty.small.copyWith(color: Wa.muted(context)),
                     ),
                     onTap: _busy != null ? null : () => _openFile(row, files[i]),
                     trailing: _busy == files[i].id
@@ -447,9 +431,9 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
       for (final k in widget.schema.kinds)
         for (final f in k.fields.where((f) => f.type == 'ref' && f.ref == _kind.kind)) (kind: k, field: f),
     ];
-    if (targets.isEmpty) return Center(child: Text('Nothing linked to this record type', style: TextStyle(color: Wa.muted(context))));
+    if (targets.isEmpty) return const EmptyState(icon: Icons.link_off_rounded, title: 'Nothing linked to this record type');
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.xl),
       children: [
         for (final t in targets) ...[
           CorpLabel(
@@ -463,8 +447,8 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
               final rows = rec.related.where((r) => r.kind == t.kind.kind && r.field == t.field.key).firstOrNull?.rows ?? const <CorpRow>[];
               if (rows.isEmpty) {
                 return Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Text('None', style: TextStyle(color: Wa.muted(context))),
+                  padding: const EdgeInsets.symmetric(vertical: Sp.sm),
+                  child: Text('None', style: Ty.body.copyWith(color: Wa.muted(context))),
                 );
               }
               final status = t.kind.fields.where((f) => f.key == 'status' || f.key == 'type').firstOrNull;
@@ -474,8 +458,7 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
                     for (var i = 0; i < rows.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: Wa.border(context)),
                       ListTile(
-                        dense: true,
-                        title: Text(rows[i].title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        title: Text(rows[i].title, style: Ty.title.copyWith(color: Wa.text(context))),
                         trailing: status == null ? const Icon(Icons.chevron_right_rounded) : CorpValue(field: status, row: rows[i]),
                         onTap: () => _open(t.kind.kind, rows[i].id),
                       ),

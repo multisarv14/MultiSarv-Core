@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../data/registry_repository.dart';
 import '../../services/session_service.dart';
@@ -49,7 +50,7 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
       builder: (ctx) => SimpleDialog(
         title: Text('Link ${r['name']}'),
         children: [
-          const Padding(padding: EdgeInsets.fromLTRB(24, 0, 24, 8), child: Text('Pick the Core project this resource belongs to. Apps and sites inside a cloud project follow it automatically.', style: TextStyle(fontSize: 12.5))),
+          Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 8), child: Text('Pick the Core project this resource belongs to. Apps and sites inside a cloud project follow it automatically.', style: Ty.caption.copyWith(color: Wa.muted(context)))),
           for (final p in projects) SimpleDialogOption(onPressed: () => Navigator.pop(ctx, '${p['id']}'), child: Text('${p['name']}')),
         ],
       ),
@@ -60,7 +61,7 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Wa.bg(context),
-    appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('Pending Mappings', style: TextStyle(fontWeight: FontWeight.w800))),
+    appBar: subBar(context, 'Pending Mappings'),
     body: RegLoader<Map<String, dynamic>>(
       load: _repo.resources,
       builder: (context, data, reload) {
@@ -82,11 +83,11 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
               return c != 0 ? c : '${a['name']}'.compareTo('${b['name']}');
             });
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            Text('Cloud projects, apps, repos and domains not tied to a Core project yet. Admin links are never changed by automatic mapping.', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
-            const SizedBox(height: 10),
+            Text('Cloud projects, apps, repos and domains not tied to a Core project yet. Admin links are never changed by automatic mapping.', style: Ty.caption.copyWith(color: Wa.muted(context))),
+            const SizedBox(height: Sp.md),
             SegmentedButton<String>(
               showSelectedIcon: false,
               segments: [ButtonSegment(value: 'pending', label: Text('Resources ($open)')), ButtonSegment(value: 'mismatch', label: Text('Naming mismatches (${mism.length})'))],
@@ -95,12 +96,12 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
             ),
             const SizedBox(height: 12),
             if (_tab == 'mismatch') ...[
-              if (mism.isEmpty) Padding(padding: const EdgeInsets.all(32), child: Center(child: Text('No naming mismatches', style: TextStyle(color: Wa.muted(context))))),
+              if (mism.isEmpty) const EmptyState(icon: Icons.check_circle_outline_rounded, title: 'No naming mismatches'),
               for (final m in mism)
                 RegCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [Text('${m['name']}', style: const TextStyle(fontWeight: FontWeight.w700)), for (final i in asList(m['issues'])) Padding(padding: const EdgeInsets.only(top: 4), child: Text('⚠ $i', style: const TextStyle(fontSize: 13, color: Colors.amber)))],
+                    children: [Text('${m['name']}', style: Ty.title.copyWith(color: Wa.text(context))), for (final i in asList(m['issues'])) Padding(padding: const EdgeInsets.only(top: 4), child: Text('⚠ $i', style: Ty.caption.copyWith(color: Colors.amber)))],
                   ),
                 ),
             ] else ...[
@@ -115,7 +116,7 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
                 onChanged: (v) => setState(() => _status = v),
               ),
               const SizedBox(height: 12),
-              if (rows.isEmpty) Padding(padding: const EdgeInsets.all(32), child: Center(child: Text('Nothing pending — every resource found is mapped or ignored.', textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))))),
+              if (rows.isEmpty) const EmptyState(icon: Icons.check_circle_outline_rounded, title: 'Nothing pending — every resource found is mapped or ignored.'),
               for (final r in rows) _row(context, r, names, projects, reload),
             ],
           ],
@@ -137,16 +138,16 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-          Text('${regTypeLabel['${r['type']}'] ?? r['type']} · ${regProviderLabel['${r['provider']}'] ?? r['provider']}${str(r['parent']) == null ? '' : ' · ${r['parent']}'}', style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
+          Text('${r['name']}', style: Ty.title.copyWith(color: Wa.text(context))),
+          Text('${regTypeLabel['${r['type']}'] ?? r['type']} · ${regProviderLabel['${r['provider']}'] ?? r['provider']}${str(r['parent']) == null ? '' : ' · ${r['parent']}'}', style: Ty.small.copyWith(color: Wa.muted(context))),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 4, children: [RegBadge(label, _mapColor[st] ?? Colors.grey), DataBadge(str(r['dataStatus']))]),
-          if (str(m['reason']) != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${m['reason']}', style: TextStyle(fontSize: 11.5, color: Wa.muted(context)))),
+          if (str(m['reason']) != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${m['reason']}', style: Ty.small.copyWith(color: Wa.muted(context)))),
           if (_canEdit)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: busy
-                  ? const SizedBox(height: 28, width: 28, child: CircularProgressIndicator(strokeWidth: 2))
+                  ? const SizedBox(height: Sp.touch, width: Sp.touch, child: Padding(padding: EdgeInsets.all(10), child: CircularProgressIndicator(strokeWidth: 2)))
                   : Wrap(
                       spacing: 8,
                       children: [

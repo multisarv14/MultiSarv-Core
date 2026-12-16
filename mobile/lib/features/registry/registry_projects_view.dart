@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
+import '../conversation/widgets/avatar.dart';
 import '../../core/ist.dart';
 import '../../data/registry_repository.dart';
 import 'registry_shared.dart';
@@ -22,7 +24,7 @@ class _RegistryProjectsViewState extends State<RegistryProjectsView> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Wa.bg(context),
-    appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('All Projects', style: TextStyle(fontWeight: FontWeight.w800))),
+    appBar: subBar(context, 'All Projects'),
     body: RegLoader<Map<String, dynamic>>(
       load: _repo.projects,
       builder: (context, data, reload) {
@@ -39,19 +41,23 @@ class _RegistryProjectsViewState extends State<RegistryProjectsView> {
           return matchQ && ok;
         }).toList();
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          padding: const EdgeInsets.only(bottom: Sp.xl),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            RegSearch(hint: 'Search name or Firebase ID', onChanged: (v) => setState(() => _q = v)),
-            const SizedBox(height: 8),
-            RegFilter(
-              label: 'Show',
-              value: _filter,
-              options: const {'all': 'All projects', 'warnings': 'With naming warnings', 'unmapped': 'Nothing mapped', 'live': 'Live in a store'},
-              onChanged: (v) => setState(() => _filter = v),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, 0),
+              child: RegSearch(hint: 'Search name or Firebase ID', onChanged: (v) => setState(() => _q = v)),
             ),
-            const SizedBox(height: 12),
-            if (rows.isEmpty) Padding(padding: const EdgeInsets.all(32), child: Center(child: Text('No projects match', style: TextStyle(color: Wa.muted(context))))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.md),
+              child: RegFilter(
+                label: 'Show',
+                value: _filter,
+                options: const {'all': 'All projects', 'warnings': 'With naming warnings', 'unmapped': 'Nothing mapped', 'live': 'Live in a store'},
+                onChanged: (v) => setState(() => _filter = v),
+              ),
+            ),
+            if (rows.isEmpty) const EmptyState(icon: Icons.folder_off_outlined, title: 'No projects match'),
             for (final p in rows) _ProjectCard(p),
           ],
         );
@@ -70,28 +76,26 @@ class _ProjectCard extends StatelessWidget {
     final commit = asMap(p['lastCommit']);
     final deploy = asMap(p['lastDeploy']);
     final counts = asMap(p['counts']);
-    return RegCard(
+    final name = '${p['name']}';
+    final stores = [
+      if (p['play'] != null) 'Play ${asMap(p['play'])['live'] == true ? (asMap(p['play'])['version'] ?? 'live') : 'not live'}',
+      if (p['appStore'] != null) 'iOS ${asMap(p['appStore'])['stage'] ?? '—'}',
+    ].join(' · ');
+    final activity = [
+      if (commit['date'] != null) 'Commit ${istAgo(commit['date'])}',
+      if (deploy['time'] != null) 'Deploy ${istAgo(deploy['time'])}',
+      if (stores.isNotEmpty) stores,
+    ].join(' · ');
+    return AppRow(
       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RegistryProjectView(id: '${p['id']}'))),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text('${p['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
-              if (warnings.isNotEmpty) const Padding(padding: EdgeInsets.only(right: 6), child: Icon(Icons.warning_amber_rounded, size: 18, color: Colors.amber)),
-              DataBadge(str(p['syncStatus']) ?? 'notAvailable'),
-            ],
-          ),
-          Text(str(p['firebaseProjectId']) ?? 'No Firebase project linked', style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
-          const SizedBox(height: 8),
-          Row(children: [if ((counts['apps'] ?? 0) > 0) PlatformIcons(asMap(p['platforms'])) else const DataBadge('notAvailable')]),
-          KV('Last commit', commit['date'] == null ? null : '${istAgo(commit['date'])} · ${commit['author'] ?? ''}'),
-          KV('Last deploy', deploy['time'] == null ? null : istAgo(deploy['time'])),
-          if (p['play'] != null || p['appStore'] != null)
-            KV('Stores', [if (p['play'] != null) 'Play ${asMap(p['play'])['live'] == true ? (asMap(p['play'])['version'] ?? 'live') : 'not live'}', if (p['appStore'] != null) 'iOS ${asMap(p['appStore'])['stage'] ?? '—'}'].join(' · ')),
-          if (warnings.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${warnings.first}', style: const TextStyle(fontSize: 12, color: Colors.amber))),
-        ],
-      ),
+      leading: Avatar(name: name, seed: '${p['id']}', radius: 22),
+      title: Text(name),
+      lines: [
+        Text(str(p['firebaseProjectId']) ?? 'No Firebase project linked'),
+        if (warnings.isNotEmpty) Text('${warnings.first}', style: const TextStyle(color: Colors.amber)) else Text(activity.isEmpty ? 'No activity yet' : activity),
+      ],
+      trailing: (counts['apps'] ?? 0) > 0 ? PlatformIcons(asMap(p['platforms'])) : null,
+      trailingBottom: DataBadge(str(p['syncStatus']) ?? 'notAvailable'),
     );
   }
 }
@@ -108,7 +112,7 @@ class RegistryProjectView extends StatelessWidget {
     final repo = RegistryRepository();
     return Scaffold(
       backgroundColor: Wa.bg(context),
-      appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('Project', style: TextStyle(fontWeight: FontWeight.w800))),
+      appBar: subBar(context, 'Project'),
       body: RegLoader<Map<String, dynamic>>(
         load: () => repo.project(id),
         builder: (context, data, reload) {
@@ -123,20 +127,33 @@ class RegistryProjectView extends StatelessWidget {
           final play = asMap(p['play']);
           final dbs = asList(p['databases']).map(asMap).toList();
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+            padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              Text('${p['name']}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-              Text(str(p['tagline']) ?? '${p['id']}', style: TextStyle(color: Wa.muted(context))),
-              const SizedBox(height: 8),
-              Row(children: [PlatformIcons(asMap(p['platforms'])), const SizedBox(width: 10), DataBadge(str(p['syncStatus']) ?? 'notAvailable')]),
-              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Avatar(name: '${p['name']}', seed: '${p['id']}', radius: 22),
+                  const SizedBox(width: Sp.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${p['name']}', style: Ty.screenTitle.copyWith(color: Wa.text(context))),
+                        Text(str(p['tagline']) ?? '${p['id']}', style: Ty.caption.copyWith(color: Wa.muted(context))),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Sp.md),
+              Row(children: [PlatformIcons(asMap(p['platforms'])), const SizedBox(width: Sp.md), DataBadge(str(p['syncStatus']) ?? 'notAvailable')]),
+              const SizedBox(height: Sp.md),
               if (warnings.isNotEmpty)
                 RegCard(
                   tint: Colors.amber,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 2), child: Text('⚠ $w', style: const TextStyle(fontSize: 13)))],
+                    children: [for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 2), child: Text('⚠ $w', style: Ty.caption.copyWith(color: Wa.text(context))))],
                   ),
                 ),
               RegCard(
@@ -152,21 +169,21 @@ class RegistryProjectView extends StatelessWidget {
                 ),
               ),
               const RegSectionLabel('Recent deployments (Firebase Hosting)'),
-              if (deployments.isEmpty) RegCard(child: Text('No deployments found — no hosting site is mapped, or it has no releases.', style: TextStyle(fontSize: 13, color: Wa.muted(context)))),
+              if (deployments.isEmpty) RegCard(child: Text('No deployments found — no hosting site is mapped, or it has no releases.', style: Ty.caption.copyWith(color: Wa.muted(context)))),
               for (final d in deployments.take(8))
                 RegCard(
                   child: Row(
                     children: [
-                      Expanded(child: Text('${istDateTime(d['at'])}\n${d['actor'] ?? ''}', style: const TextStyle(fontSize: 12.5))),
+                      Expanded(child: Text('${istDateTime(d['at'])}\n${d['actor'] ?? ''}', style: Ty.caption.copyWith(color: Wa.text(context)))),
                       RegBadge('${d['type'] ?? d['status'] ?? 'release'}', d['status'] == 'FINALIZED' ? Colors.green : Colors.grey),
                     ],
                   ),
                 ),
               const RegSectionLabel('Resources'),
-              if (resources.isEmpty) RegCard(child: Text('Nothing mapped yet. Link resources to this project from Pending Mappings.', style: TextStyle(fontSize: 13, color: Wa.muted(context)))),
+              if (resources.isEmpty) RegCard(child: Text('Nothing mapped yet. Link resources to this project from Pending Mappings.', style: Ty.caption.copyWith(color: Wa.muted(context)))),
               for (final t in _order)
                 if (resources.any((r) => r['type'] == t)) ...[
-                  Padding(padding: const EdgeInsets.fromLTRB(4, 4, 0, 6), child: Text('${regTypeLabel[t]} · ${resources.where((r) => r['type'] == t).length}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+                  Padding(padding: const EdgeInsets.fromLTRB(0, Sp.xs, 0, Sp.sm), child: Text('${regTypeLabel[t]} · ${resources.where((r) => r['type'] == t).length}', style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)))),
                   for (final r in resources.where((r) => r['type'] == t))
                     RegCard(
                       child: Column(
@@ -174,30 +191,30 @@ class RegistryProjectView extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              Expanded(child: Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                              Expanded(child: Text('${r['name']}', style: Ty.title.copyWith(color: Wa.text(context)))),
                               if (asMap(r['mapping'])['mappedBy'] == 'admin') const Padding(padding: EdgeInsets.only(right: 6), child: RegBadge('Linked by admin', Colors.deepPurple)),
                               DataBadge(str(r['dataStatus'])),
                             ],
                           ),
-                          if (resourceDetail(r).isNotEmpty) Text(resourceDetail(r), style: TextStyle(fontSize: 12, color: Wa.muted(context))),
-                          if (str(r['statusDetail']) != null) Text('${r['statusDetail']}', style: const TextStyle(fontSize: 11.5, color: Colors.amber)),
+                          if (resourceDetail(r).isNotEmpty) Text(resourceDetail(r), style: Ty.small.copyWith(color: Wa.muted(context))),
+                          if (str(r['statusDetail']) != null) Text('${r['statusDetail']}', style: Ty.small.copyWith(color: Colors.amber)),
                         ],
                       ),
                     ),
                 ],
               const RegSectionLabel('Domains (expiry from RDAP)'),
-              if (domains.isEmpty) RegCard(child: Text('No custom domains', style: TextStyle(fontSize: 13, color: Wa.muted(context)))),
+              if (domains.isEmpty) RegCard(child: Text('No custom domains', style: Ty.caption.copyWith(color: Wa.muted(context)))),
               for (final d in domains)
                 RegCard(
                   child: Row(
                     children: [
-                      Expanded(child: Text('${d['domain']}\n${d['expiry'] == null ? '' : 'expires ${istDate(d['expiry'])}'}', style: const TextStyle(fontSize: 12.5))),
+                      Expanded(child: Text('${d['domain']}\n${d['expiry'] == null ? '' : 'expires ${istDate(d['expiry'])}'}', style: Ty.caption.copyWith(color: Wa.text(context)))),
                       DataBadge(str(d['status'])),
                     ],
                   ),
                 ),
               const RegSectionLabel('History'),
-              if (acts.isEmpty) RegCard(child: Text('No activity yet', style: TextStyle(fontSize: 13, color: Wa.muted(context)))),
+              if (acts.isEmpty) RegCard(child: Text('No activity yet', style: Ty.caption.copyWith(color: Wa.muted(context)))),
               for (final a in acts) ActivityTile(a),
             ],
           );
@@ -224,12 +241,12 @@ class ActivityTile extends StatelessWidget {
           children: [
             RegBadge('${a['type']}', a['source'] == 'system' ? Colors.deepPurple : (a['type'] == 'error' ? Colors.red : Colors.grey)),
             const SizedBox(width: 8),
-            Expanded(child: Text(istDateTime(a['at']), style: TextStyle(fontSize: 11.5, color: Wa.muted(context)))),
+            Expanded(child: Text(istDateTime(a['at']), style: Ty.small.copyWith(color: Wa.muted(context)))),
           ],
         ),
         const SizedBox(height: 4),
-        Text('${a['title']}', style: const TextStyle(fontSize: 13)),
-        Text([if (project != null) project, '${a['actor'] ?? ''}'].join(' · '), style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
+        Text('${a['title']}', style: Ty.caption.copyWith(color: Wa.text(context))),
+        Text([if (project != null) project, '${a['actor'] ?? ''}'].join(' · '), style: Ty.small.copyWith(color: Wa.muted(context))),
       ],
     ),
   );

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../data/chat_repository.dart';
 import '../../data/models.dart';
@@ -68,7 +69,7 @@ class _MemberPickerState extends State<MemberPicker> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+            Text(widget.title, style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               child: Text(
@@ -84,13 +85,11 @@ class _MemberPickerState extends State<MemberPicker> {
         scale: _picked.isEmpty ? 0 : 1,
         duration: const Duration(milliseconds: 250),
         curve: _picked.isEmpty ? Curves.easeIn : Curves.easeOutBack,
-        child: FloatingActionButton.extended(
+        child: AppFab(
+          heroTag: 'group-next',
           onPressed: _picked.isEmpty ? null : () => widget.onDone(_picked.values.toList()),
-          backgroundColor: Wa.accent,
-          foregroundColor: Wa.accentFg,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          icon: const Icon(Icons.arrow_forward_rounded),
-          label: Text(widget.action, style: const TextStyle(fontWeight: FontWeight.w700)),
+          icon: Icons.arrow_forward_rounded,
+          label: widget.action,
         ),
       ),
       body: Column(
@@ -157,13 +156,13 @@ class _MemberPickerState extends State<MemberPicker> {
           ),
           Expanded(
             child: _users == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const LoadingState()
                 : list.isEmpty
-                ? Center(
-                    child: Text(_error ?? 'No one to add', style: TextStyle(color: muted)),
-                  )
+                ? (_error != null
+                      ? Align(alignment: Alignment.topCenter, child: ErrorCard(title: "Couldn't load people", message: _error))
+                      : const EmptyState(icon: Icons.person_search_outlined, title: 'No one to add'))
                 : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 96),
+                    padding: const EdgeInsets.only(bottom: fabClearance),
                     itemCount: list.length,
                     itemBuilder: (context, i) {
                       final u = list[i];
@@ -171,57 +170,29 @@ class _MemberPickerState extends State<MemberPicker> {
                       return Rise(
                         key: ValueKey(u.uid),
                         index: i,
-                        child: InkWell(
+                        child: AppRow(
                           onTap: () => _toggle(u),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                            child: Row(
-                              children: [
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Avatar(name: u.label, seed: u.uid, radius: 22),
-                                    Positioned(
-                                      right: -2,
-                                      bottom: -2,
-                                      child: AnimatedScale(
-                                        scale: on ? 1 : 0,
-                                        duration: const Duration(milliseconds: 250),
-                                        curve: on ? Curves.easeOutBack : Curves.easeIn,
-                                        child: Container(
-                                          decoration: BoxDecoration(
-                                            color: Wa.accent,
-                                            shape: BoxShape.circle,
-                                            border: Border.all(color: Wa.bg(context), width: 2),
-                                          ),
-                                          child: const Icon(Icons.check_rounded, size: 14, color: Colors.white),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        u.label,
-                                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5, color: Wa.text(context)),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        u.role ?? u.email,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontSize: 13, color: muted),
-                                      ),
-                                    ],
+                          leading: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Avatar(name: u.label, seed: u.uid, radius: 22),
+                              Positioned(
+                                right: -2,
+                                bottom: -2,
+                                child: AnimatedScale(
+                                  scale: on ? 1 : 0,
+                                  duration: const Duration(milliseconds: 250),
+                                  curve: on ? Curves.easeOutBack : Curves.easeIn,
+                                  child: Container(
+                                    decoration: BoxDecoration(color: Wa.accent, shape: BoxShape.circle, border: Border.all(color: Wa.bg(context), width: 2)),
+                                    child: const Icon(Icons.check_rounded, size: 14, color: Colors.white),
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
+                          title: Text(u.label),
+                          lines: [Text(u.role ?? u.email)],
                         ),
                       );
                     },
@@ -307,17 +278,15 @@ class _NameGroupViewState extends State<_NameGroupView> {
     final muted = Wa.muted(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Group name', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+        title: Text('Group name', style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'group-create',
         onPressed: _busy ? null : _create,
-        backgroundColor: Wa.accent,
-        foregroundColor: Wa.accentFg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         icon: _busy
             ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
             : const Icon(Icons.check_rounded),
-        label: const Text('Create', style: TextStyle(fontWeight: FontWeight.w700)),
+        label: const Text('Create'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 120),

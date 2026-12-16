@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/env.dart';
 import '../../core/ist.dart';
@@ -33,15 +35,18 @@ class TestModeToggle extends StatelessWidget {
             label: isTest ? 'Test mode' : 'Live mode',
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 300),
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: active ? Colors.white : scheme.onSurfaceVariant),
+              style: TextStyle(fontSize: 13.5, height: 1, fontWeight: FontWeight.w600, color: active ? Colors.white : scheme.onSurfaceVariant),
               child: Builder(
-                builder: (context) => Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(isTest ? Icons.science_rounded : Icons.sensors_rounded, size: 16, color: DefaultTextStyle.of(context).style.color),
-                    const SizedBox(width: 5),
-                    Text(isTest ? 'Test' : 'Live'),
-                  ],
+                builder: (context) => Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Icon(isTest ? Icons.science_rounded : Icons.sensors_rounded, size: 16, color: DefaultTextStyle.of(context).style.color),
+                      const SizedBox(width: 6),
+                      Text(isTest ? 'Test' : 'Live', textHeightBehavior: const TextHeightBehavior(applyHeightToFirstAscent: false, applyHeightToLastDescent: false)),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -51,8 +56,8 @@ class TestModeToggle extends StatelessWidget {
     }
 
     return Container(
-      width: 168,
-      height: 38,
+      width: 184,
+      height: Sp.touch,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: .5),
@@ -99,16 +104,16 @@ class TestModeFrame extends StatelessWidget {
             bottom: false,
             child: InkWell(
               onTap: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => const TestDataView())),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: const SizedBox(
+                height: 20,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.science_outlined, size: 14, color: Colors.white),
+                    Icon(Icons.science_outlined, size: 12, color: Colors.white),
                     SizedBox(width: 6),
                     Text(
-                      'TEST MODE · test database · tap for test data',
-                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      'TEST MODE · tap for test data',
+                      style: TextStyle(color: Colors.white, fontSize: 10.5, height: 1, fontWeight: FontWeight.w700, letterSpacing: .3),
                     ),
                   ],
                 ),
@@ -210,22 +215,26 @@ class _TestDataViewState extends State<TestDataView> {
     final last = s?['lastSeed'] as Map?;
     final outbox = (s?['outbox'] as List?) ?? const [];
     return Scaffold(
-      appBar: AppBar(title: const Text('Test data')),
+      appBar: subBar(context, 'Test data'),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(Sp.side),
           children: [
-            const Text('The test database is separate from live. Changes here never reach live data, real phones or real e-mail inboxes.'),
-            const SizedBox(height: 16),
-            if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
-            if (s == null && _error == null) const Center(child: CircularProgressIndicator()),
+            Text(
+              'The test database is separate from live. Changes here never reach live data, real phones or real e-mail inboxes.',
+              style: Ty.body.copyWith(color: Wa.muted(context)),
+            ),
+            const SizedBox(height: Sp.lg),
+            if (_error != null) ErrorCard(title: "Couldn't load test status", message: _error, onRetry: _load),
+            if (s == null && _error == null) const LoadingState(),
             if (s != null) ...[
-              Text('Status: ${s['status']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text('Dummy data loaded: ${_when(s['lastSeedAt'])}${last != null ? ' · ${last['records']} records' : ''}'),
-              if (s['error'] != null) Text('${s['error']}', style: const TextStyle(color: Colors.red)),
+              Text('Status: ${s['status']}', style: Ty.title.copyWith(color: Wa.text(context))),
+              const SizedBox(height: 2),
+              Text('Dummy data loaded: ${_when(s['lastSeedAt'])}${last != null ? ' · ${last['records']} records' : ''}', style: Ty.caption.copyWith(color: Wa.muted(context))),
+              if (s['error'] != null) ErrorCard(title: 'Test database error', message: '${s['error']}'),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: Sp.lg),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: _orange),
               onPressed: _busy != null ? null : () => _run('seed'),
@@ -242,20 +251,21 @@ class _TestDataViewState extends State<TestDataView> {
             ),
             const SizedBox(height: 8),
             TextButton.icon(onPressed: () => switchTestMode(false), icon: const Icon(Icons.undo), label: const Text('Go back to Live')),
-            const SizedBox(height: 16),
-            const Text('Held messages (not sent)', style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            if (outbox.isEmpty) const Text('Nothing yet. E-mails and push notifications made in test mode are listed here instead of being sent.'),
+            const SectionLabel('Held messages (not sent)'),
+            if (outbox.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Sp.side),
+                child: Text('Nothing yet. E-mails and push notifications made in test mode are listed here instead of being sent.', style: Ty.body.copyWith(color: Wa.muted(context))),
+              ),
             for (final o in outbox.cast<Map>())
               ListTile(
-                dense: true,
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(o['kind'] == 'email' ? Icons.mail_outline : Icons.notifications_none),
                 title: Text('${(o['payload'] as Map?)?['title'] ?? (o['payload'] as Map?)?['subject'] ?? ''}'),
                 subtitle: Text('to ${(o['payload'] as Map?)?['to'] ?? ''} · ${_when(o['at'])}'),
               ),
-            const SizedBox(height: 12),
-            const Text('Logins, other project panels, Sarvi and integration keys work only in Live mode.', style: TextStyle(fontSize: 12)),
+            const SizedBox(height: Sp.md),
+            Text('Logins, other project panels, Sarvi and integration keys work only in Live mode.', style: Ty.small.copyWith(color: Wa.muted(context))),
           ],
         ),
       ),
@@ -280,17 +290,17 @@ class _TestEmptyViewState extends State<TestEmptyView> {
     return Scaffold(
       body: Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(Sp.side),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.storage_rounded, size: 48, color: _orange),
-              const SizedBox(height: 12),
-              const Text('Test database is empty', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              const SizedBox(height: Sp.md),
+              Text('Test database is empty', style: Ty.screenTitle.copyWith(fontSize: 18, color: Wa.text(context))),
               const SizedBox(height: 6),
-              const Text('Load dummy tickets, chats, finance and corporate records to start testing. Nothing in live changes.', textAlign: TextAlign.center),
-              if (_msg != null) ...[const SizedBox(height: 10), Text(_msg!, textAlign: TextAlign.center)],
-              const SizedBox(height: 20),
+              Text('Load dummy tickets, chats, finance and corporate records to start testing. Nothing in live changes.', textAlign: TextAlign.center, style: Ty.body.copyWith(color: Wa.muted(context))),
+              if (_msg != null) ...[const SizedBox(height: 10), Text(_msg!, textAlign: TextAlign.center, style: Ty.caption.copyWith(color: Wa.muted(context)))],
+              const SizedBox(height: Sp.xl),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: _orange),
                 onPressed: _busy

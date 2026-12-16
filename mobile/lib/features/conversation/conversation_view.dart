@@ -391,7 +391,8 @@ class _ConversationViewState extends State<ConversationView> {
     final allStarred = picked.isNotEmpty && picked.every((m) => m.starred);
     final live = picked.where((m) => !m.deleted).toList();
     return AppBar(
-      backgroundColor: Wa.surface(context),
+      backgroundColor: Wa.bg(context),
+      shape: Border(bottom: BorderSide(color: Wa.border(context))),
       leading: IconButton(icon: const Icon(Icons.close_rounded), onPressed: vm.clearSelection),
       title: Text('${vm.selected.length} selected', style: const TextStyle(fontWeight: FontWeight.w700)),
       actions: [
@@ -486,7 +487,8 @@ class _ConversationViewState extends State<ConversationView> {
               ? _selectionBar(vm)
               : AppBar(
             titleSpacing: 0,
-            backgroundColor: Wa.surface(context),
+            backgroundColor: Wa.bg(context),
+            shape: Border(bottom: BorderSide(color: Wa.border(context))),
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
               // Group → info (members, naav, leave).
@@ -494,7 +496,7 @@ class _ConversationViewState extends State<ConversationView> {
               child: Row(
                 children: [
                   vm.isGroup ? GroupAvatar(seed: vm.chatId, radius: 19, hero: true, photo: vm.group?.photo) : Avatar(name: vm.title, seed: widget.other!.uid, radius: 19, hero: true),
-                  const SizedBox(width: 11),
+                  const SizedBox(width: Sp.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -503,14 +505,14 @@ class _ConversationViewState extends State<ConversationView> {
                           vm.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, letterSpacing: -.2),
+                          style: Ty.title.copyWith(fontSize: 16.5, color: Wa.text(context)),
                         ),
                         const SizedBox(height: 1),
                         Text(
                           vm.subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                          style: Ty.small.copyWith(color: Wa.muted(context)),
                         ),
                       ],
                     ),

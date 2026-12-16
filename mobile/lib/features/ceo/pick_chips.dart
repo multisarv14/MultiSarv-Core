@@ -58,8 +58,8 @@ class PickChips extends StatelessWidget {
         final m = ceoModels.where((x) => x.id == pick.model).firstOrNull;
         final e = ceoEfforts.where((x) => x.id == pick.effort).firstOrNull;
         return Wrap(
-          spacing: 6,
-          runSpacing: 4,
+          spacing: Sp.sm,
+          runSpacing: 0,
           children: [
             _Chip(
               icon: Icons.memory_rounded,
@@ -103,17 +103,24 @@ class _Chip extends StatelessWidget {
         CheckedPopupMenuItem(value: '', checked: selected == null, child: const Text('Default')),
         for (final o in options) CheckedPopupMenuItem(value: o.id, checked: selected == o.id, child: Text(o.label)),
       ],
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(20)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: Wa.muted(context)),
-            const SizedBox(width: 4),
-            Text(label, style: TextStyle(fontSize: 12, color: Wa.text(context))),
-            Icon(Icons.expand_more_rounded, size: 14, color: Wa.muted(context)),
-          ],
+      // 44px touch height; the pill inside stays compact.
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Sp.touch),
+        child: Center(
+          widthFactor: 1,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: 7),
+            decoration: BoxDecoration(color: Wa.bg(context), borderRadius: BorderRadius.circular(Rad.pill), border: Border.all(color: Wa.border(context))),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: Wa.muted(context)),
+                const SizedBox(width: 6),
+                Text(label, style: Ty.small.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600)),
+                Icon(Icons.expand_more_rounded, size: 16, color: Wa.muted(context)),
+              ],
+            ),
+          ),
         ),
       ),
     );

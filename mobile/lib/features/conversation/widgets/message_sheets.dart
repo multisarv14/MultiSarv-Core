@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../app/locator.dart';
 import '../../../app/theme.dart';
+import '../../../app/ui.dart';
 import '../../../core/backend.dart';
 import '../../../core/ist.dart';
 import '../../../data/chat_repository.dart';
@@ -104,26 +105,30 @@ class _ForwardSheetState extends State<_ForwardSheet> {
       height: MediaQuery.sizeOf(context).height * .85,
       child: Column(
         children: [
-          ListTile(
-            title: const Text('Forward to…', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-            subtitle: Text('${_picked.length} of $max selected'),
-            trailing: FilledButton.icon(
-              onPressed: _picked.isEmpty || _busy ? null : _send,
-              icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded, size: 18),
-              label: const Text('Send'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 0, Sp.side, Sp.md),
+            child: Row(
+              children: [
+                Expanded(child: SheetHeader('Forward to…', subtitle: '${_picked.length} of $max selected')),
+                FilledButton.icon(
+                  onPressed: _picked.isEmpty || _busy ? null : _send,
+                  icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded, size: 18),
+                  label: const Text('Send'),
+                ),
+              ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: Sp.side),
             child: TextField(
               decoration: const InputDecoration(hintText: 'Search people or groups', prefixIcon: Icon(Icons.search_rounded), isDense: true),
               onChanged: (v) => setState(() => _q = v),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Sp.sm),
           Expanded(
             child: _options == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const LoadingState()
                 : ListView.builder(
                     itemCount: list.length,
                     itemBuilder: (_, i) {
@@ -197,12 +202,12 @@ void showMessageInfo(BuildContext context, {required ChatMessage m, required Cha
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const ListTile(title: Text('Message info', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18))),
+            const SheetHeader('Message info'),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: Sp.side),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(Sp.md),
                 decoration: BoxDecoration(color: Wa.surface2(ctx), borderRadius: BorderRadius.circular(12)),
                 child: Text(m.preview, maxLines: 4, overflow: TextOverflow.ellipsis),
               ),
@@ -227,7 +232,7 @@ void showReactions(BuildContext context, {required ChatMessage m, required Strin
       child: ListView(
         shrinkWrap: true,
         children: [
-          ListTile(title: Text('Reactions · ${m.reactions.length}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18))),
+          SheetHeader('Reactions · ${m.reactions.length}'),
           for (final e in m.reactions.entries)
             ListTile(
               leading: Avatar(name: names[e.key] ?? '?', seed: e.key, radius: 18),
@@ -280,9 +285,10 @@ class _ChatSearchViewState extends State<ChatSearchView> {
           }).toList();
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: 0,
         title: TextField(
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'Search messages, people, @mentions, files', border: InputBorder.none, filled: false),
+          decoration: const InputDecoration(hintText: 'Search messages, people, @mentions, files', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false),
           onChanged: (v) => setState(() => _q = v),
         ),
         actions: [
@@ -307,9 +313,9 @@ class _ChatSearchViewState extends State<ChatSearchView> {
             ),
           Expanded(
             child: q.isEmpty && _day == null
-                ? Center(child: Text('Search messages, senders, @mentions or file names', style: TextStyle(color: Wa.muted(context))))
+                ? const EmptyState(icon: Icons.search_rounded, title: 'Search this chat', body: 'Search messages, senders, @mentions or file names')
                 : results.isEmpty
-                ? Center(child: Text('No results', style: TextStyle(color: Wa.muted(context))))
+                ? const EmptyState(icon: Icons.search_off_rounded, title: 'No results')
                 : ListView.separated(
                     itemCount: results.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),

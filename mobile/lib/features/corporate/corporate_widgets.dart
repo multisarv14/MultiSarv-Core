@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/ist.dart';
 import '../../data/corporate_repository.dart';
 
@@ -25,15 +26,7 @@ class CorpBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? Wa.muted(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: c.withValues(alpha: .13), borderRadius: BorderRadius.circular(20)),
-      child: Text(
-        label,
-        style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: 11.5),
-      ),
-    );
+    return Tag(label, color ?? Wa.muted(context));
   }
 }
 
@@ -118,7 +111,7 @@ class CorpHistoryTile extends StatelessWidget {
     return InkWell(
       onTap: onOpen,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.md),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -145,15 +138,15 @@ class CorpHistoryTile extends StatelessWidget {
                         ],
                       ],
                     ),
-                    style: TextStyle(fontSize: 13.5, color: Wa.text(context)),
+                    style: Ty.body.copyWith(color: Wa.text(context)),
                   ),
                   const SizedBox(height: 2),
-                  Text(when, style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
-                  if (h.fileName != null) Text('📎 ${h.fileName}', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                  Text(when, style: Ty.small.copyWith(color: Wa.muted(context))),
+                  if (h.fileName != null) Text('📎 ${h.fileName}', style: Ty.small.copyWith(color: Wa.muted(context))),
                   if (h.reason != null && h.reason!.isNotEmpty)
                     Text(
                       h.reason == 'recurrence' ? 'Created automatically after the previous one was filed' : '“${h.reason}”',
-                      style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                      style: Ty.small.copyWith(color: Wa.muted(context)),
                     ),
                   if (def != null && h.changes.isNotEmpty) ...[
                     const SizedBox(height: 6),
@@ -176,10 +169,10 @@ class CorpHistoryTile extends StatelessWidget {
                                 TextSpan(text: _short(corpValue(f, c.to)).ifEmpty('—')),
                               ],
                             ),
-                            style: TextStyle(fontSize: 12, color: Wa.text(context)),
+                            style: Ty.small.copyWith(color: Wa.text(context)),
                           ),
                         ),
-                    if (h.changes.length > 12) Text('+${h.changes.length - 12} more', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                    if (h.changes.length > 12) Text('+${h.changes.length - 12} more', style: Ty.small.copyWith(color: Wa.muted(context))),
                   ],
                 ],
               ),
@@ -203,24 +196,10 @@ class CorpError extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.cloud_off_rounded, size: 40, color: Wa.muted(context)),
-          const SizedBox(height: 12),
-          Text(message, textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))),
-          const SizedBox(height: 16),
-          FilledButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded), label: const Text('Retry')),
-        ],
-      ),
-    ),
-  );
+  Widget build(BuildContext context) => Center(child: ErrorCard(title: "Couldn't load this page", message: message, onRetry: onRetry));
 }
 
-/// Group card (profile sarkha) — rounded border.
+/// Group card — flat, rounded, bordered.
 class CorpCard extends StatelessWidget {
   const CorpCard({super.key, required this.child, this.padding = EdgeInsets.zero});
   final Widget child;
@@ -231,7 +210,7 @@ class CorpCard extends StatelessWidget {
     padding: padding,
     decoration: BoxDecoration(
       color: Wa.surface(context),
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(Rad.lg),
       border: Border.all(color: Wa.border(context)),
     ),
     clipBehavior: Clip.antiAlias,
@@ -246,13 +225,13 @@ class CorpLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+    padding: const EdgeInsets.fromLTRB(0, Sp.xl, 0, Sp.sm),
     child: Row(
       children: [
         Expanded(
           child: Text(
             text.toUpperCase(),
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .6, color: Wa.muted(context)),
+            style: Ty.label.copyWith(color: Wa.muted(context)),
           ),
         ),
         ?trailing,

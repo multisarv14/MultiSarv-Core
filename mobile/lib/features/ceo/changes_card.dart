@@ -33,7 +33,7 @@ class _ChangesCardState extends State<ChangesCard> {
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: Wa.surface(context),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(Rad.lg),
         border: Border.all(color: Wa.border(context)),
       ),
       clipBehavior: Clip.antiAlias,
@@ -66,7 +66,7 @@ class _ChangesCardState extends State<ChangesCard> {
             InkWell(
               onTap: () => setState(() => _open = _open == c.path ? null : c.path),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                 child: Row(
                   children: [
                     Icon(_open == c.path ? Icons.expand_more : Icons.chevron_right, size: 18, color: Wa.muted(context)),

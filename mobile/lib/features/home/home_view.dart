@@ -9,12 +9,11 @@ import '../../services/session_service.dart';
 import '../ceo/ceo_view.dart';
 import '../chats/chats_view.dart';
 import '../dashboard/dashboard_view.dart';
-import '../profile/profile_view.dart';
 import '../projects/projects_view.dart';
 import '../tickets/ticket_detail_view.dart';
 import '../tickets/tickets_view.dart';
 
-/// After login — bottom tabs: Home, (Sarvi), Projects, Tickets (Dev / Client), Chats, Profile.
+/// After login — bottom tabs: Home, (Sarvi), Projects, Tickets (Dev / Client), Chats. Account opens from the avatar.
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
 
@@ -47,13 +46,12 @@ class _HomeViewState extends State<HomeView> {
     super.dispose();
   }
 
-  // Same names and order as the web menu: Home, Sarvi, Projects, Tickets. Chats and Profile come last.
+  // Same names and order as the web menu: Home, Sarvi, Projects, Tickets. Chats comes last.
   static const _tabs = [
     (Icons.home_outlined, Icons.home_rounded, 'Home'),
     (Icons.folder_copy_outlined, Icons.folder_copy_rounded, 'Projects'),
     (Icons.confirmation_number_outlined, Icons.confirmation_number_rounded, 'Tickets'),
     (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chats'),
-    (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
   ];
 
   /// Sarvi button sits right after Home — super admin only, same as the Sarvi entry in Profile.
@@ -69,12 +67,9 @@ class _HomeViewState extends State<HomeView> {
       valueListenable: homeTab,
       builder: (context, tab, _) => Scaffold(
         // Sagle tabs jivant (chat stream, tickets list scroll) — WhatsApp sarkha.
-        body: IndexedStack(index: tab, children: const [DashboardView(), ProjectsView(), TicketsView(), ChatsView(), ProfileView()]),
+        body: IndexedStack(index: tab, children: const [DashboardView(), ProjectsView(), TicketsView(), ChatsView()]),
         bottomNavigationBar: NavigationBar(
           selectedIndex: sarvi && tab >= _sarviSlot ? tab + 1 : tab,
-          backgroundColor: Wa.surface(context),
-          indicatorColor: Wa.accent.withValues(alpha: .14),
-          height: 66,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           onDestinationSelected: (i) {
             if (sarvi && i == _sarviSlot) return _openSarvi();

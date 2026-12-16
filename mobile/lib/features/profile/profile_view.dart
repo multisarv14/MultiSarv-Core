@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../data/chat_repository.dart';
 import '../../data/corporate_repository.dart';
@@ -120,27 +121,21 @@ class _ProfileViewState extends State<ProfileView> {
     final name = me.name.isEmpty ? me.email : me.name;
     final kinds = TicketKind.values.where((k) => me.can(k.module, 'view')).toList();
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: Wa.bg(context),
-        titleSpacing: 16,
-        title: const Text('Profile', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 24, letterSpacing: -.6)),
-      ),
+      appBar: subBar(context, 'Account'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
+          const SizedBox(height: Sp.sm),
           Center(
-            child: Avatar(name: name, seed: me.uid, radius: 44),
+            child: Avatar(name: name, seed: me.uid, radius: 40),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Sp.md),
           Center(
-            child: Text(
-              name,
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Wa.text(context)),
-            ),
+            child: Text(name, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
           ),
+          const SizedBox(height: 2),
           Center(
-            child: Text(me.email, style: TextStyle(color: Wa.muted(context))),
+            child: Text(me.email, style: Ty.body.copyWith(color: Wa.muted(context))),
           ),
           const SizedBox(height: 10),
           Center(
@@ -152,7 +147,11 @@ class _ProfileViewState extends State<ProfileView> {
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          // One Live / Test switch (super admin only) — the only place for it.
+          if (me.superAdmin) ...[
+            const SizedBox(height: Sp.lg),
+            const Center(child: TestModeToggle()),
+          ],
           const _Label('Access'),
           _Group(
             children: [
@@ -193,7 +192,6 @@ class _ProfileViewState extends State<ProfileView> {
           ),
           // Confidential — fakt super admin (server `corp*` callables pan tapastat).
           if (me.superAdmin) ...[
-            const SizedBox(height: 20),
             const _Label('Super Admin'),
             _Group(
               children: [
@@ -209,18 +207,17 @@ class _ProfileViewState extends State<ProfileView> {
                   subtitle: 'Your AI CEO — tell Sarvi what to change — preview, then deploy',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView())),
                 ),
-                // Vegla test database — live data la haat nahi.
-                _Tile(
-                  icon: Icons.science_outlined,
-                  title: AppEnv.test ? 'Test mode is ON' : 'Test mode',
-                  subtitle: AppEnv.test ? 'Using the test database · tap for test data' : 'Work on a separate test database',
-                  trailing: Switch(value: AppEnv.test, activeThumbColor: Colors.deepOrange, onChanged: (on) => switchTestMode(on)),
-                  onTap: AppEnv.test ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TestDataView())) : () => switchTestMode(true),
-                ),
+                // Test data access — only while Test mode is on (the switch is at the top).
+                if (AppEnv.test)
+                  _Tile(
+                    icon: Icons.science_outlined,
+                    title: 'Test data',
+                    subtitle: 'Using the test database · tap for test data',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TestDataView())),
+                  ),
               ],
             ),
           ],
-          const SizedBox(height: 20),
           const _Label('Settings'),
           _Group(
             children: [
@@ -252,7 +249,7 @@ class _ProfileViewState extends State<ProfileView> {
               _Tile(icon: Icons.lock_reset_rounded, title: 'Change password', subtitle: 'Email me a reset link', onTap: _resetPassword),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: Sp.xl),
           _Group(
             children: [_Tile(icon: Icons.logout_rounded, title: 'Log out', danger: true, onTap: _signOut)],
           ),
@@ -283,32 +280,19 @@ class _Label extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: 4, bottom: 8),
-    child: Text(
-      text.toUpperCase(),
-      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .6, color: Wa.muted(context)),
-    ),
-  );
+  Widget build(BuildContext context) => SectionLabel(text);
 }
 
+/// Flat list group — rows separated by hairlines, no boxed card.
 class _Group extends StatelessWidget {
   const _Group({required this.children});
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      color: Wa.surface(context),
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: Wa.border(context)),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      children: [
-        for (var i = 0; i < children.length; i++) ...[if (i > 0) Divider(height: 1, indent: 56, color: Wa.border(context)), children[i]],
-      ],
-    ),
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (var i = 0; i < children.length; i++) ...[if (i > 0) Divider(height: 1, indent: 72, color: Wa.border(context).withValues(alpha: .6)), children[i]],
+    ],
   );
 }
 
@@ -327,11 +311,8 @@ class _Tile extends StatelessWidget {
     return ListTile(
       onTap: onTap,
       leading: Icon(icon, color: danger ? c : Wa.accent),
-      title: Text(
-        title,
-        style: TextStyle(fontWeight: FontWeight.w600, color: c),
-      ),
-      subtitle: subtitle == null ? null : Text(subtitle!, style: TextStyle(color: Wa.muted(context), fontSize: 12.5)),
+      title: Text(title, style: Ty.title.copyWith(color: c, fontWeight: FontWeight.w500)),
+      subtitle: subtitle == null ? null : Text(subtitle!, style: Ty.caption.copyWith(color: Wa.muted(context))),
       trailing: trailing ?? (onTap != null && !danger ? Icon(Icons.chevron_right_rounded, color: Wa.muted(context)) : null),
     );
   }

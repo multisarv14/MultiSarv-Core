@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
+import '../conversation/widgets/avatar.dart';
 import '../../core/backend.dart';
 import '../../data/corporate_repository.dart';
 import 'corporate_form_view.dart';
@@ -20,26 +22,19 @@ class CorporateListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final kinds = [for (final k in section.kinds) schema.kind(k)];
-    final title = Text(section.label, style: const TextStyle(fontWeight: FontWeight.w700));
     if (kinds.length == 1) {
       return Scaffold(
-        appBar: AppBar(backgroundColor: Wa.bg(context), title: title),
+        appBar: subBar(context, section.label),
         body: CorpKindList(schema: schema, kind: kinds.first),
       );
     }
     return DefaultTabController(
       length: kinds.length,
       child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: Wa.bg(context),
-          title: title,
-          bottom: TabBar(
-            labelColor: Wa.accent,
-            indicatorColor: Wa.accent,
-            unselectedLabelColor: Wa.muted(context),
-            dividerColor: Wa.border(context),
-            tabs: [for (final k in kinds) Tab(text: k.label)],
-          ),
+        appBar: subBar(
+          context,
+          section.label,
+          bottom: TabBar(tabs: [for (final k in kinds) Tab(text: k.label)]),
         ),
         body: TabBarView(children: [for (final k in kinds) CorpKindList(schema: schema, kind: k)]),
       ),
@@ -181,10 +176,7 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
           child: ListView(
             shrinkWrap: true,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text(f.label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              ),
+              SheetHeader(f.label),
               ListTile(
                 title: const Text('All'),
                 trailing: _filters[f.key] == null ? const Icon(Icons.check_rounded, color: Wa.accent) : null,
@@ -227,18 +219,8 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
   }
 
   Widget _chip(String label, {required bool selected, required VoidCallback onTap, IconData? icon}) => Padding(
-    padding: const EdgeInsets.only(right: 8),
-    child: FilterChip(
-      label: Text(label),
-      avatar: icon == null ? null : Icon(icon, size: 16),
-      selected: selected,
-      showCheckmark: false,
-      selectedColor: Wa.accent.withValues(alpha: .15),
-      labelStyle: TextStyle(color: selected ? Wa.accent : Wa.text(context), fontWeight: FontWeight.w600, fontSize: 12.5),
-      side: BorderSide(color: selected ? Wa.accent : Wa.border(context)),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      onSelected: (_) => onTap(),
-    ),
+    padding: const EdgeInsets.only(right: Sp.sm),
+    child: FilterPill(label: label, selected: selected, onTap: onTap, icon: icon),
   );
 
   /// Card che subtitle — list fields (title shivay) + computed.
@@ -248,54 +230,26 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
     final rest = listFields.where((f) => f != status && f.key != _kind.titleField && f.type != 'textarea').take(3).toList();
     final days = _kind.computed.where((c) => c.key == 'daysLeft' || c.key == 'daysToRenewal').firstOrNull;
     final metric = _kind.computed.where((c) => c.type != 'bool' && c != days).firstOrNull;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Material(
-        color: Wa.surface(context),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Wa.border(context))),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _open(_kind.kind, r.id),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(r.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                    ),
-                    if (status != null) CorpValue(field: status, row: r),
-                    if (days != null && r[days.key] != null) ...[const SizedBox(width: 6), CorpValue(field: days, row: r)],
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final f in rest)
-                      if ((r[f.key] ?? '') != '')
-                        DefaultTextStyle.merge(
-                          style: TextStyle(fontSize: 12.5, color: Wa.muted(context)),
-                          child: f.type == 'select' ? CorpValue(field: f, row: r) : Text(corpValue(f, r[f.key], refTitle: r.ref(f.key))),
-                        ),
-                    if (metric != null && r[metric.key] != null)
-                      Text(
-                        '${metric.label}: ${corpValue(metric, r[metric.key])}',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                      ),
-                    if (r.files.isNotEmpty) Text('📎 ${r.files.length}', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    // Line 1: the first two list fields. Line 2: the next field, the metric and the file count.
+    final texts = [
+      for (final f in rest)
+        if ((r[f.key] ?? '') != '') f.type == 'select' ? f.optionLabel(r[f.key]) : corpValue(f, r[f.key], refTitle: r.ref(f.key)),
+    ];
+    final line2 = [
+      ...texts.skip(2),
+      if (metric != null && r[metric.key] != null) '${metric.label}: ${corpValue(metric, r[metric.key])}',
+      if (r.files.isNotEmpty) '📎 ${r.files.length}',
+    ];
+    return AppRow(
+      onTap: () => _open(_kind.kind, r.id),
+      leading: Avatar(name: r.title, seed: r.id, radius: 22),
+      title: Text(r.title),
+      lines: [
+        if (texts.isNotEmpty) Text(texts.take(2).join(' · ')),
+        if (line2.isNotEmpty) Text(line2.join(' · ')),
+      ],
+      trailing: status != null ? CorpValue(field: status, row: r) : null,
+      trailingBottom: days != null && r[days.key] != null ? CorpValue(field: days, row: r) : null,
     );
   }
 
@@ -309,14 +263,7 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
     return Scaffold(
       floatingActionButton: _archived
           ? null
-          : FloatingActionButton.extended(
-              heroTag: 'corp-${_kind.kind}',
-              onPressed: _add,
-              backgroundColor: Wa.accent,
-              foregroundColor: Wa.accentFg,
-              icon: const Icon(Icons.add_rounded),
-              label: Text('New ${_kind.singular.toLowerCase()}', style: const TextStyle(fontWeight: FontWeight.w700)),
-            ),
+          : AppFab(heroTag: 'corp-${_kind.kind}', onPressed: _add, icon: Icons.add_rounded, label: 'New ${_kind.singular.toLowerCase()}'),
       body: RefreshIndicator(
         onRefresh: _load,
         child: CustomScrollView(
@@ -325,17 +272,17 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, 4),
                 child: TextField(
                   onChanged: _search,
-                  decoration: const InputDecoration(hintText: 'Search…', prefixIcon: Icon(Icons.search_rounded), isDense: true),
+                  decoration: const InputDecoration(hintText: 'Search…', prefixIcon: Icon(Icons.search_rounded)),
                 ),
               ),
             ),
             SliverToBoxAdapter(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 6),
+                padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.sm, 4),
                 child: Row(
                   children: [
                     for (final c in boolComputed)
@@ -387,14 +334,14 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
             if (rows != null)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.sm),
                   child: Text(
                     [
                       '$_total ${_total == 1 ? 'record' : 'records'}',
                       for (final e in totals)
                         '${_kind.field(e.key)?.label ?? e.key}: ${e.key == 'shares' ? corpNum(e.value) : corpMoney(e.value)}',
                     ].join('  ·  '),
-                    style: TextStyle(fontSize: 12, color: Wa.muted(context), fontWeight: FontWeight.w600),
+                    style: Ty.small.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -404,29 +351,24 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
                 child: CorpError(message: _error!, onRetry: _load),
               )
             else if (rows == null)
-              const SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator()))
+              const SliverFillRemaining(hasScrollBody: false, child: LoadingState())
             else if (rows.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Text(
-                      _archived ? 'No archived records' : (_q.isNotEmpty || _filters.isNotEmpty || _range != null ? 'Nothing matches these filters' : 'No ${_kind.label.toLowerCase()} yet'),
-                      style: TextStyle(color: Wa.muted(context)),
-                    ),
-                  ),
+                child: EmptyState(
+                  icon: Icons.inbox_outlined,
+                  title: _archived ? 'No archived records' : (_q.isNotEmpty || _filters.isNotEmpty || _range != null ? 'Nothing matches these filters' : 'No ${_kind.label.toLowerCase()} yet'),
                 ),
               )
             else ...[
               SliverList.builder(itemCount: rows.length, itemBuilder: (_, i) => _tile(rows[i])),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                  padding: const EdgeInsets.fromLTRB(Sp.side, Sp.md, Sp.side, fabClearance),
                   child: Center(
                     child: _loadingMore
                         ? const CircularProgressIndicator()
-                        : Text(rows.length >= _total ? 'End of list' : '${rows.length} of $_total', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                        : Text(rows.length >= _total ? 'End of list' : '${rows.length} of $_total', style: Ty.small.copyWith(color: Wa.muted(context))),
                   ),
                 ),
               ),

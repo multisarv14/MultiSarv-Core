@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/registry_repository.dart';
@@ -91,15 +92,15 @@ class _RegistryHistoryViewState extends State<RegistryHistoryView> {
     final names = {for (final p in _projects) '${p['id']}': '${p['name']}'};
     return Scaffold(
       backgroundColor: Wa.bg(context),
-      appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('History', style: TextStyle(fontWeight: FontWeight.w800))),
+      appBar: subBar(context, 'History'),
       body: RefreshIndicator(
         onRefresh: () => _load(reset: true),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            Text('Commits, CI runs, deployments, store releases, mapping and integration changes — newest first. Times are in IST.', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
-            const SizedBox(height: 10),
+            Text('Commits, CI runs, deployments, store releases, mapping and integration changes — newest first. Times are in IST.', style: Ty.caption.copyWith(color: Wa.muted(context))),
+            const SizedBox(height: Sp.md),
             RegFilter(label: 'Project', value: _f['projectId'] ?? '', options: {'': 'All projects', for (final e in names.entries) e.key: e.value}, onChanged: (v) => _set('projectId', v)),
             const SizedBox(height: 8),
             Row(
@@ -113,7 +114,7 @@ class _RegistryHistoryViewState extends State<RegistryHistoryView> {
             RegFilter(label: 'Provider', value: _f['provider'] ?? '', options: {'': 'All providers', for (final p in ['gcp', 'github', 'play', 'asc']) p: regProviderLabel[p]!}, onChanged: (v) => _set('provider', v)),
             const SizedBox(height: 8),
             TextField(
-              decoration: const InputDecoration(labelText: 'Actor', isDense: true, border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Actor'),
               onChanged: (v) {
                 _debounce?.cancel();
                 _debounce = Timer(const Duration(milliseconds: 500), () => _set('actor', v.trim()));
@@ -139,10 +140,10 @@ class _RegistryHistoryViewState extends State<RegistryHistoryView> {
               ],
             ),
             const SizedBox(height: 12),
-            if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.red))),
-            if (_rows.isEmpty && !_loading && _error == null) Padding(padding: const EdgeInsets.all(32), child: Center(child: Text('No activity for these filters', style: TextStyle(color: Wa.muted(context))))),
+            if (_error != null) ErrorCard(title: "Couldn't load history", message: _error, onRetry: () => _load(reset: true)),
+            if (_rows.isEmpty && !_loading && _error == null) const EmptyState(icon: Icons.history_rounded, title: 'No activity for these filters'),
             for (final a in _rows) ActivityTile(a, project: str(a['projectId']) == null ? null : (names['${a['projectId']}'] ?? '${a['projectId']}')),
-            if (_loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+            if (_loading) const LoadingState(),
             if (!_loading && _more) Center(child: OutlinedButton(onPressed: () => _load(reset: false), child: const Text('Load more'))),
           ],
         ),

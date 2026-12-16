@@ -6,9 +6,17 @@ import '../../data/ceo_repository.dart';
 
 /// Claude plan usage — same wording as the web panel (Sarvi left panel + Settings > Sarvi):
 /// "5-hour: 99% · resets 10:10 pm", "Weekly: 75% · resets Thu 17 Dec, 11:30 pm".
-class UsagePanel extends StatelessWidget {
+class UsagePanel extends StatefulWidget {
   const UsagePanel({super.key, required this.usage});
   final CeoUsage? usage;
+
+  @override
+  State<UsagePanel> createState() => _UsagePanelState();
+}
+
+class _UsagePanelState extends State<UsagePanel> {
+  /// The long notes are folded away; tap the title to read them.
+  bool _notes = false;
 
   static Color _tone(BuildContext context, int pct) => switch (CeoUsageWindow.tone(pct)) {
     'red' => Colors.red.shade600,
@@ -58,32 +66,47 @@ class UsagePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final u = usage;
+    final u = widget.usage;
     final muted = TextStyle(fontSize: 11, color: Wa.muted(context));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Claude usage', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 4),
+          // Title row: 44px tap target that folds the long notes in and out.
+          InkWell(
+            onTap: u == null ? null : () => setState(() => _notes = !_notes),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: Sp.touch - 8),
+              child: Row(
+                children: [
+                  Text('Claude usage', style: Ty.small.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context))),
+                  const Spacer(),
+                  if (u != null) Icon(_notes ? Icons.expand_less : Icons.info_outline, size: 16, color: Wa.muted(context)),
+                ],
+              ),
+            ),
+          ),
           if (u == null)
             Text('Not reported yet', style: muted)
           else ...[
+            // Two short lines: 5-hour and weekly, each with its reset time.
             _row(context, '5-hour', u.fiveHour),
             const SizedBox(height: 2),
             _row(context, 'Weekly', u.sevenDay),
-            const SizedBox(height: 2),
-            if (u.updatedAt == null)
-              Text('Not updated yet', style: muted)
-            else
-              Text(
-                u.stale ? 'Stale · last updated ${istTime(u.updatedAt)}' : 'Last updated ${istTime(u.updatedAt)}',
-                style: u.stale ? muted.copyWith(color: Colors.amber.shade700, fontWeight: FontWeight.w500) : muted,
-              ),
-            if (u.stale) Text('Updates only when Sarvi runs. Your own Claude use is not included.', style: muted),
-            Text('5-hour and weekly are two separate limits. Whichever fills up first stops Sarvi.', style: muted),
+            if (u.stale || _notes) ...[
+              const SizedBox(height: 4),
+              if (u.updatedAt == null)
+                Text('Not updated yet', style: muted)
+              else
+                Text(
+                  u.stale ? 'Stale · last updated ${istTime(u.updatedAt)}' : 'Last updated ${istTime(u.updatedAt)}',
+                  style: u.stale ? muted.copyWith(color: Colors.amber.shade700, fontWeight: FontWeight.w500) : muted,
+                ),
+              if (u.stale) Text('Updates only when Sarvi runs. Your own Claude use is not included.', style: muted),
+            ],
+            if (_notes) Text('5-hour and weekly are two separate limits. Whichever fills up first stops Sarvi.', style: muted),
           ],
         ],
       ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/inbox_repository.dart';
@@ -50,21 +51,18 @@ class NotificationsView extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(n.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              Text(_meta(n), style: TextStyle(color: Wa.muted(ctx), fontSize: 12)),
-              const SizedBox(height: 14),
-              Flexible(
-                child: SingleChildScrollView(child: SelectableText(n.body, style: const TextStyle(fontSize: 15, height: 1.4))),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SheetHeader(n.title, subtitle: _meta(n).isEmpty ? null : _meta(n)),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(Sp.xl, Sp.xs, Sp.xl, Sp.xl),
+                child: SelectableText(n.body, style: Ty.body.copyWith(color: Wa.text(ctx), fontSize: 15)),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -80,8 +78,9 @@ class NotificationsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final inbox = locator<InboxRepository>();
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notifications'),
+      appBar: subBar(
+        context,
+        'Notifications',
         actions: [
           ValueListenableBuilder<List<InboxItem>?>(
             valueListenable: inbox.items,
@@ -103,39 +102,31 @@ class NotificationsView extends StatelessWidget {
         builder: (context, err, _) => ValueListenableBuilder<List<InboxItem>?>(
           valueListenable: inbox.items,
           builder: (context, items, _) {
-            if (items == null && err != null) return _Message(icon: Icons.cloud_off_rounded, text: errorText(err));
-            if (items == null) return const Center(child: CircularProgressIndicator());
-            if (items.isEmpty) return const _Message(icon: Icons.notifications_none_rounded, text: "You're all caught up.");
-            return ListView.separated(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+            if (items == null && err != null) return Center(child: ErrorCard(title: "Couldn't load notifications", message: errorText(err)));
+            if (items == null) return const LoadingState();
+            if (items.isEmpty) return const EmptyState(icon: Icons.notifications_none_rounded, title: "You're all caught up.");
+            return ListView.builder(
               itemCount: items.length,
-              separatorBuilder: (_, _) => Divider(height: 1, indent: 72, color: Wa.border(context)),
               itemBuilder: (context, i) {
                 final n = items[i];
-                final lines = n.body.split('\n').where((l) => l.trim().isNotEmpty).take(2).join(' · ');
-                return ListTile(
+                final lines = n.body.split('\n').where((l) => l.trim().isNotEmpty).take(2).toList();
+                final at = n.at;
+                return AppRow(
                   onTap: () => _open(context, n),
-                  tileColor: n.isRead ? null : Wa.accent.withValues(alpha: .06),
+                  bold: !n.isRead,
                   leading: CircleAvatar(
+                    radius: 20,
                     backgroundColor: Wa.accent.withValues(alpha: .12),
                     foregroundColor: Wa.accent,
                     child: Icon(n.ticketId != null ? Icons.confirmation_number_outlined : Icons.campaign_outlined, size: 20),
                   ),
-                  title: Text(
-                    n.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: n.isRead ? FontWeight.w500 : FontWeight.w700),
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(lines, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 2),
-                      Text(_meta(n), style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
-                    ],
-                  ),
-                  trailing: n.isRead ? null : const Icon(Icons.circle, size: 9, color: Wa.accent),
+                  title: Text(n.title),
+                  lines: [
+                    for (final l in lines) Text(l),
+                    if (lines.isEmpty && n.byName.isNotEmpty) Text(n.byName),
+                  ],
+                  trailing: at == null ? null : Text(istClockOrDay(at)),
+                  trailingBottom: n.isRead ? null : const Icon(Icons.circle, size: 9, color: Wa.accent),
                 );
               },
             );
@@ -144,29 +135,4 @@ class NotificationsView extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Message extends StatelessWidget {
-  const _Message({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 48, color: Wa.muted(context)),
-          const SizedBox(height: 12),
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Wa.muted(context)),
-          ),
-        ],
-      ),
-    ),
-  );
 }

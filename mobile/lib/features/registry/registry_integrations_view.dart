@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/env.dart';
 import '../../core/ist.dart';
@@ -92,7 +93,7 @@ class _RegistryIntegrationsViewState extends State<RegistryIntegrationsView> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Shown once. GitHub → Settings → Webhooks → Add webhook. Content type: application/json. Events: push, pull requests, workflow runs, deployments.', style: TextStyle(fontSize: 12.5)),
+                Text('Shown once. GitHub → Settings → Webhooks → Add webhook. Content type: application/json. Events: push, pull requests, workflow runs, deployments.', style: Ty.caption.copyWith(color: Wa.muted(context))),
                 const SizedBox(height: 12),
                 _Copy('Payload URL', '${h['url']}'),
                 _Copy('Secret', '${h['secret']}'),
@@ -128,18 +129,18 @@ class _RegistryIntegrationsViewState extends State<RegistryIntegrationsView> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Wa.bg(context),
-    appBar: AppBar(backgroundColor: Wa.bg(context), title: const Text('Integrations', style: TextStyle(fontWeight: FontWeight.w800))),
+    appBar: subBar(context, 'Integrations'),
     body: RegLoader<List<Map<String, dynamic>>>(
       load: _repo.integrations,
       builder: (context, list, reload) {
         final gcpOk = list.any((i) => i['provider'] == 'gcp' && i['status'] == 'connected');
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            Text('Read-only connections. Keys are kept in Google Secret Manager — they are never shown again.', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
-            if (_canEdit && AppEnv.test) Padding(padding: const EdgeInsets.only(top: 6), child: Text(regLiveOnlyNote, style: const TextStyle(fontSize: 12, color: Colors.amber))),
-            const SizedBox(height: 12),
+            Text('Read-only connections. Keys are kept in Google Secret Manager — they are never shown again.', style: Ty.caption.copyWith(color: Wa.muted(context))),
+            if (_canEdit && AppEnv.test) Padding(padding: const EdgeInsets.only(top: 6), child: Text(regLiveOnlyNote, style: Ty.small.copyWith(color: Colors.amber))),
+            const SizedBox(height: Sp.md),
             for (final i in list) _card(context, i, reload, gcpOk),
           ],
         );
@@ -163,27 +164,26 @@ class _RegistryIntegrationsViewState extends State<RegistryIntegrationsView> {
         children: [
           Row(
             children: [
-              Expanded(child: Text(regProviderLabel[p] ?? p, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+              Expanded(child: Text(regProviderLabel[p] ?? p, style: Ty.title.copyWith(color: Wa.text(context)))),
               IntegrationBadge(status),
             ],
           ),
-          Text(head.isEmpty ? '—' : head, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+          Text(head.isEmpty ? '—' : head, style: Ty.small.copyWith(color: Wa.muted(context))),
           const SizedBox(height: 6),
           KV('Connected by', str(i['connectedBy']) == null ? null : '${i['connectedBy']} · ${istDateTime(i['connectedAt'])}'),
           KV('Last success', str(i['lastSuccessAt']) == null ? null : istDateTime(i['lastSuccessAt'])),
           KV('Last run', run.isEmpty ? null : '${run['status']} · ${run['fetched']} fetched · ${run['changed']} changed'),
-          if (str(i['lastError']) != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${i['lastError']}', style: const TextStyle(fontSize: 12, color: Colors.red))),
+          if (str(i['lastError']) != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${i['lastError']}', style: Ty.small.copyWith(color: Colors.red))),
           if (errors.isNotEmpty && run['status'] != 'failed')
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              dense: true,
-              title: Text('${errors.length} parts could not be read', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
-              children: [for (final e in errors) Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('$e', style: TextStyle(fontSize: 11.5, color: Wa.muted(context)))))],
+              title: Text('${errors.length} parts could not be read', style: Ty.small.copyWith(color: Wa.muted(context))),
+              children: [for (final e in errors) Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('$e', style: Ty.small.copyWith(color: Wa.muted(context)))))],
             ),
           if (!connected)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final s in _setup[p] ?? const <String>[]) Text('• $s', style: TextStyle(fontSize: 11.5, color: Wa.muted(context)))]),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final s in _setup[p] ?? const <String>[]) Text('• $s', style: Ty.small.copyWith(color: Wa.muted(context)))]),
             ),
           if (_canEdit)
             Padding(
@@ -224,12 +224,12 @@ class _Copy extends StatelessWidget {
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)), SelectableText(value, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5))],
+            children: [Text(label, style: Ty.small.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context))), SelectableText(value, style: Ty.small.copyWith(fontFamily: 'monospace', color: Wa.text(context)))],
           ),
         ),
         IconButton(
           tooltip: 'Copy',
-          icon: const Icon(Icons.copy_rounded, size: 18),
+          icon: const Icon(Icons.copy_rounded, size: 20),
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: value));
             if (context.mounted) regToast(context, 'Copied');
@@ -323,7 +323,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   }
 
   Widget _field(String key, String label, {bool secret = false, int lines = 1, bool file = false, String init = ''}) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.only(bottom: Sp.md),
     child: TextField(
       controller: _t(key, init),
       obscureText: secret,
@@ -333,8 +333,6 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       enableSuggestions: false,
       decoration: InputDecoration(
         labelText: label,
-        isDense: true,
-        border: const OutlineInputBorder(),
         suffixIcon: file ? IconButton(tooltip: 'Choose file', icon: const Icon(Icons.attach_file_rounded), onPressed: () => _file(key)) : null,
       ),
     ),
@@ -344,18 +342,18 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   Widget build(BuildContext context) {
     final p = widget.provider;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.fromLTRB(Sp.xl, 0, Sp.xl, Sp.lg + MediaQuery.of(context).viewInsets.bottom),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Connect ${regProviderLabel[p]}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            Text('Connect ${regProviderLabel[p]}', style: Ty.screenTitle.copyWith(fontSize: 18, color: Wa.text(context))),
             const SizedBox(height: 4),
-            Text('The key is tested first; it is saved only if the test passes.', style: TextStyle(fontSize: 12.5, color: Wa.muted(context))),
+            Text('The key is tested first; it is saved only if the test passes.', style: Ty.caption.copyWith(color: Wa.muted(context))),
             const SizedBox(height: 8),
-            for (final s in _setup[p] ?? const <String>[]) Text('• $s', style: TextStyle(fontSize: 11.5, color: Wa.muted(context))),
-            const SizedBox(height: 12),
+            for (final s in _setup[p] ?? const <String>[]) Text('• $s', style: Ty.small.copyWith(color: Wa.muted(context))),
+            const SizedBox(height: Sp.md),
             if (p == 'gcp') _field('keyJson', 'Service account key (JSON)', lines: 5, file: true),
             if (p == 'github') ...[
               SegmentedButton<String>(
@@ -379,7 +377,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
               _field('keyId', 'Key ID'),
               _field('privateKey', 'Private key (.p8)', lines: 4, file: true),
             ],
-            if (_err != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(_err!, style: const TextStyle(color: Colors.red, fontSize: 12.5))),
+            if (_err != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(_err!, style: Ty.caption.copyWith(color: Colors.red))),
             SizedBox(
               width: double.infinity,
               child: FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Testing…' : 'Test & connect')),

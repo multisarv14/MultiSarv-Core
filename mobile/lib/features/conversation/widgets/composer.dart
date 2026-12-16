@@ -11,6 +11,7 @@ import 'package:record/record.dart';
 
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
+import '../../../app/ui.dart';
 import '../../../data/chat_repository.dart';
 import '../../../data/models.dart';
 import '../conversation_view.dart';
@@ -191,8 +192,13 @@ class _ComposerState extends State<Composer> {
       context: context,
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 4, 0, 24),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SheetHeader('Attach'),
+              Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               Rise(
@@ -241,6 +247,8 @@ class _ComposerState extends State<Composer> {
                     _pickVideo();
                   },
                 ),
+              ),
+            ],
               ),
             ],
           ),
@@ -393,12 +401,8 @@ class _ComposerState extends State<Composer> {
     final reply = widget.reply;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
-      // WhatsApp pill — bhovti resha nahi, fakt halki saavli.
-      decoration: BoxDecoration(
-        color: Wa.surface(context),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .08), blurRadius: 3, offset: const Offset(0, 1))],
-      ),
+      // Soft grey pill, same fill as the search bars.
+      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.pill)),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -472,11 +476,7 @@ class _ComposerState extends State<Composer> {
   Widget _recordingPill(Color muted) {
     return Container(
       height: 48,
-      decoration: BoxDecoration(
-        color: Wa.surface(context),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .08), blurRadius: 3, offset: const Offset(0, 1))],
-      ),
+      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.pill)),
       child: Row(
         children: [
           IconButton(
@@ -523,9 +523,8 @@ class _ComposerState extends State<Composer> {
         height: 48,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: Wa.green,
+          color: Wa.accent,
           shape: BoxShape.circle,
-          boxShadow: [BoxShadow(color: Wa.green.withValues(alpha: .35), blurRadius: 12, offset: const Offset(0, 4), spreadRadius: -2)],
         ),
         // Mic ↔ send — firat + scale hot badalto.
         child: AnimatedSwitcher(
@@ -538,14 +537,14 @@ class _ComposerState extends State<Composer> {
         ),
       ),
     );
-    return _recording ? PulseRing(color: Wa.green, size: 48, child: button) : button;
+    return _recording ? PulseRing(color: Wa.accent, size: 48, child: button) : button;
   }
 
   /// Reply bar — `edit` = "Edit message" (to message, X = edit radd).
   Widget _replyPreview(ChatMessage r, {bool edit = false}) {
     final mineReply = r.by == widget.me;
     // Web composer reply bar `#00a884`.
-    const color = Wa.green;
+    const color = Wa.accent;
     return Container(
       margin: const EdgeInsets.fromLTRB(6, 6, 6, 0),
       decoration: BoxDecoration(color: Wa.quote(context), borderRadius: BorderRadius.circular(8)),

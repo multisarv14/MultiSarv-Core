@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/registry_repository.dart';
@@ -42,11 +43,7 @@ class RegBadge extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)),
-    child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 11.5)),
-  );
+  Widget build(BuildContext context) => Tag(text, color);
 }
 
 /// Data status — "Verified" only for data that came from the provider; never a guess.
@@ -92,17 +89,17 @@ class RegCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.only(bottom: Sp.md),
     child: Material(
       color: Color.alphaBlend((tint ?? Colors.transparent).withValues(alpha: .07), Wa.surface(context)),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(Rad.lg),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(Rad.lg),
         onTap: onTap,
         child: Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: Wa.border(context))),
+          padding: const EdgeInsets.all(Sp.lg),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(Rad.lg), border: Border.all(color: Wa.border(context))),
           child: child,
         ),
       ),
@@ -123,11 +120,11 @@ class KV extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 108, child: Text(k, style: TextStyle(fontSize: 12, color: Wa.muted(context)))),
+        SizedBox(width: 108, child: Text(k, style: Ty.small.copyWith(color: Wa.muted(context)))),
         Expanded(
           child: v == null || v!.isEmpty
-              ? Text(missing ? 'Missing' : '—', style: TextStyle(fontSize: 12.5, fontWeight: missing ? FontWeight.w700 : FontWeight.w400, color: missing ? Colors.red : Wa.muted(context)))
-              : Text(v!, style: const TextStyle(fontSize: 12.5)),
+              ? Text(missing ? 'Missing' : '—', style: Ty.caption.copyWith(fontWeight: missing ? FontWeight.w700 : FontWeight.w400, color: missing ? Colors.red : Wa.muted(context)))
+              : Text(v!, style: Ty.caption.copyWith(color: Wa.text(context))),
         ),
       ],
     ),
@@ -140,8 +137,8 @@ class RegSectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 14, 0, 8),
-    child: Text(text.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .6, color: Wa.muted(context))),
+    padding: const EdgeInsets.fromLTRB(0, Sp.lg, 0, Sp.sm),
+    child: Text(text.toUpperCase(), style: Ty.label.copyWith(color: Wa.muted(context))),
   );
 }
 
@@ -160,7 +157,7 @@ class RegFilter extends StatelessWidget {
     key: ValueKey('$label:$value'),
     initialValue: options.containsKey(value) ? value : options.keys.first,
     isExpanded: true,
-    decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
+    decoration: InputDecoration(labelText: label),
     items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
     onChanged: (v) => onChanged(v ?? ''),
   );
@@ -174,7 +171,7 @@ class RegSearch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextField(
     onChanged: onChanged,
-    decoration: InputDecoration(hintText: hint, prefixIcon: const Icon(Icons.search_rounded), isDense: true, border: const OutlineInputBorder()),
+    decoration: InputDecoration(hintText: hint, prefixIcon: const Icon(Icons.search_rounded)),
   );
 }
 
@@ -218,26 +215,17 @@ class _RegLoaderState<T> extends State<RegLoader<T>> {
     if (data != null) return RefreshIndicator(onRefresh: _reload, child: widget.builder(context, data, _reload));
     if (_error != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: Wa.muted(context))),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: () {
-                  setState(() => _error = null);
-                  _reload();
-                },
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
+        child: ErrorCard(
+          title: "Couldn't load this page",
+          message: _error,
+          onRetry: () {
+            setState(() => _error = null);
+            _reload();
+          },
         ),
       );
     }
-    return const Center(child: CircularProgressIndicator());
+    return const LoadingState();
   }
 }
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
+import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../data/corporate_repository.dart';
 import '../../services/session_service.dart';
@@ -81,9 +82,9 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
 
   @override
   Widget build(BuildContext context) {
-    final appBar = AppBar(
-      backgroundColor: Wa.bg(context),
-      title: const Text('Corporate Affairs', style: TextStyle(fontWeight: FontWeight.w800)),
+    final appBar = subBar(
+      context,
+      'Corporate Affairs',
       actions: [
         if (_schema != null)
           IconButton(
@@ -96,7 +97,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
     if (!_super) {
       return Scaffold(
         appBar: appBar,
-        body: Center(child: Text('Only super admins can open Corporate Affairs.', style: TextStyle(color: Wa.muted(context)))),
+        body: const EmptyState(icon: Icons.lock_outline_rounded, title: 'Only super admins can open Corporate Affairs.'),
       );
     }
     final schema = _schema;
@@ -110,7 +111,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
     if (schema == null || r == null) {
       return Scaffold(
         appBar: appBar,
-        body: const Center(child: CircularProgressIndicator()),
+        body: const LoadingState(),
       );
     }
 
@@ -132,26 +133,26 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.xl),
           children: [
             Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: const Color(0xFF8B5CF6).withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
+              padding: const EdgeInsets.all(Sp.lg),
+              decoration: BoxDecoration(color: const Color(0xFF8B5CF6).withValues(alpha: .1), borderRadius: BorderRadius.circular(Rad.lg)),
               child: Row(
                 children: [
                   const Icon(Icons.lock_rounded, color: Color(0xFF8B5CF6)),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: Sp.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           company == null || '${company['name']}'.isEmpty ? 'Company profile not set up' : '${company['name']}',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                          style: Ty.title.copyWith(color: Wa.text(context)),
                         ),
                         Text(
                           company != null && '${company['cin']}'.isNotEmpty ? 'CIN ${company['cin']} · Super Admin only' : 'Confidential · Super Admin only',
-                          style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                          style: Ty.small.copyWith(color: Wa.muted(context)),
                         ),
                       ],
                     ),
@@ -159,13 +160,13 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: Sp.md),
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
+              mainAxisSpacing: Sp.sm,
+              crossAxisSpacing: Sp.sm,
               childAspectRatio: 1.75,
               children: [
                 _Stat('Active directors', corpNum(n(counts['directors'])), Icons.manage_accounts_rounded, Wa.accent),
@@ -189,7 +190,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
                     if (i > 0) Divider(height: 1, indent: 56, color: Wa.border(context)),
                     ListTile(
                       leading: Icon(corpSectionIcons[schema.sections[i].key] ?? Icons.folder_rounded, color: Wa.accent),
-                      title: Text(schema.sections[i].label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      title: Text(schema.sections[i].label, style: Ty.title.copyWith(color: Wa.text(context))),
                       trailing: Icon(Icons.chevron_right_rounded, color: Wa.muted(context)),
                       onTap: () => _section(schema.sections[i]),
                     ),
@@ -201,8 +202,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
             _list(
               due.take(10),
               (c) => ListTile(
-                dense: true,
-                title: Text('${c['_title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                title: Text('${c['_title']}', style: Ty.title.copyWith(color: Wa.text(context))),
                 subtitle: Text([c['form'], corpDateText(c['dueDate'])].where((x) => x != null && '$x'.isNotEmpty).join(' · ')),
                 trailing: CorpDaysBadge(n(c['daysLeft']).toInt()),
                 onTap: () => _open('compliance', '${c['id']}'),
@@ -212,8 +212,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
             _list(
               renewals.take(10),
               (a) => ListTile(
-                dense: true,
-                title: Text('${a['_title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                title: Text('${a['_title']}', style: Ty.title.copyWith(color: Wa.text(context))),
                 subtitle: Text('${schema.kind('${a['kind']}').label} · ${corpDateText(a['date'])}'),
                 trailing: CorpDaysBadge(n(a['days']).toInt()),
                 onTap: () => _open('${a['kind']}', '${a['id']}'),
@@ -223,8 +222,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
             _list(
               kyc,
               (d) => ListTile(
-                dense: true,
-                title: Text('${d['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                title: Text('${d['name']}', style: Ty.title.copyWith(color: Wa.text(context))),
                 subtitle: d['din'] == null ? null : Text('DIN ${d['din']}'),
                 trailing: CorpBadge(
                   d['kycStatus'] == null ? 'Not recorded' : schema.kind('directors').field('kycStatus')!.optionLabel(d['kycStatus']),
@@ -238,25 +236,25 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
               _empty('No shares recorded — add allotments under Shareholders.')
             else
               CorpCard(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(Sp.lg),
                 child: Column(
                   children: [
                     for (final s in capRows)
                       InkWell(
                         onTap: () => _open('shareholders', '${s['id']}'),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          padding: const EdgeInsets.symmetric(vertical: Sp.sm),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
                                   Expanded(
-                                    child: Text('${s['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                    child: Text('${s['name']}', style: Ty.title.copyWith(color: Wa.text(context))),
                                   ),
                                   Text(
                                     '${corpNum(n(s['shares']))} · ${n(s['percent']).toStringAsFixed(2)}%',
-                                    style: TextStyle(fontSize: 12.5, color: Wa.muted(context)),
+                                    style: Ty.caption.copyWith(color: Wa.muted(context)),
                                   ),
                                 ],
                               ),
@@ -286,8 +284,8 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
   }
 
   Widget _empty(String text) => Padding(
-    padding: const EdgeInsets.only(left: 4),
-    child: Text(text, style: TextStyle(color: Wa.muted(context))),
+    padding: const EdgeInsets.symmetric(vertical: Sp.sm),
+    child: Text(text, style: Ty.body.copyWith(color: Wa.muted(context))),
   );
 
   Widget _list<T>(Iterable<T> items, Widget Function(T) row) {
@@ -312,10 +310,10 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(12),
+    padding: const EdgeInsets.all(Sp.md),
     decoration: BoxDecoration(
       color: Wa.surface(context),
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(Rad.lg),
       border: Border.all(color: Wa.border(context)),
     ),
     child: Column(
@@ -325,7 +323,7 @@ class _Stat extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(label, maxLines: 2, style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+              child: Text(label, maxLines: 2, style: Ty.small.copyWith(color: Wa.muted(context))),
             ),
             Icon(icon, size: 18, color: color),
           ],
@@ -333,7 +331,7 @@ class _Stat extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          child: Text(value, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
         ),
       ],
     ),
@@ -412,10 +410,7 @@ class _CorporateAuditViewState extends State<CorporateAuditView> {
   Widget build(BuildContext context) {
     final rows = _rows;
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Wa.bg(context),
-        title: const Text('Audit log', style: TextStyle(fontWeight: FontWeight.w700)),
-      ),
+      appBar: subBar(context, 'Audit log'),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -424,9 +419,9 @@ class _CorporateAuditViewState extends State<CorporateAuditView> {
           padding: const EdgeInsets.only(bottom: 40),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, 6),
               child: TextField(
-                decoration: const InputDecoration(hintText: 'Search record or person', prefixIcon: Icon(Icons.search_rounded), isDense: true),
+                decoration: const InputDecoration(hintText: 'Search record or person', prefixIcon: Icon(Icons.search_rounded)),
                 onChanged: (v) {
                   _debounce?.cancel();
                   _debounce = Timer(const Duration(milliseconds: 350), () {
@@ -437,14 +432,14 @@ class _CorporateAuditViewState extends State<CorporateAuditView> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.sm),
               child: Row(
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: _kind ?? '',
                       isExpanded: true,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Record type'),
+                      decoration: const InputDecoration(labelText: 'Record type'),
                       items: [
                         const DropdownMenuItem(value: '', child: Text('All')),
                         for (final k in widget.schema.kinds) DropdownMenuItem(value: k.kind, child: Text(k.label, overflow: TextOverflow.ellipsis)),
@@ -460,7 +455,7 @@ class _CorporateAuditViewState extends State<CorporateAuditView> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _action ?? '',
                       isExpanded: true,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Action'),
+                      decoration: const InputDecoration(labelText: 'Action'),
                       items: [
                         const DropdownMenuItem(value: '', child: Text('All')),
                         for (final e in CorpHistory.actions.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
@@ -480,19 +475,13 @@ class _CorporateAuditViewState extends State<CorporateAuditView> {
                 child: CorpError(message: _error!, onRetry: _load),
               )
             else if (rows == null)
-              const Padding(
-                padding: EdgeInsets.only(top: 80),
-                child: Center(child: CircularProgressIndicator()),
-              )
+              const Padding(padding: EdgeInsets.only(top: 40), child: LoadingState())
             else if (rows.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 80),
-                child: Center(child: Text('No history', style: TextStyle(color: Wa.muted(context)))),
-              )
+              const Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(icon: Icons.history_rounded, title: 'No history'))
             else ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-                child: Text('$_total entries', style: TextStyle(fontSize: 12, color: Wa.muted(context), fontWeight: FontWeight.w600)),
+                padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, 6),
+                child: Text('$_total entries', style: Ty.small.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
               ),
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0) Divider(height: 1, indent: 56, color: Wa.border(context)),
@@ -507,7 +496,7 @@ class _CorporateAuditViewState extends State<CorporateAuditView> {
                         ),
                 ),
               ],
-              if (_more) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+              if (_more) const LoadingState(),
             ],
           ],
         ),
