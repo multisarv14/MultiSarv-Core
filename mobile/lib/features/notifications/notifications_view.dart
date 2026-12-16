@@ -59,7 +59,7 @@ class NotificationsView extends StatelessWidget {
             Flexible(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(Sp.xl, Sp.xs, Sp.xl, Sp.xl),
-                child: SelectableText(n.body, style: Ty.body.copyWith(color: Wa.text(ctx), fontSize: 15)),
+                child: SelectableText(n.body, style: Ty.body.copyWith(color: Wa.text(ctx))),
               ),
             ),
           ],
@@ -125,7 +125,7 @@ class NotificationsView extends StatelessWidget {
                     for (final l in lines) Text(l),
                     if (lines.isEmpty && n.byName.isNotEmpty) Text(n.byName),
                   ],
-                  trailing: at == null ? null : Text(istClockOrDay(at)),
+                  trailing: at == null ? null : Text(istListDate(at)),
                   trailingBottom: n.isRead ? null : const Icon(Icons.circle, size: 9, color: Wa.accent),
                 );
               },

@@ -505,7 +505,7 @@ class _ConversationViewState extends State<ConversationView> {
                           vm.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Ty.title.copyWith(fontSize: 16.5, color: Wa.text(context)),
+                          style: Ty.title.copyWith(color: Wa.text(context)),
                         ),
                         const SizedBox(height: 1),
                         Text(
@@ -679,7 +679,7 @@ class _DayChip extends StatelessWidget {
         ),
         child: Text(
           label,
-          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Wa.muted(context), letterSpacing: .2),
+          style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: Wa.muted(context), letterSpacing: .2),
         ),
       ),
     );
@@ -700,7 +700,7 @@ class _SystemNote extends StatelessWidget {
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 12, color: Wa.muted(context), height: 1.35),
+        style: Ty.caption.copyWith(color: Wa.muted(context)),
       ),
     ),
   );
@@ -724,7 +724,7 @@ class _Removed extends StatelessWidget {
         child: Text(
           "You can't send messages to this group because you're no longer a member.",
           textAlign: TextAlign.center,
-          style: TextStyle(color: Wa.muted(context), fontSize: 13),
+          style: Ty.caption.copyWith(color: Wa.muted(context)),
         ),
       ),
     ),
@@ -826,7 +826,7 @@ class _EmptyThread extends StatelessWidget {
             const SizedBox(height: 16),
             Text(
               'Start the conversation',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Wa.text(context)),
+              style: Ty.screenTitle.copyWith(color: Wa.text(context)),
             ),
             const SizedBox(height: 6),
             Text(
@@ -949,8 +949,8 @@ class _CallEntry extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5, color: missed ? Colors.red : fg)),
-                Text('$time$dur', style: TextStyle(fontSize: 11.5, color: sub)),
+                Text(label, style: Ty.title.copyWith(color: missed ? Colors.red : fg)),
+                Text('$time$dur', style: Ty.small.copyWith(color: sub)),
               ],
             ),
             if (onCallBack != null)

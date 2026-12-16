@@ -125,25 +125,31 @@ class _ProfileViewState extends State<ProfileView> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          const SizedBox(height: Sp.sm),
-          Center(
-            child: Avatar(name: name, seed: me.uid, radius: 40),
-          ),
-          const SizedBox(height: Sp.md),
-          Center(
-            child: Text(name, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
-          ),
-          const SizedBox(height: 2),
-          Center(
-            child: Text(me.email, style: Ty.body.copyWith(color: Wa.muted(context))),
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: Wrap(
-              spacing: 8,
+          // Compact header: 56dp avatar on the left, name / email / role chips beside it.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, 0),
+            child: Row(
               children: [
-                _Chip(me.superAdmin ? 'Super Admin' : 'Admin', me.superAdmin ? const Color(0xFF8B5CF6) : Wa.accent),
-                if (_designation != null) _Chip(_designation!, const Color(0xFF0EA5E9)),
+                Avatar(name: name, seed: me.uid, radius: 28),
+                const SizedBox(width: Sp.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.title.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: Wa.text(context))),
+                      Text(me.email, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(color: Wa.muted(context))),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          _Chip(me.superAdmin ? 'Super Admin' : 'Admin', me.superAdmin ? const Color(0xFF8B5CF6) : Wa.accent),
+                          if (_designation != null) _Chip(_designation!, const Color(0xFF0EA5E9)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -270,7 +276,7 @@ class _Chip extends StatelessWidget {
     decoration: BoxDecoration(color: color.withValues(alpha: .13), borderRadius: BorderRadius.circular(20)),
     child: Text(
       label,
-      style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+      style: Ty.small.copyWith(color: color, fontWeight: FontWeight.w700),
     ),
   );
 }

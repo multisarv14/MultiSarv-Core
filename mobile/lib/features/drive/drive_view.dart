@@ -223,15 +223,15 @@ class _DriveViewState extends State<DriveView> {
     final inTrash = _view == 'trash';
     final sub = [
       if (!it.isFolder) _size(it.size),
-      istDate(inTrash ? it.trashedAt : it.updatedAt),
+      istListDate(inTrash ? it.trashedAt : it.updatedAt),
       if (_view == 'shared') it.ownerName,
     ].join(' · ');
     return AppRow(
       leading: Container(
-        width: 44,
-        height: 44,
+        width: 40,
+        height: 40,
         decoration: BoxDecoration(color: color.withValues(alpha: .12), shape: BoxShape.circle),
-        child: Icon(icon, color: color, size: 22),
+        child: Icon(icon, color: color, size: 20),
       ),
       title: Row(
         children: [

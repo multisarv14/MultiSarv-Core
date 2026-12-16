@@ -66,11 +66,22 @@ class _CeoViewState extends State<CeoView> {
       backgroundColor: Wa.bg(context),
       appBar: AppBar(
         titleSpacing: 0,
+        // Back arrow first (returns to the previous screen / tab), then the chats menu. System back closes the drawer
+        // first (Scaffold does that itself), otherwise it leaves this screen.
+        automaticallyImplyLeading: false,
+        leadingWidth: Sp.touch * 2 + Sp.sm,
+        leading: Row(
+          children: [
+            const SizedBox(width: Sp.xs),
+            IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.of(context).maybePop()),
+            Builder(builder: (c) => IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu_rounded), onPressed: () => Scaffold.of(c).openDrawer())),
+          ],
+        ),
         title: Text(
           task == null ? 'Sarvi' : _clean(task.command),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Ty.title.copyWith(color: Wa.text(context)),
+          style: Ty.screenTitle.copyWith(color: Wa.text(context)),
         ),
         actions: [IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null))],
       ),
@@ -118,7 +129,7 @@ TextSpan _inline(String text, TextStyle base) {
     if (m.group(1) != null) {
       spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w700)));
     } else {
-      spans.add(TextSpan(text: m.group(2), style: const TextStyle(fontFamily: 'monospace', fontSize: 13)));
+      spans.add(TextSpan(text: m.group(2), style: Ty.body.copyWith(fontFamily: 'monospace')));
     }
     at = m.end;
   }
@@ -144,6 +155,8 @@ String _ago(DateTime? d) {
   if (m < 1) return 'now';
   if (m < 60) return '${m}m';
   if (m < 60 * 24) return '${m ~/ 60}h';
+  // Older than a week: the same list date as everywhere else ('07 Dec' this year, '07 Dec 2025' older).
+  if (m >= 60 * 24 * 7) return istListDate(d);
   return '${m ~/ (60 * 24)}d';
 }
 
@@ -330,26 +343,58 @@ class _ChatListState extends State<_ChatList> {
     final action = web || apk ? null : _rowAction(x, bucket);
     final danger = bucket == 'attention';
     final color = _statusColor(x.status);
-    // Row = round avatar, title, 2 short lines (status; ticket number + project), date on the right. The ticket number shows once.
-    return Container(
+    final muted = Wa.muted(context);
+    final age = _ago(x.createdAt);
+    final pill = action != null
+        ? Tag(action, danger ? Colors.red : Wa.accent)
+        : (bucket == 'waiting' ? Text('Waiting for reset', style: Ty.small.copyWith(color: muted)) : null);
+    // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status · project · age,
+    // Review / Fix error pill on the right. The ticket number shows once.
+    return Material(
       color: on ? Wa.accent.withValues(alpha: .08) : Colors.transparent,
-      child: AppRow(
+      child: InkWell(
         onTap: () => onSelect(x.id),
-        leading: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(color: color.withValues(alpha: .15), shape: BoxShape.circle),
-          child: Icon(Icons.smart_toy_outlined, size: 20, color: color),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Sp.touch),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            if (x.ticketId != null) TextSpan(text: '${x.ticketId}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)),
+                            TextSpan(text: _shortTitle(x)),
+                          ],
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Ty.title.copyWith(color: Wa.text(context)),
+                      ),
+                      const SizedBox(height: 2),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: ceoStatusText(x.status, x.limitResetAt), style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
+                            TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Ty.caption.copyWith(color: muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (pill != null) ...[const SizedBox(width: Sp.sm), pill],
+              ],
+            ),
+          ),
         ),
-        title: Text(_shortTitle(x)),
-        lines: [
-          Text(ceoStatusText(x.status, x.limitResetAt)),
-          Text('${x.ticketId != null ? '${x.ticketId} · ' : ''}${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}'),
-        ],
-        trailing: Text(_ago(x.createdAt)),
-        trailingBottom: action != null
-            ? Tag(action, danger ? Colors.red : Wa.accent)
-            : (bucket == 'waiting' ? Text('Waiting for reset', style: Ty.small.copyWith(color: Wa.muted(context))) : null),
       ),
     );
   }
@@ -764,7 +809,7 @@ class _ComposerState extends State<_Composer> {
                   icon: const Icon(Icons.attach_file_rounded, size: 20),
                 ),
                 MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
-                Expanded(child: widget.leading ?? const SizedBox()),
+                const Spacer(),
                 if (widget.onStop != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -806,10 +851,18 @@ class _ComposerState extends State<_Composer> {
                 ),
               ],
             ),
-            if (widget.tools != null)
+            // Project chip and model / effort chips share one wrapping line, so no label is ever cut off.
+            if (widget.tools != null || widget.leading != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 0, 0),
-                child: Align(alignment: Alignment.centerLeft, child: widget.tools),
+                padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: Sp.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [?widget.leading, ?widget.tools],
+                  ),
+                ),
               ),
           ],
         ),
@@ -874,9 +927,9 @@ class _FileChips extends StatelessWidget {
                               f.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              style: Ty.caption.copyWith(fontWeight: FontWeight.w600),
                             ),
-                            Text(_kb(f.size), style: TextStyle(fontSize: 11, color: Wa.muted(context))),
+                            Text(_kb(f.size), style: Ty.small.copyWith(color: Wa.muted(context))),
                           ],
                         ),
                       ),
@@ -1031,20 +1084,20 @@ class _NewChatState extends State<_NewChat> {
                     const Text(
                       'What should we build today?',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                      style: Ty.hero,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Describe the change. Sarvi works on a separate branch, shows a preview and deploys only after you approve.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: Wa.muted(context), height: 1.4),
+                      style: Ty.body.copyWith(color: Wa.muted(context)),
                     ),
                     if (!widget.hasKey) ...[
                       const SizedBox(height: 14),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         decoration: BoxDecoration(color: Colors.amber.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
-                        child: const Text('Add a Claude key in the web panel Settings to start.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+                        child: Text('Add a Claude key in the web panel Settings to start.', style: Ty.caption.copyWith(color: const Color(0xFFB45309))),
                       ),
                     ],
                   ],
@@ -1061,26 +1114,24 @@ class _NewChatState extends State<_NewChat> {
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
           tools: PickChips(pick: _pick, enabled: sending == null),
-          leading: Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: Sp.touch, maxWidth: 220),
+          leading: Container(
+              constraints: const BoxConstraints(minHeight: Sp.touch),
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
               decoration: BoxDecoration(color: Wa.bg(context), borderRadius: BorderRadius.circular(Rad.pill), border: Border.all(color: Wa.border(context))),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String?>(
                   value: _project,
                   isDense: true,
-                  isExpanded: true,
-                  // The dropdown always shows its name: "Project" until one is chosen.
+                  // The chip takes the width its label needs: 'Project (required)' is always shown in full.
                   hint: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
                       const SizedBox(width: 6),
-                      Expanded(child: Text('Project (required)', maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.small.copyWith(color: Wa.muted(context)))),
+                      Text('Project (required)', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
                     ],
                   ),
-                  style: Ty.small.copyWith(color: Wa.text(context)),
+                  style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
                   items: [
                     const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
                     for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
@@ -1089,10 +1140,11 @@ class _NewChatState extends State<_NewChat> {
                     const SizedBox.shrink(),
                     for (final p in widget.projects)
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
                           const SizedBox(width: 6),
-                          Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                          Text(p.name, maxLines: 1),
                         ],
                       ),
                   ],
@@ -1100,7 +1152,6 @@ class _NewChatState extends State<_NewChat> {
                 ),
               ),
             ),
-          ),
         ),
       ],
     );
@@ -1400,7 +1451,7 @@ class _TaskChatState extends State<_TaskChat> {
                         task.limitResetAt != null
                             ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
                             : 'Claude did not report the reset time.',
-                        style: TextStyle(fontSize: 12, color: Wa.muted(context)),
+                        style: Ty.caption.copyWith(color: Wa.muted(context)),
                       ),
                     ],
                   ),
@@ -1428,7 +1479,7 @@ class _TaskChatState extends State<_TaskChat> {
               children: [
                 const Icon(Icons.schedule_send_rounded, size: 16),
                 const SizedBox(width: 6),
-                Expanded(child: Text('Queued: $_queued', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                Expanded(child: Text('Queued: $_queued', maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption)),
                 IconButton(
                   tooltip: 'Remove queued message',
                   onPressed: () => setState(() {
@@ -1583,7 +1634,7 @@ class _ErrorEventState extends State<_ErrorEvent> {
               constraints: const BoxConstraints(maxHeight: 240),
               decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.md)),
               child: SingleChildScrollView(
-                child: SelectableText(full, style: TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5, color: Wa.muted(context))),
+                child: SelectableText(full, style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context))),
               ),
             ),
         ],
@@ -1631,7 +1682,7 @@ class _Rich extends StatelessWidget {
                 scrollDirection: Axis.horizontal,
                 child: SelectableText(
                   _clean(parts[i]).replaceFirst(RegExp(r'^\w*\n'), '').trim(),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5),
+                  style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5),
                 ),
               ),
             )
@@ -1662,7 +1713,7 @@ class _Thinking extends StatelessWidget {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  Text(label, style: Ty.title),
                   const SizedBox(width: 8),
                   const _Dots(),
                 ],
@@ -1678,7 +1729,7 @@ class _Thinking extends StatelessWidget {
                     reverse: true,
                     child: Text(
                       _clean(text!),
-                      style: TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.5, color: Wa.muted(context)),
+                      style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context)),
                     ),
                   ),
                 ),

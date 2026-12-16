@@ -242,7 +242,7 @@ class _CorpKindListState extends State<CorpKindList> with AutomaticKeepAliveClie
     ];
     return AppRow(
       onTap: () => _open(_kind.kind, r.id),
-      leading: Avatar(name: r.title, seed: r.id, radius: 22),
+      leading: Avatar(name: r.title, seed: r.id, radius: 20),
       title: Text(r.title),
       lines: [
         if (texts.isNotEmpty) Text(texts.take(2).join(' · ')),

@@ -86,12 +86,28 @@ class Rad {
 
 /// Type scale. Colour comes from `Wa.text` / `Wa.muted` at the call site.
 class Ty {
-  static const screenTitle = TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -.3);
-  static const title = TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.25);
-  static const body = TextStyle(fontSize: 14.5, height: 1.4);
-  static const caption = TextStyle(fontSize: 13, height: 1.35);
-  static const small = TextStyle(fontSize: 12, height: 1.3);
-  static const label = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .5);
+  // Sizes are sp and follow the system font size (no text scale clamp anywhere).
+  /// Screen title 18sp.
+  static const screenTitle = TextStyle(fontSize: 18, fontWeight: FontWeight.w600, letterSpacing: -.2);
+
+  /// Home company name 20sp.
+  static const hero = TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -.3);
+
+  /// List title 14sp medium.
+  static const title = TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.3);
+
+  /// Body 14sp.
+  static const body = TextStyle(fontSize: 14, height: 1.4);
+
+  /// Secondary text 12sp.
+  static const caption = TextStyle(fontSize: 12, height: 1.35);
+
+  /// Date / pill 11sp.
+  static const small = TextStyle(fontSize: 11, height: 1.3);
+  static const label = TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .5);
+
+  /// Buttons, chips, tabs 13sp.
+  static const control = TextStyle(fontSize: 13, fontWeight: FontWeight.w600);
 }
 
 /// Accent (mine) bubble chya aat — `Wa.muted` / `Wa.quote` pandhre hotat.
@@ -207,6 +223,18 @@ ThemeData buildTheme(Brightness b) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    // Type scale for built-in widgets (list tiles, dialogs, inputs) — same sizes as `Ty`.
+    textTheme: const TextTheme(
+      titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+      titleMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+      titleSmall: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      bodyLarge: TextStyle(fontSize: 14),
+      bodyMedium: TextStyle(fontSize: 14),
+      bodySmall: TextStyle(fontSize: 12),
+      labelLarge: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      labelMedium: TextStyle(fontSize: 12),
+      labelSmall: TextStyle(fontSize: 11),
+    ).apply(bodyColor: text, displayColor: text),
     scaffoldBackgroundColor: bg,
     canvasColor: surface,
     dividerColor: border,
@@ -274,7 +302,7 @@ ThemeData buildTheme(Brightness b) {
         minimumSize: const Size(64, 48),
         padding: const EdgeInsets.symmetric(horizontal: 20),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md)),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: Ty.control,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -284,7 +312,7 @@ ThemeData buildTheme(Brightness b) {
         minimumSize: const Size(64, 48),
         padding: const EdgeInsets.symmetric(horizontal: 20),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md)),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: Ty.control,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -292,7 +320,7 @@ ThemeData buildTheme(Brightness b) {
         foregroundColor: Wa.accent,
         minimumSize: const Size(48, Sp.touch),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md)),
-        textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+        textStyle: Ty.control,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(minimumSize: const Size(Sp.touch, Sp.touch))),
@@ -302,7 +330,9 @@ ThemeData buildTheme(Brightness b) {
       foregroundColor: Wa.accentFg,
       elevation: 3,
       highlightElevation: 4,
-      extendedTextStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      extendedTextStyle: Ty.control,
+      // 48dp high, everywhere.
+      extendedSizeConstraints: const BoxConstraints.tightFor(height: 48),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.lg)),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -313,7 +343,7 @@ ThemeData buildTheme(Brightness b) {
       indicatorColor: Wa.accent.withValues(alpha: .14),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (st) => TextStyle(
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: st.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
           color: st.contains(WidgetState.selected) ? text : muted,
         ),
@@ -324,8 +354,8 @@ ThemeData buildTheme(Brightness b) {
       unselectedLabelColor: muted,
       indicatorColor: Wa.accent,
       dividerColor: border,
-      labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-      unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+      labelStyle: Ty.control.copyWith(fontWeight: FontWeight.w700),
+      unselectedLabelStyle: Ty.control,
     ),
     listTileTheme: const ListTileThemeData(minTileHeight: 56, contentPadding: EdgeInsets.symmetric(horizontal: Sp.side)),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: Wa.accent),

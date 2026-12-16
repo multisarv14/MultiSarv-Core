@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../app/locator.dart';
+import '../../../app/theme.dart';
 import '../../../data/chat_repository.dart';
 import '../../../data/models.dart';
 
@@ -119,7 +120,7 @@ class _MediaViewerState extends State<MediaViewer> {
           a.name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 15, color: Colors.white),
+          style: Ty.body.copyWith(color: Colors.white),
         ),
         actions: [
           IconButton(
@@ -190,7 +191,7 @@ class _MediaViewerState extends State<MediaViewer> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Row(
                   children: [
-                    Text(_mmss(v.position), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                    Text(_mmss(v.position), style: Ty.caption.copyWith(color: Colors.white)),
                     Expanded(
                       child: VideoProgressIndicator(
                         c,
@@ -199,7 +200,7 @@ class _MediaViewerState extends State<MediaViewer> {
                         colors: const VideoProgressColors(playedColor: Colors.white, bufferedColor: Colors.white38, backgroundColor: Colors.white12),
                       ),
                     ),
-                    Text(_mmss(v.duration), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                    Text(_mmss(v.duration), style: Ty.caption.copyWith(color: Colors.white)),
                   ],
                 ),
               ),

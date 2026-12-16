@@ -104,7 +104,7 @@ class _Offline extends StatelessWidget {
             children: [
               const Logo(size: 56),
               const SizedBox(height: Sp.xl),
-              Text("Can't reach MultiSarv Core", style: Ty.screenTitle.copyWith(fontSize: 18, color: Wa.text(context))),
+              Text("Can't reach MultiSarv Core", style: Ty.screenTitle.copyWith(color: Wa.text(context))),
               const SizedBox(height: Sp.sm),
               Text('Check your internet connection and try again.', textAlign: TextAlign.center, style: Ty.body.copyWith(color: Wa.muted(context))),
               const SizedBox(height: Sp.xl),

@@ -49,17 +49,17 @@ class _ChangesCardState extends State<ChangesCard> {
                 Expanded(
                   child: Text(
                     widget.live ? 'Files Sarvi is changing' : 'Changed files',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    style: Ty.title,
                   ),
                 ),
-                Text('${rows.length} files · +$add −$del', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                Text('${rows.length} files · +$add −$del', style: Ty.caption.copyWith(color: Wa.muted(context))),
               ],
             ),
           ),
           if (widget.live)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Text('Last edit shown. The full diff appears when Sarvi finishes.', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+              child: Text('Last edit shown. The full diff appears when Sarvi finishes.', style: Ty.caption.copyWith(color: Wa.muted(context))),
             ),
           for (final c in rows) ...[
             Divider(height: 1, color: Wa.border(context)),
@@ -71,13 +71,13 @@ class _ChangesCardState extends State<ChangesCard> {
                   children: [
                     Icon(_open == c.path ? Icons.expand_more : Icons.chevron_right, size: 18, color: Wa.muted(context)),
                     const SizedBox(width: 6),
-                    Expanded(child: Text(c.path, style: const TextStyle(fontFamily: 'monospace', fontSize: 12), overflow: TextOverflow.ellipsis)),
+                    Expanded(child: Text(c.path, style: Ty.caption.copyWith(fontFamily: 'monospace'), overflow: TextOverflow.ellipsis)),
                     const SizedBox(width: 8),
-                    Text(_label(c.status), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _color(c.status))),
+                    Text(_label(c.status), style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: _color(c.status))),
                     const SizedBox(width: 8),
-                    Text('+${c.add}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: Colors.green)),
+                    Text('+${c.add}', style: Ty.caption.copyWith(fontFamily: 'monospace', color: Colors.green)),
                     const SizedBox(width: 4),
-                    Text('−${c.del}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: Colors.red)),
+                    Text('−${c.del}', style: Ty.caption.copyWith(fontFamily: 'monospace', color: Colors.red)),
                   ],
                 ),
               ),
@@ -128,7 +128,7 @@ class _Patch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (patch.trim().isEmpty) {
-      return Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: Text('No text diff to show.', style: TextStyle(fontSize: 12, color: Wa.muted(context))));
+      return Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: Text('No text diff to show.', style: Ty.caption.copyWith(color: Wa.muted(context))));
     }
     return Container(
       width: double.infinity,
@@ -147,9 +147,8 @@ class _Patch extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text(
                     l.isEmpty ? ' ' : l,
-                    style: TextStyle(
+                    style: Ty.small.copyWith(
                       fontFamily: 'monospace',
-                      fontSize: 11,
                       height: 1.5,
                       color: l.startsWith('@@') ? Colors.lightBlue : Wa.text(context),
                     ),

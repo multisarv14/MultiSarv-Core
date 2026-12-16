@@ -69,13 +69,13 @@ class _MemberPickerState extends State<MemberPicker> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.title, style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
+            Text(widget.title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               child: Text(
                 _picked.isEmpty ? 'Add members' : '${_picked.length} selected',
                 key: ValueKey(_picked.length),
-                style: TextStyle(fontSize: 12, color: muted),
+                style: Ty.caption.copyWith(color: muted),
               ),
             ),
           ],
@@ -137,8 +137,8 @@ class _MemberPickerState extends State<MemberPicker> {
                                       ],
                                     ),
                                     const SizedBox(height: 6),
-                                    Text(u.label.split(' ').first, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                                  ],
+                                    Text(u.label.split(' ').first, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption),
+  ],
                                 ),
                               ),
                             ),
@@ -175,7 +175,7 @@ class _MemberPickerState extends State<MemberPicker> {
                           leading: Stack(
                             clipBehavior: Clip.none,
                             children: [
-                              Avatar(name: u.label, seed: u.uid, radius: 22),
+                              Avatar(name: u.label, seed: u.uid, radius: 20),
                               Positioned(
                                 right: -2,
                                 bottom: -2,
@@ -278,7 +278,7 @@ class _NameGroupViewState extends State<_NameGroupView> {
     final muted = Wa.muted(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text('Group name', style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
+        title: Text('Group name', style: Ty.screenTitle.copyWith(color: Wa.text(context))),
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'group-create',
@@ -383,7 +383,7 @@ class _NameGroupViewState extends State<_NameGroupView> {
             index: 2,
             child: Text(
               '${widget.members.length + 1} MEMBERS',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .8, color: muted),
+              style: Ty.label.copyWith(color: muted),
             ),
           ),
           const SizedBox(height: 12),
@@ -400,7 +400,7 @@ class _NameGroupViewState extends State<_NameGroupView> {
                       children: [
                         Avatar(name: u.label, seed: u.uid, radius: 24),
                         const SizedBox(height: 6),
-                        Text(u.label.split(' ').first, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                        Text(u.label.split(' ').first, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption),
                       ],
                     ),
                   ),

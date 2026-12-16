@@ -348,7 +348,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Connect ${regProviderLabel[p]}', style: Ty.screenTitle.copyWith(fontSize: 18, color: Wa.text(context))),
+            Text('Connect ${regProviderLabel[p]}', style: Ty.screenTitle.copyWith(color: Wa.text(context))),
             const SizedBox(height: 4),
             Text('The key is tested first; it is saved only if the test passes.', style: Ty.caption.copyWith(color: Wa.muted(context))),
             const SizedBox(height: 8),

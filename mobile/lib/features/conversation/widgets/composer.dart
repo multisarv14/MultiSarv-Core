@@ -334,7 +334,7 @@ class _ComposerState extends State<Composer> {
                     Avatar(name: m.name, seed: m.uid, radius: 16),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                      child: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.title),
                     ),
                   ],
                 ),
@@ -435,7 +435,7 @@ class _ComposerState extends State<Composer> {
                   maxLength: 4000,
                   textCapitalization: TextCapitalization.sentences,
                   keyboardType: TextInputType.multiline,
-                  style: const TextStyle(fontSize: 16.5),
+                  style: Ty.body,
                   decoration: const InputDecoration(
                     hintText: 'Message',
                     counterText: '',
@@ -486,14 +486,14 @@ class _ComposerState extends State<Composer> {
           ),
           const _Blink(),
           const SizedBox(width: 8),
-          Text(mmss(_recFor), style: const TextStyle(fontSize: 16, fontFeatures: [FontFeature.tabularFigures()])),
+          Text(mmss(_recFor), style: Ty.body.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               'Recording… (max ${mmss(maxRecord)})',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: muted, fontSize: 13),
+              style: Ty.caption.copyWith(color: muted),
             ),
           ),
         ],
@@ -567,13 +567,13 @@ class _ComposerState extends State<Composer> {
                   children: [
                     Text(
                       edit ? 'Edit message' : (mineReply ? 'You' : r.byName),
-                      style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13),
+                      style: Ty.control.copyWith(color: color),
                     ),
                     Text(
                       r.preview,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Wa.muted(context), fontSize: 13),
+                      style: Ty.caption.copyWith(color: Wa.muted(context)),
                     ),
                   ],
                 ),
@@ -613,7 +613,7 @@ class _ComposerState extends State<Composer> {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w500),
                 ),
-                Text(fileSize(f.lengthSync()), style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                Text(fileSize(f.lengthSync()), style: Ty.caption.copyWith(color: Wa.muted(context))),
               ],
             ),
           ),
@@ -659,7 +659,7 @@ class _AttachOption extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             label,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Wa.text(context)),
+            style: Ty.control.copyWith(color: Wa.text(context)),
           ),
         ],
       ),

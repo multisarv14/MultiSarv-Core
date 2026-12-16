@@ -25,7 +25,7 @@ class _UsagePanelState extends State<UsagePanel> {
   };
 
   Widget _row(BuildContext context, String label, CeoUsageWindow? w) {
-    final muted = TextStyle(fontSize: 11, color: Wa.muted(context));
+    final muted = Ty.small.copyWith(color: Wa.muted(context));
     final pct = w?.pct;
     final old = w?.old ?? false;
     return Row(
@@ -67,7 +67,7 @@ class _UsagePanelState extends State<UsagePanel> {
   @override
   Widget build(BuildContext context) {
     final u = widget.usage;
-    final muted = TextStyle(fontSize: 11, color: Wa.muted(context));
+    final muted = Ty.small.copyWith(color: Wa.muted(context));
     return Padding(
       padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.sm),
       child: Column(

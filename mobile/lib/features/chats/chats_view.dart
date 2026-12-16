@@ -268,7 +268,7 @@ class _ChatTile extends StatelessWidget {
     return AppRow(
       onTap: onTap,
       bold: unread,
-      leading: row.isGroup ? GroupAvatar(seed: c!.id, radius: 24, hero: true, photo: c.photo) : Avatar(name: row.title, seed: row.user!.uid, radius: 24, hero: true),
+      leading: row.isGroup ? GroupAvatar(seed: c!.id, radius: 20, hero: true, photo: c.photo) : Avatar(name: row.title, seed: row.user!.uid, radius: 20, hero: true),
       title: Text(row.title),
       lines: [
         Row(
@@ -288,7 +288,7 @@ class _ChatTile extends StatelessWidget {
                 preview,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: unread ? Wa.text(context) : muted, fontWeight: unread ? FontWeight.w600 : FontWeight.w400),
+                style: Ty.caption.copyWith(color: unread ? Wa.text(context) : muted, fontWeight: unread ? FontWeight.w600 : FontWeight.w400),
               ),
             ),
           ],
@@ -296,7 +296,7 @@ class _ChatTile extends StatelessWidget {
       ],
       trailing: c?.updatedAt == null
           ? null
-          : Text(listTime(c!.updatedAt!), style: TextStyle(color: unread ? Wa.accent : muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500)),
+          : Text(listTime(c!.updatedAt!), style: Ty.small.copyWith(color: unread ? Wa.accent : muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500)),
       trailingBottom: c == null
           ? null
           : Row(
@@ -327,7 +327,7 @@ class _ChatTile extends StatelessWidget {
                     decoration: BoxDecoration(color: off ? muted.withValues(alpha: .45) : Wa.accent, borderRadius: BorderRadius.circular(10)),
                     child: Text(
                       c.unreadCount > 99 ? '99+' : '${c.unreadCount}',
-                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                      style: Ty.small.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ),
@@ -343,10 +343,10 @@ class _SkeletonTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const Shimmer(
     child: Padding(
-      padding: EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.md),
+      padding: EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
       child: Row(
         children: [
-          Bone(width: 48, height: 48, radius: 24),
+          Bone(width: 40, height: 40, radius: 20),
           SizedBox(width: Sp.md),
           Expanded(
             child: Column(
@@ -364,11 +364,5 @@ class _SkeletonTile extends StatelessWidget {
   );
 }
 
-/// Aaj → vel, kal → Yesterday, ya athvadyat → var, nahi tar tarikh (WhatsApp sarkha).
-String listTime(DateTime d) {
-  final diff = istDaysAgo(d);
-  if (diff == 0) return istTime(d);
-  if (diff == 1) return 'Yesterday';
-  if (diff < 7) return istWeekday(d);
-  return istShortDate(d);
-}
+/// Same list date as every other list: time today, `07 Dec` this year, `07 Dec 2025` older.
+String listTime(DateTime d) => istListDate(d);

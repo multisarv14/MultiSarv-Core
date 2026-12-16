@@ -85,7 +85,7 @@ class _ProjectsViewState extends State<ProjectsView> with AutomaticKeepAliveClie
 
 /// Round project avatar (logo or first letter) — same 44px size as every other list avatar.
 class ProjectMark extends StatelessWidget {
-  const ProjectMark({super.key, required this.project, this.size = 44});
+  const ProjectMark({super.key, required this.project, this.size = 40});
   final Project project;
   final double size;
 

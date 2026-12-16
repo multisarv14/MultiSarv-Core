@@ -90,7 +90,7 @@ class LoginView extends StatelessWidget {
                             const SizedBox(height: Sp.xl),
                             Rise(
                               index: 1,
-                              child: Text('Welcome back', textAlign: TextAlign.center, style: Ty.screenTitle.copyWith(fontSize: 26, color: Wa.text(context))),
+                              child: Text('Welcome back', textAlign: TextAlign.center, style: Ty.hero.copyWith(color: Wa.text(context))),
                             ),
                             const SizedBox(height: 6),
                             Rise(

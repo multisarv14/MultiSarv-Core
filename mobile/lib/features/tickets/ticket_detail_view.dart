@@ -192,7 +192,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                         ],
                       ),
                       const SizedBox(height: Sp.md),
-                      Text(t.title, style: Ty.screenTitle.copyWith(fontSize: 20, color: Wa.text(context))),
+                      Text(t.title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
                       const SizedBox(height: Sp.md),
                       // Status and Assign sit right under the title.
                       Row(
@@ -295,12 +295,12 @@ class _Row extends StatelessWidget {
       children: [
         SizedBox(
           width: 100,
-          child: Text(label, style: TextStyle(color: Wa.muted(context), fontSize: 13)),
+          child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context))),
         ),
         Expanded(
           child: Text(
             value,
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: Wa.text(context)),
+            style: Ty.body.copyWith(fontWeight: FontWeight.w500, color: Wa.text(context)),
           ),
         ),
       ],
@@ -343,10 +343,10 @@ class _CommentTile extends StatelessWidget {
                     TextSpan(text: ' $_update'),
                   ],
                 ),
-                style: TextStyle(fontSize: 12.5, color: muted),
+                style: Ty.caption.copyWith(color: muted),
               ),
             ),
-            Text(when, style: TextStyle(fontSize: 11, color: muted)),
+            Text(when, style: Ty.small.copyWith(color: muted)),
           ],
         ),
       );
@@ -374,14 +374,14 @@ class _CommentTile extends StatelessWidget {
                       Expanded(
                         child: Text(
                           who,
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Wa.text(context)),
+                          style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)),
                         ),
                       ),
-                      Text(when, style: TextStyle(fontSize: 11, color: muted)),
+                      Text(when, style: Ty.small.copyWith(color: muted)),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  SelectableText(c.text ?? '', style: TextStyle(fontSize: 14, height: 1.4, color: Wa.text(context))),
+                  SelectableText(c.text ?? '', style: Ty.body.copyWith(color: Wa.text(context))),
                 ],
               ),
             ),

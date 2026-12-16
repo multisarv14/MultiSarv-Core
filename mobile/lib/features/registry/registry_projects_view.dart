@@ -88,7 +88,7 @@ class _ProjectCard extends StatelessWidget {
     ].join(' · ');
     return AppRow(
       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RegistryProjectView(id: '${p['id']}'))),
-      leading: Avatar(name: name, seed: '${p['id']}', radius: 22),
+      leading: Avatar(name: name, seed: '${p['id']}', radius: 20),
       title: Text(name),
       lines: [
         Text(str(p['firebaseProjectId']) ?? 'No Firebase project linked'),

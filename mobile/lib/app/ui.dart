@@ -113,16 +113,21 @@ class SearchTopBar extends StatelessWidget implements PreferredSizeWidget {
 /// Plain top bar for a second-level screen: back arrow, one title, optional actions. Light, no dark header.
 AppBar subBar(BuildContext context, String title, {List<Widget>? actions, PreferredSizeWidget? bottom, Widget? titleWidget}) => AppBar(
   titleSpacing: 0,
-  title: titleWidget ?? Text(title, style: Ty.screenTitle.copyWith(fontSize: 20, color: Wa.text(context))),
+  title: titleWidget ?? Text(title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
   actions: actions,
   bottom: bottom,
 );
 
 /// One list row: round avatar, title, up to 2 short lines, date (or any trailing widget) on the right.
 class AppRow extends StatelessWidget {
-  const AppRow({super.key, required this.leading, required this.title, this.lines = const [], this.trailing, this.trailingBottom, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
+  const AppRow({super.key, required this.leading, required this.title, this.titleLines = 1, this.lines = const [], this.trailing, this.trailingBottom, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
+
+  /// Round avatar / logo, 40dp (radius 20 / size 40).
   final Widget leading;
   final Widget title;
+
+  /// Title lines (1 in most lists, 2 for ticket titles).
+  final int titleLines;
   final List<Widget> lines;
 
   /// Top-right (usually the date).
@@ -141,8 +146,8 @@ class AppRow extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 64),
-        padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.md),
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
         decoration: divider ? BoxDecoration(border: Border(bottom: BorderSide(color: Wa.border(context).withValues(alpha: .6)))) : null,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,8 +159,8 @@ class AppRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   DefaultTextStyle.merge(
-                    style: Ty.title.copyWith(color: Wa.text(context), fontWeight: bold ? FontWeight.w700 : FontWeight.w600),
-                    maxLines: 1,
+                    style: Ty.title.copyWith(color: Wa.text(context), fontWeight: bold ? FontWeight.w700 : FontWeight.w500),
+                    maxLines: titleLines,
                     overflow: TextOverflow.ellipsis,
                     child: title,
                   ),
@@ -318,7 +323,7 @@ class SheetHeader extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Ty.screenTitle.copyWith(fontSize: 18, color: Wa.text(context))),
+        Text(title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
         if (subtitle != null) ...[
           const SizedBox(height: 2),
           Text(subtitle!, style: Ty.caption.copyWith(color: Wa.muted(context))),

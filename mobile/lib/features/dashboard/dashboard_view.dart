@@ -35,6 +35,9 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
   String? _ticketError;
   List<ChatSummary>? _chats;
   int? _projects;
+
+  /// Projects (logo + name) for the ticket rows.
+  Map<String, Project> _projectRefs = const {};
   String _company = '';
 
   late final List<TicketKind> _kinds = TicketKind.values.where((k) => _me.can(k.module, 'view')).toList();
@@ -60,7 +63,10 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
     _subs.add(locator<ChatRepository>().myChats(_me.uid).listen((c) => _set(() => _chats = c), onError: (Object _) {}));
     _subs.add(
       locator<ProjectRepository>().all().listen(
-        (p) => _set(() => _projects = p.where((x) => _me.superAdmin || _me.projects.contains(x.id)).length),
+        (p) => _set(() {
+          _projects = p.where((x) => _me.superAdmin || _me.projects.contains(x.id)).length;
+          _projectRefs = {for (final x in p) x.id: x};
+        }),
         onError: (Object _) {},
       ),
     );
@@ -119,14 +125,16 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                 children: [
                   Text('$hello, $first', style: Ty.body.copyWith(color: Wa.muted(context))),
                   const SizedBox(height: 2),
-                  Text(_company.isNotEmpty ? _company : 'MultiSarv Core', style: Ty.screenTitle.copyWith(fontSize: 24, color: Wa.text(context))),
+                  Text(_company.isNotEmpty ? _company : 'MultiSarv Core', style: Ty.hero.copyWith(color: Wa.text(context))),
                 ],
               ),
             ),
           ),
           Padding(
             padding: Sp.pageH,
-            child: Row(
+            child: IntrinsicHeight(
+              child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _Stat(
                   index: 1,
@@ -165,6 +173,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
                 ),
               ],
             ),
+            ),
           ),
           if (_ticketError != null)
             ErrorCard(title: "Couldn't load tickets", message: _ticketError, onRetry: null)
@@ -188,6 +197,8 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
               for (final t in mine.take(5))
                 TicketTile(
                   ticket: t,
+                  project: _projectRefs[t.projectId]?.name,
+                  projectRef: _projectRefs[t.projectId],
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: t.id))),
                 ),
           ],
@@ -216,8 +227,8 @@ class _Stat extends StatelessWidget {
       child: Pressable(
         onTap: onTap,
         child: Container(
-          height: 84,
-          padding: const EdgeInsets.symmetric(horizontal: Sp.sm, vertical: 10),
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: Sp.sm, vertical: 8),
           decoration: BoxDecoration(
             color: Wa.surface2(context),
             borderRadius: BorderRadius.circular(Rad.md),
@@ -226,17 +237,26 @@ class _Stat extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Icon(icon, size: 16, color: color),
-                  const SizedBox(width: 6),
-                  value == null
-                      ? const Shimmer(child: Bone(width: 24, height: 20))
-                      : Text(value!, style: TextStyle(fontSize: 20, height: 1.1, fontWeight: FontWeight.w700, color: Wa.text(context))),
-                ],
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 14, color: color),
+                    const SizedBox(width: 6),
+                    value == null
+                        ? const Shimmer(child: Bone(width: 24, height: 18))
+                        : Text(value!, style: Ty.hero.copyWith(fontSize: 18, fontWeight: FontWeight.w600, height: 1.1, color: Wa.text(context))),
+                  ],
+                ),
               ),
-              const SizedBox(height: 6),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.small.copyWith(color: Wa.muted(context))),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(label, maxLines: 1, style: Ty.small.copyWith(color: Wa.muted(context))),
+              ),
             ],
           ),
         ),
@@ -253,18 +273,23 @@ class _StatusLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final counts = {for (final s in TicketStatus.values) s: tickets.where((t) => t.status == s).length};
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    // One line, never clipped: the row shrinks (FittedBox) when the screen is narrow or the font is large.
+    return Padding(
       padding: Sp.pageH,
-      child: Row(
-        children: [
-          for (final s in TicketStatus.values) ...[
-            Icon(Icons.circle, size: 9, color: s.color),
-            const SizedBox(width: 5),
-            Text('${s.label} ${counts[s]}', style: Ty.small.copyWith(color: Wa.muted(context))),
-            const SizedBox(width: Sp.md),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < TicketStatus.values.length; i++) ...[
+              if (i > 0) const SizedBox(width: Sp.md),
+              Icon(Icons.circle, size: 8, color: TicketStatus.values[i].color),
+              const SizedBox(width: 4),
+              Text('${TicketStatus.values[i].label} ${counts[TicketStatus.values[i]]}', maxLines: 1, style: Ty.small.copyWith(color: Wa.muted(context))),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

@@ -254,8 +254,8 @@ class _BubbleState extends State<Bubble> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (m.starred) ...[Icon(Icons.star_rounded, size: 12, color: timeColor), const SizedBox(width: 2)],
-        if (m.edited) ...[Text('Edited', style: TextStyle(fontSize: 10.5, fontStyle: FontStyle.italic, color: timeColor)), const SizedBox(width: 4)],
-        Text(m.at == null ? '' : istTime(m.at!), style: TextStyle(fontSize: 10.5, color: timeColor)),
+        if (m.edited) ...[Text('Edited', style: Ty.small.copyWith(fontStyle: FontStyle.italic, color: timeColor)), const SizedBox(width: 4)],
+        Text(m.at == null ? '' : istTime(m.at!), style: Ty.small.copyWith(color: timeColor)),
         if (r != null && !m.deleted) ...[
           const SizedBox(width: 3),
           Icon(
@@ -296,7 +296,7 @@ class _BubbleState extends State<Bubble> {
                     widget.sender!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: senderColor),
+                    style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: senderColor),
                   ),
                 ),
               if (m.deleted)
@@ -312,7 +312,7 @@ class _BubbleState extends State<Bubble> {
                         const SizedBox(width: 6),
                         Text(
                           mine ? 'You deleted this message' : 'This message was deleted',
-                          style: TextStyle(fontSize: 14.5, fontStyle: FontStyle.italic, color: mine ? Wa.accentFg.withValues(alpha: .85) : Wa.muted(context)),
+                          style: Ty.body.copyWith(fontStyle: FontStyle.italic, color: mine ? Wa.accentFg.withValues(alpha: .85) : Wa.muted(context)),
                         ),
                       ],
                     ),
@@ -328,7 +328,7 @@ class _BubbleState extends State<Bubble> {
                       children: [
                         Icon(Icons.shortcut_rounded, size: 14, color: timeColor),
                         const SizedBox(width: 4),
-                        Text('Forwarded', style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: timeColor)),
+                        Text('Forwarded', style: Ty.caption.copyWith(fontStyle: FontStyle.italic, color: timeColor)),
                       ],
                     ),
                   ),
@@ -369,7 +369,7 @@ class _BubbleState extends State<Bubble> {
                                   ),
                                 ],
                               ),
-                              style: TextStyle(fontSize: 15.5, height: 1.35, color: mine ? Wa.accentFg : Wa.text(context)),
+                              style: Ty.body.copyWith(color: mine ? Wa.accentFg : Wa.text(context)),
                             ),
                             Positioned(right: 0, bottom: 0, child: time),
                           ],
@@ -537,13 +537,13 @@ class _Quote extends StatelessWidget {
                     children: [
                       Text(
                         r.by == me ? 'You' : r.byName,
-                        style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13),
+                        style: Ty.control.copyWith(color: color),
                       ),
                       Text(
                         r.preview,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: Wa.muted(context)),
+                        style: Ty.caption.copyWith(color: Wa.muted(context)),
                       ),
                     ],
                   ),
@@ -629,10 +629,10 @@ class _VideoAttachment extends StatelessWidget {
                       a.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                      style: Ty.caption.copyWith(color: Colors.white),
                     ),
                   ),
-                  Text(fileSize(a.size), style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                  Text(fileSize(a.size), style: Ty.small.copyWith(color: Colors.white70)),
                 ],
               ),
             ),
@@ -700,7 +700,7 @@ class _FileAttachmentState extends State<_FileAttachment> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w500),
                   ),
-                  Text('$ext · ${fileSize(a.size)}', style: TextStyle(fontSize: 12, color: Wa.muted(context))),
+                  Text('$ext · ${fileSize(a.size)}', style: Ty.caption.copyWith(color: Wa.muted(context))),
                 ],
               ),
             ),
@@ -732,7 +732,7 @@ class _MenuItem extends StatelessWidget {
             const SizedBox(width: 16),
             Text(
               label,
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: c),
+              style: Ty.title.copyWith(color: c),
             ),
           ],
         ),
@@ -770,8 +770,8 @@ class _Reactions extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final e in counts.entries) ...[
-                  Text(e.key, style: TextStyle(fontSize: 14, fontWeight: e.key == mineE ? FontWeight.w700 : FontWeight.normal)),
-                  if (e.value > 1) Padding(padding: const EdgeInsets.only(left: 2, right: 4), child: Text('${e.value}', style: TextStyle(fontSize: 11, color: Wa.muted(context)))),
+                  Text(e.key, style: Ty.body.copyWith(fontWeight: e.key == mineE ? FontWeight.w700 : FontWeight.normal)),
+                  if (e.value > 1) Padding(padding: const EdgeInsets.only(left: 2, right: 4), child: Text('${e.value}', style: Ty.small.copyWith(color: Wa.muted(context)))),
                 ],
               ],
             ),

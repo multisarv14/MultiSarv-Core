@@ -8,9 +8,10 @@ import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
+import '../../data/project_repository.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
-import '../conversation/widgets/avatar.dart';
+import '../projects/projects_view.dart' show ProjectMark;
 import 'raise_ticket_view.dart';
 import 'ticket_detail_view.dart';
 
@@ -99,6 +100,10 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   String? _error;
   Map<String, String> _projects = const {};
 
+  /// Full project objects (logo + colour) for the row logo — same source as the Projects tab.
+  Map<String, Project> _projectRefs = const {};
+  StreamSubscription<List<Project>>? _projSub;
+
   /// Web sarkha — adhi sagle (access asnare) tickets; "Assigned to me" chip ne fakt majhe.
   bool _mine = false;
   TicketStatus? _status;
@@ -117,6 +122,12 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     _repo.projects().then((p) {
       if (mounted) setState(() => _projects = {for (final x in p) x.id: x.name});
     });
+    _projSub = locator<ProjectRepository>().all().listen(
+      (p) {
+        if (mounted) setState(() => _projectRefs = {for (final x in p) x.id: x});
+      },
+      onError: (Object _) {},
+    );
   }
 
   @override
@@ -153,6 +164,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   @override
   void dispose() {
     widget.query?.removeListener(_onQuery);
+    _projSub?.cancel();
     _sub?.cancel();
     super.dispose();
   }
@@ -226,7 +238,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
                 itemBuilder: (context, i) => Rise(
                   key: ValueKey(list[i].id),
                   index: i,
-                  child: TicketTile(ticket: list[i], project: _projects[list[i].projectId], onTap: () => _open(list[i].id)),
+                  child: TicketTile(ticket: list[i], project: _projects[list[i].projectId], projectRef: _projectRefs[list[i].projectId], onTap: () => _open(list[i].id)),
                 ),
               ),
             // Room under the last row so the floating button never covers it.
@@ -238,27 +250,37 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   }
 }
 
-/// List row: assignee avatar, ticket id + title, project / priority line, status and date on the right.
+/// List row: project logo (first letter if none), ticket id + title (2 lines), project / assignee text, status and date on the right.
 class TicketTile extends StatelessWidget {
-  const TicketTile({super.key, required this.ticket, required this.onTap, this.project});
+  const TicketTile({super.key, required this.ticket, required this.onTap, this.project, this.projectRef});
   final Ticket ticket;
   final String? project;
+
+  /// Full project (logo, colour). Without it the row shows a neutral letter tile.
+  final Project? projectRef;
   final VoidCallback onTap;
+
+  Widget _logo(BuildContext context) {
+    final p = projectRef;
+    if (p != null) return ProjectMark(project: p);
+    final name = project ?? '';
+    return Container(
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: Wa.surface2(context), shape: BoxShape.circle),
+      child: Text(name.isEmpty ? '#' : name[0].toUpperCase(), style: Ty.title.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = ticket;
     final a = t.assignedTo;
     return AppRow(
-      leading: a != null
-          ? Avatar(name: a.label, seed: a.uid, radius: 22)
-          : Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(color: Wa.surface2(context), shape: BoxShape.circle),
-              child: Icon(Icons.person_off_outlined, size: 20, color: Wa.muted(context)),
-            ),
+      leading: _logo(context),
       title: Text(t.title),
+      titleLines: 2,
       lines: [
         Text([t.id, if (project != null) project!].join(' · '), style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
         Row(
@@ -269,7 +291,7 @@ class TicketTile extends StatelessWidget {
         ),
       ],
       trailing: switch (t.createdAt) {
-        final d? => Text(istDayMonth(d)),
+        final d? => Text(istListDate(d)),
         null => null,
       },
       trailingBottom: ConstrainedBox(
@@ -319,7 +341,7 @@ class PriorityTag extends StatelessWidget {
     children: [
       Icon(Icons.flag_rounded, size: 14, color: priority.color),
       const SizedBox(width: 4),
-      Text(priority.label, style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: priority.color)),
+      Text(priority.label, style: Ty.caption.copyWith(fontWeight: FontWeight.w600, color: priority.color)),
     ],
   );
 }

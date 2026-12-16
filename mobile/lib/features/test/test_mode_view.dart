@@ -35,7 +35,7 @@ class TestModeToggle extends StatelessWidget {
             label: isTest ? 'Test mode' : 'Live mode',
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 300),
-              style: TextStyle(fontSize: 13.5, height: 1, fontWeight: FontWeight.w600, color: active ? Colors.white : scheme.onSurfaceVariant),
+              style: Ty.control.copyWith(height: 1, color: active ? Colors.white : scheme.onSurfaceVariant),
               child: Builder(
                 builder: (context) => Center(
                   child: Row(
@@ -104,16 +104,16 @@ class TestModeFrame extends StatelessWidget {
             bottom: false,
             child: InkWell(
               onTap: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => const TestDataView())),
-              child: const SizedBox(
+              child: SizedBox(
                 height: 20,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.science_outlined, size: 12, color: Colors.white),
-                    SizedBox(width: 6),
+                    const Icon(Icons.science_outlined, size: 12, color: Colors.white),
+                    const SizedBox(width: 6),
                     Text(
                       'TEST MODE · tap for test data',
-                      style: TextStyle(color: Colors.white, fontSize: 10.5, height: 1, fontWeight: FontWeight.w700, letterSpacing: .3),
+                      style: Ty.small.copyWith(color: Colors.white, height: 1, fontWeight: FontWeight.w700, letterSpacing: .3),
                     ),
                   ],
                 ),
@@ -296,7 +296,7 @@ class _TestEmptyViewState extends State<TestEmptyView> {
             children: [
               const Icon(Icons.storage_rounded, size: 48, color: _orange),
               const SizedBox(height: Sp.md),
-              Text('Test database is empty', style: Ty.screenTitle.copyWith(fontSize: 18, color: Wa.text(context))),
+              Text('Test database is empty', style: Ty.screenTitle.copyWith(color: Wa.text(context))),
               const SizedBox(height: 6),
               Text('Load dummy tickets, chats, finance and corporate records to start testing. Nothing in live changes.', textAlign: TextAlign.center, style: Ty.body.copyWith(color: Wa.muted(context))),
               if (_msg != null) ...[const SizedBox(height: 10), Text(_msg!, textAlign: TextAlign.center, style: Ty.caption.copyWith(color: Wa.muted(context)))],

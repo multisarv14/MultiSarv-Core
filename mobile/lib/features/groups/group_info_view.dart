@@ -174,9 +174,9 @@ class _GroupInfoViewState extends State<GroupInfoView> {
             children: [
               Avatar(name: _name(uid), seed: uid, radius: 36),
               const SizedBox(height: 10),
-              Text(_name(uid), style: Ty.screenTitle.copyWith(fontSize: 19, color: Wa.text(ctx))),
+              Text(_name(uid), style: Ty.screenTitle.copyWith(color: Wa.text(ctx))),
               if (u?.role != null) Text(u!.role!, style: TextStyle(color: Wa.muted(ctx))),
-              if (u != null) Text(u.email, style: TextStyle(color: Wa.muted(ctx), fontSize: 13)),
+              if (u != null) Text(u.email, style: Ty.caption.copyWith(color: Wa.muted(ctx))),
               if (u == null) Text('No longer active', style: TextStyle(color: Wa.muted(ctx))),
               if (isAdmin) ...[const SizedBox(height: 8), const _AdminChip()],
               const SizedBox(height: 14),
@@ -282,7 +282,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Group info', style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
+        title: Text('Group info', style: Ty.screenTitle.copyWith(color: Wa.text(context))),
         bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
       body: ListView(
@@ -320,7 +320,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
                   child: Text(
                     g.name,
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.4, color: Wa.text(context)),
+                    style: Ty.hero.copyWith(color: Wa.text(context)),
                   ),
                 ),
                 // Naav badal fakt group admin (server pan tapasto).
@@ -411,7 +411,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
                     'off' => 'No notifications from this group — other chats are not affected.',
                     _ => 'You will be notified for every new message.',
                   },
-                  style: TextStyle(color: muted, fontSize: 13),
+                  style: Ty.caption.copyWith(color: muted),
                 ),
               ),
             ],
@@ -430,7 +430,7 @@ class _GroupInfoViewState extends State<GroupInfoView> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                child: Text('Only admins can edit the group name, photo, description and members.', style: TextStyle(color: muted, fontSize: 13)),
+                child: Text('Only admins can edit the group name, photo, description and members.', style: Ty.caption.copyWith(color: muted)),
               ),
             ],
           ),
@@ -493,7 +493,7 @@ class _AdminChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(8)),
-    child: const Text('Group admin', style: TextStyle(color: Wa.accent, fontSize: 11.5, fontWeight: FontWeight.w700)),
+    child: Text('Group admin', style: Ty.small.copyWith(color: Wa.accent, fontWeight: FontWeight.w700)),
   );
 }
 
@@ -508,8 +508,8 @@ class _Info extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 92, child: Text(label, style: TextStyle(color: Wa.muted(context), fontSize: 13))),
-        Expanded(child: Text(value.isEmpty ? '—' : value, style: const TextStyle(fontSize: 13.5))),
+        SizedBox(width: 92, child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context)))),
+        Expanded(child: Text(value.isEmpty ? '—' : value, style: Ty.body)),
       ],
     ),
   );

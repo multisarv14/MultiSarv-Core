@@ -192,8 +192,8 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
             titleWidget: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(row?.title ?? _kind.singular, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context))),
-                Text(_kind.singular, style: Ty.small.copyWith(color: Wa.muted(context))),
+                Text(row?.title ?? _kind.singular, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.title.copyWith(color: Wa.text(context))),
+  Text(_kind.singular, style: Ty.small.copyWith(color: Wa.muted(context))),
               ],
             ),
             actions: [
@@ -311,7 +311,7 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
                         Text(c.label, style: Ty.small.copyWith(color: Wa.muted(context))),
                         const SizedBox(height: 4),
                         DefaultTextStyle.merge(
-                          style: Ty.title.copyWith(fontSize: 17, color: Wa.text(context)),
+                          style: Ty.title.copyWith(color: Wa.text(context)),
                           child: CorpValue(field: c, row: row),
                         ),
                       ],

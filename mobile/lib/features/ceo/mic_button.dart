@@ -107,7 +107,7 @@ class _MicButtonState extends State<MicButton> {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Center(child: Text(
               _on ? 'Listening…' : (_lang == 'mr' ? 'मराठी' : 'English'),
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _on ? Colors.red : Wa.accent),
+              style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: _on ? Colors.red : Wa.accent),
             )),
           ),
           ),
