@@ -283,6 +283,7 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
           <Input value={q} placeholder={t("corp.audit.search")} onChange={(e) => (setQ(e.target.value), setPage(0))} />
         </div>
         <FilterMenu
+          className="order-last ml-0"
           active={(kind ? 1 : 0) + (action ? 1 : 0) + (from ? 1 : 0) + (to ? 1 : 0)}
           onReset={() => {
             setKind("");

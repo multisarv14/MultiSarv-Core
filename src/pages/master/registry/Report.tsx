@@ -426,9 +426,10 @@ function GridView({ tab, grid, projects, loading, syncStatus }: { tab: Tab; grid
       </div>
 
       <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 lg:contents">
           <Input icon={<Search className="size-4" />} placeholder="Search this grid" value={q} onChange={(e) => setQ(e.target.value)} className="lg:max-w-64" />
           <FilterMenu
+            className="lg:order-last lg:ml-0"
             active={(overview && provider ? 1 : 0) + (project ? 1 : 0) + (mapping ? 1 : 0)}
             onReset={() => {
               setProvider("");

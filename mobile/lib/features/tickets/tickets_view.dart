@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
@@ -203,18 +204,24 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           slivers: [
             SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: 4),
-                child: Row(
-                  children: [
-                    FilterPill(label: 'Assigned to me', selected: _mine, onTap: () => setState(() => _mine = !_mine), icon: Icons.person_rounded),
-                    const SizedBox(width: Sp.md),
-                    FilterPill(label: 'Active  ${_count(null)}', selected: _status == null, onTap: () => setState(() => _status = null)),
-                    for (final s in TicketStatus.values) ...[
-                      const SizedBox(width: Sp.sm),
-                      FilterPill(label: '${s.label}  ${_count(s)}', selected: _status == s, onTap: () => setState(() => _status = s), color: s.color),
-                    ],
+              // One Filter button at the far right (same as the web lists); the summary on the left says what is shown.
+              child: FilterBar(
+                summary: '${_count(_status)} ${_status?.label ?? 'active'}${_mine ? ' · assigned to me' : ''}',
+                button: FilterButton(
+                  active: () => (_mine ? 1 : 0) + (_status != null ? 1 : 0),
+                  onClear: () => setState(() {
+                    _mine = false;
+                    _status = null;
+                  }),
+                  entries: () => [
+                    FilterEntry.toggle(title: 'Assigned to me', icon: Icons.person_rounded, on: _mine, onToggle: (v) => setState(() => _mine = v)),
+                    FilterEntry.choice(
+                      title: 'Status',
+                      options: [
+                        FilterOption('Active  ${_count(null)}', selected: _status == null, onTap: () => setState(() => _status = null)),
+                        for (final s in TicketStatus.values) FilterOption('${s.label}  ${_count(s)}', selected: _status == s, color: s.color, onTap: () => setState(() => _status = s)),
+                      ],
+                    ),
                   ],
                 ),
               ),

@@ -32,6 +32,12 @@ export const CEO_MODELS = [
   { id: "opus", label: "Opus" },
   { id: "fable", label: "Fable" },
 ] as const;
+/**
+ * Current version of each model name, used only while no chat has reported one yet (the name "opus" always means
+ * the newest Opus, and the runner reports the real id after each run, which then wins). Keep in sync with
+ * `ceoModelFallback` in mobile/lib/features/ceo/pick_chips.dart.
+ */
+export const CEO_MODEL_FALLBACK: Record<string, string> = { sonnet: "Sonnet 5.5", opus: "Opus 5.5", fable: "Fable 5.2" };
 export const CEO_EFFORTS = [
   { id: "low", label: "Low" },
   { id: "medium", label: "Medium" },

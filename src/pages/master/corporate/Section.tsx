@@ -252,6 +252,7 @@ function KindList({ kind, schema, onOpen }: { kind: CorpKind; schema: CorpSchema
           <Input icon={<Search className="size-4" />} value={q} placeholder={t("corp.search")} onChange={(e) => setQ(e.target.value)} />
         </div>
         <FilterMenu
+          className="order-last ml-0"
           active={Object.values(filters).filter(Boolean).length + (from ? 1 : 0) + (to ? 1 : 0) + (archived ? 1 : 0)}
           onReset={() => {
             setFilters({});

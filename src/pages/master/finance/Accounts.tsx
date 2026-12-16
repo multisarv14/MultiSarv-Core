@@ -339,6 +339,7 @@ function Ledger({ onEdit }: { onEdit: (e: Entry) => void }) {
           <Input value={q} placeholder="Search category, details, ref" onChange={(e) => setQ(e.target.value)} />
         </div>
         <FilterMenu
+          className="order-last ml-0"
           active={(accountId ? 1 : 0) + (project ? 1 : 0) + (type ? 1 : 0) + (from ? 1 : 0) + (to ? 1 : 0)}
           onReset={() => {
             setAccountId("");

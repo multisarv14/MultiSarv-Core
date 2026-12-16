@@ -27,7 +27,7 @@ export function FilterMenu({ active, onReset, children, className }: { active: n
   }, [open]);
 
   return (
-    <div ref={box} className={cn("relative shrink-0", className)}>
+    <div ref={box} className={cn("relative ml-auto shrink-0", className)}>
       <Button icon={<SlidersHorizontal className="size-4" />} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)} className={cn(active > 0 && "border-accent/50 text-accent")}>
         {t("word.filters")}
         {active > 0 && <span className="rounded-full bg-accent px-1.5 text-[10px] text-accent-fg tabular">{active}</span>}

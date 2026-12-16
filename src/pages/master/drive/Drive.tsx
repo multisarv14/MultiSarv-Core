@@ -410,8 +410,9 @@ export function Drive() {
         </span>
       ),
     },
-    { key: "name", header: t("drive.col.name"), cell: nameCell },
-    { key: "owner", header: t("drive.col.owner"), hideSm: true, cell: (r) => <span className="text-muted">{r.ownerUid === me.uid ? t("drive.d.you") : r.ownerName || "—"}</span> },
+    // The name takes the leftover width and truncates, so the row actions on the right are never pushed off screen.
+    { key: "name", header: t("drive.col.name"), className: "w-full max-w-0", cell: nameCell },
+    { key: "owner", header: t("drive.col.owner"), hideMd: true, cell: (r) => <span className="text-muted">{r.ownerUid === me.uid ? t("drive.d.you") : r.ownerName || "—"}</span> },
     {
       key: "date",
       header: inTrash ? t("drive.col.trashed") : t("drive.col.modified"),
@@ -419,7 +420,7 @@ export function Drive() {
       cell: (r) => <span className="text-muted tabular">{when(inTrash ? r.trashedAt : r.updatedAt)}</span>,
     },
     { key: "size", header: t("drive.col.size"), hideMd: true, cell: (r) => <span className="text-muted tabular">{r.type === "file" ? fmtSize(r.size) : "—"}</span> },
-    { key: "act", header: "", className: "w-px", cell: actions },
+    { key: "act", header: "", className: "w-px whitespace-nowrap", cell: actions },
   ];
 
   const emptyText = query

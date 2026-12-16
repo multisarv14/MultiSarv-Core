@@ -3,18 +3,20 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { projectBase, templateOf, type ProjectDef } from "@/config/projects";
+import { useCompanyLogo } from "@/context/company";
 import { useAdmin, useVisibleProjects } from "@/context/session";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export function ProjectMark({ project, size = "md" }: { project: ProjectDef; size?: "sm" | "md" | "lg" | "xl" }) {
-  // Multisarv (master panel) — swatahcha logo.
+  const companyLogo = useCompanyLogo();
+  // Multisarv (master panel) — the same logo as the top of the left menu (company logo, else the app icon).
   if (project.id === "multisarv") {
     return (
       <img
-        src={`${import.meta.env.BASE_URL}favicon.svg`}
+        src={companyLogo || `${import.meta.env.BASE_URL}favicon.svg`}
         alt=""
-        className={cn("shrink-0 rounded-lg shadow-sm", size === "sm" && "size-6", size === "md" && "size-8", size === "lg" && "size-11", size === "xl" && "size-20 rounded-2xl")}
+        className={cn("shrink-0 rounded-lg bg-surface object-contain shadow-sm", size === "sm" && "size-6", size === "md" && "size-8", size === "lg" && "size-11", size === "xl" && "size-20 rounded-2xl")}
       />
     );
   }

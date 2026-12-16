@@ -1,5 +1,5 @@
 import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { core } from "@/lib/firebase";
 
@@ -50,6 +50,32 @@ export function useCompany(): CompanyProfile | null {
   );
   return company;
 }
+
+// One shared listener for the logo, because many project marks (every ticket row) ask for it.
+let sharedLogo = "";
+const logoSubs = new Set<() => void>();
+let stopLogo: (() => void) | null = null;
+const subscribeLogo = (cb: () => void) => {
+  logoSubs.add(cb);
+  stopLogo ??= onSnapshot(
+    ref(),
+    (snap) => {
+      sharedLogo = String(snap.data()?.logo ?? "");
+      logoSubs.forEach((f) => f());
+    },
+    () => {},
+  );
+  return () => {
+    logoSubs.delete(cb);
+    if (!logoSubs.size) {
+      stopLogo?.();
+      stopLogo = null;
+    }
+  };
+};
+
+/** The company logo (the one at the top of the left menu); "" until loaded or when none is set. */
+export const useCompanyLogo = () => useSyncExternalStore(subscribeLogo, () => sharedLogo);
 
 /** Company logo asel tar browser tab cha favicon tech; nasel tar Multisarv cha. */
 export function useCompanyFavicon() {

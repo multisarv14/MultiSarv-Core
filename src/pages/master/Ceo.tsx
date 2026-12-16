@@ -1015,9 +1015,12 @@ function ChatInput({
           >
             <Paperclip className="size-4" />
           </button>
-          <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
+          {/* One row, like the mobile app: attach, project, model, effort, call, language + mic, send. */}
+          {left}
+          {tools}
           <div className="min-w-0 flex-1" />
           {voice}
+          <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
           {onStop && (
             <button
               type="button"
@@ -1045,13 +1048,6 @@ function ChatInput({
             {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
           </button>
         </div>
-        {/* Project + model / effort chips on one compact line under the buttons (same layout as the mobile app). */}
-        {(left || tools) && (
-          <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
-            {left}
-            {tools}
-          </div>
-        )}
         {drag && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl text-sm font-medium text-accent">
             <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
@@ -1213,7 +1209,7 @@ function NewChat({
             aria-label={t("ceo.projects.title")}
             required
             className={cn(
-              "h-8 max-w-full cursor-pointer truncate rounded-full border bg-surface-2/60 pr-7 pl-3 text-xs font-medium transition outline-none focus:border-accent",
+              "h-8 max-w-36 min-w-0 cursor-pointer truncate rounded-full border bg-surface pr-7 pl-3 text-xs font-medium transition outline-none focus:border-accent",
               projectId ? "border-border text-muted hover:text-text" : "border-amber-500/60 text-amber-700 dark:text-amber-300",
             )}
           >

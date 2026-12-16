@@ -31,6 +31,7 @@ export const driveMsgs = defineMessages({
   "drive.tooBig": m("File is larger than 50 MB.", "फ़ाइल 50 MB से बड़ी है।", "फाइल 50 MB पेक्षा मोठी आहे.", "ફાઇલ 50 MB કરતાં મોટી છે."),
   "drive.filter.type": m("Type", "प्रकार", "प्रकार", "પ્રકાર"),
   "drive.filter.label": m("Label", "लेबल", "लेबल", "લેબલ"),
+  "drive.loadFailed": m("The file could not be loaded from storage. Try again, or ask the admin to check storage access for this web address.", "फ़ाइल स्टोरेज से लोड नहीं हो सकी। फिर कोशिश करें, या एडमिन से इस वेब पते के लिए स्टोरेज एक्सेस जांचने को कहें।", "फाइल स्टोरेजमधून लोड झाली नाही. पुन्हा प्रयत्न करा, किंवा अ‍ॅडमिनला या वेब पत्त्यासाठी स्टोरेज अ‍ॅक्सेस तपासायला सांगा.", "ફાઇલ સ્ટોરેજમાંથી લોડ થઈ શકી નહીં. ફરી પ્રયાસ કરો, અથવા એડમિનને આ વેબ સરનામા માટે સ્ટોરેજ એક્સેસ તપાસવા કહો."),
   "drive.view.list": m("List", "सूची", "यादी", "યાદી"),
   "drive.view.grid": m("Grid", "ग्रिड", "ग्रिड", "ગ્રિડ"),
   "drive.openNewTab": m("Open in new tab", "नए टैब में खोलें", "नवीन टॅबमध्ये उघडा", "નવા ટેબમાં ખોલો"),

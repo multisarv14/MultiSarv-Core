@@ -17,6 +17,9 @@ const ceoEfforts = <({String id, String label})>[
   (id: 'high', label: 'High'),
 ];
 
+/// Used only while no chat has reported a version yet (the runner's real id wins). Keep in sync with `CEO_MODEL_FALLBACK` in src/api/ceo.ts.
+const ceoModelFallback = {'sonnet': 'Sonnet 5.5', 'opus': 'Opus 5.5', 'fable': 'Fable 5.2'};
+
 /// "claude-sonnet-5-5" -> "Sonnet 5.5" (display only).
 String prettyModel(String id) {
   final m = RegExp(r'^claude-([a-z]+)-(\d+)(?:-(\d+))?').firstMatch(id);
@@ -31,7 +34,7 @@ Map<String, String> modelVersionsOf(Iterable<CeoTask> tasks) => {
   for (final m in ceoModels)
     m.id: switch (tasks.map((t) => t.modelUsed).whereType<String>().where((u) => u.toLowerCase().startsWith('claude-${m.id}-')).firstOrNull) {
       final used? => prettyModel(used),
-      null => m.label,
+      null => ceoModelFallback[m.id] ?? m.label,
     },
 };
 

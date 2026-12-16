@@ -145,11 +145,33 @@ export async function uploadDriveVersion(item: DriveItem, file: File) {
 /** "Save to SarvDrive" for a Storage attachment (Corporate / Ticket / Chat). Lands in the "From Core" folder. */
 export const saveToDrive = (path: string, name?: string) => callCore<{ id: string; folderId: string }>("driveImport", { path, name });
 
+const LOAD_LIMIT_MS = 20_000;
+
+/**
+ * Storage object → Blob, with a hard time limit. If the bucket does not answer this web address (a browser
+ * CORS block looks like a request that never ends: the Storage SDK keeps retrying for ~2 minutes), the user gets
+ * an error after 20 seconds instead of a spinner that never stops.
+ */
+async function loadStorageBlob(path: string): Promise<Blob> {
+  const { storage, ref, getBlob } = await storageFor();
+  const s = storage as unknown as { maxOperationRetryTime: number; maxDownloadRetryTime?: number };
+  s.maxOperationRetryTime = LOAD_LIMIT_MS;
+  s.maxDownloadRetryTime = LOAD_LIMIT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(t("drive.loadFailed"))), LOAD_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([getBlob(ref(storage, path)), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** File → object URL for the in-app preview (audited as "open", not as a download). Caller revokes the URL. */
 export async function loadDrivePreview(item: DriveItem): Promise<{ url: string; name: string; type: string; previewable: boolean }> {
   const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: false });
-  const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
+  const blob = await loadStorageBlob(meta.path);
   const url = URL.createObjectURL(new Blob([blob], { type: meta.type }));
   return { url, name: meta.name, type: meta.type, previewable: /^(application\/pdf|image\/|text\/)/.test(meta.type) };
 }
@@ -157,8 +179,7 @@ export async function loadDrivePreview(item: DriveItem): Promise<{ url: string; 
 /** Version / any file → Blob (audited like a download). */
 export async function fetchDriveBlob(item: DriveItem, version?: number): Promise<{ blob: Blob; name: string }> {
   const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: true, version });
-  const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
+  const blob = await loadStorageBlob(meta.path);
   return { blob: new Blob([blob], { type: meta.type }), name: meta.name };
 }
 
@@ -184,8 +205,7 @@ export async function uploadDriveFile(parentId: string | null, file: File) {
  */
 export async function openDriveFile(item: DriveItem, download = false, version?: number): Promise<boolean> {
   const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download, version });
-  const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
+  const blob = await loadStorageBlob(meta.path);
   const url = URL.createObjectURL(new Blob([blob], { type: meta.type }));
   const previewable = /^(application\/pdf|image\/|text\/)/.test(meta.type);
   if (download || !previewable) {

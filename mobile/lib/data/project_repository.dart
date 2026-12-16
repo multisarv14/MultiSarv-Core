@@ -99,6 +99,19 @@ Uint8List? _bytes(String dataUrl) {
 /// MultiSarv Core itself (ticket project id `multisarv`). It has no `projects` document, so ticket rows use this for the logo.
 const multisarvCore = Project(id: 'multisarv', name: 'MultiSarv Core');
 
+/// The company logo from `settings/company` (the logo at the top of the web left menu). Loaded once, on first use.
+final companyLogo = ValueNotifier<Uint8List?>(null);
+bool _companyLogoAsked = false;
+
+void ensureCompanyLogo() {
+  if (_companyLogoAsked) return;
+  _companyLogoAsked = true;
+  AppEnv.db.collection('settings').doc('company').get().then((d) {
+    final logo = d.data()?['logo'];
+    if (logo is String && logo.contains(',')) companyLogo.value = _bytes(logo);
+  }, onError: (Object _) => _companyLogoAsked = false);
+}
+
 /// Code madhle projects (web `BUILT_IN_PROJECTS`).
 const _builtIn = [Project(id: 'noai', name: 'NOAI', tagline: 'Workforce marketplace')];
 
