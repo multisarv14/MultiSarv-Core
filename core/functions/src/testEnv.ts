@@ -16,7 +16,7 @@ import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 // `testFlag.js` aadhi load zala — mhanun ithe `db` = test database.
 import * as coreModule from "./index.js";
-import { db, FieldValue, TEST } from "./shared.js";
+import { claimsFor, db, FieldValue, TEST } from "./shared.js";
 import { seedDummy, type RunAs } from "./testSeed.js";
 
 const core = coreModule as unknown as Record<string, unknown>;
@@ -85,7 +85,7 @@ const runAs: RunAs = async (fn, uid, data) => {
   const target = core[fn] as Callable | undefined;
   if (!target?.__endpoint?.callableTrigger || typeof target.run !== "function") throw new Error(`no callable ${fn}`);
   const me = (await test.doc(`admins/${uid}`).get()).data();
-  const req = { auth: { uid, token: { uid, superAdmin: me?.role === "superAdmin" } }, data, rawRequest: {}, acceptsStreaming: false };
+  const req = { auth: { uid, token: { uid, ...(me ? claimsFor(me.role) : { superAdmin: false, master: false }) } }, data, rawRequest: {}, acceptsStreaming: false };
   return target.run(req as unknown as CallableRequest<unknown>);
 };
 

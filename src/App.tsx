@@ -8,7 +8,7 @@ import { Dashboard as MasterDashboard } from "./pages/master/Dashboard";
 import { ProjectGate } from "./pages/ProjectGate";
 import { EnvBanner } from "./components/layout/TestMode";
 import { EnvTransition } from "./components/layout/EnvTransition";
-import { RequireModule, RequireSession, RequireSuper } from "./pages/RequireSession";
+import { RequireMaster, RequireModule, RequireSession, RequireSuper } from "./pages/RequireSession";
 
 // Pages vegle chunks — pahila load halka, page ughadlyavar ch download.
 // Navin deploy nantar junya tab cha chunk hash 404 hoto (hosting tyala index.html deto) —
@@ -95,6 +95,7 @@ const CorporateOverview= page(() => import("./pages/master/corporate/Overview"),
 const CorporateSection = page(() => import("./pages/master/corporate/Section"), "CorporateSection");
 const Drive = page(() => import("./pages/master/drive/Drive"), "Drive");
 const ModuleAccess = page(() => import("./pages/master/ModuleAccess"), "ModuleAccess");
+const ProjectAccess = page(() => import("./pages/master/ProjectAccess"), "ProjectAccess");
 const ClientTickets = page(() => import("./pages/master/tickets/TicketList"), "ClientTickets");
 const DevTickets = page(() => import("./pages/master/tickets/TicketList"), "DevTickets");
 const ClientTicketDetail = page(() => import("./pages/master/tickets/TicketDetail"), "ClientTicketDetail");
@@ -169,6 +170,7 @@ const router = createBrowserRouter([
               { path: "/settings/company", element: <CompanyProfile /> },
               { path: "/settings/users", element: <AdminUsers /> },
               { path: "/settings/access", element: <ModuleAccess /> },
+              { element: <RequireMaster />, children: [{ path: "/settings/project-access", element: <ProjectAccess /> }] },
               { path: "/settings/roles", element: <Roles /> },
               { path: "/notifications", element: <CoreNotifications /> },
               { path: "/ceo", element: <Ceo /> },

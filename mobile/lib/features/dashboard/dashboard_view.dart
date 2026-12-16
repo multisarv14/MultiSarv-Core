@@ -51,7 +51,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
     final tickets = locator<TicketRepository>();
     for (final k in _kinds) {
       _subs.add(
-        tickets.tickets(k, superAdmin: _me.superAdmin).listen(
+        tickets.tickets(k, master: _me.master).listen(
           (t) => _set(() {
             _tickets[k] = t;
             _ticketError = null;
@@ -64,7 +64,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
     _subs.add(
       locator<ProjectRepository>().all().listen(
         (p) => _set(() {
-          _projects = p.where((x) => _me.superAdmin || _me.projects.contains(x.id)).length;
+          _projects = p.where((x) => _me.canProject(x.id)).length;
           _projectRefs = {for (final x in p) x.id: x};
         }),
         onError: (Object _) {},

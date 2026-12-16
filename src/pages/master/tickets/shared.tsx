@@ -24,7 +24,7 @@ import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Input, Label, Select, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { findTicketProject, MULTISARV_PROJECT, useProjects } from "@/context/projects";
-import { canModule, isSuper, useAdmin, useVisibleProjects, type ModulePerm } from "@/context/session";
+import { canModule, canProject, useAdmin, useVisibleProjects, type ModulePerm } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { limitTime } from "@/lib/format";
@@ -162,7 +162,8 @@ export function TicketFormModal({
   // Multisarv (master panel) nehmi + projects (super admin la sagle, itaranna access aslele).
   const all = useProjects();
   const visible = useVisibleProjects(me);
-  const projects = [MULTISARV_PROJECT, ...(isSuper(me) ? all : visible)];
+  // Project Access applies to super admins too (`visible` = every project for Master).
+  const projects = [...(canProject(me, MULTISARV_PROJECT.id) ? [MULTISARV_PROJECT] : []), ...visible];
   const options =
     ticket && !projects.some((p) => p.id === ticket.projectId)
       ? [...projects, ...all.filter((p) => p.id === ticket.projectId)]

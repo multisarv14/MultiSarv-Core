@@ -143,7 +143,7 @@ class _ProfileViewState extends State<ProfileView> {
                         spacing: 6,
                         runSpacing: 4,
                         children: [
-                          _Chip(me.superAdmin ? 'Super Admin' : 'Admin', me.superAdmin ? const Color(0xFF8B5CF6) : Wa.accent),
+                          _Chip(me.master ? 'Master' : me.superAdmin ? 'Super Admin' : 'Admin', me.master ? const Color(0xFFF59E0B) : me.superAdmin ? const Color(0xFF8B5CF6) : Wa.accent),
                           if (_designation != null) _Chip(_designation!, const Color(0xFF0EA5E9)),
                         ],
                       ),

@@ -6,7 +6,7 @@
 import { deleteApp, getApps } from "firebase-admin/app";
 
 import { authFromKey, encryptKey, isBuiltIn, KEYS_SECRET, MULTISARV_ID, TEMPLATES, type ProjectTemplate } from "./projects.js";
-import { audit, callable, db, fail, now, requireSuper, str } from "./shared.js";
+import { audit, callable, db, FieldValue, fail, now, requireSuper, requireSuperForProject, str } from "./shared.js";
 
 const ID = /^[a-z][a-z0-9-]{1,29}$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -120,6 +120,11 @@ export const createProject = callable<Details & { id?: string; template?: string
       updatedAt: now(),
     });
     await audit(by, "projectCreate", { uid: id, email: String(m.name) });
+    // The creator would not see their own new project otherwise (Project Access applies to super admins too).
+    if (by.me.role !== "master" && Array.isArray(by.me.projectAccess)) {
+      await db.collection("admins").doc(by.uid).set({ projectAccess: FieldValue.arrayUnion(id) }, { merge: true });
+      await audit(by, "projectAccessUpdate", { uid: by.uid, email: by.me.email }, { added: [id], reason: "created project" });
+    }
     return { id };
   },
 );
@@ -132,8 +137,8 @@ export const createProject = callable<Details & { id?: string; template?: string
  * tya admin la project cha access nahi — Module Access madhun navin menus dya.
  */
 export const updateProject = callable<Details & { id?: string; template?: string }>(async (req) => {
-  const by = await requireSuper(req);
   const id = str(req.data.id, "unknownProject", 2, 30);
+  const by = await requireSuperForProject(req, id);
   const builtIn = isBuiltIn(id);
   if (!builtIn) await dynamicProject(id);
   const { id: _id, template, ...rest } = req.data;
@@ -170,7 +175,7 @@ export const connectProject = callable<{
   databaseId?: string;
 }>(
   async (req) => {
-    const by = await requireSuper(req);
+    const by = await requireSuperForProject(req, typeof req.data.id === "string" ? req.data.id : null);
     const { id, data } = await dynamicProject(req.data.id);
 
     const raw = req.data.firebase ?? {};
@@ -217,7 +222,7 @@ export const connectProject = callable<{
 );
 
 export const removeProject = callable<{ id?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireSuperForProject(req, typeof req.data.id === "string" ? req.data.id : null);
   const { id, data } = await dynamicProject(req.data.id);
   await db.collection("projectKeys").doc(id).delete();
   await ref(id).delete();

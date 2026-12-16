@@ -26,7 +26,8 @@ export async function testOutbox(kind: string, payload: Record<string, unknown>)
 export const now = () => FieldValue.serverTimestamp();
 export { FieldValue };
 
-export type Role = "superAdmin" | "admin";
+/** master > superAdmin > admin. Master is the only role that sees every project and manages Project Access. */
+export type Role = "master" | "superAdmin" | "admin";
 /** projectId → menus. Super admin la sagle (`*`). */
 export type Access = Record<string, string[]>;
 
@@ -56,6 +57,48 @@ export interface AdminDoc {
   active: boolean;
   projects: Access;
   modules?: Modules;
+  /**
+   * Project Access (set only by Master): ids of the projects this user may see. Applies to every role except Master.
+   * Missing = legacy user not migrated yet → treated as "what they could access before" (see `projectAllowed`).
+   */
+  projectAccess?: string[];
+}
+
+/** The first Master (rollout) — `rolloutMaster` gives this account the Master role. */
+export const FIRST_MASTER_EMAIL = "r@multisarv.com";
+/** The master panel's own project (Dev tickets about Multisarv Core itself). */
+export const CORE_PROJECT_ID = "multisarv";
+
+export const isMaster = (a: AdminDoc | null | undefined) => !!a?.active && a.role === "master";
+/** Super admin level or above (Master counts as super admin everywhere a super admin is allowed). */
+export const isSuperRole = (a: AdminDoc | null | undefined) => a?.role === "superAdmin" || a?.role === "master";
+
+/**
+ * Project ids a user could reach before Project Access existed: super admin → every project (null = "all"),
+ * admin → the projects in Module Access plus Multisarv Core.
+ */
+export function legacyProjectIds(a: AdminDoc): string[] | null {
+  if (a.role !== "admin") return null;
+  return [CORE_PROJECT_ID, ...Object.keys(a.projects ?? {}).filter((id) => a.projects[id]?.length)];
+}
+
+/**
+ * May this user see this project's data? Master: always. Everyone else (super admins and admins too): only the
+ * projects in `projectAccess`. A user without the field (not migrated yet) keeps today's access, so a rollout never locks anyone out.
+ */
+export function projectAllowed(a: AdminDoc | null | undefined, projectId: string): boolean {
+  if (!a?.active) return false;
+  if (a.role === "master") return true;
+  if (Array.isArray(a.projectAccess)) return a.projectAccess.includes(projectId);
+  const legacy = legacyProjectIds(a);
+  return legacy === null || legacy.includes(projectId);
+}
+
+/** The allowed project ids, or null = all (Master / legacy super admin). */
+export function allowedProjectIds(a: AdminDoc): string[] | null {
+  if (a.role === "master") return null;
+  if (Array.isArray(a.projectAccess)) return a.projectAccess;
+  return legacyProjectIds(a);
 }
 
 /** Message = panel i18n key (`core.err.*`) — panel tyachya bhashet dakhavto. */
@@ -94,15 +137,34 @@ export function parseModules(v: unknown): Modules {
 }
 
 export const hasModule = (a: AdminDoc | null, module: string, perm: string) =>
-  !!a?.active && (a.role === "superAdmin" || !!a.modules?.[module]?.includes(perm));
+  !!a?.active && (isSuperRole(a) || !!a.modules?.[module]?.includes(perm));
 
-/** Fakt active super admin (claim ani doc donhi). */
+/** Custom claims for a role: Master is also a super admin (`superAdmin`), so every super-admin check keeps working. */
+export const claimsFor = (r: Role) => ({ superAdmin: r !== "admin", master: r === "master" });
+
+/** Active super admin or Master (claim and doc both). */
 export async function requireSuper(req: CallableRequest<unknown>) {
   const uid = req.auth?.uid;
   if (!uid) fail("unauthenticated", "signIn");
   const me = await loadAdmin(uid!);
-  if (req.auth?.token.superAdmin !== true || me?.role !== "superAdmin" || !me.active) fail("permission-denied", "superOnly");
+  if (req.auth?.token.superAdmin !== true || !isSuperRole(me) || !me!.active) fail("permission-denied", "superOnly");
   return { uid: uid!, me: me! };
+}
+
+/** Active Master only (claim and doc both). */
+export async function requireMaster(req: CallableRequest<unknown>) {
+  const uid = req.auth?.uid;
+  if (!uid) fail("unauthenticated", "signIn");
+  const me = await loadAdmin(uid!);
+  if (req.auth?.token.master !== true || me?.role !== "master" || !me.active) fail("permission-denied", "masterOnly");
+  return { uid: uid!, me: me! };
+}
+
+/** Super admin who may also work in this project (Master: any project). */
+export async function requireSuperForProject(req: CallableRequest<unknown>, projectId: string | null | undefined) {
+  const by = await requireSuper(req);
+  if (!projectId || !projectAllowed(by.me, projectId)) fail("permission-denied", "projectDenied");
+  return by;
 }
 
 /** Kon kay badalla — Users → Activity. */

@@ -26,8 +26,8 @@ const FLAT_NAV = [
 ];
 
 /** Same permission rule as before: super-only / module "view" / any of several modules. */
-const allowed = (me: AdminProfile, x: { superOnly?: boolean; module?: NavTab["module"]; anyModule?: MasterNavItem["anyModule"] }) =>
-  x.anyModule ? x.anyModule.some((m) => canModule(me, m, "view")) : x.module ? canModule(me, x.module, "view") : !x.superOnly || isSuper(me);
+const allowed = (me: AdminProfile, x: { superOnly?: boolean; masterOnly?: boolean; module?: NavTab["module"]; anyModule?: MasterNavItem["anyModule"] }) =>
+  x.masterOnly ? me.role === "master" : x.anyModule ? x.anyModule.some((m) => canModule(me, m, "view")) : x.module ? canModule(me, x.module, "view") : !x.superOnly || isSuper(me);
 
 const under = (path: string, to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
 const itemActive = (item: MasterNavItem, path: string) => (item.to === "/" ? path === "/" : (item.match ?? [item.to]).some((m) => under(path, m)));
@@ -138,7 +138,7 @@ function TabBar() {
           );
         })}
       </div>
-      {current?.children && row(current.children)}
+      {current?.children && row(current.children.filter((c) => allowed(me, c)))}
     </div>
   );
 }

@@ -125,6 +125,39 @@ export const master = defineMessages({
   "master.access.unsaved": { en: "Unsaved changes", hi: "बदलाव सेव नहीं हुए", mr: "बदल सेव्ह झाले नाहीत", gu: "ફેરફાર સેવ થયા નથી" },
   "master.access.reset": { en: "Reset", hi: "रीसेट", mr: "रीसेट", gu: "રીસેટ" },
 
+  // ── Settings → Project Access (Master only; app text stays English in every language) ──
+  "master.nav.projectAccess": { en: "Project Access", hi: "Project Access", mr: "Project Access", gu: "Project Access" },
+  "master.projectAccess.subtitle": {
+    en: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
+    hi: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
+    mr: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
+    gu: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
+  },
+  "master.projectAccess.user": { en: "User", hi: "User", mr: "User", gu: "User" },
+  "master.projectAccess.pickUser": { en: "Select a user", hi: "Select a user", mr: "Select a user", gu: "Select a user" },
+  "master.projectAccess.projects": { en: "Projects this user may access", hi: "Projects this user may access", mr: "Projects this user may access", gu: "Projects this user may access" },
+  "master.projectAccess.selected": { en: "{n} of {total} selected", hi: "{n} of {total} selected", mr: "{n} of {total} selected", gu: "{n} of {total} selected" },
+  "master.projectAccess.masterAll": {
+    en: "Master sees every project. Project Access does not apply to Master.",
+    hi: "Master sees every project. Project Access does not apply to Master.",
+    mr: "Master sees every project. Project Access does not apply to Master.",
+    gu: "Master sees every project. Project Access does not apply to Master.",
+  },
+  "master.projectAccess.legacy": {
+    en: "Not saved yet. The ticks show what this user can access today. Save to make it their assigned list.",
+    hi: "Not saved yet. The ticks show what this user can access today. Save to make it their assigned list.",
+    mr: "Not saved yet. The ticks show what this user can access today. Save to make it their assigned list.",
+    gu: "Not saved yet. The ticks show what this user can access today. Save to make it their assigned list.",
+  },
+  "master.projectAccess.none": {
+    en: "No project ticked: this user will see no project data.",
+    hi: "No project ticked: this user will see no project data.",
+    mr: "No project ticked: this user will see no project data.",
+    gu: "No project ticked: this user will see no project data.",
+  },
+  "master.projectAccess.saved": { en: "Project access saved for {name}", hi: "Project access saved for {name}", mr: "Project access saved for {name}", gu: "Project access saved for {name}" },
+  "master.projectAccess.empty": { en: "No projects found", hi: "No projects found", mr: "No projects found", gu: "No projects found" },
+
   // ── Settings → Company Profile ──
   "master.company.subtitle": {
     en: "Company details used across the panel and, later, on invoices and receipts.",

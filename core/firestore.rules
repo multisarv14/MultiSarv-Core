@@ -6,8 +6,43 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Super admin level (Master also carries the `superAdmin` claim).
     function isSuper() {
       return request.auth != null && request.auth.token.get('superAdmin', false) == true;
+    }
+
+    function myDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    // Master: claim AND admins doc (role + active) — a demoted Master loses it at once, not when the token expires.
+    function isMaster() {
+      return request.auth != null
+        && request.auth.token.get('master', false) == true
+        && myDoc().get('role', '') == 'master'
+        && myDoc().get('active', false) == true;
+    }
+
+    // Project Access (set by Master in Settings > Users & Access > Project Access). Applies to everyone except Master,
+    // super admins and admins too. A user without `projectAccess` yet (not migrated) keeps what they had before,
+    // so the rollout cannot lock anyone out: super admin → all, admin → Multisarv Core + Module Access projects.
+    function hasProject(pid) {
+      return isMaster() || (request.auth != null
+        && myDoc().get('active', false) == true
+        && (myDoc().get('projectAccess', null) != null
+          ? pid in myDoc().projectAccess
+          : (myDoc().get('role', '') != 'admin'
+            || pid == 'multisarv'
+            || myDoc().get('projects', {}).get(pid, []).size() > 0)));
+    }
+
+    // A Sarvi (CEO) project maps to a core project through `ticketProjectId`; else its own id.
+    function ceoKey(ceoProjectId) {
+      return get(/databases/$(database)/documents/ceoProjects/$(ceoProjectId)).data.get('ticketProjectId', ceoProjectId);
+    }
+    // Sarvi task visible: it has a project and the user has access to it (tasks without a project: Master only).
+    function ceoTaskOk(t) {
+      return isMaster() || (isSuper() && t.get('projectId', null) is string && hasProject(ceoKey(t.projectId)));
     }
 
     // Admin la swatahcha doc (access / menus); super admin la sagle.
@@ -115,22 +150,23 @@ service cloud.firestore {
       return isSuper() || (
         me.active == true
         && perms.hasAny(['view'])
-        && (t.projectId == 'multisarv' || me.get('projects', {}).get(t.projectId, []).size() > 0)
         && (perms.hasAny(['assign'])
           || (t.get('assignedTo', null) != null && t.assignedTo.uid == request.auth.uid)
           || (t.get('raisedBy', null) != null && t.raisedBy.uid == request.auth.uid)));
     }
 
+    // Project Access first (Client and Dev tickets, super admins too), then the module / Dev rules.
     function canReadTicket(t) {
-      return request.auth != null && (t.kind == 'dev' ? devScope(t) : canViewTickets(t.kind));
+      return request.auth != null
+        && hasProject(t.get('projectId', ''))
+        && (t.kind == 'dev' ? devScope(t) : canViewTickets(t.kind));
     }
 
     match /tickets/{ticketId} {
       allow get: if canReadTicket(resource.data);
-      // List query: Client Tickets adhi sarkhe; Dev Tickets chi list fakt super admin
-      // (itaranna `listDevTickets` function scope lavun deto).
-      allow list: if request.auth != null
-        && (isSuper() || (resource.data.kind == 'client' && canViewTickets('client')));
+      // List query: Master only. Everyone else (Client and Dev) gets a scoped list from the
+      // `listDevTickets` function, which applies Project Access on the server.
+      allow list: if isMaster();
       allow write: if false;
 
       match /comments/{commentId} {
@@ -152,32 +188,36 @@ service cloud.firestore {
     }
 
     // CEO agent — fakt super admin vachto; writes `ceoCommand` / `ceoAction` ani runner (Admin SDK).
+    // Project Access applies: Master reads everything; other super admins only tasks of their projects. A non-Master
+    // query must therefore filter on one project (`where('projectId', '==', id)`) — an unfiltered list is Master only.
     match /ceoTasks/{taskId} {
-      allow read: if isSuper();
+      allow read: if ceoTaskOk(resource.data);
       allow write: if false;
 
       match /events/{eventId} {
-        allow read: if isSuper();
+        allow read: if ceoTaskOk(get(/databases/$(database)/documents/ceoTasks/$(taskId)).data);
         allow write: if false;
       }
       // File-wise changes (live while working, real diff for review) — runner writes (Admin SDK).
       match /changes/{changeId} {
-        allow read: if isSuper();
+        allow read: if ceoTaskOk(get(/databases/$(database)/documents/ceoTasks/$(taskId)).data);
         allow write: if false;
       }
     }
     match /ceoProjects/{projectId} {
-      allow read: if isSuper();
+      allow get: if isMaster() || (isSuper() && hasProject(ceoKey(projectId)));
+      // Collection list: Master only. Other super admins get their projects from the `ceoProjectList` function.
+      allow list: if isMaster();
       allow write: if false;
 
       // Agent ne ya project sathi shiklele niyam (lihine runner / `ceoLesson`).
       match /lessons/{lessonId} {
-        allow read: if isSuper();
+        allow read: if isMaster() || (isSuper() && hasProject(ceoKey(projectId)));
         allow write: if false;
       }
       // Checklist status / next step per topic (written by `ceoKnow`).
       match /knowledge/{topic} {
-        allow read: if isSuper();
+        allow read: if isMaster() || (isSuper() && hasProject(ceoKey(projectId)));
         allow write: if false;
       }
     }

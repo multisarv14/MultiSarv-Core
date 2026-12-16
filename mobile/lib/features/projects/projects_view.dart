@@ -36,7 +36,7 @@ class _ProjectsViewState extends State<ProjectsView> with AutomaticKeepAliveClie
     super.initState();
     _sub = locator<ProjectRepository>().all().listen(
       (p) {
-        if (mounted) setState(() => _projects = p.where((x) => _me.superAdmin || _me.projects.contains(x.id)).toList());
+        if (mounted) setState(() => _projects = p.where((x) => _me.canProject(x.id)).toList());
       },
       onError: (Object e) {
         if (mounted) setState(() => _error = errorText(e));

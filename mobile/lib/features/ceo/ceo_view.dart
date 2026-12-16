@@ -9,11 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
+import '../../services/session_service.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
@@ -40,9 +42,11 @@ class _CeoViewState extends State<CeoView> {
   @override
   void initState() {
     super.initState();
+    // Project Access: only Master reads the Sarvi collections directly; everyone else gets their projects only.
+    final master = locator<SessionService>().me.master;
     _subs
-      ..add(_repo.tasks().listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
-      ..add(_repo.projects().listen((v) => setState(() => _projects = v), onError: (_) {}))
+      ..add(_repo.tasks(master: master).listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
+      ..add(_repo.projects(master: master).listen((v) => setState(() => _projects = v), onError: (_) {}))
       ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}))
       ..add(_repo.usage().listen((v) => setState(() => _usage = v), onError: (_) {}));
   }

@@ -146,7 +146,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
       _error = null;
     });
     _sub = _repo
-        .tickets(_kind, superAdmin: _me.superAdmin)
+        .tickets(_kind, master: _me.master)
         .listen(
           (t) {
             if (!mounted) return;
@@ -198,7 +198,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     return Scaffold(
       floatingActionButton: canRaise ? AppFab(heroTag: 'raise-${_kind.name}', onPressed: _raise, icon: Icons.add_rounded, label: 'Raise ticket') : null,
       body: RefreshIndicator(
-        onRefresh: () async => _kind == TicketKind.dev && !_me.superAdmin ? _repo.refresh() : _listen(),
+        onRefresh: () async => !_me.master ? _repo.refresh() : _listen(),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           slivers: [

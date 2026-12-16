@@ -6,7 +6,7 @@ import { KIND_META, TICKET_PRIORITIES, TICKET_STATUSES, useTickets, type Ticket,
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
-import { isSuper, useAdmin } from "@/context/session";
+import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { date, dateTime } from "@/lib/format";
 
@@ -34,7 +34,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
   const me = useAdmin();
   const navigate = useNavigate();
   const perms = useTicketPerms(kind);
-  const { data, error } = useTickets(kind, !isSuper(me));
+  const { data, error } = useTickets(kind, !isMaster(me));
   // The last choice is remembered per ticket kind and also drives Next / Previous on the ticket page.
   const [view, setView] = useState<TicketView>(() => loadView(kind));
   const [q, setQ] = useState("");
