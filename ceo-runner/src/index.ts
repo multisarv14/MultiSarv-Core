@@ -21,7 +21,7 @@ import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
-import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
+import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, notesFor, notesPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
@@ -325,8 +325,8 @@ async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
   await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e) => console.error("learn", e));
 }
 
-/** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela, shiklele niyam. */
-function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string) {
+/** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela, CEO chya notes, shiklele niyam. */
+function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string, notes = "") {
   const mine = history.filter((h) => h.projectId === p.id).slice(0, 8);
   return [
     `You are Sarvi, the Multisarv "CEO" coding agent (the CEO's AI assistant; when asked who you are, introduce yourself as Sarvi). This task belongs ONLY to this project:`,
@@ -340,6 +340,7 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
     p.checks?.length ? `- When done, run these checks and fix failures: ${p.checks.join(" ; ")}` : "",
     "- If the command is ambiguous, choose the safest reasonable interpretation and say so.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
+    notes,
     lessons,
   ]
     .filter(Boolean)
@@ -347,7 +348,8 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
 }
 
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
-  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonsFor(p.id)));
+  const [history, lessons, notes] = await Promise.all([recent(ctx.id), lessonsFor(p.id), notesFor(p.id)]);
+  const system = systemPrompt(p, history, lessonsPrompt(lessons), notesPrompt(notes));
   ctx.log(`🤖 ${await claudeLabel()}`);
   const had = ctx.task.sessionId;
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.

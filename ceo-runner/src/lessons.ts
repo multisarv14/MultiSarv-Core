@@ -5,7 +5,7 @@
  *   - `ceoLessons` — sagalya projects la lagu (kamachi padhat, bhasha, UI chi avad).
  * Pudhchya pratyek command la he niyam agent chya system prompt madhe jatat. Panel varun chukicha niyam kadhta yeto.
  */
-import type { CollectionReference, DocumentReference } from "firebase-admin/firestore";
+import type { CollectionReference, DocumentReference, Query, QueryDocumentSnapshot } from "firebase-admin/firestore";
 
 import { askJson } from "./claude.ts";
 import { db, now } from "./firebase.ts";
@@ -57,6 +57,92 @@ export function lessonsPrompt(lessons: Lesson[]): string {
     ...lines("project"),
     ...(lines("global").length ? ["(All projects:)", ...lines("global")] : []),
   ].join("\n");
+}
+
+// ── CEO's own notes ──────────────────────────────────────────────────
+// "About you" / "About MultiSarv" (`ceoMemory`) and the per-project checklist the CEO set by hand
+// (`ceoProjects/{id}/knowledge/{topic}`) are written on the "What Sarvi learned" page. Until now Sarvi never
+// read them; now they go into every job's system prompt, newest first, within a fixed size.
+
+const NOTES_MAX = 30;
+/** Per section (checklist, about you, about company), so one long section cannot push the others out. */
+const NOTES_CHARS = 2000;
+const TOPIC_LABEL: Record<string, string> = {
+  purpose: "Purpose",
+  users: "Users",
+  features: "Features",
+  code: "Code structure",
+  database: "Database",
+  deploy: "Deploy",
+  rules: "Rules",
+  pending: "Pending work",
+};
+
+export interface CeoNotes {
+  you: string[];
+  company: string[];
+  /** Checklist lines the CEO set by hand for this project. */
+  checklist: string[];
+}
+
+const clean = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 300) : "");
+const safe = (t: string) => !!t && !SECRET.some((x) => x.test(t));
+
+/** Reads a collection; on any error logs it and gives nothing, so a missing note never stops the job. */
+async function docs(q: Query, what: string): Promise<QueryDocumentSnapshot[]> {
+  try {
+    return (await q.get()).docs;
+  } catch (e) {
+    console.error(`${what}:`, (e as Error).message);
+    return [];
+  }
+}
+
+export async function notesFor(projectId: string | null): Promise<CeoNotes> {
+  const [memory, knowledge] = await Promise.all([
+    docs(db.collection("ceoMemory").orderBy("createdAt", "desc").limit(NOTES_MAX * 2), "ceoMemory"),
+    projectId ? docs(db.collection("ceoProjects").doc(projectId).collection("knowledge"), "knowledge") : Promise.resolve([] as QueryDocumentSnapshot[]),
+  ]);
+  const about = (who: string) =>
+    memory
+      .filter((d) => d.get("about") === who)
+      .map((d) => clean(d.get("text")))
+      .filter(safe)
+      .slice(0, NOTES_MAX);
+  const order = Object.keys(TOPIC_LABEL);
+  const checklist = knowledge
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+    .map((d) => {
+      const parts = [
+        clean(d.get("note")),
+        clean(d.get("nextStep")) && `next step: ${clean(d.get("nextStep"))}`,
+        clean(d.get("needs")) && `needs from CEO: ${clean(d.get("needs"))}`,
+      ].filter(Boolean);
+      const status = clean(d.get("status")) || "unknown";
+      return `${TOPIC_LABEL[d.id] ?? d.id} (${status})${parts.length ? `: ${parts.join("; ")}` : ""}`;
+    })
+    .filter(safe);
+  return { you: about("you"), company: about("company"), checklist };
+}
+
+/** System prompt cha bhag — empty when there are no notes. Each section stays under NOTES_CHARS so the prompt cannot grow without end. */
+export function notesPrompt(n: CeoNotes): string {
+  const blocks: string[] = [];
+  const add = (title: string, lines: string[]) => {
+    let left = NOTES_CHARS;
+    const keep: string[] = [];
+    for (const l of lines) {
+      const line = `- ${l}`;
+      if (line.length + 1 > left) break;
+      keep.push(line);
+      left -= line.length + 1;
+    }
+    if (keep.length) blocks.push(title, ...keep);
+  };
+  add("Notes the CEO wrote about the project (checklist, set by hand — trust these over your own guesses):", n.checklist);
+  add("Notes about the CEO and how they like work done:", n.you);
+  add("Notes about MultiSarv (the company) and how its projects relate:", n.company);
+  return blocks.join("\n");
 }
 
 const SCHEMA = {
