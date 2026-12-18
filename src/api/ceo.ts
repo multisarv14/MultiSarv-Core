@@ -116,6 +116,9 @@ export interface CeoTask {
   manualSteps: string[];
   /** Rules deploy commands held back at "Deploy" — "Web live" publishes them with the website (DEV-000168). */
   heldDeploy: string[];
+  /** DEV-000171: 2-line summary of a finished task (what was done, files, outcome). The CEO can correct it. */
+  summary: string | null;
+  summaryEdited: boolean;
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -172,6 +175,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   deployedAt: toDate(d.deployedAt),
   manualSteps: strList(d.manualSteps),
   heldDeploy: strList(d.heldDeploy),
+  summary: str(d.summary),
+  summaryEdited: d.summaryEdited === true,
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
@@ -407,6 +412,9 @@ export async function ceoFileUrl(path: string) {
 
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
+
+/** DEV-000171: the CEO corrects the summary Sarvi saved on a finished task. */
+export const saveCeoSummary = (taskId: string, text: string) => callCore("ceoTaskSummary", { taskId, text });
 
 /** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
 /** `confirmSteps`: the CEO saw and confirmed the batch's manual steps (required when any task has them). */

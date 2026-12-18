@@ -27,6 +27,7 @@ import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesD
 import { matchProject } from "./router.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
+import { projectHistory, summarize, type ProjectHistory } from "./summaries.ts";
 import { q, run, sh } from "./sh.ts";
 
 type Action = "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "discardFile";
@@ -327,13 +328,16 @@ async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
 }
 
 /** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela, shiklele niyam. */
-function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string) {
-  const mine = history.filter((h) => h.projectId === p.id).slice(0, 8);
+function systemPrompt(p: Project, mine: ProjectHistory[], lessons: string) {
   return [
     `You are Sarvi, the Multisarv "CEO" coding agent (the CEO's AI assistant; when asked who you are, introduce yourself as Sarvi). This task belongs ONLY to this project:`,
     `Project: ${p.name} (id ${p.id}, ${p.type}); working tree is a fresh branch off ${p.branch}.`,
     `Context: ${p.context}`,
-    mine.length ? `Recent CEO work on this project (newest first):\n${mine.map((h) => `- [${h.status}] ${h.command.slice(0, 200)}`).join("\n")}` : "",
+    mine.length
+      ? `Recent CEO work on this project (newest first; summaries are what was actually done):\n${mine
+          .map((h) => (h.summary ? `- [${h.status}] ${h.command.split("\n")[0].slice(0, 120)}\n  ${h.summary.replace(/\n/g, "\n  ")}` : `- [${h.status}] ${h.command.slice(0, 200)}`))
+          .join("\n")}`
+      : "",
     "Rules:",
     "- Work only inside this repository. Do not touch other projects or folders outside it.",
     "- Follow the repo's conventions (CLAUDE.md / README / surrounding code: naming, comments, i18n, file layout).",
@@ -348,7 +352,7 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
 }
 
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
-  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonsFor(p.id)));
+  const system = systemPrompt(p, await projectHistory(p.id, ctx.id), lessonsPrompt(await lessonsFor(p.id)));
   ctx.log(`🤖 ${await claudeLabel()}`);
   const had = ctx.task.sessionId;
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
@@ -607,6 +611,7 @@ async function approve(ctx: Ctx) {
       .filter(Boolean)
       .join("\n\n"),
   );
+  await summarize(ctx.ref, "deployed", files, process.cwd());
   await study(ctx, "approved");
 }
 
@@ -713,6 +718,7 @@ async function deployApproved(ctx: Ctx) {
         });
         await ref(t.id).update({ status: "deployed", pending: null, needsRunner: false, progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, heldDeploy: held, updatedAt: now() });
         settled.add(t.id);
+        await summarize(ref(t.id), "deployed", own, process.cwd());
       }
     }
   } catch (err) {
@@ -757,6 +763,7 @@ async function reject(ctx: Ctx) {
   if (p) await dropTask(p, ctx.id);
   await ctx.set({ status: "rejected", pending: null, progress: null });
   await ctx.say("system", "Radd kela — branch ani badal kadhle.");
+  await summarize(ctx.ref, "rejected", [], process.cwd());
   await study(ctx, "rejected");
 }
 
