@@ -227,7 +227,7 @@ export function WhatNeedsMe({ isSuper, canRegistry, uat, uatLoading }: { isSuper
           {uat && (
             <Row
               icon={<TicketIcon className="size-4" />}
-              title="UAT + Ready for Approval tickets"
+              title="UAT tickets"
               count={uat.length}
               tone="blue"
               loading={uatLoading}

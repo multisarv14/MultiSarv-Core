@@ -1,10 +1,10 @@
-import { tabOfTicket, type Ticket, type TicketKind, type TicketPriority, type TicketTab } from "@/api/tickets";
+import type { Ticket, TicketKind, TicketPriority, TicketStatus } from "@/api/tickets";
 
 import { sortTickets, type SortKey } from "./sort";
 
 /** List filters + sort. Saved per ticket kind so the list and the ticket page (Next / Previous) share one order. */
 export interface TicketView {
-  status: "all" | TicketTab;
+  status: "all" | TicketStatus;
   project: string;
   assignee: string;
   priority: "all" | TicketPriority;
@@ -38,7 +38,7 @@ export function applyView(data: Ticket[], v: TicketView, uid: string, q = ""): T
   const term = q.trim().toLowerCase();
   const list = data.filter(
     (tk) =>
-      (v.status === "all" || tabOfTicket(tk) === v.status) &&
+      (v.status === "all" || tk.status === v.status) &&
       (!v.project || tk.projectId === v.project) &&
       (v.priority === "all" || tk.priority === v.priority) &&
       (!v.assignee || tk.assignedTo?.uid === v.assignee) &&

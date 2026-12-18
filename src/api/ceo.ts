@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { toDate, useSession } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
-import { tabOfTicket, type Ticket, type TicketStatus, type TicketTab } from "./tickets";
+import type { TicketStatus } from "./tickets";
 
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
@@ -64,19 +64,6 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
   waitingLimit: "inProcess",
 };
-
-/**
- * DEV-000192: the tab (and status label) a Sarvi task shows — ONE source with the ticket lists. A task that has a ticket
- * follows that ticket's status (so a Closed ticket is Closed here too, never "Live"); a task without a ticket falls back
- * to its own status. Keep in sync with `ceoTaskTab` in mobile/lib/data/ceo_repository.dart.
- */
-export function taskTab(task: Pick<CeoTask, "kind" | "status">, ticket?: Pick<Ticket, "status" | "cancelled"> | null): TicketTab {
-  if (ticket) return tabOfTicket(ticket);
-  if (task.status === "rejected") return "discarded";
-  // Chats that are not commands (add / new project, learn) have no ticket: finished = Live, running = In Process, the rest Open.
-  if (task.kind !== "command") return task.status === "done" || task.status === "deployed" ? "live" : CEO_TICKET_STATUS[task.status] === "inProcess" ? "inProcess" : "open";
-  return CEO_TICKET_STATUS[task.status];
-}
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];

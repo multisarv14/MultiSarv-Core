@@ -372,10 +372,7 @@ class Tag extends StatelessWidget {
 
 /// Filter chip row item: 44px touch height, same look in every list.
 class FilterPill extends StatelessWidget {
-  const FilterPill({super.key, required this.label, required this.selected, required this.onTap, this.icon, this.color, this.compact = false});
-
-  /// Smaller pill (about 30px high) so more of the list fits on screen.
-  final bool compact;
+  const FilterPill({super.key, required this.label, required this.selected, required this.onTap, this.icon, this.color});
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -389,11 +386,11 @@ class FilterPill extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(Rad.pill),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: compact ? 32 : Sp.touch),
+        constraints: const BoxConstraints(minHeight: Sp.touch),
         child: Center(
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
-            padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 4 : 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
               color: selected ? c.withValues(alpha: .14) : Colors.transparent,
               borderRadius: BorderRadius.circular(Rad.pill),

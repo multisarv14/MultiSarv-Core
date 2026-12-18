@@ -8,22 +8,13 @@ import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 export type TicketKind = "client" | "dev";
 export type TicketStatus = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
 /** "Changes Requested" is only a history entry (the owner rejects on preview, the ticket goes back to In Process). */
-export type StatusName = TicketStatus | "changesRequested" | "discarded";
+export type StatusName = TicketStatus | "changesRequested";
 /** Why a ticket is on Hold; shown as "Hold - <reason>". */
 export type HoldReason = "fixError" | "liveFailed" | "waitingYou";
 export const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou"];
 
 /** Client ani Dev donhi sathi hach kram — tabs, dropdowns, listing sagle ithun. */
 export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "hold"];
-
-/**
- * DEV-000192: the ONE tab set of every ticket list — web Dev / Client Tickets, the Sarvi page, and the same on mobile
- * (`TicketTab` in mobile/lib/data/ticket_repository.dart). "Discarded" = a ticket the owner cancelled (closed without going Live).
- */
-export type TicketTab = TicketStatus | "discarded";
-export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold"];
-/** The tab a ticket is counted in and listed under. Display only; the stored status is unchanged. */
-export const tabOfTicket = (tk: { status: TicketStatus; cancelled: boolean }): TicketTab => (tk.status === "closed" && tk.cancelled ? "discarded" : tk.status);
 
 /**
  * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
@@ -73,8 +64,6 @@ export interface Ticket {
   /** Project che app module (`nav.ts` MenuKey); juna ticket / Multisarv = null. */
   module: string | null;
   status: TicketStatus;
-  /** Closed by the owner without going Live (Cancel) — shown as Discarded. */
-  cancelled: boolean;
   /** Reason while the status is Hold; `null` otherwise (and for old Hold tickets). */
   holdReason: HoldReason | null;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
@@ -142,7 +131,6 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   priority: TICKET_PRIORITIES.find((p) => p === d.priority) ?? "medium",
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
-  cancelled: d.cancelled === true,
   holdReason: HOLD_REASONS.find((r) => r === d.holdReason) ?? null,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
   deployQueue: toQueue(d.deployQueue),
