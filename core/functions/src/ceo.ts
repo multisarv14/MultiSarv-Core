@@ -12,7 +12,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { pushTo } from "./push.js";
-import { callable, db, fail, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
+import { callable, db, fail, FieldValue, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
 
 export type CeoStatus =
   | "routing"
@@ -399,11 +399,31 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
 }, [GITHUB_TOKEN]);
 
 /** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
-export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string }>(async (req) => {
+export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string; pinned?: boolean; batch?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid) await requireCeoProject(by, pid);
   const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
+  // Pinned lessons are always in Sarvi's prompt and the tidy step never merges or removes them.
+  if (req.data.action === "pin") {
+    const ref = col.doc(str(req.data.id, "ceoBadAction", 1, 64));
+    const snap = await ref.get();
+    if (!snap.exists || snap.get("removed") === true) fail("not-found", "ceoBadAction");
+    await ref.update({ pinned: req.data.pinned === true, updatedAt: now() });
+    return { ok: true };
+  }
+  // Undo one tidy pass: bring back the lessons it removed and delete the merged lessons it created.
+  if (req.data.action === "undoTidy") {
+    const snap = await col.where("tidyBatch", "==", str(req.data.batch, "ceoBadAction", 1, 64)).get();
+    if (snap.empty) fail("not-found", "ceoBadAction");
+    const wb = db.batch();
+    for (const d of snap.docs) {
+      if (d.get("source") === "tidy") wb.delete(d.ref);
+      else wb.update(d.ref, { removed: FieldValue.delete(), removedAt: FieldValue.delete(), removedReason: FieldValue.delete(), mergedInto: FieldValue.delete(), replacedBy: FieldValue.delete(), tidyBatch: FieldValue.delete(), updatedAt: now() });
+    }
+    await wb.commit();
+    return { ok: true, restored: snap.docs.filter((d) => d.get("source") !== "tidy").length };
+  }
   if (req.data.action === "delete") {
     await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
     return { ok: true };
@@ -612,6 +632,34 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
         updatedAt: now(),
       });
     }
+  }
+});
+
+/**
+ * A learn step that failed (Claude limit / no answer) is retried here. The runner saved `learnRetry: { outcome, at, tries }`
+ * on the task and told the task chat. This starts a runner job for it (action `learnRetry`) once `at` has passed.
+ * It never changes the task's status and waits while the task is busy with something else.
+ */
+export const ceoRetryLearn = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+  const due = await db.collection("ceoTasks").where("learnRetry.at", "<=", new Date()).limit(20).get();
+  // One per tick, so retries do not use up the limit again at once.
+  for (const d of due.docs) {
+    const claimed = await db.runTransaction(async (tx) => {
+      const s = await tx.get(d.ref);
+      const r = s.get("learnRetry") as { outcome?: string; at?: unknown } | null | undefined;
+      if (!r?.at || s.get("pending") || s.get("needsRunner") === true || s.get("status") === "working") return null;
+      tx.update(d.ref, { pending: { action: "learnRetry", text: r.outcome ?? "changes", projectId: s.get("projectId") ?? null }, needsRunner: true, runner: "cloud", "learnRetry.at": null, updatedAt: now() });
+      return r.outcome ?? "changes";
+    });
+    if (!claimed) continue;
+    try {
+      await dispatchCloud(d.id, false);
+    } catch (err) {
+      console.error("ceoRetryLearn", d.id, err);
+      // Job did not start — try again in 10 minutes. (dispatchCloud cleared pending / needsRunner.)
+      await d.ref.update({ "learnRetry.at": new Date(Date.now() + 10 * 60_000) });
+    }
+    return;
   }
 });
 
