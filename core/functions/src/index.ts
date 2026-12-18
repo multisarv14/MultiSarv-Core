@@ -44,6 +44,7 @@ export * from "./calls.js";
 export * from "./garageguru.js";
 export * from "./garageAdmin.js";
 export * from "./ceo.js";
+export * from "./deployQueue.js";
 export * from "./ceoKey.js";
 export * from "./corporate.js";
 export * from "./drive.js";

@@ -46,7 +46,9 @@ const _ticketStatusText = {
 
 /// Label shown for a Sarvi task status — the ticket wording.
 /// `waitingLimit` reads "Waiting for limit reset · 10:10 pm" ([resetAt] = the time Claude reported).
-String ceoStatusText(String status, [DateTime? resetAt]) {
+/// `deploying` reads "Deploying" only for the ticket whose turn it is ([deployCurrent]); the others wait in the deploy queue.
+String ceoStatusText(String status, [DateTime? resetAt, bool deployCurrent = true]) {
+  if (status == 'deploying') return deployCurrent ? 'Deploying' : 'Waiting in the deploy queue';
   if (status == 'waitingLimit') return resetAt == null ? 'Waiting for limit reset' : 'Waiting for limit reset · ${limitTime(resetAt)}';
   return _ticketStatusText[ceoTicketStatus[status]] ?? status;
 }
@@ -118,6 +120,13 @@ class CeoTask {
       },
       deployedAt = _when(d.data()?['deployedAt']),
       manualSteps = [for (final x in (d.data()?['manualSteps'] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x],
+      queuePos = switch (d.data()?['queuePos']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
+      queueReason = _str(d.data()?['queueReason']),
+      // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
+      deployCurrent = d.data()?['deployCurrent'] != false,
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,
@@ -159,8 +168,40 @@ class CeoTask {
 
   /// Manual steps Sarvi listed at preview; "Deploy approved" asks to confirm them (DEV-000168).
   final List<String> manualSteps;
+
+  /// Deploy queue (approved / deploying): stored number, Sarvi's one-line reason, and "its turn is now".
+  final int? queuePos;
+  final String? queueReason;
+  final bool deployCurrent;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// Position (1..N, no gaps) of every approved / deploying task in its project's deploy queue: the running one
+  /// first, then the stored order; a task without a number yet goes by its last update. Same rule as `queuePositions` in src/api/ceo.ts.
+  static Map<String, ({int pos, int total})> queuePositions(Iterable<CeoTask> tasks) {
+    final byProject = <String, List<CeoTask>>{};
+    for (final t in tasks) {
+      final p = t.projectId;
+      if (t.kind != 'command' || p == null || (t.status != 'approved' && t.status != 'deploying')) continue;
+      (byProject[p] ??= []).add(t);
+    }
+    final out = <String, ({int pos, int total})>{};
+    for (final list in byProject.values) {
+      list.sort((a, b) {
+        final run = (b.status == 'deploying' && b.deployCurrent ? 1 : 0) - (a.status == 'deploying' && a.deployCurrent ? 1 : 0);
+        if (run != 0) return run;
+        final dep = (b.status == 'deploying' ? 1 : 0) - (a.status == 'deploying' ? 1 : 0);
+        if (dep != 0) return dep;
+        final pa = a.queuePos ?? 1 << 30, pb = b.queuePos ?? 1 << 30;
+        if (pa != pb) return pa.compareTo(pb);
+        return (a.updatedAt ?? DateTime(0)).compareTo(b.updatedAt ?? DateTime(0));
+      });
+      for (var i = 0; i < list.length; i++) {
+        out[list[i].id] = (pos: i + 1, total: list.length);
+      }
+    }
+    return out;
+  }
 
   /// Old task (no pending flag) that a later release of the same project already shipped. Set by [resolveLegacyRelease].
   bool webShipped = false;
@@ -450,7 +491,10 @@ class CeoRepository {
     return '${r['id']}';
   }
 
-  /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
+  /// The owner moves a waiting ticket to position [to] (1-based) in the project's deploy queue.
+  Future<void> queueMove(String taskId, int to) => callCore<Object?>('ceoQueueMove', {'taskId': taskId, 'to': to});
+
+  /// "Deploy approved (N)": deploys the project's approved tasks one at a time in queue order (rebase on the latest main, check, push, backend deploy).
   /// [confirmSteps]: the CEO saw and confirmed the batch's manual steps (required when any task has them).
   Future<void> deployApproved(String projectId, {bool confirmSteps = false}) =>
       callCore<Object?>('ceoDeployApproved', {'projectId': projectId, if (confirmSteps) 'confirmSteps': true});
