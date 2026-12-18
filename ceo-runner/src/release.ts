@@ -352,6 +352,18 @@ async function changedFunctions(dir: string, sub: string, from: string): Promise
   return [...names];
 }
 
+/** `core:` when the functions in `<sub>/firebase.json` live in a named codebase, else "". */
+export function functionsCodebase(dir: string, sub: string): string {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, sub, "firebase.json"), "utf8")) as { functions?: unknown };
+    const list = Array.isArray(cfg.functions) ? cfg.functions : cfg.functions ? [cfg.functions] : [];
+    const c = (list as { codebase?: string }[]).find((f) => f && typeof f === "object" && f.codebase && f.codebase !== "default")?.codebase;
+    return c ? `${c}:` : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * `firebase deploy --only functions,…` → only the changed functions (`functions:a,functions:b`) plus the other parts
  * (rules, indexes, storage) in the first command; more than 15 functions → groups of 15. Any other command, or a case
@@ -375,8 +387,10 @@ async function planFunctions(dir: string, cmd: string, from: string | undefined,
     log("ℹ no function changed — functions are not deployed");
     return [];
   }
+  // A named codebase in firebase.json (Core: "core") must be part of the filter: `functions:core:name`. Plain `functions:name` fails with "No function matches given --only filters".
+  const prefix = functionsCodebase(dir, cmdDir(cmd));
   const groups: string[][] = [];
-  for (let i = 0; i < names.length; i += DEPLOY_GROUP) groups.push(names.slice(i, i + DEPLOY_GROUP).map((n) => `functions:${n}`));
+  for (let i = 0; i < names.length; i += DEPLOY_GROUP) groups.push(names.slice(i, i + DEPLOY_GROUP).map((n) => `functions:${prefix}${n}`));
   if (!groups.length) groups.push([]);
   if (names.length) log(`ℹ ${names.length} changed function(s) in ${groups.length} group(s): ${names.join(", ")}`);
   return groups.map((g, i) => withOnly(cmd, i === 0 ? [...g, ...rest] : g));
