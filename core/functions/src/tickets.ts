@@ -481,6 +481,18 @@ async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
   if (!task || plan === "none") return;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   if (plan === "busy") fail("failed-precondition", "ceoBusy");
+  if (plan === "unqueue") {
+    // Approved = waiting in the deploy queue. Back to the preview step (branch, preview and tests kept); `onCeoTaskQueue`
+    // then clears its queue number and renumbers the rest, and "Deploy approved" no longer includes it.
+    const ref = db.collection("ceoTasks").doc(task.id);
+    await db.runTransaction(async (tx) => {
+      const cur = await tx.get(ref);
+      if (cur.get("status") !== "approved" || cur.get("pending") || cur.get("needsRunner") === true) fail("failed-precondition", "ceoBusy");
+      tx.update(ref, { status: "preview", approvedAt: FieldValue.delete(), updatedAt: now() });
+      tx.set(ref.collection("events").doc(), { role: "system", text: "Ticket put on Hold — taken out of the deploy queue. The work is kept.", byName: me.name, at: now() });
+    });
+    return;
+  }
   await requestStop(task.id, me.name).catch(() => fail("failed-precondition", "ceoBusy"));
 }
 
@@ -658,6 +670,8 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       text = [`🤖 Resumed after limit reset (retry ${after.limitWaits ?? 1} of 3).`, link].join("\n\n");
       break;
     case "preview":
+      // Hold took an Approved task out of the deploy queue (it goes back to the preview step): nothing new to announce.
+      if (before.status === "approved") return;
       // DEV-000182: Sarvi tested the preview itself (report posted) → Ready for Approval. No report yet → UAT - Testing.
       to = t.status === "inProcess" ? (after.uatReport ? "readyForApproval" : "uat") : null;
       headline = "Ticket Ready for Approval";
@@ -1020,7 +1034,8 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
     if (!allowed(cur)) fail("failed-precondition", "badStatusMove");
-    tx.update(ref, { ...statusPatch(to, reason), updatedBy: by, updatedAt: now() });
+    // DEV-000192: `cancelled` marks a ticket the owner closed without Live — every list shows it as "Discarded".
+    tx.update(ref, { ...statusPatch(to, reason), ...(cancel && cur !== "live" && { cancelled: true }), updatedBy: by, updatedAt: now() });
     return cur;
   });
   if (cancel && from !== "live") await log(ref, by, { type: "comment", text: "Cancelled by the owner — the ticket is closed without going Live." });

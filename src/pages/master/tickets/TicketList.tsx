@@ -2,7 +2,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PRIORITIES, TICKET_STATUSES, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PRIORITIES, TICKET_TABS, tabOfTicket, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
@@ -51,24 +51,14 @@ function TicketList({ kind }: { kind: TicketKind }) {
     setShown(PAGE);
   };
 
+  // Tab counts follow the chosen project (the same rule as the Sarvi page), so a number is what the tab lists for it.
   const counts = useMemo(() => {
-    const c: Record<StatusFilter, number> = {
-      all: 0,
-      open: 0,
-      inProcess: 0,
-      uat: 0,
-      readyForApproval: 0,
-      approved: 0,
-      live: 0,
-      closed: 0,
-      hold: 0,
-    };
+    const c = Object.fromEntries(TICKET_TABS.map((s) => [s, 0])) as Record<StatusFilter, number>;
     (data ?? []).forEach((tk) => {
-      c.all++;
-      c[tk.status]++;
+      if (!view.project || tk.projectId === view.project) c[tabOfTicket(tk)]++;
     });
     return c;
-  }, [data]);
+  }, [data, view.project]);
 
   const projects = useMemo(() => [...new Set((data ?? []).map((tk) => tk.projectId))], [data]);
   const assignees = useMemo(() => {
@@ -112,7 +102,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
+      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -170,10 +160,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
         <Segmented
           value={view.status}
           onChange={(v) => change({ status: v })}
-          options={[
-            ...TICKET_STATUSES.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] })),
-            { value: "all", label: t("word.all"), count: counts.all },
-          ]}
+          options={TICKET_TABS.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] }))}
         />
       </div>
 
@@ -258,7 +245,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">

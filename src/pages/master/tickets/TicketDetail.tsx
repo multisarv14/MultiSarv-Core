@@ -480,7 +480,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
                 <PriorityBadge priority={tk.priority} />
                 <span className="inline-flex items-center gap-1.5 text-muted">
                   {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />

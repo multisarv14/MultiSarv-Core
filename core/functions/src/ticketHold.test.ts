@@ -12,6 +12,11 @@ test("Hold never rejects: every task status gives none / stop / busy", () => {
   assert.equal(holdPlan(null), "none");
 });
 
+test("Hold takes an Approved task out of the deploy queue, work kept", () => {
+  assert.equal(holdPlan({ status: "approved" }), "unqueue");
+  assert.equal(holdPlan({ status: "approved", needsRunner: true }), "busy");
+});
+
 test("Hold -> In Process continues the same task; new task only when it really ended", () => {
   assert.equal(resumePlan({ status: "preview" }), "continue");
   assert.equal(resumePlan({ status: "failed" }), "continue");

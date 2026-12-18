@@ -17,6 +17,17 @@ export const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou
 export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "hold"];
 
 /**
+ * DEV-000192: the ONE tab set of every ticket list — Dev / Client Tickets, the Sarvi page, and the same on mobile
+ * (`TicketTab` in mobile/lib/data/ticket_repository.dart). "Discarded" = a ticket the owner cancelled (closed without
+ * going Live). Display only — the stored status is unchanged.
+ */
+export type TicketTab = TicketStatus | "discarded";
+export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold"];
+/** The tab a ticket is counted in. */
+export const tabOfTicket = (tk: { status: TicketStatus; cancelled?: boolean }): TicketTab =>
+  tk.status === "closed" && tk.cancelled ? "discarded" : tk.status;
+
+/**
  * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
  * Changes requested (Ready for Approval / UAT → In Process); Hold from any step but Closed.
  * Closed only after Live (server checks the same; the owner can Cancel instead). Same table as core `tickets.ts`.
@@ -66,6 +77,8 @@ export interface Ticket {
   status: TicketStatus;
   /** Reason while the status is Hold; `null` otherwise (and for old Hold tickets). */
   holdReason: HoldReason | null;
+  /** Closed by the owner without going Live (Cancel) — listed and labelled as Discarded. */
+  cancelled: boolean;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
   release: { web: ReleaseStage; apk: ReleaseStage };
   /** Deploy queue (Sarvi tickets, Approved and waiting to deploy): position 1..N, Sarvi's one-line reason, `running` = deploying now. */
@@ -132,6 +145,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
   holdReason: HOLD_REASONS.find((r) => r === d.holdReason) ?? null,
+  cancelled: d.cancelled === true,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
   deployQueue: toQueue(d.deployQueue),
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
