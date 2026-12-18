@@ -79,6 +79,8 @@ export const ticketsMsgs = defineMessages({
   "tickets.status.closed": { en: "Closed", hi: "Closed", mr: "Closed", gu: "Closed" },
   "tickets.release.web.pending": { en: "Web live pending", hi: "Web live pending", mr: "Web live pending", gu: "Web live pending" },
   "tickets.release.web.live": { en: "Web live ✓", hi: "Web live ✓", mr: "Web live ✓", gu: "Web live ✓" },
+  "tickets.queue.pos": { en: "Deploy #{n}", hi: "डिप्लॉय #{n}", mr: "डिप्लॉय #{n}", gu: "ડિપ્લૉય #{n}" },
+  "tickets.queue.running": { en: "Deploying now (#{n})", hi: "अभी डिप्लॉय हो रहा है (#{n})", mr: "आत्ता डिप्लॉय होतेय (#{n})", gu: "હમણાં ડિપ્લૉય થાય છે (#{n})" },
   "tickets.release.apk.pending": { en: "APK pending", hi: "APK pending", mr: "APK pending", gu: "APK pending" },
   "tickets.release.apk.live": { en: "APK ready ✓", hi: "APK ready ✓", mr: "APK ready ✓", gu: "APK ready ✓" },
   "tickets.status.short": { en: "Status", hi: "स्टेटस", mr: "स्टेटस", gu: "સ્ટેટસ" },

@@ -310,7 +310,7 @@ class TicketTile extends StatelessWidget {
       },
       trailingBottom: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 150),
-        child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason),
+        child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
       ),
       onTap: onTap,
     );
@@ -318,8 +318,12 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, super.key});
+  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, super.key});
   final TicketStatus status;
+
+  /// Deploy queue number (Approved tickets waiting to deploy) and whether this one is deploying now.
+  final int? queuePos;
+  final bool queueRunning;
 
   /// Shown as "Hold - Fix Error" while on Hold.
   final HoldReason? holdReason;
@@ -342,6 +346,7 @@ class StatusPill extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
+        if (status == TicketStatus.approved && queuePos != null) Tag(queueRunning ? 'Deploying now (#$queuePos)' : 'Deploy #$queuePos', queueRunning ? Colors.green : Colors.blue),
         if (closed && releaseWeb != null) Tag(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
         if (closed && releaseApk != null) Tag(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
       ],

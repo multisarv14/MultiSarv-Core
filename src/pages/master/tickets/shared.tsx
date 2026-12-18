@@ -64,9 +64,12 @@ export function StatusBadge({
   release,
   limitWait,
   holdReason,
+  queue,
 }: {
   status: StatusName;
   release?: Ticket["release"];
+  /** Deploy queue number (Approved tickets waiting to deploy). */
+  queue?: Ticket["deployQueue"];
   limitWait?: Date | null;
   holdReason?: HoldReason | null;
 }) {
@@ -76,6 +79,11 @@ export function StatusBadge({
       <Badge tone={STATUS_META[status].tone} dot>
         {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status, holdReason)}
       </Badge>
+      {status === "approved" && queue && (
+        <span title={queue.reason || undefined}>
+          <Badge tone={queue.running ? "green" : "accent"}>{queue.running ? t("tickets.queue.running", { n: queue.pos }) : t("tickets.queue.pos", { n: queue.pos })}</Badge>
+        </span>
+      )}
       {chips.map(([kind, s]) => (
         <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
           {t(`tickets.release.${kind}.${s}` as MsgKey)}

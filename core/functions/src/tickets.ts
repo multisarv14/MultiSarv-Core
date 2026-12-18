@@ -820,6 +820,25 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   await ref.update({ release: { web, apk } });
 });
 
+/**
+ * Deploy queue number (`ceoTasks.queuePos`, written by `deployQueue.ts`) → the ticket (`deployQueue`), so the ticket list
+ * and detail show "Deploy #3" and why. Cleared when the task leaves the queue.
+ */
+export const onCeoTaskQueueTicket = onDocumentUpdated("ceoTasks/{id}", async (event) => {
+  const after = event.data?.after.data();
+  const before = event.data?.before.data();
+  if (!before || !after?.ticketId) return;
+  const key = (d: typeof after) => `${d.queuePos ?? ""}|${d.queueReason ?? ""}|${d.status === "deploying" && d.deployCurrent !== false ? 1 : 0}`;
+  if (key(before) === key(after)) return;
+  const ref = db.collection("tickets").doc(String(after.ticketId));
+  const t = (await readTicket(ref)) as CeoTicket | undefined;
+  if (!t || t.ceoTaskId !== event.params.id) return;
+  const pos = typeof after.queuePos === "number" ? after.queuePos : null;
+  await ref.update({
+    deployQueue: pos ? { pos, reason: String(after.queueReason ?? ""), running: after.status === "deploying" && after.deployCurrent !== false } : FieldValue.delete(),
+  });
+});
+
 // ── Callables ────────────────────────────────────────────────────────
 
 export const raiseTicket = callable<{

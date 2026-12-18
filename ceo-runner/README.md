@@ -49,6 +49,7 @@ Suruvaticha seed `projects.json` (12 repos): `npm run seed-projects` (badal kela
 | Preview | Badallele rules / indexes `firebase deploy --dry-run` ne compile (check fail = preview nahi). Mag te **test** database la (`firebase.test.json`) — preview link cha `/test/` navin rules var chalto. Live database la hat nahi. |
 | Preview | Sarvi "Manual steps" chi yadi banavto (`manualSteps`: one-time setup, migration, secrets, release order). |
 | Deploy approved | Yadi asel tar dialog madhe dakhavto; CEO ne confirm kelyashivay batch suru hot nahi (`ceoConfirmSteps`). |
+| Deploy queue | Approved tickets cha project-wise kram (`queuePos` 1..N, `queueReason`; Core `deployQueue.ts`). "Deploy approved" ekada ekach ticket deploy karto, kramane: latest main fetch → `ceo/<task>` rebase → checks → push → backend deploy. Conflict (file naave) kinva failing check = Hold, pudhcha number. Job chalu asatana navin button dabta yet nahi (`ceoDeployBusy`); owner kram badalu shakto (`ceoQueueMove`). |
 | Deploy | Functions + indexes lagech. Rules (`firestore:rules`, `storage`) **thambtat** (`heldDeploy`) — rules badalle, adhichech rules thamble ahet, kinva live rules ani branch vegle asle (hatane badal = drift). Web live pending hote. |
 | Web live | Ekach job madhe: indexes → thamblele rules → website. Rules fail tar website pan nahi. |
 
