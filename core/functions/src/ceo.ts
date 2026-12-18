@@ -11,6 +11,7 @@ import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
+import { moveInQueue } from "./deployQueue.js";
 import { pushTo } from "./push.js";
 import { callable, db, fail, FieldValue, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
 
@@ -753,10 +754,18 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
   await requireKey();
+  // One deploy at a time per project: while any ticket of the queue is deploying, the next one waits.
+  const running = await db.collection("ceoTasks").where("status", "==", "deploying").get();
+  if (running.docs.some((d) => d.get("projectId") === pid)) fail("failed-precondition", "ceoDeployBusy");
   const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
+  // Queue order = the number shown to the owner (`queueRank`); tickets without one yet go by approval time.
   const mine = snap.docs
     .filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true)
-    .sort((a, b) => (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0));
+    .sort(
+      (a, b) =>
+        (typeof a.get("queueRank") === "number" ? a.get("queueRank") : Infinity) - (typeof b.get("queueRank") === "number" ? b.get("queueRank") : Infinity) ||
+        (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0),
+    );
   if (!mine.length) fail("failed-precondition", "ceoBadAction");
   // DEV-000168: Sarvi lists manual steps at preview (one-time setup, migrations, rules + website order…). The batch
   // starts only after the CEO saw that list and confirmed it — a missed step (DEV-000167's Master setup) broke access.
@@ -772,6 +781,8 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
       const isLead = d.id === lead.id;
       tx.update(d.ref, {
         status: "deploying",
+        // Only the first ticket deploys now; the rest wait their turn (the runner moves this flag on).
+        deployCurrent: isLead,
         progress: null,
         stopRequested: false,
         updatedAt: now(),
@@ -800,6 +811,15 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   }
   return { ok: true, count: ids.length };
 }, [GITHUB_TOKEN]);
+
+/** The owner moves a waiting ticket in the deploy queue (position `to`, 1-based). Sarvi's own order stays the default. */
+export const ceoQueueMove = callable<{ taskId?: string; to?: number }>(async (req) => {
+  const by = await requireSuper(req);
+  const id = typeof req.data.taskId === "string" ? req.data.taskId : "";
+  await requireCeoTask(by, id);
+  await moveInQueue(id, Number(req.data.to), by.me.name);
+  return { ok: true };
+});
 
 /**
  * Ticket cha project → CEO project. Adhi `ticketProjectId` (id vegla asel tar, udaharan garage-guru →

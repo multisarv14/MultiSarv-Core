@@ -19,7 +19,7 @@ import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
+import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
@@ -664,120 +664,112 @@ async function approve(ctx: Ctx) {
 // ── "Deploy approved (N)" — one batch per project ────────────────────
 
 /**
- * The CEO pressed "Deploy approved" for a project. This one job hosts the whole batch (`pending.batch` = task ids in
- * approval order; this task is the first of them):
- *   latest production branch → merge each `ceo/<task>` in order → checks once → push once → backend deploy once.
- * A task that conflicts or breaks the checks goes to Hold (status `failed`, reason in its thread) and the rest still ship.
- * Every merged task becomes `deployed` — the ticket closes by itself (onCeoTaskTicket). Web live / APK stay manual.
- * Claude is not used here, so the usage limit cannot interrupt it.
+ * The CEO pressed "Deploy approved" for a project. This one job hosts the whole queue (`pending.batch` = task ids in
+ * queue order; this task is the first of them) and deploys the tickets ONE AT A TIME, in the order shown to the owner:
+ *   fetch latest production branch → rebase `ceo/<task>` on it → checks → push → backend deploy → next ticket.
+ * A ticket that conflicts (file names in the reason) or breaks the checks goes to Hold and the queue moves on to the
+ * next number. The order is read again before each ticket, so the owner can move waiting tickets while this runs.
+ * Every deployed task becomes `deployed` — the ticket closes by itself (onCeoTaskTicket). Web live / APK stay manual.
+ * Claude is not used here, so the usage limit cannot interrupt it. Nothing runs unless the CEO pressed the button.
  */
 async function deployApproved(ctx: Ctx) {
   const p = ctx.project();
-  const ids = ctx.task.pending?.batch?.length ? ctx.task.pending.batch : [ctx.id];
   const ref = (id: string) => db.collection("ceoTasks").doc(id);
+  let waiting: string[] = ctx.task.pending?.batch?.length ? [...ctx.task.pending.batch] : [ctx.id];
+  const total = waiting.length;
+  /** Tickets whose turn is over (deployed or Hold). */
   const settled = new Set<string>();
-  /** Task out of the batch → Hold. The reason is written first so the ticket comment can quote it. */
+  /** Task out of the queue → Hold. The reason is written first so the ticket comment can quote it. */
   const hold = async (id: string, why: string) => {
     ctx.log(`⏸ ${id}: ${why.split("\n")[0]}`);
-    await ref(id).collection("events").add({ role: "system", text: `✘ Not deployed — Hold. ${why}\nOther approved tickets in this batch were not affected. Comment on the ticket to fix and retry.`.slice(0, 4000), error: true, at: now() });
-    await ref(id).update({ status: "failed", pending: null, needsRunner: false, progress: null, approvedAt: null, updatedAt: now() });
+    await ref(id).collection("events").add({ role: "system", text: `✘ Not deployed — Hold. ${why}\nThe other tickets in the deploy queue were not affected. Comment on the ticket to fix and retry.`.slice(0, 4000), error: true, at: now() });
+    await ref(id).update({ status: "failed", pending: null, needsRunner: false, progress: null, approvedAt: null, deployCurrent: null, updatedAt: now() });
     settled.add(id);
   };
+  /** The queue order now: owner moves are read from Firestore; a ticket the owner took out of the queue is dropped. */
+  const reorder = async (ids: string[]) => {
+    const snaps = await Promise.all(ids.map((id) => ref(id).get()));
+    return snaps
+      .filter((s) => s.get("status") === "deploying")
+      .sort((a, b) => (typeof a.get("queueRank") === "number" ? a.get("queueRank") : Infinity) - (typeof b.get("queueRank") === "number" ? b.get("queueRank") : Infinity))
+      .map((s) => s.id);
+  };
+  const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
+  const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
   let pushed = false;
+  let current = "";
   try {
-    ctx.log(`⤵ ${p.remotes[0]}/${p.branch} pull · ${ids.length} approved`);
+    ctx.log(`⤵ ${p.remotes[0]}/${p.branch} pull · ${total} in the deploy queue`);
     const dir = await releaseWorktree(p, ctx.log);
-    const start = await headSha(dir);
-    const kept: { id: string; sha: string }[] = [];
+    let n = 0;
+    while ((waiting = await reorder(waiting.filter((i) => !settled.has(i)))).length) {
+      current = waiting.shift()!;
+      pushed = false;
+      n += 1;
+      const id = current;
+      // Only this ticket is "deploying now"; the others wait for their number.
+      await Promise.all([ref(id).update({ deployCurrent: true, updatedAt: now() }), ...waiting.map((w) => ref(w).update({ deployCurrent: false, updatedAt: now() }))]);
 
-    // 1. Merge in approval order. A conflict (with production or an earlier ticket of this batch) holds only that ticket.
-    for (const id of ids) {
-      ctx.log(`⤵ merge ${branchOf(id)}`);
-      const before = await headSha(dir);
-      const m = await mergeTaskBranch(p, dir, id);
-      if (!m.ok) {
-        const earlier = kept.length ? ` (production ${p.branch} or an earlier approved ticket of this batch)` : ` (production ${p.branch})`;
-        await hold(id, m.files.length ? `Merge conflict with${earlier} in: ${m.files.join(", ")}.` : `${m.reason}.`);
+      // 1. Latest production, then rebase this ticket's branch on it. A conflict holds only this ticket.
+      ctx.log(`⤵ #${n} ${id}: fetch ${p.branch}, rebase ${branchOf(id)}`);
+      const r = await rebaseTaskBranch(p, dir, id);
+      if (!r.ok) {
+        await hold(id, r.files.length ? `Rebase conflict with the latest ${p.branch} in: ${r.files.join(", ")}.` : `${r.reason}.`);
         continue;
       }
-      kept.push({ id, sha: await headSha(dir) });
-      if (kept.at(-1)!.sha === before) ctx.log(`• ${id}: nothing new to merge`);
-    }
+      const start = (await run(`git rev-parse ${p.remotes[0]}/${p.branch}`, dir)).trim();
 
-    // 2. Checks once. If they fail, find the ticket that breaks them by adding the tickets one at a time.
-    if (kept.length) {
+      // 2. Checks on the rebased code. Only a green ticket is deployed.
       const failed = await runChecks(p, dir, ctx.log);
-      if (failed && kept.length === 1) {
-        await hold(kept[0].id, `Checks failed after merging:\n${failed}`);
-        kept.length = 0;
-      } else if (failed) {
-        ctx.log("⚠ checks failed — testing the tickets one by one");
-        const order = kept.splice(0);
-        await resetTo(dir, start);
-        for (const t of order) {
-          const m = await mergeTaskBranch(p, dir, t.id);
-          const mergeWhy = m.ok ? null : m.files.length ? `Merge conflict in: ${m.files.join(", ")}.` : `${m.reason}.`;
-          const bad = mergeWhy ?? (await runChecks(p, dir, ctx.log));
-          if (!bad) {
-            kept.push({ id: t.id, sha: await headSha(dir) });
-            continue;
-          }
-          await hold(t.id, mergeWhy ?? `Checks failed after merging:\n${bad}`);
-          await resetTo(dir, kept.at(-1)?.sha ?? start);
-        }
+      if (failed) {
+        await hold(id, `Checks failed after rebasing on the latest ${p.branch}:\n${failed}`);
+        continue;
       }
-    }
 
-    // 3. Push once, deploy the backend once.
-    const done = kept.filter((t) => !settled.has(t.id));
-    if (done.length) {
+      // 3. Push, then the backend deploy of this ticket.
       const odd = await privateEmails(p, dir);
       if (odd.length) ctx.log(`⚠ commits with a non-noreply email: ${odd.join(" | ")}`);
       const files = await changedFiles(p, dir);
       const plan = await rulesPlan(ctx, p, dir, files, start);
       ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
-      await pushAll(p, dir, ctx.id, ctx.log);
+      await pushAll(p, dir, id, ctx.log);
       pushed = true;
       const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
       const head = (await run("git rev-parse --short HEAD", dir)).trim();
-      const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
-      const isBackend = (f: string) => (p.deploy ?? []).some((d) => f.startsWith(d.when)) || f.startsWith("ceo-runner/") || f.startsWith(".github/") || f.endsWith(".md");
       ctx.stopLog();
-      for (const t of done) {
-        const own = await mergedFiles(dir, t.sha).catch(() => [] as string[]);
-        const cur = (await ref(t.id).get()).data() ?? {};
-        // Held rules make "Web live" pending for every ticket of the batch: rules and website go out together.
-        const webPending = cur.webPending === true || (!!p.web && (held.length > 0 || own.some((f) => !inMobile(f) && !isBackend(f))));
-        const apkPending = cur.apkPending === true || (!!p.mobile && own.some(inMobile));
-        await ref(t.id).collection("events").add({
-          role: "ceo",
-          text: [
-            `✔ Merged into ${p.branch} with ${done.length} approved ticket${done.length > 1 ? "s" : ""} (${head}).`,
-            ran.length ? `Backend deploy (once for the batch):\n${ran.map((r) => `• ${r}`).join("\n")}` : "No backend deploy was needed.",
-            held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((r) => `• ${r}`).join("\n")}` : "",
-            ...plan.notes.map((n) => `⚠ ${n}`),
-            "The ticket is closed. Web live / APK stay manual — one button per project.",
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
-          at: now(),
-        });
-        await ref(t.id).update({ status: "deployed", pending: null, needsRunner: false, progress: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, heldDeploy: held, updatedAt: now() });
-        settled.add(t.id);
-      }
+      const cur = (await ref(id).get()).data() ?? {};
+      // Held rules make "Web live" pending: rules and website go out together.
+      const webPending = cur.webPending === true || (!!p.web && (held.length > 0 || files.some((f) => !inMobile(f) && !isBackend(f))));
+      const apkPending = cur.apkPending === true || (!!p.mobile && files.some(inMobile));
+      await ref(id).collection("events").add({
+        role: "ceo",
+        text: [
+          `✔ Rebased on the latest ${p.branch} and merged (${head}) — deploy ${n} of ${total} in the queue.`,
+          ran.length ? `Backend deploy:\n${ran.map((x) => `• ${x}`).join("\n")}` : "No backend deploy was needed.",
+          held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((x) => `• ${x}`).join("\n")}` : "",
+          ...plan.notes.map((x) => `⚠ ${x}`),
+          "The ticket is closed. Web live / APK stay manual — one button per project.",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        at: now(),
+      });
+      await ref(id).update({ status: "deployed", pending: null, needsRunner: false, progress: null, deployCurrent: null, deployedCommit: head, deployedAt: now(), webPending, apkPending, heldDeploy: held, updatedAt: now() });
+      settled.add(id);
     }
   } catch (err) {
     // Unexpected error (git / push / backend deploy). Before the push nothing shipped → back to "approved" (press again).
-    // After the push the code is already on production → Hold with the reason.
+    // After the push the code is already on production → that ticket goes to Hold; the rest return to "approved".
     console.error(err);
     ctx.stopLog();
     const msg = err instanceof Error ? err.message : String(err);
-    for (const id of ids.filter((i) => !settled.has(i))) {
-      if (pushed) {
+    const rest = [current, ...waiting].filter((i) => i && !settled.has(i));
+    for (const id of rest) {
+      if (pushed && id === current) {
         await hold(id, `Merged and pushed to ${p.branch}, but the backend deploy failed:\n${msg}`);
       } else {
-        await ref(id).collection("events").add({ role: "system", text: `✘ Deploy approved failed — nothing was merged or deployed. The ticket is still approved; press "Deploy approved" again.\n${msg}`.slice(0, 4000), error: true, at: now() });
-        await ref(id).update({ status: "approved", pending: null, needsRunner: false, progress: null, updatedAt: now() });
+        await ref(id).collection("events").add({ role: "system", text: `✘ Deploy queue stopped — this ticket was not deployed. It is still approved and keeps its place; press "Deploy approved" again.\n${msg}`.slice(0, 4000), error: true, at: now() });
+        await ref(id).update({ status: "approved", pending: null, needsRunner: false, progress: null, deployCurrent: null, updatedAt: now() });
       }
     }
   }

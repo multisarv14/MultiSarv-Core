@@ -116,6 +116,11 @@ export interface CeoTask {
   manualSteps: string[];
   /** Rules deploy commands held back at "Deploy" — "Web live" publishes them with the website (DEV-000168). */
   heldDeploy: string[];
+  /** Deploy queue (approved / deploying): number in the project's current queue (1..N), Sarvi's one-line reason, and the ticket being deployed now. */
+  queuePos: number | null;
+  queueReason: string | null;
+  /** `deploying` and its turn has come (the others of the batch wait). */
+  deployCurrent: boolean;
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -172,6 +177,9 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   deployedAt: toDate(d.deployedAt),
   manualSteps: strList(d.manualSteps),
   heldDeploy: strList(d.heldDeploy),
+  queuePos: typeof d.queuePos === "number" ? d.queuePos : null,
+  queueReason: str(d.queueReason),
+  deployCurrent: d.deployCurrent === true,
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
@@ -408,7 +416,36 @@ export async function ceoFileUrl(path: string) {
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
-/** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
+/**
+ * Position of every task in its project's deploy queue: 1..N, no gaps. The running ticket is first, then the stored
+ * order (`queuePos`, written by the server from Sarvi's / the owner's order); a task without a number yet (approved
+ * before the queue existed) goes by its last update, oldest first. Same rule as the server (`deployQueue.ts`).
+ */
+export function queuePositions(tasks: CeoTask[]): Map<string, { pos: number; total: number }> {
+  const out = new Map<string, { pos: number; total: number }>();
+  const byProject = new Map<string, CeoTask[]>();
+  for (const t of tasks) {
+    if (t.kind !== "command" || !t.projectId || (t.status !== "approved" && t.status !== "deploying")) continue;
+    byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
+  }
+  for (const list of byProject.values()) {
+    list
+      .sort(
+        (a, b) =>
+          Number(b.status === "deploying" && b.deployCurrent) - Number(a.status === "deploying" && a.deployCurrent) ||
+          Number(b.status === "deploying") - Number(a.status === "deploying") ||
+          (a.queuePos ?? Infinity) - (b.queuePos ?? Infinity) ||
+          (a.updatedAt?.getTime() ?? 0) - (b.updatedAt?.getTime() ?? 0),
+      )
+      .forEach((t, i) => out.set(t.id, { pos: i + 1, total: list.length }));
+  }
+  return out;
+}
+
+/** The owner moves a waiting ticket to position `to` (1-based) in the project's deploy queue. */
+export const ceoQueueMove = (taskId: string, to: number) => callCore<{ ok: boolean }>("ceoQueueMove", { taskId, to });
+
+/** "Deploy approved (N)" — deploys the project's approved tasks one at a time, in queue order (rebase on latest main, check, push, backend deploy). */
 /** `confirmSteps`: the CEO saw and confirmed the batch's manual steps (required when any task has them). */
 export const ceoDeployApproved = (projectId: string, confirmSteps = false) =>
   callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId, ...(confirmSteps && { confirmSteps: true }) });

@@ -48,6 +48,7 @@ class AppError implements Exception {
 const _errors = {
   'signIn': 'Please sign in again.',
   'ceoConfirmSteps': 'This deploy has manual steps. Open Deploy approved on the web, read them and confirm.',
+  'ceoDeployBusy': 'A deploy is already running for this project. The next ticket waits until it is finished or on Hold.',
   'disabled': 'Your account is disabled. Contact the super admin.',
   'chatBadUser': 'Select an active Core user.',
   'chatTooLong': 'Message is too long (max 4000 characters).',

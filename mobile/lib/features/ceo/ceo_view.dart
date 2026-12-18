@@ -344,8 +344,12 @@ class _ChatListState extends State<_ChatList> {
     ),
   );
 
+  /// Deploy queue numbers (1..N per project), rebuilt on every build from the task list.
+  Map<String, ({int pos, int total})> _queue = const {};
+
   Widget _row(CeoTask x, String? bucket, {bool web = false, bool apk = false}) {
     final on = x.id == selected;
+    final q = _queue[x.id];
     // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
     final action = web || apk ? null : _rowAction(x, bucket);
     final color = _statusColor(x.status);
@@ -370,6 +374,7 @@ class _ChatListState extends State<_ChatList> {
                       Text.rich(
                         TextSpan(
                           children: [
+                            if (q != null) TextSpan(text: '#${q.pos}  ', style: const TextStyle(color: Wa.accent, fontWeight: FontWeight.w700)),
                             if (x.ticketId != null) TextSpan(text: '${x.ticketId}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)),
                             TextSpan(text: _shortTitle(x)),
                           ],
@@ -378,6 +383,13 @@ class _ChatListState extends State<_ChatList> {
                         overflow: TextOverflow.ellipsis,
                         style: Ty.title.copyWith(color: Wa.text(context)),
                       ),
+                      if (q != null)
+                        Text(
+                          '${x.status == 'deploying' ? (x.deployCurrent ? 'Deploying now' : 'Waiting in the deploy queue') : 'Deploy #${q.pos} of ${q.total}'}${(x.queueReason ?? '').isEmpty ? '' : ' · ${x.queueReason}'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Ty.caption.copyWith(color: muted),
+                        ),
                       const SizedBox(height: 2),
                       Text.rich(
                         TextSpan(
@@ -446,8 +458,8 @@ class _ChatListState extends State<_ChatList> {
         title: Text('Deploy approved ($n)'),
         content: SingleChildScrollView(
           child: Text(
-            '$name: Sarvi pulls the latest $branch, merges every approved ticket in approval order, runs the checks once, pushes once and deploys the backend if needed. '
-            'A ticket with a conflict or a failing check goes to Hold with the reason; the others still ship. Merged tickets close by themselves. Web live and APK stay separate buttons.'
+            '$name: Sarvi deploys the approved tickets one at a time, in queue order (#1 first). For each one it fetches the latest $branch, rebases the ticket on it, runs the checks, pushes and deploys the backend if needed. '
+            'A ticket with a conflict (file names shown) or a failing check goes to Hold and the queue moves on to the next number. Deployed tickets close by themselves. Web live and APK stay separate buttons.'
             '${steps.isEmpty ? '' : '\n\nManual steps for this deploy — do the "Before deploy" ones first:\n${steps.map((s) => '• $s').join('\n')}'}',
           ),
         ),
@@ -468,7 +480,8 @@ class _ChatListState extends State<_ChatList> {
     }
   }
 
-  Widget _projectBtn(String label, String key, VoidCallback onTap) => TextButton(
+  /// [onTap] null = disabled (e.g. a deploy is already running for the project).
+  Widget _projectBtn(String label, String key, VoidCallback? onTap) => TextButton(
     style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, Sp.touch)),
     onPressed: _releasing != null ? null : onTap,
     child: Text(_releasing == key ? '…' : label, style: Ty.small.copyWith(fontWeight: FontWeight.w700)),
@@ -485,6 +498,8 @@ class _ChatListState extends State<_ChatList> {
     return [
       for (final id in ids) ...() {
         final mine = items.where((r) => (r.task.projectId ?? _noProject) == id).toList();
+        if (key == 'ready') mine.sort((a, b) => (_queue[a.task.id]?.pos ?? 1 << 30).compareTo(_queue[b.task.id]?.pos ?? 1 << 30));
+        final deploying = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'deploying' && t.projectId == id) t].isNotEmpty;
         final name = _projectName(projects, id == _noProject ? null : id);
         final webTask = mine.where((r) => r.info.web).map((r) => r.task).firstOrNull;
         final apkTask = mine.where((r) => r.info.apk).map((r) => r.task).firstOrNull;
@@ -502,7 +517,7 @@ class _ChatListState extends State<_ChatList> {
                     style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)),
                   ),
                 ),
-                if (key == 'ready' && id != _noProject) _projectBtn('Deploy approved ($approved)', '$id:deploy', () => _deployApproved(id)),
+                if (key == 'ready' && id != _noProject) _projectBtn('Deploy approved ($approved)', '$id:deploy', deploying ? null : () => _deployApproved(id)),
                 if (webTask != null) _projectBtn('Web live', '$id:live', () => _release(webTask, 'live')),
                 if (apkTask != null) _projectBtn('APK', '$id:apk', () => _release(apkTask, 'apk')),
               ],
@@ -517,6 +532,7 @@ class _ChatListState extends State<_ChatList> {
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
+    _queue = CeoTask.queuePositions(all ?? const <CeoTask>[]);
     // ONE function decides what each tab lists for a project; tab counts and the list both use it, so a number
     // always equals the rows shown. RECENT keeps the last 5 per project (the same cap in the list and every count).
     List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(String tab, String project) {
@@ -1282,6 +1298,18 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
+  /// Deploy queue: move this approved ticket to position [to] (the server keeps it inside 1..N and after a running deploy).
+  Future<void> _moveInQueue(int to) async {
+    setState(() => _acting = 'queueMove');
+    try {
+      await widget.repo.queueMove(widget.task.id, to);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _acting = null);
+    }
+  }
+
   /// Review: put one file back to the live version (the runner only acts on files the task really changed).
   Future<void> _discardFile(String path) async {
     final ok = await showDialog<bool>(
@@ -1376,7 +1404,23 @@ class _TaskChatState extends State<_TaskChat> {
         ),
       ],
       if (!task.busy && task.status == 'approved')
-        Chip(avatar: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green), label: const Text('Approved — waiting for Deploy approved')),
+        Chip(
+          avatar: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green),
+          label: Text(task.queuePos == null ? 'Approved — waiting for Deploy approved' : 'Approved — Deploy #${task.queuePos}${(task.queueReason ?? '').isEmpty ? '' : ' · ${task.queueReason}'}'),
+        ),
+      // The owner can change the order: one step earlier / later in the project's deploy queue.
+      if (!task.busy && task.status == 'approved' && task.queuePos != null) ...[
+        OutlinedButton.icon(
+          onPressed: _acting != null || task.queuePos! <= 1 ? null : () => _moveInQueue(task.queuePos! - 1),
+          icon: const Icon(Icons.arrow_upward, size: 16),
+          label: const Text('Deploy earlier'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _acting != null ? null : () => _moveInQueue(task.queuePos! + 1),
+          icon: const Icon(Icons.arrow_downward, size: 16),
+          label: const Text('Deploy later'),
+        ),
+      ],
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
       if (!task.busy && task.status == 'failed' && _deployHold)

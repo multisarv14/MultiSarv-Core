@@ -182,6 +182,26 @@ export async function mergeTaskBranch(p: Project, dir: string, taskId: string): 
   return { ok: false, reason: files.length ? "Merge conflict" : `Merge failed:\n${tail(r.out, 800)}`, files };
 }
 
+/**
+ * Deploy queue: put the worktree on the LATEST production branch (fetched now), then rebase the task branch
+ * `ceo/<task>` (from GitHub) on top of it. HEAD ends on the rebased tip = production + this ticket only, so the push is
+ * a plain fast-forward. Conflict → the rebase is aborted, HEAD is back on production, and the conflicted files are
+ * returned. A missing branch is a normal failure for that one ticket.
+ */
+export async function rebaseTaskBranch(p: Project, dir: string, taskId: string): Promise<{ ok: true } | { ok: false; reason: string; files: string[] }> {
+  await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, dir);
+  await run(`git checkout --detach -f ${q(base(p))} && git clean -fd`, dir);
+  const fetched = await sh(`git fetch ${q(p.remotes[0])} ${q(branchOf(taskId))}`, dir);
+  if (fetched.code !== 0) return { ok: false, reason: `Branch ${branchOf(taskId)} was not found on GitHub (${tail(fetched.out, 300)})`, files: [] };
+  await run("git checkout --detach -f FETCH_HEAD", dir);
+  const r = await sh(`git -c user.name='Sarvi' -c user.email=${q(SARVI_EMAIL)} rebase ${q(base(p))}`, dir);
+  if (r.code === 0) return { ok: true };
+  const files = (await sh("git diff --name-only --diff-filter=U", dir)).out.split("\n").filter(Boolean);
+  await sh("git rebase --abort", dir);
+  await run(`git checkout --detach -f ${q(base(p))} && git clean -fd`, dir);
+  return { ok: false, reason: files.length ? "Rebase conflict" : `Rebase failed:\n${tail(r.out, 800)}`, files };
+}
+
 /** Files a merge commit brought in (compared with its first parent). */
 export const mergedFiles = async (dir: string, sha: string) => (await run(`git diff --name-only ${q(`${sha}^1`)} ${q(sha)}`, dir)).split("\n").filter(Boolean);
 
