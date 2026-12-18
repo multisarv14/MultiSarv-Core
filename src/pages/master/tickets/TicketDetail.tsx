@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CircleDot,
   Pencil,
+  Trash2,
   PlusCircle,
   RotateCcw,
   Send,
@@ -21,6 +22,8 @@ import { toast } from "sonner";
 
 import {
   addTicketComment,
+  discardTicketWork,
+  isSarviTicket,
   ticketFileUrl,
   uploadTicketFiles,
   TICKET_MAX_FILE,
@@ -266,7 +269,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const [progress, setProgress] = useState<number[] | null>(null);
   const [editing, setEditing] = useState(false);
   const [assigning, setAssigning] = useState(false);
-  const [confirm, setConfirm] = useState<"close" | "back" | null>(null);
+  const [confirm, setConfirm] = useState<"close" | "back" | "discard" | null>(null);
   const [moving, setMoving] = useState(false);
   const [tab, setTab] = useState<"details" | "discussion">("details");
   const [atBottom, setAtBottom] = useState(true);
@@ -327,6 +330,21 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       if (note) await addTicketComment(tk.id, `Test note: ${note}`);
       await setTicketStatus(tk.id, status);
       toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(status) }));
+      if (status === "hold" && isSarviTicket(tk)) toast.info(t("tickets.holdKept"));
+      setConfirm(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const discard = async () => {
+    if (!tk) return;
+    setMoving(true);
+    try {
+      await discardTicketWork(tk.id);
+      toast.success(t("tickets.d.discardTitle", { id: tk.id }));
       setConfirm(null);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -377,6 +395,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const canMove = perms.status;
   const canClose = canMove && tk.status === "uat";
   const canSendBack = canClose;
+  // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (UAT or Hold).
+  const canDiscard = canMove && isSarviTicket(tk) && (tk.status === "uat" || tk.status === "hold");
   const latestId = comments?.filter((c) => c.type === "comment").at(-1)?.id;
 
   return (
@@ -471,6 +491,11 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               {canSendBack && (
                 <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
                   {t("tickets.d.sendBack")}
+                </Button>
+              )}
+              {canDiscard && (
+                <Button icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm("discard")}>
+                  {t("tickets.d.discard")}
                 </Button>
               )}
               {canClose && (
@@ -664,6 +689,16 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
         title={t("tickets.d.closeTitle", { id: tk.id })}
         description={t("tickets.d.closeBody")}
         confirmLabel={t("tickets.d.close")}
+      />
+      <ConfirmDialog
+        open={confirm === "discard"}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => discard()}
+        loading={moving}
+        tone="danger"
+        title={t("tickets.d.discardTitle", { id: tk.id })}
+        description={t("tickets.d.discardBody")}
+        confirmLabel={t("tickets.d.discard")}
       />
       <ConfirmDialog
         open={confirm === "back"}

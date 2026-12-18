@@ -72,10 +72,16 @@ export const ceoMsgs = defineMessages({
   "ceo.retryDeploy": { en: "Retry deploy", hi: "Retry deploy", mr: "Retry deploy", gu: "Retry deploy" },
   "ceo.reject": { en: "Discard", hi: "रद्द करें", mr: "रद्द करा", gu: "રદ કરો" },
   "ceo.rejectBody": {
-    en: "The branch and all its changes will be deleted. Nothing is deployed.",
-    hi: "ब्रांच और उसके सारे बदलाव हटेंगे। कुछ भी डिप्लॉय नहीं होगा।",
-    mr: "ब्रांच आणि त्यातले सगळे बदल काढले जातील. काहीही डिप्लॉय होणार नाही.",
-    gu: "બ્રાન્ચ અને તેના બધા ફેરફાર કાઢી નખાશે. કંઈ ડિપ્લૉય નહીં થાય.",
+    en: "This deletes Sarvi's branch and all its changes. It cannot be undone. Nothing is deployed.",
+    hi: "ब्रांच और उसके सारे बदलाव हटेंगे। इसे वापस नहीं किया जा सकता। कुछ भी डिप्लॉय नहीं होगा।",
+    mr: "ब्रांच आणि त्यातले सगळे बदल काढले जातील. हे परत करता येणार नाही. काहीही डिप्लॉय होणार नाही.",
+    gu: "બ્રાન્ચ અને તેના બધા ફેરફાર કાઢી નખાશે. આ પાછું લઈ શકાશે નહીં. કંઈ ડિપ્લૉય નહીં થાય.",
+  },
+  "core.err.ceoConfirmDiscard": {
+    en: "Confirm the discard first. It deletes Sarvi's branch and cannot be undone.",
+    hi: "Confirm the discard first. It deletes Sarvi's branch and cannot be undone.",
+    mr: "Confirm the discard first. It deletes Sarvi's branch and cannot be undone.",
+    gu: "Confirm the discard first. It deletes Sarvi's branch and cannot be undone.",
   },
   "ceo.live": { en: "Make web live", hi: "वेब लाइव करें", mr: "वेब लाइव्ह करा", gu: "વેબ લાઇવ કરો" },
   "ceo.liveBody": {

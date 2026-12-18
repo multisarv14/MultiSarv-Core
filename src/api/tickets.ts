@@ -245,6 +245,10 @@ export const raiseTicket = (kind: TicketKind, input: TicketInput & { assignee?: 
 export const updateTicket = (id: string, input: TicketInput) => andBump(callCore("updateTicket", { id, ...input }));
 export const assignTicket = (id: string, assignee: string | null) => andBump(callCore("assignTicket", { id, assignee }));
 export const setTicketStatus = (id: string, status: TicketStatus) => andBump(callCore("setTicketStatus", { id, status }));
+/** Discard = delete Sarvi's branch (cannot be undone). Hold / reassign never do this. The server needs `confirm: true`. */
+export const discardTicketWork = (id: string) => andBump(callCore("discardTicketWork", { id, confirm: true }));
+/** True for a ticket assigned to Sarvi (the CEO agent). */
+export const isSarviTicket = (t: { assignedTo: { uid: string } | null }) => t.assignedTo?.uid === "ceo-agent";
 /** `status` = assignee cha comment ticket Open → In Process kela tar. */
 export const addTicketComment = (id: string, text: string, mentions: string[] = [], files: TicketFile[] = []) =>
   andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions, ...(files.length && { files }) }));

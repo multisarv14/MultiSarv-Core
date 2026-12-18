@@ -1387,7 +1387,7 @@ class _TaskChatState extends State<_TaskChat> {
         TextButton.icon(
           onPressed: _acting != null
               ? null
-              : () => _confirm('reject', 'Discard', 'The branch and all its changes will be deleted. Nothing is deployed.', danger: true),
+              : () => _confirm('reject', 'Discard', "This deletes Sarvi's branch and all its changes. It cannot be undone. Nothing is deployed.", danger: true),
           icon: const Icon(Icons.delete_outline, size: 16),
           label: const Text('Discard'),
         ),

@@ -9,8 +9,9 @@ import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ALLOWED, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
+import { ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
+import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, str, type AdminDoc } from "./shared.js";
 
@@ -428,14 +429,36 @@ export async function mirrorToTicket(taskId: string, by: Person, text: string) {
   await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
 }
 
-/** Hold / dusryala assign — preview kinva adaklela kaam radd (branch kadhto). Kaam chalu asel tar thamba. */
-async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, why: "hold" | "reassign") {
+/**
+ * Hold / reassign only PAUSE (DEV-000185). The Sarvi task, its branch, preview and APK always stay; a run that is
+ * still going is stopped safely (work so far stays on the branch). Deleting the work is `discardTicketWork` only.
+ */
+async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
   const task = await ceoTaskOf(t);
-  if (!task) return;
-  if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
-  if (!ALLOWED.reject.includes(task.status as never)) return;
+  const plan = holdPlan(task);
+  if (!task || plan === "none") return;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
-  await taskAction(task.id, "reject", null, null, `${me.name} (ticket ${why})`);
+  if (plan === "busy") fail("failed-precondition", "ceoBusy");
+  await requestStop(task.id, me.name).catch(() => fail("failed-precondition", "ceoBusy"));
+}
+
+/** Hold → In Process: continue the same task and branch (previous work kept); a new task only when the old one ended. */
+async function resumeCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, by: Person): Promise<boolean> {
+  const task = await ceoTaskOf(t);
+  const plan = resumePlan(task);
+  if (plan === "none") return false;
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  if (!task || plan === "new") return newCeoAllowed(me);
+  if (plan === "busy") fail("failed-precondition", "ceoBusy");
+  await requireKey();
+  await taskAction(task!.id, "changes", "Continue the work on this ticket from where it was paused. Keep the previous work on this branch.", null, by.name);
+  return false;
+}
+
+async function newCeoAllowed(me: AdminDoc) {
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  await requireKey();
+  return true;
 }
 
 /**
@@ -454,13 +477,22 @@ async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Prom
   return true;
 }
 
-/** Hold → In Process — task radd / fail zala asel tar navin task (status badlalyavar `startCeo`). */
-async function needsNewCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
-  if (!ceoEnded(await ceoTaskOf(t))) return false;
+/**
+ * Discard = the only way to delete Sarvi's work (branch, preview). Reuses the task's `reject` action and runs only
+ * when the owner confirmed (`confirm: true`); the web / mobile dialogs say the branch is deleted and it cannot be undone.
+ */
+export const discardTicketWork = callable<{ id?: string; confirm?: boolean }>(async (req) => {
+  const { ref, data, me, by } = await ticketFor(req, req.data.id, "status");
+  const task = await ceoTaskOf(data);
+  const plan = discardPlan(task, req.data.confirm === true);
+  if (!task || plan === "none") fail("failed-precondition", "ceoBadAction");
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
-  await requireKey();
-  return true;
-}
+  if (plan === "busy") fail("failed-precondition", "ceoBusy");
+  if (plan === "needsConfirm") fail("failed-precondition", "ceoConfirmDiscard");
+  await taskAction(task!.id, "reject", null, null, `${me.name} (discard)`);
+  await log(ref, by, { type: "comment", text: "Discarded Sarvi's work (its branch was deleted)." });
+  return { ok: true };
+}, [GITHUB_TOKEN]);
 
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
@@ -592,7 +624,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         last("ceo").slice(0, 3000),
         // DEV-000179: Sarvi already tested the preview — the report is in `last("ceo")`; ask for the approval.
         after.uatReport ? "Testing done, please approve." : "",
-        'Open the preview, then: comment what to change (Sarvi replies here) · move to Closed to approve · Hold to discard.',
+        'Open the preview, then: comment what to change (Sarvi replies here) · move to Closed to approve · Hold to pause (work is kept) · Discard to delete the work.',
         link,
       ]
         .filter(Boolean)
@@ -846,8 +878,8 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
     if (data.status === "closed") fail("failed-precondition", "badStatusMove");
     await requireKey();
   }
-  // CEO kadun kadhla — tyacha preview / adaklela kaam radd (kaam chalu asel tar adhi sampu dya).
-  if (prev === CEO_UID) await stopCeo(data, me, "reassign");
+  // CEO kadun kadhla — kaam thambto, pan branch / preview tasach rahato (delete = Discard only).
+  if (prev === CEO_UID) await stopCeo(data, me);
   await ref.update({ assignedTo: next, updatedBy: by, updatedAt: now() });
   const before = data.assignedTo as Person | null;
   await log(ref, by, { type: "assign", from: before?.name, to: next?.name });
@@ -877,7 +909,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
 export const setTicketStatus = callable<{ id?: string; status?: string }>(async (req) => {
   const { ref, by, me, data } = await ticketFor(req, req.data.id, "status");
   const to = req.data.status as Status;
-  // CEO cha ticket: Closed = deploy, Hold = radd, Hold → In Process = punha suru.
+  // CEO cha ticket: Closed = deploy, Hold = pause (work kept), Hold → In Process = same branch var punha suru.
   let restart = false;
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && NEXT[data.status as Status]?.includes(to)) {
     if (to === "closed") {
@@ -885,8 +917,8 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
         await ceoSay(ref, `✔ Approved by ${me.name}. The ticket stays in UAT and closes by itself when "Deploy approved" merges it.`);
         return { ok: true, approved: true };
       }
-    } else if (to === "hold") await stopCeo(data, me, "hold");
-    else if (data.status === "hold") restart = await needsNewCeo(data, me);
+    } else if (to === "hold") await stopCeo(data, me);
+    else if (data.status === "hold") restart = await resumeCeo(data, me, by);
   }
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
@@ -895,6 +927,9 @@ export const setTicketStatus = callable<{ id?: string; status?: string }>(async 
     return cur;
   });
   await log(ref, by, { type: "status", from, to });
+  if (to === "hold" && (data.assignedTo as Person | null)?.uid === CEO_UID && data.ceoTaskId) {
+    await ceoSay(ref, "⏸ On Hold — paused. Sarvi's work is kept (branch and preview stay). Move to In Process to continue, or use Discard to delete the work.");
+  }
   const headline =
     to === "closed" ? "Ticket Closed" : to === "hold" ? "Ticket On Hold" : from === "hold" ? "Ticket Resumed" : from === "uat" && to === "inProcess" ? "Ticket Reopened" : "Ticket Status Changed";
   await notifyTicket({
