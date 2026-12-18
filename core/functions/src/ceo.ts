@@ -104,6 +104,66 @@ export async function dispatchCloud(taskId: string, fresh: boolean) {
   fail("unavailable", "ceoCloudDispatch");
 }
 
+/**
+ * DEV-000178 — Claude usage reading (`ceoSettings/usage`). Root cause of the stale 99%: it was written ONLY by the
+ * runner while a task ran (`saveUsage` in ceo-runner/src/claude.ts). With no task running nothing wrote it, and after a
+ * limit reset nothing replaced the old numbers. Now a probe job (`.github/workflows/ceo-usage.yml`) refreshes it:
+ * by the scheduler below, and on demand from the Refresh button.
+ */
+const USAGE_STALE_MS = 25 * 60_000;
+const USAGE_PROBE_GRACE_MS = 5 * 60_000;
+
+async function dispatchUsageProbe(): Promise<boolean> {
+  const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-usage.yml/dispatches`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+    body: JSON.stringify({ ref: WORKFLOW_REF }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch((err) => {
+    console.error("ceo usage dispatch", err);
+    return null;
+  });
+  return !!res?.ok;
+}
+
+/** Start one probe unless one was started in the last 5 minutes. Returns false when the job could not be started. */
+async function startUsageProbe(): Promise<boolean> {
+  const ref = db.collection("ceoSettings").doc("usage");
+  const busy = await db.runTransaction(async (tx) => {
+    const d = await tx.get(ref);
+    const at = (d.get("refreshRequestedAt")?.toMillis?.() as number | undefined) ?? 0;
+    if (d.get("refreshing") === true && Date.now() - at < USAGE_PROBE_GRACE_MS) return true;
+    tx.set(ref, { refreshing: true, refreshRequestedAt: now(), probeError: null }, { merge: true });
+    return false;
+  });
+  if (busy) return true;
+  const ok = await dispatchUsageProbe();
+  if (!ok) await ref.set({ refreshing: false, probeAt: now(), probeError: "The usage job could not be started (GitHub dispatch failed)." }, { merge: true });
+  return ok;
+}
+
+/** Refresh button (web + mobile): fetch the current Claude reading now. */
+export const ceoUsageRefresh = callable(async (req) => {
+  await requireSuper(req);
+  await requireKey();
+  if (!(await startUsageProbe())) fail("unavailable", "ceoCloudDispatch");
+  return { started: true };
+}, [GITHUB_TOKEN]);
+
+/** Regular refresh: every 15 minutes, only when the reading is older than 25 min or a window reset after it was read. */
+export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60, secrets: [GITHUB_TOKEN] }, async () => {
+  if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) return;
+  const d = await db.collection("ceoSettings").doc("usage").get();
+  const updated = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
+  // A probe ran a moment ago (even if it got nothing) — do not start another one every tick.
+  if (Date.now() - ((d.get("probeAt")?.toMillis?.() as number | undefined) ?? 0) < 14 * 60_000) return;
+  const passed = ["fiveHour", "sevenDay"].some((k) => {
+    const r = (d.get(`${k}.resetsAt`)?.toMillis?.() as number | undefined) ?? 0;
+    return r > 0 && r < Date.now(); // a finished window is still shown — read again
+  });
+  if (Date.now() - updated > USAGE_STALE_MS || passed) await startUsageProbe();
+});
+
 const projectId = (v: unknown) =>
   typeof v === "string" && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail("invalid-argument", "ceoBadProject");
 

@@ -16,6 +16,7 @@ import {
   Monitor,
   MoreHorizontal,
   Paperclip,
+  RefreshCw,
   Rocket,
   Search,
   Send,
@@ -41,6 +42,7 @@ import {
   ceoDeployApproved,
   ceoFileUrl,
   fiveHourBlock,
+  refreshCeoUsage,
   usageOld,
   usagePct,
   usageStale,
@@ -176,7 +178,28 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
       </div>
     );
   };
-  if (!usage) return <p className="text-xs text-muted">{t("ceo.usage.notReported")}</p>;
+  const [asking, setAsking] = useState(false);
+  const busy = asking || !!usage?.refreshing;
+  // Refresh: the backend starts a probe job; the box updates by itself when the new reading is saved.
+  const refresh = () => {
+    setAsking(true);
+    refreshCeoUsage()
+      .catch((err) => toast.error(t("ceo.usage.refreshFailed", { why: errorMessage(err) })))
+      .finally(() => setAsking(false));
+  };
+  const refreshButton = (
+    <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-1 rounded px-1 text-[11px] font-medium text-fg disabled:opacity-60">
+      <RefreshCw size={11} className={busy ? "animate-spin" : undefined} />
+      {t(busy ? "ceo.usage.refreshing" : "ceo.usage.refresh")}
+    </button>
+  );
+  if (!usage)
+    return (
+      <div className="space-y-1 text-[11px] text-muted">
+        <p>{t("ceo.usage.notReported")}</p>
+        {refreshButton}
+      </div>
+    );
   const stale = usageStale(usage);
   return (
     <div className="space-y-1 text-[11px] text-muted">
@@ -198,6 +221,8 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
       ) : (
         <p>{t("ceo.usage.neverUpdated")}</p>
       )}
+      {usage.probeError && !usage.refreshing && <p className="text-red-600 dark:text-red-400">{usage.probeError}</p>}
+      {refreshButton}
       {(stale || detailed) && <p>{t("ceo.usage.staleNote")}</p>}
       {detailed && <p>{t("ceo.usage.separate")}</p>}
     </div>
