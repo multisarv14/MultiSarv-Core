@@ -1,15 +1,19 @@
-import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Ticket as TicketIcon } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Sparkles, Ticket as TicketIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { useCeoProjects, useCeoTasks } from "@/api/ceo";
-import { useRegOverview } from "@/api/registry";
+import { CEO_BUSY, useCeoLastError, useCeoProjects, useCeoTasks, useCeoUsage, type CeoTask } from "@/api/ceo";
+import { PROVIDER_LABEL, useRegOverview } from "@/api/registry";
 import type { Ticket } from "@/api/tickets";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
+import { UsageRows } from "./UsageRows";
+
+type Item = { key: string; text: ReactNode };
+
 /** One line of "What needs me today": icon, title, count, up to 3 items, link to the page that fixes it. */
-function Row({ icon, title, count, tone, loading, to, items, clear }: { icon: ReactNode; title: string; count: number; tone: Tone; loading?: boolean; to: string; items: { key: string; text: string }[]; clear: string }) {
+function Row({ icon, title, count, tone, loading, to, items, clear }: { icon: ReactNode; title: string; count: number; tone: Tone; loading?: boolean; to: string; items: Item[]; clear: string }) {
   return (
     <li>
       <Link to={to} className="group flex items-start gap-3 px-3 py-3 transition hover:bg-surface-2/60 sm:px-4">
@@ -39,6 +43,31 @@ function Row({ icon, title, count, tone, loading, to, items, clear }: { icon: Re
         <ChevronRight className="mt-1.5 size-4 shrink-0 text-muted transition group-hover:translate-x-0.5 group-hover:text-accent" />
       </Link>
     </li>
+  );
+}
+
+/** Ticket number + a short title from a Sarvi command ("Dev ticket DEV-000168: Safe deploy…" → DEV-000168 · Safe deploy…). Never the whole description. */
+export function taskLabel(task: Pick<CeoTask, "command" | "ticketId">): { number: string | null; title: string } {
+  const first = task.command.split("\n")[0].trim();
+  const m = first.match(/^Dev ticket\s+(DEV-\d+):\s*(.*)$/i);
+  const title = (m?.[2] ?? first).trim();
+  return { number: task.ticketId ?? m?.[1] ?? null, title: title.length > 60 ? `${title.slice(0, 57)}…` : title || "Untitled task" };
+}
+
+/** The short reason Sarvi wrote when it failed (first line, no "✘"), or what we know when it wrote none. */
+function ErrorLine({ task, projectName }: { task: CeoTask; projectName: string }) {
+  const reason = useCeoLastError(task.id);
+  const { number, title } = taskLabel(task);
+  const why =
+    task.status === "needsProject"
+      ? "Needs a project — pick one in Sarvi"
+      : reason === null
+        ? "…"
+        : ((reason.split("\n")[0] ?? "").replace(/^[✘✗x]\s*/i, "").trim().slice(0, 110) || "Failed — no reason recorded");
+  return (
+    <>
+      <span className="font-mono">{number ?? projectName}</span> · {title} — <span className="text-red-600 dark:text-red-400">{why}</span>
+    </>
   );
 }
 
@@ -72,7 +101,7 @@ function SarviRows() {
         loading={loading}
         to="/ceo"
         clear="No failed tasks"
-        items={errors.map((x) => ({ key: x.id, text: `${name(x.projectId)} · ${x.command}` }))}
+        items={errors.map((x) => ({ key: x.id, text: <ErrorLine task={x} projectName={name(x.projectId)} /> }))}
       />
       <Row
         icon={<Rocket className="size-4" />}
@@ -88,11 +117,47 @@ function SarviRows() {
   );
 }
 
-/** Registry sync errors (needs Project Registry "view"). */
+/** Sarvi right now: running or idle, the task in hand, and the Claude 5-hour / weekly usage with its last update time. */
+function SarviStatus() {
+  const tasks = useCeoTasks(200);
+  const usage = useCeoUsage();
+  const loading = tasks === undefined || tasks === null;
+  const busy = (tasks ?? []).filter((x) => CEO_BUSY.includes(x.status));
+  const waiting = (tasks ?? []).filter((x) => x.status === "waitingLimit");
+  const current = busy[0] ?? waiting[0];
+  const state = busy.length ? "Running" : waiting.length ? "Waiting for limit reset" : "Idle";
+  const tone: Tone = busy.length ? "green" : waiting.length ? "amber" : "neutral";
+  const label = current ? taskLabel(current) : null;
+  return (
+    <Link to="/ceo" className="group mb-6 block rounded-xl border border-border bg-surface/60 p-3 transition hover:bg-surface-2/60 sm:p-4">
+      <div className="flex items-center gap-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+          <Sparkles className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            Sarvi
+            {loading ? <Skeleton className="h-5 w-14" /> : <Badge tone={tone} dot>{state}</Badge>}
+          </span>
+          <span className="block truncate text-xs text-muted">
+            {loading ? "…" : label ? `Now: ${label.number ? `${label.number} · ` : ""}${label.title}${busy.length + waiting.length > 1 ? ` (+${busy.length + waiting.length - 1} more)` : ""}` : "No task running"}
+          </span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted transition group-hover:translate-x-0.5 group-hover:text-accent" />
+      </div>
+      <div className="mt-3 border-t border-border pt-2">
+        <UsageRows usage={usage ?? null} />
+      </div>
+    </Link>
+  );
+}
+
+/** Registry sync errors (needs Project Registry "view"): names each integration that failed, with its error. */
 function SyncRow() {
   const { data, isLoading } = useRegOverview();
   const failed = data?.counts.failedSyncs ?? 0;
   const integ = data?.counts.integrationErrors ?? 0;
+  const broken = (data?.integrations ?? []).filter((i) => i.status === "error" || i.status === "permissionDenied" || !!i.lastError);
   return (
     <Row
       icon={<RefreshCw className="size-4" />}
@@ -103,8 +168,16 @@ function SyncRow() {
       to="/registry/integrations"
       clear="All integrations are syncing"
       items={[
-        ...(failed ? [{ key: "f", text: `${failed} failed ${failed === 1 ? "sync" : "syncs"} in the last 7 days` }] : []),
-        ...(integ ? [{ key: "i", text: `${integ} ${integ === 1 ? "integration needs" : "integrations need"} attention` }] : []),
+        ...broken.map((i) => ({
+          key: i.provider,
+          text: (
+            <>
+              <b className="font-semibold text-fg">{PROVIDER_LABEL[i.provider] ?? i.provider}</b>:{" "}
+              <span className="text-red-600 dark:text-red-400">{(i.lastError ?? (i.status === "permissionDenied" ? "Permission denied" : "Sync failed")).split("\n")[0].slice(0, 110)}</span> · Fix in Integrations
+            </>
+          ),
+        })),
+        ...(failed && !broken.length ? [{ key: "f", text: `${failed} failed ${failed === 1 ? "sync" : "syncs"} in the last 7 days · Fix in Integrations` }] : []),
       ]}
     />
   );
@@ -113,24 +186,27 @@ function SyncRow() {
 /** Home → "What needs me today". Each row only appears if the user may see that area. */
 export function WhatNeedsMe({ isSuper, canRegistry, uat, uatLoading }: { isSuper: boolean; canRegistry: boolean; uat: Ticket[] | null; uatLoading: boolean }) {
   return (
-    <section className="mb-6">
-      <h2 className="mb-2 text-sm font-semibold">What needs me today</h2>
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/60">
-        {isSuper && <SarviRows />}
-        {uat && (
-          <Row
-            icon={<TicketIcon className="size-4" />}
-            title="UAT tickets"
-            count={uat.length}
-            tone="blue"
-            loading={uatLoading}
-            to={uat[0] ? `/${uat[0].kind}-tickets/${uat[0].id}` : "/dev-tickets"}
-            clear="No tickets waiting for your check"
-            items={uat.map((x) => ({ key: x.id, text: `#${x.number} · ${x.title}` }))}
-          />
-        )}
-        {canRegistry && <SyncRow />}
-      </ul>
-    </section>
+    <>
+      {isSuper && <SarviStatus />}
+      <section className="mb-6">
+        <h2 className="mb-2 text-sm font-semibold">What needs me today</h2>
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/60">
+          {isSuper && <SarviRows />}
+          {uat && (
+            <Row
+              icon={<TicketIcon className="size-4" />}
+              title="UAT tickets"
+              count={uat.length}
+              tone="blue"
+              loading={uatLoading}
+              to={uat[0] ? `/${uat[0].kind}-tickets/${uat[0].id}` : "/dev-tickets"}
+              clear="No tickets waiting for your check"
+              items={uat.map((x) => ({ key: x.id, text: `#${x.number} · ${x.title}` }))}
+            />
+          )}
+          {canRegistry && <SyncRow />}
+        </ul>
+      </section>
+    </>
   );
 }

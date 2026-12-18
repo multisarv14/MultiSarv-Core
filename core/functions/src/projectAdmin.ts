@@ -229,3 +229,22 @@ export const removeProject = callable<{ id?: string }>(async (req) => {
   await audit(by, "projectRemove", { uid: id, email: String(data.name) });
   return { ok: true };
 });
+
+/**
+ * Data fix (DEV-000176): a tagline that lost its first letter ("ndia's Real Estate B2B Business Network")
+ * gets the "I" back. `dryRun` (default true) only lists what would change — nothing is written until it is run with `dryRun: false`.
+ */
+export const fixProjectTaglines = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  const dry = req.data.dryRun !== false;
+  const snap = await db.collection("projects").get();
+  const changed: { id: string; from: string; to: string }[] = [];
+  for (const d of snap.docs) {
+    const from = d.get("tagline");
+    if (typeof from !== "string" || !from.startsWith("ndia's ")) continue;
+    const to = `I${from}`;
+    changed.push({ id: d.id, from, to });
+    if (!dry) await d.ref.update({ tagline: to, updatedAt: now() });
+  }
+  return { dryRun: dry, changed };
+});

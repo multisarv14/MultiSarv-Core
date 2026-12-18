@@ -14,6 +14,7 @@ import '../../data/project_repository.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 import '../tickets/ticket_detail_view.dart';
+import 'home_sections.dart';
 import '../tickets/tickets_view.dart';
 import '../../core/env.dart';
 
@@ -101,6 +102,29 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
     return list;
   }
 
+  /// One group of "My open tickets" (nothing when empty): small heading with the count, then up to 5 rows.
+  Widget _mineGroup(String title, List<Ticket> list) {
+    if (list.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.side, Sp.md, Sp.side, Sp.xs),
+          child: Text('${title.toUpperCase()} · ${list.length}', style: Ty.label.copyWith(color: Wa.muted(context))),
+        ),
+        for (final t in list.take(5))
+          TicketTile(
+            ticket: t,
+            project: _projectRefs[t.projectId]?.name,
+            projectRef: _projectRefs[t.projectId],
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: t.id))),
+          ),
+        if (list.length > 5)
+          Padding(padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.xs), child: Text('+${list.length - 5} more', style: Ty.caption.copyWith(color: Wa.muted(context)))),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -130,6 +154,10 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
               ),
             ),
           ),
+          if (_me.can(TicketKind.dev.module, 'view')) ...[
+            StatusCards(tickets: _tickets[TicketKind.dev]?.where((t) => t.status != TicketStatus.closed).toList()),
+            const SizedBox(height: Sp.md),
+          ],
           Padding(
             padding: Sp.pageH,
             child: IntrinsicHeight(
@@ -175,6 +203,8 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
             ),
             ),
           ),
+          if (_me.superAdmin) const SarviHomeCard(),
+          if (_me.can('projectRegistry', 'view')) const SyncErrorsCard(),
           if (_ticketError != null)
             ErrorCard(title: "Couldn't load tickets", message: _ticketError, onRetry: null)
           else if (_kinds.isNotEmpty && !_ticketsLoaded)
@@ -193,14 +223,10 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
             ),
             if (mine.isEmpty)
               const EmptyState(icon: Icons.celebration_rounded, title: 'Nothing assigned to you right now.')
-            else
-              for (final t in mine.take(5))
-                TicketTile(
-                  ticket: t,
-                  project: _projectRefs[t.projectId]?.name,
-                  projectRef: _projectRefs[t.projectId],
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: t.id))),
-                ),
+            else ...[
+              _mineGroup('Waiting for your testing', mine.where((t) => t.status == TicketStatus.uat).toList()),
+              _mineGroup('Other open tickets', mine.where((t) => t.status != TicketStatus.uat).toList()),
+            ],
           ],
         ],
       ),
