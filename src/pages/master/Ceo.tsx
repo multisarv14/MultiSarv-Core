@@ -305,13 +305,9 @@ function shortTitle(task: CeoTask, titles: Map<string, string>): string {
   return text.length > 70 ? `${text.slice(0, 67)}…` : text;
 }
 
+/** The top project filter always starts with no project selected (no saved or default project). */
 function loadFilters(): { project: string } {
-  try {
-    const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}");
-    return { project: typeof v.project === "string" ? v.project : "" };
-  } catch {
-    return { project: "" };
-  }
+  return { project: "" };
 }
 
 /**
@@ -1378,26 +1374,13 @@ function ChatList({
           <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
-            <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>{statusText(task.status, task.limitResetAt)}</span>
+            <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>
+              {statusText(task.status, task.limitResetAt)}
+              {act ? ` - ${t(act)}` : ""}
+            </span>
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>
-        <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
-          {act ? (
-            <button
-              type="button"
-              onClick={() => onSelect(task.id)}
-              className={cn(
-                "h-6 rounded-md px-2 text-[11px] font-semibold whitespace-nowrap transition",
-                bucket === "attention" ? "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20" : "bg-accent/10 text-accent hover:bg-accent/20",
-              )}
-            >
-              {t(act)}
-            </button>
-          ) : bucket === "waiting" ? (
-            <span className="text-[11px] whitespace-nowrap text-muted">{t("ceo.g.waitLimit")}</span>
-          ) : null}
-        </div>
       </li>
     );
   };

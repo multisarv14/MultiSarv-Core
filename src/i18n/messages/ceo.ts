@@ -284,7 +284,7 @@ export const ceoMsgs = defineMessages({
     mr: "Claude has not reported a reset time yet, so \"Start after reset\" is not possible. Start anyway or try later.",
     gu: "Claude has not reported a reset time yet, so \"Start after reset\" is not possible. Start anyway or try later.",
   },
-  "ceo.sec.needs": { en: "Needs you", hi: "Needs you", mr: "Needs you", gu: "Needs you" },
+  "ceo.sec.needs": { en: "Review", hi: "Review", mr: "Review", gu: "Review" },
   "ceo.sec.pending": { en: "Pending deploy", hi: "Pending deploy", mr: "Pending deploy", gu: "Pending deploy" },
   "ceo.sec.progress": { en: "In progress", hi: "In progress", mr: "In progress", gu: "In progress" },
   "ceo.sec.recent": { en: "Recent", hi: "Recent", mr: "Recent", gu: "Recent" },
@@ -369,7 +369,7 @@ export const ceoMsgs = defineMessages({
   "ceo.newChat": { en: "New chat", hi: "नई चैट", mr: "नवीन चॅट", gu: "નવી ચેટ" },
   // ── Chat list groups (UI in English) ──
   "ceo.f.searchProjects": { en: "Search projects", hi: "Search projects", mr: "Search projects", gu: "Search projects" },
-  "ceo.g.needs": { en: "Needs you", hi: "Needs you", mr: "Needs you", gu: "Needs you" },
+  "ceo.g.needs": { en: "Review", hi: "Review", mr: "Review", gu: "Review" },
   "ceo.g.working": { en: "Working", hi: "Working", mr: "Working", gu: "Working" },
   "ceo.g.done": { en: "Done", hi: "Done", mr: "Done", gu: "Done" },
   "ceo.g.discarded": { en: "Discarded", hi: "Discarded", mr: "Discarded", gu: "Discarded" },
