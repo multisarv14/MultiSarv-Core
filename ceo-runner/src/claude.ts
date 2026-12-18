@@ -76,16 +76,36 @@ interface RateLimitInfo {
 }
 
 /** Panel che "Claude usage" — `ceoSettings/usage`. Fakt Claude ne dilelya values; nasleli field lihit nahi. */
-async function saveUsage(i: RateLimitInfo) {
+async function saveUsage(i: RateLimitInfo): Promise<boolean> {
   // Fakt field *nave* ani limit type log hotat — kadhich values / tokens nahit.
   console.log(`ℹ rate_limit_event type=${String(i.rateLimitType)} fields=${Object.keys(i).sort().join(",")}`);
   const key = i.rateLimitType === "five_hour" ? "fiveHour" : i.rateLimitType === "seven_day" ? "sevenDay" : null;
-  if (!key) return;
+  if (!key) return false;
   const win: Record<string, unknown> = { seenAt: now(), fields: Object.keys(i).sort() };
   if (typeof i.utilization === "number") win.utilization = i.utilization;
   if (typeof i.resetsAt === "number") win.resetsAt = new Date(i.resetsAt * 1000);
   if (typeof i.status === "string") win.status = i.status;
-  await db.collection("ceoSettings").doc("usage").set({ [key]: win, updatedAt: now() }, { merge: true }).catch(() => {});
+  return db.collection("ceoSettings").doc("usage").set({ [key]: win, updatedAt: now() }, { merge: true }).then(() => true, () => false);
+}
+
+/**
+ * Usage probe (DEV-000178): one tiny Claude call with no tools, only to receive the `rate_limit_event` the stream
+ * carries. Run by the "CEO usage" workflow (scheduler / Refresh button), so the reading no longer depends on a
+ * task running. UNVERIFIED until a real run: whether Claude sends the event for every call and for both windows.
+ * Windows Claude did not report stay as they were (the panel marks them old once their reset time has passed).
+ */
+export async function probeUsage(): Promise<{ saved: number; code: number }> {
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", process.env.CEO_ROUTER_MODEL || "haiku", "--tools", ""];
+  const saves: Promise<boolean>[] = [];
+  const code = await spawnClaude(args, process.cwd(), "Reply with the single word: ok", (line) => {
+    try {
+      const ev = JSON.parse(line) as { type?: string; rate_limit_info?: RateLimitInfo };
+      if (ev.type === "rate_limit_event" && ev.rate_limit_info) saves.push(saveUsage(ev.rate_limit_info));
+    } catch {
+      /* not JSON */
+    }
+  });
+  return { saved: (await Promise.all(saves)).filter(Boolean).length, code };
 }
 
 export interface AgentResult {

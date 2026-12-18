@@ -428,7 +428,14 @@ export interface CeoUsage {
   fiveHour: CeoUsageWindow | null;
   sevenDay: CeoUsageWindow | null;
   updatedAt: Date | null;
+  /** A probe job was started (`ceoUsageRefresh` / scheduler) and has not finished. */
+  refreshing: boolean;
+  /** Why the last probe got no reading (null = fine). */
+  probeError: string | null;
 }
+
+/** Refresh button: ask the backend to read the current Claude limits now. */
+export const refreshCeoUsage = () => callCore("ceoUsageRefresh", {});
 
 const usageWindow = (v: unknown): CeoUsageWindow | null => {
   if (!v || typeof v !== "object") return null;
@@ -440,7 +447,7 @@ const usageWindow = (v: unknown): CeoUsageWindow | null => {
 export const usagePct = (w: CeoUsageWindow | null | undefined) => (w?.utilization != null ? Math.round(w.utilization * 100) : null);
 /** Normal under 70%, amber from 70%, red from 90%. */
 export const usageTone = (pct: number): "ok" | "amber" | "red" => (pct >= 90 ? "red" : pct >= 70 ? "amber" : "ok");
-/** The values only change when Sarvi runs; older than 30 minutes (or never saved) = stale. */
+/** The backend refreshes every 15 min; a reading older than 30 minutes (or never saved) = stale. */
 export const USAGE_STALE_MS = 30 * 60_000;
 export const usageStale = (u: CeoUsage | null | undefined) => !u?.updatedAt || Date.now() - u.updatedAt.getTime() > USAGE_STALE_MS;
 /** A reading whose reset time already passed belongs to a finished window. */
@@ -450,7 +457,8 @@ export const FIVE_HOUR_WARN_PCT = 95;
 export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {
   const w = u?.fiveHour;
   const pct = usagePct(w);
-  return w?.resetsAt && !usageOld(w) && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
+  // A stale reading (older than 30 min) never blocks or delays a task: Sarvi must not wait on an old number.
+  return w?.resetsAt && !usageOld(w) && !usageStale(u) && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
 }
 
 export const useCeoUsage = () =>
@@ -458,7 +466,15 @@ export const useCeoUsage = () =>
     (set) =>
       onSnapshot(doc(core().db, "ceoSettings", "usage"), (snap) => {
         const d = snap.data() ?? {};
-        set({ fiveHour: usageWindow(d.fiveHour), sevenDay: usageWindow(d.sevenDay), updatedAt: toDate(d.updatedAt) });
+        const asked = toDate(d.refreshRequestedAt);
+        set({
+          fiveHour: usageWindow(d.fiveHour),
+          sevenDay: usageWindow(d.sevenDay),
+          updatedAt: toDate(d.updatedAt),
+          // A job that never reported back (crash) stops counting as "refreshing" after 10 minutes.
+          refreshing: d.refreshing === true && !!asked && Date.now() - asked.getTime() < 10 * 60_000,
+          probeError: str(d.probeError) || null,
+        });
       }, showError),
     [],
   );

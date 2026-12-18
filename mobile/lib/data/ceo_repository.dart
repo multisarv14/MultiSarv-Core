@@ -281,28 +281,46 @@ class CeoUsageWindow {
 }
 
 class CeoUsage {
-  CeoUsage({this.fiveHour, this.sevenDay, this.updatedAt});
-  factory CeoUsage.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) => CeoUsage(
-    fiveHour: CeoUsageWindow.from(d.data()?['fiveHour']),
-    sevenDay: CeoUsageWindow.from(d.data()?['sevenDay']),
-    updatedAt: _when(d.data()?['updatedAt']),
-  );
+  CeoUsage({this.fiveHour, this.sevenDay, this.updatedAt, this.refreshing = false, this.probeError});
+  factory CeoUsage.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data();
+    final asked = _when(m?['refreshRequestedAt']);
+    final err = m?['probeError'];
+    return CeoUsage(
+      fiveHour: CeoUsageWindow.from(m?['fiveHour']),
+      sevenDay: CeoUsageWindow.from(m?['sevenDay']),
+      updatedAt: _when(m?['updatedAt']),
+      // A probe job that never reported back (crash) stops counting as "refreshing" after 10 minutes.
+      refreshing: m?['refreshing'] == true && asked != null && DateTime.now().difference(asked) < const Duration(minutes: 10),
+      probeError: err is String && err.isNotEmpty ? err : null,
+    );
+  }
   final CeoUsageWindow? fiveHour;
   final CeoUsageWindow? sevenDay;
   final DateTime? updatedAt;
 
-  /// Values only change when Sarvi runs: older than 30 minutes (or never saved) = stale.
+  /// A probe job was started (scheduler / Refresh) and has not finished.
+  final bool refreshing;
+
+  /// Why the last probe got no reading (null = fine).
+  final String? probeError;
+
+  /// The backend refreshes every 15 min: older than 30 minutes (or never saved) = stale.
   bool get stale => updatedAt == null || DateTime.now().difference(updatedAt!) > const Duration(minutes: 30);
 
   /// 5-hour window at 95% or more and not reset yet → its reset time (a new task must not start silently). Otherwise null.
   DateTime? get fiveHourBlock {
     final w = fiveHour;
     final p = w?.pct;
-    return w != null && w.resetsAt != null && !w.old && p != null && p >= 95 ? w.resetsAt : null;
+    // A stale reading never blocks or delays a task: Sarvi must not wait on an old number.
+    return w != null && w.resetsAt != null && !w.old && !stale && p != null && p >= 95 ? w.resetsAt : null;
   }
 }
 
 class CeoRepository {
+  /// Refresh button: ask the backend to read the current Claude limits now (the box updates when the reading is saved).
+  Future<void> refreshUsage() => callCore<Object?>('ceoUsageRefresh', {});
+
   Stream<CeoUsage> usage() => AppEnv.db.collection('ceoSettings').doc('usage').snapshots().map(CeoUsage.fromDoc);
 
   Stream<List<CeoChange>> changes(String taskId) => AppEnv.db

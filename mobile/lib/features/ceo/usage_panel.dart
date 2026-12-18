@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
 
@@ -17,6 +18,30 @@ class UsagePanel extends StatefulWidget {
 class _UsagePanelState extends State<UsagePanel> {
   /// The long notes are folded away; tap the title to read them.
   bool _notes = false;
+  bool _asking = false;
+
+  /// Refresh: the backend starts a probe job; the box updates by itself when the new reading is saved.
+  Future<void> _refresh() async {
+    setState(() => _asking = true);
+    try {
+      await CeoRepository().refreshUsage();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not refresh: ${errorText(e)}')));
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+  }
+
+  Widget _refreshButton(BuildContext context, bool busy) => Align(
+    alignment: Alignment.centerLeft,
+    child: TextButton.icon(
+      onPressed: busy ? null : _refresh,
+      icon: busy
+          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+          : const Icon(Icons.refresh, size: 16),
+      label: Text(busy ? 'Refreshing…' : 'Refresh', style: Ty.small),
+    ),
+  );
 
   static Color _tone(BuildContext context, int pct) => switch (CeoUsageWindow.tone(pct)) {
     'red' => Colors.red.shade600,
@@ -51,7 +76,7 @@ class _UsagePanelState extends State<UsagePanel> {
                     ),
                   ),
                 if (old)
-                  const TextSpan(text: ' · old reading — resets on next run')
+                  const TextSpan(text: ' · old reading — press Refresh')
                 else if (w?.resetsAt != null)
                   TextSpan(text: ' · resets ${istClockOrDay(w!.resetsAt)}'),
               ],
@@ -88,9 +113,10 @@ class _UsagePanelState extends State<UsagePanel> {
               ),
             ),
           ),
-          if (u == null)
-            Text('Not reported yet', style: muted)
-          else ...[
+          if (u == null) ...[
+            Text('Not reported yet', style: muted),
+            _refreshButton(context, _asking),
+          ] else ...[
             // Two short lines: 5-hour and weekly, each with its reset time.
             _row(context, '5-hour', u.fiveHour),
             const SizedBox(height: 2),
@@ -104,8 +130,10 @@ class _UsagePanelState extends State<UsagePanel> {
                   u.stale ? 'Stale · last updated ${istTime(u.updatedAt)}' : 'Last updated ${istTime(u.updatedAt)}',
                   style: u.stale ? muted.copyWith(color: Colors.amber.shade700, fontWeight: FontWeight.w500) : muted,
                 ),
-              if (u.stale) Text('Updates only when Sarvi runs. Your own Claude use is not included.', style: muted),
+              if (u.stale) Text('Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.', style: muted),
             ],
+            if (u.probeError != null && !u.refreshing) Text(u.probeError!, style: muted.copyWith(color: Colors.red.shade600)),
+            _refreshButton(context, _asking || u.refreshing),
             if (_notes) Text('5-hour and weekly are two separate limits. Whichever fills up first stops Sarvi.', style: muted),
           ],
         ],

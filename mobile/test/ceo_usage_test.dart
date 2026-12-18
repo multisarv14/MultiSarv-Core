@@ -19,11 +19,18 @@ void main() {
   });
 
   test('5-hour warning at 95% or more, only while the reset is in the future', () {
-    expect(CeoUsage(fiveHour: w(.94, const Duration(hours: 1))).fiveHourBlock, isNull);
-    expect(CeoUsage(fiveHour: w(.95, const Duration(hours: 1))).fiveHourBlock, isNotNull);
-    expect(CeoUsage(fiveHour: w(.99, const Duration(hours: -1))).fiveHourBlock, isNull); // old reading
-    expect(CeoUsage(fiveHour: CeoUsageWindow(utilization: .99)).fiveHourBlock, isNull); // no reset time
-    expect(CeoUsage(sevenDay: w(.99, const Duration(hours: 1))).fiveHourBlock, isNull); // weekly never blocks
+    final fresh = DateTime.now();
+    expect(CeoUsage(updatedAt: fresh, fiveHour: w(.94, const Duration(hours: 1))).fiveHourBlock, isNull);
+    expect(CeoUsage(updatedAt: fresh, fiveHour: w(.95, const Duration(hours: 1))).fiveHourBlock, isNotNull);
+    expect(CeoUsage(updatedAt: fresh, fiveHour: w(.99, const Duration(hours: -1))).fiveHourBlock, isNull); // old reading
+    expect(CeoUsage(updatedAt: fresh, fiveHour: CeoUsageWindow(utilization: .99)).fiveHourBlock, isNull); // no reset time
+    expect(CeoUsage(updatedAt: fresh, sevenDay: w(.99, const Duration(hours: 1))).fiveHourBlock, isNull); // weekly never blocks
+  });
+
+  test('a stale reading never blocks a task (DEV-000178)', () {
+    final old = DateTime.now().subtract(const Duration(hours: 2));
+    expect(CeoUsage(updatedAt: old, fiveHour: w(.99, const Duration(hours: 1))).fiveHourBlock, isNull);
+    expect(CeoUsage(fiveHour: w(.99, const Duration(hours: 1))).fiveHourBlock, isNull); // never saved
   });
 
   test('reset label: time today, weekday + date otherwise (IST)', () {
