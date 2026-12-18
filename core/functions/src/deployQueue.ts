@@ -6,8 +6,9 @@
  * counter). It is rewritten whenever the queue changes: a task joins (approve), leaves (deployed / Hold / rejected)
  * or the owner moves one. `queueRank` is the stored sort key, `queueReason` the one-line why.
  *
- * Sarvi's order (see `insertAt`): oldest first, a ticket that touches the same files as a waiting one goes right after
- * it, and risky ones (env / config / rules / workflows) stay last. The owner can override it with `ceoQueueMove`.
+ * Sarvi's order (see `arrange`) is the TECHNICAL order, never approval order: shared/types → backend → web/mobile UI →
+ * env / config / rules last; same-file tickets stay together. A newly approved ticket takes its technical place and the
+ * ones after it shift down by one; every ticket gets its own reason. The owner can override with `ceoQueueMove`.
  * Nothing here deploys anything.
  */
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
@@ -20,7 +21,6 @@ const inQueue = (status: unknown) => (QUEUE_STATUSES as readonly string[]).inclu
 
 /** Files that make a ticket risky: env / config / rules / CI / package files. Such tickets are deployed last. */
 const RISKY = /(^|\/)(\.env[^/]*|firebase\.json|\.firebaserc|package(-lock)?\.json|deploy\.sh|[^/]*\.(rules|env)|firestore\.indexes\.json|[^/]*config[^/]*\.(json|ts|js|cjs|mjs|ya?ml)|projects\.json)$|(^|\/)\.github\//i;
-const RISKY_WORDS = /\b(env|config(uration)?|secret|rules)\b/i;
 
 export const isRiskyFile = (f: string) => RISKY.test(f);
 
@@ -33,55 +33,98 @@ interface Item {
   risky: boolean;
   pos: number | null;
   reason: string;
+  manual: boolean;
 }
 
 const millis = (v: unknown) => (v as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
 
-/** Tasks of the project that are in the queue, in order: the running one(s) first, then by stored rank, then oldest approval. */
+/** Tasks of the project that are in the queue, in stored order. Files are back-filled from the task's changes when missing. */
 async function loadQueue(pid: string): Promise<Item[]> {
   const snap = await db.collection("ceoTasks").where("status", "in", [...QUEUE_STATUSES]).get();
-  return snap.docs
-    .filter((d) => d.get("projectId") === pid)
-    .map((d) => {
-      const files = ((d.get("queueFiles") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string");
-      return {
-        id: d.id,
-        status: String(d.get("status")),
-        rank: typeof d.get("queueRank") === "number" ? (d.get("queueRank") as number) : Infinity,
-        approvedAt: millis(d.get("approvedAt")),
-        files,
-        risky: d.get("queueRisky") === true,
-        pos: typeof d.get("queuePos") === "number" ? (d.get("queuePos") as number) : null,
-        reason: String(d.get("queueReason") ?? ""),
-      };
-    })
-    .sort((a, b) => Number(b.status === "deploying") - Number(a.status === "deploying") || a.rank - b.rank || a.approvedAt - b.approvedAt);
+  const items = await Promise.all(
+    snap.docs
+      .filter((d) => d.get("projectId") === pid)
+      .map(async (d): Promise<Item> => {
+        let files = ((d.get("queueFiles") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string");
+        if (!files.length) files = (await taskFiles(d.id)).slice(0, 60);
+        return {
+          id: d.id,
+          status: String(d.get("status")),
+          rank: typeof d.get("queueRank") === "number" ? (d.get("queueRank") as number) : Infinity,
+          approvedAt: millis(d.get("approvedAt")),
+          files,
+          // Risk comes from the files only (a title word such as "rules" must not push a UI ticket to the end).
+          risky: files.some(isRiskyFile),
+          pos: typeof d.get("queuePos") === "number" ? (d.get("queuePos") as number) : null,
+          reason: String(d.get("queueReason") ?? ""),
+          manual: d.get("queueManual") === true,
+        };
+      }),
+  );
+  return items.sort((a, b) => Number(b.status === "deploying") - Number(a.status === "deploying") || a.rank - b.rank || a.approvedAt - b.approvedAt);
 }
+
+/** Technical layer: 0 shared data / types (others build on it), 1 backend, 2 web / mobile UI, 3 env / config / rules (last). */
+function layerOf(it: Pick<Item, "files" | "risky">): number {
+  if (it.risky) return 3;
+  if (it.files.some((f) => /(^|\/)(types?|models?|shared)(\/|\.)/i.test(f))) return 0;
+  if (it.files.some((f) => f.startsWith("core/"))) return 1;
+  return 2;
+}
+const LAYER_WHY = [
+  (f: string) => `Shared data / types (${f}) — other tickets build on it, so it goes first.`,
+  (f: string) => `Backend change (${f}) — deployed before the web / mobile screens that call it.`,
+  (f: string) => `Web / mobile UI only (${f}) — no backend dependency, so it follows the backend tickets.`,
+  (f: string) => `Env / config / rules change (${f}) — deployed last, after the code that uses it.`,
+];
+
+type Arrangeable = Pick<Item, "id" | "status" | "files" | "risky" | "approvedAt" | "manual" | "reason">;
 
 /**
- * Where a newly approved ticket goes (0-based) and why:
- *  - risky → the very end;
- *  - shares a file with a waiting ticket → right after the last such ticket (so they deploy one after another);
- *  - otherwise → the end of the normal tickets (before the risky ones) = oldest first.
+ * The technical order of the whole queue (never approval order): the running ticket first; tickets the owner moved keep
+ * their place; the rest go by layer (shared → backend → UI → env / config), tickets that touch the same file stay
+ * together (right after the first one), and only inside the same layer the oldest approval goes first.
+ * Returns the order plus each ticket's own reason.
  */
-export function insertAt(list: Pick<Item, "files" | "risky">[], files: string[], risky: boolean): { index: number; reason: string } {
-  if (risky) return { index: list.length, reason: "Env / config / rules change — kept at the end so it is deployed last." };
-  const firstRisky = list.findIndex((x) => x.risky);
-  const end = firstRisky < 0 ? list.length : firstRisky;
-  for (let j = end - 1; j >= 0; j--) {
-    const shared = list[j].files.find((f) => files.includes(f));
-    if (shared) return { index: j + 1, reason: `Touches the same file as #${j + 1} (${shared}) — deployed right after it.` };
+export function arrange<T extends Arrangeable>(list: T[]): { ordered: T[]; reasons: Map<string, string> } {
+  const running = list.filter((x) => x.status === "deploying");
+  const rest = list.filter((x) => x.status !== "deploying");
+  const free = rest.filter((x) => !x.manual).sort((a, b) => layerOf(a) - layerOf(b) || a.approvedAt - b.approvedAt);
+  const grouped: T[] = [];
+  while (free.length) {
+    const group = [free.shift() as T];
+    for (let k = 0; k < free.length; ) {
+      if (layerOf(free[k]) === layerOf(group[0]) && group.some((g) => g.files.some((f) => free[k].files.includes(f)))) group.push(...free.splice(k, 1));
+      else k++;
+    }
+    grouped.push(...group);
   }
-  return { index: end, reason: list.length ? "Oldest first — joined at the end of the queue." : "First in the queue." };
+  const ordered: T[] = [...running];
+  let gi = 0;
+  for (const x of rest) ordered.push(x.manual ? x : grouped[gi++]);
+  const reasons = new Map<string, string>();
+  ordered.forEach((it, i) => {
+    if (it.status === "deploying") return void reasons.set(it.id, "Deploying now.");
+    if (it.manual) return void reasons.set(it.id, it.reason || `Moved by the owner to #${i + 1}.`);
+    const layer = layerOf(it);
+    for (let j = i - 1; j >= 0; j--) {
+      const shared = ordered[j].files.find((f) => it.files.includes(f));
+      if (shared && layerOf(ordered[j]) === layer) return void reasons.set(it.id, `Touches the same file as #${j + 1} (${shared}) — deployed right after it to avoid a merge conflict.`);
+    }
+    const f = layer === 3 ? it.files.find(isRiskyFile) : it.files[0];
+    const why = f ? LAYER_WHY[layer](f) : "No changed files recorded yet — placed by approval time.";
+    reasons.set(it.id, i === 0 ? `${why} First in the queue.` : why);
+  });
+  return { ordered, reasons };
 }
 
-/** Write `queueRank` / `queuePos` for the queue in `ordered` order (only the tasks whose numbers changed). */
-async function writeOrder(ordered: Item[], reasons: Map<string, string> = new Map()) {
+/** Write `queueRank` / `queuePos` / reason for the queue in `ordered` order (only what changed). */
+async function writeOrder(ordered: Item[], reasons: Map<string, string>) {
   await Promise.all(
     ordered.map((it, i) => {
-      const reason = reasons.get(it.id);
-      if (it.pos === i + 1 && it.rank === i + 1 && reason === undefined) return null;
-      return db.collection("ceoTasks").doc(it.id).update({ queueRank: i + 1, queuePos: i + 1, ...(reason !== undefined && { queueReason: reason }), updatedAt: now() });
+      const reason = reasons.get(it.id) ?? it.reason;
+      if (it.pos === i + 1 && it.rank === i + 1 && reason === it.reason) return null;
+      return db.collection("ceoTasks").doc(it.id).update({ queueRank: i + 1, queuePos: i + 1, queueReason: reason, queueFiles: it.files.slice(0, 60), queueRisky: it.risky, updatedAt: now() });
     }),
   );
 }
@@ -91,28 +134,17 @@ async function clearTask(id: string) {
   await db.collection("ceoTasks").doc(id).update({ queuePos: null, queueRank: null, queueReason: null, queueFiles: null, queueRisky: null, queueManual: null });
 }
 
-/**
- * Numbers 1..N again, in the stored order. Tasks that never got a rank (approved before the queue existed) are
- * ranked by approval time — oldest first.
- */
+/** Re-checks the whole queue order and writes numbers 1..N plus each ticket's own reason. Runs on every add / remove. */
 export async function renumberQueue(pid: string) {
-  const list = await loadQueue(pid);
-  const reasons = new Map<string, string>();
-  for (const it of list) if (!it.reason) reasons.set(it.id, "Oldest approved first.");
-  await writeOrder(list, reasons);
+  const { ordered, reasons } = arrange(await loadQueue(pid));
+  await writeOrder(ordered, reasons);
 }
 
-/** A task was just approved: put it in its place in the project's queue and renumber. */
-export async function enqueueTask(taskId: string, pid: string | null, files: string[], title: string) {
+/** A task was just approved: it takes its technical place in the project's queue; the tickets after it shift down by one. */
+export async function enqueueTask(taskId: string, pid: string | null, files: string[], _title?: string) {
   if (!pid) return;
-  const list = (await loadQueue(pid)).filter((x) => x.id !== taskId);
-  const risky = files.some(isRiskyFile) || RISKY_WORDS.test(title);
-  const at = insertAt(list, files, risky);
-  const me = await db.collection("ceoTasks").doc(taskId).get();
-  const mine: Item = { id: taskId, status: "approved", rank: 0, approvedAt: millis(me.get("approvedAt")), files, risky, pos: null, reason: "" };
-  await db.collection("ceoTasks").doc(taskId).update({ queueFiles: files.slice(0, 60), queueRisky: risky, queueManual: false });
-  const ordered = [...list.slice(0, at.index), mine, ...list.slice(at.index)];
-  await writeOrder(ordered, new Map([[taskId, at.reason]]));
+  await db.collection("ceoTasks").doc(taskId).update({ queueFiles: files.slice(0, 60), queueManual: false });
+  await renumberQueue(pid);
 }
 
 /** Files a task changed (from its `changes` rows) — used to find tickets that touch the same files. */
@@ -139,8 +171,8 @@ export async function moveInQueue(id: string, to: number, byName: string) {
   if (target === from) return;
   const [mine] = list.splice(from, 1);
   list.splice(target, 0, mine);
-  await writeOrder(list, new Map([[id, `Moved by ${byName} to #${target + 1}.`]]));
   await db.collection("ceoTasks").doc(id).update({ queueManual: true });
+  await writeOrder(list, new Map([[id, `Moved by ${byName} to #${target + 1}.`]]));
 }
 
 /**
@@ -160,7 +192,7 @@ export const onCeoTaskQueue = onDocumentUpdated("ceoTasks/{id}", async (event) =
     if (pid) await renumberQueue(pid);
     return;
   }
-  // Joined without `enqueueTask` (e.g. Hold → approved by retry): give it a place at the end.
+  // Joined without `enqueueTask` (e.g. Hold → approved by retry): give it its technical place.
   if (!was && is && typeof after.queuePos !== "number" && pid) await enqueueTask(event.params.id, pid, await taskFiles(event.params.id), String(after.command ?? ""));
 });
 
