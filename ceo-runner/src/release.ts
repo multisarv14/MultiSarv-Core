@@ -131,7 +131,8 @@ export async function webLive(p: Project, dir: string, log: Log) {
   await requireEnvFiles(p, dir, log);
   log("🚀 hosting deploy");
   await withHosting(p, dir, () => run(`firebase deploy --only ${q(web.only ? `hosting:${web.only}` : "hosting")} --project ${q(web.firebaseProject)}`, dir));
-  await checkLivePage(`https://${web.only ?? web.firebaseProject}.web.app`, log);
+  // The project's own live address (liveCheck) first: the default <project>.web.app can be a different, empty site (e.g. Core is on multisarv-admin).
+  await checkLivePage(p.liveCheck?.[0] ?? `https://${web.only ?? web.firebaseProject}.web.app`, log);
 }
 
 /**
