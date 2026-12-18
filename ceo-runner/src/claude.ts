@@ -253,13 +253,27 @@ export async function runAgent(opts: {
  * Ek prashna, JSON uttar. Default: tools nahit, swast model (project olkhne, shikne).
  * `read: true` — repo vachayla Read / Glob / Grep ani agent cha model (juna repo jodtana config).
  */
-export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean; meta?: { costUsd?: number } } = {}): Promise<T | null> {
+/** Filled by `askJson` when it returns null: was it the usage limit, and when Claude said it resets (never guessed). */
+export interface AskFailure {
+  limit?: boolean;
+  resetsAt?: Date | null;
+}
+
+export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean; meta?: { costUsd?: number }; failure?: AskFailure } = {}): Promise<T | null> {
   const model = opts.read ? MODEL : process.env.CEO_ROUTER_MODEL || "haiku";
   const tools = opts.read ? ["--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write"] : ["--tools", ""];
   const args = ["-p", "--output-format", "json", ...(model ? ["--model", model] : []), ...tools, "--json-schema", JSON.stringify(schema)];
   let out = "";
   const code = await spawnClaude(args, cwd, prompt, (l) => (out += l));
-  if (code !== 0) return null;
+  if (code !== 0) {
+    // Same text signal as the agent run (`limitFrom`) — unverified against a real limit hit.
+    if (opts.failure && LIMIT_TEXT.test(out)) {
+      opts.failure.limit = true;
+      const epoch = Number(/\|(\d{10})\b/.exec(out)?.[1]);
+      opts.failure.resetsAt = epoch ? new Date(epoch * 1000) : null;
+    }
+    return null;
+  }
   try {
     const j = JSON.parse(out);
     // Cost only if Claude reported it (field `total_cost_usd` — unverified until a real run logs it).

@@ -21,7 +21,7 @@ import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
-import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
+import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
@@ -29,7 +29,7 @@ import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { q, run, sh } from "./sh.ts";
 
-type Action = "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "discardFile";
+type Action = "learnRetry" | "pick" | "changes" | "approve" | "deployApproved" | "reject" | "apk" | "live" | "discardFile";
 
 interface Task {
   command: string;
@@ -49,6 +49,8 @@ interface Task {
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
   sessionId?: string;
+  /** A failed learn step waiting for its retry (`ceoRetryLearn`). `at` is a Firestore Timestamp when read back. */
+  learnRetry?: { outcome: "changes" | "approved" | "rejected"; at: unknown; tries: number } | null;
   /** Set by the scheduler (`ceoResumeWaiting`) when the Claude limit has reset — continue where it stopped. */
   resumeFromLimit?: boolean;
   /** How many times this task already waited for a limit reset. */
@@ -201,6 +203,7 @@ async function handle(ref: DocumentReference) {
 async function dispatch(ctx: Ctx) {
   const { task } = ctx;
   const action = task.pending?.action;
+  if (action === "learnRetry") return learnRetry(ctx);
   if (!action) {
     if (task.kind === "addProject") return addProject(ctx);
     if (task.kind === "newProject") return newProject(ctx);
@@ -323,7 +326,55 @@ async function route(ctx: Ctx): Promise<boolean> {
 /** Shikne kadhich kaam thambvat nahi. */
 async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
   ctx.log("🧠 feedback madhun shikat ahe");
-  await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e) => console.error("learn", e));
+  const failed = await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e): LearnFail => {
+    console.error("learn", e);
+    return { limit: false, retryAt: null };
+  });
+  if (failed) await scheduleLearnRetry(ctx, outcome, failed, 0);
+}
+
+/** Learning tries at most this many times in total (first try + retries). */
+const MAX_LEARN_TRIES = 4;
+
+/**
+ * Learning failed (Claude limit or no answer): tell the task chat and let the scheduler (`ceoRetryLearn`) run it again.
+ * After a limit: at the reset time Claude reported; without one, in 30 minutes (a retry costs nothing if still limited).
+ */
+async function scheduleLearnRetry(ctx: Ctx, outcome: "changes" | "approved" | "rejected", f: LearnFail, tries: number) {
+  const next = tries + 1;
+  if (next >= MAX_LEARN_TRIES) {
+    await ctx.ref.update({ learnRetry: null });
+    await ctx.say("system", `🧠 Sarvi could not learn from this task (${next} tries failed${f.limit ? ", Claude usage limit" : ""}). Nothing was saved from it.`, { error: true });
+    return;
+  }
+  const at = f.retryAt && f.retryAt.getTime() > Date.now() ? new Date(f.retryAt.getTime() + 60_000) : new Date(Date.now() + (f.limit ? 30 : 15) * 60_000);
+  await ctx.ref.update({ learnRetry: { outcome, at, tries: next } });
+  await ctx.say(
+    "system",
+    f.limit
+      ? `🧠 Claude usage limit reached, so Sarvi could not learn from this task yet. It will try again ${f.retryAt ? `after the reset (${istDateTime(at)})` : `around ${istDateTime(at)} (Claude did not report a reset time)`}.`
+      : `🧠 Sarvi could not learn from this task (Claude gave no answer). It will try again around ${istDateTime(at)}.`,
+  );
+}
+
+/** Scheduled retry of a failed learn step (`ceoRetryLearn`). Does not touch the task's status. */
+async function learnRetry(ctx: Ctx) {
+  const retry = ctx.task.learnRetry;
+  const outcome = ctx.task.pending?.text as "changes" | "approved" | "rejected";
+  const tries = retry?.tries ?? 1;
+  try {
+    const failed = await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e): LearnFail => {
+      console.error("learn retry", e);
+      return { limit: false, retryAt: null };
+    });
+    if (failed) await scheduleLearnRetry(ctx, outcome, failed, tries);
+    else {
+      await ctx.ref.update({ learnRetry: null });
+      await ctx.say("system", "🧠 Learning retry finished.");
+    }
+  } finally {
+    await ctx.ref.update({ pending: null, needsRunner: false });
+  }
 }
 
 /** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela, shiklele niyam. */
@@ -348,7 +399,7 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
 }
 
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
-  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonsFor(p.id)));
+  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonSetFor(p.id, `${ctx.task.command}\n${prompt}`)));
   ctx.log(`🤖 ${await claudeLabel()}`);
   const had = ctx.task.sessionId;
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.

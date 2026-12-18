@@ -539,9 +539,20 @@ export interface CeoLesson {
   /** `manual` = tumhi lihilela; nahitar konta task. */
   source: string | null;
   createdAt: Date | null;
+  /** Always in Sarvi's prompt; the tidy step never merges or removes it. */
+  pinned: boolean;
+  /** Set by the tidy step: not in the prompt any more, kept here so it can be shown and undone. */
+  removed: boolean;
+  removedReason: string | null;
+  /** The tidy pass (merge / remove) this lesson belongs to — used by "Undo". */
+  tidyBatch: string | null;
 }
 
 const toLesson = (d: { id: string; get: (f: string) => unknown }): CeoLesson => ({
+  pinned: d.get("pinned") === true,
+  removed: d.get("removed") === true,
+  removedReason: str(d.get("removedReason")),
+  tidyBatch: str(d.get("tidyBatch")),
   id: d.id,
   text: String(d.get("text") ?? ""),
   kind: d.get("kind") === "fact" || d.get("kind") === "rule" ? (d.get("kind") as CeoKind) : "lesson",
@@ -555,7 +566,7 @@ export const useCeoLessons = (projectId: string | null) =>
   useLive<CeoLesson[]>(
     (set) =>
       onSnapshot(
-        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(100)),
+        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(200)),
         (snap) => set(snap.docs.map(toLesson)),
         showError,
       ),
@@ -569,7 +580,10 @@ export const addCeoLesson =(projectId: string | null, text: string, kind: CeoKin
   callCore("ceoLesson", { action: "add", projectId, text, kind, topic });
 export const editCeoLesson = (projectId: string | null, id: string, text: string, kind: CeoKind, topic: string | null) =>
   callCore("ceoLesson", { action: "edit", projectId, id, text, kind, topic });
-export const deleteCeoLesson = (projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
+export const pinCeoLesson = (projectId: string | null, id: string, pinned: boolean) => callCore("ceoLesson", { action: "pin", projectId, id, pinned });
+/** Undo one tidy pass: restores the removed lessons, deletes the merged ones it made. */
+export const undoCeoTidy = (projectId: string | null, batch: string) => callCore("ceoLesson", { action: "undoTidy", projectId, batch });
+export const deleteCeoLesson =(projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
 
 // ── Checklist overrides + About you / About MultiSarv ─────────────────
 
@@ -602,7 +616,7 @@ export function useCeoLearning(projectIds: string[]) {
     setNotes({});
     const off = projectIds.flatMap((id) => [
       onSnapshot(
-        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(100)),
+        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(200)),
         (snap) => setLessons((m) => ({ ...m, [id]: snap.docs.map(toLesson) })),
         showError,
       ),
