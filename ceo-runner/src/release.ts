@@ -187,6 +187,8 @@ export async function checkLivePage(url: string, log: Log) {
 export async function buildApk(p: Project, dir: string, taskId: string, kind: "preview" | "release", log: Log): Promise<string> {
   const appDir = path.join(dir, p.mobile!.dir);
   const abi = kind === "preview" ? " --target-platform android-arm64" : "";
+  // Production APK needs the Android signing files; a preview build falls back to the debug key.
+  if (kind === "release") await requireEnvFiles(p, dir, log, "apk");
   log(`📦 flutter build apk --release${abi}`);
   // GitHub runners share IPs: Maven Central / Gradle Plugin Portal sometimes answer 429 (Too Many Requests) and
   // Gradle gives up at once. Network errors get two more tries after a pause; other build errors fail right away.
