@@ -68,6 +68,8 @@ export interface Ticket {
   holdReason: HoldReason | null;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
   release: { web: ReleaseStage; apk: ReleaseStage };
+  /** Deploy queue (Sarvi tickets, Approved and waiting to deploy): position 1..N, Sarvi's one-line reason, `running` = deploying now. */
+  deployQueue: { pos: number; reason: string; running: boolean } | null;
   /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
   limitWait: Date | null;
   /** Sarvi's preview + automatic test result (set when the ticket reaches UAT). `null` = none. */
@@ -114,6 +116,11 @@ function toUat(v: unknown): Ticket["uat"] {
   return { previewUrl: u.previewUrl, tested: u.tested === true, passed: Number(u.passed ?? 0), failed: Number(u.failed ?? 0) };
 }
 
+function toQueue(v: unknown): Ticket["deployQueue"] {
+  const q = v as Record<string, unknown> | null | undefined;
+  return q && typeof q.pos === "number" && q.pos > 0 ? { pos: q.pos, reason: typeof q.reason === "string" ? q.reason : "", running: q.running === true } : null;
+}
+
 const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   id,
   kind: d.kind as TicketKind,
@@ -126,6 +133,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   status: (d.status as TicketStatus) ?? "open",
   holdReason: HOLD_REASONS.find((r) => r === d.holdReason) ?? null,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
+  deployQueue: toQueue(d.deployQueue),
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
   uat: toUat(d.uat),
   raisedBy: d.raisedBy as Person,

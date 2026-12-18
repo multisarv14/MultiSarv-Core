@@ -102,7 +102,8 @@ export interface TopicState {
 
 const OPEN = new Set(["routing", "needsProject", "working", "preview", "deploying", "releasing", "failed", "waitingLimit"]);
 /** Counts toward "Rules": lessons with no topic (the old, untagged ones) or tagged `rules`. */
-const forTopic = (id: string, lessons: CeoLesson[]) => lessons.filter((l) => (id === "rules" ? !l.topic || l.topic === "rules" : l.topic === id));
+const forTopic = (id: string, lessons: CeoLesson[]) =>
+  lessons.filter((l) => !l.removed && (id === "rules" ? !l.topic || l.topic === "rules" : l.topic === id));
 
 export function topicState(topic: Topic, p: CeoProject, lessons: CeoLesson[], notes: CeoTopicNote[], tasks: CeoTask[]): TopicState {
   const note = notes.find((n) => n.topic === topic.id) ?? null;

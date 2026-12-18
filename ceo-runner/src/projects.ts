@@ -39,8 +39,16 @@ export interface ProjectConfig {
    * Firebase Hosting — preview channel ani "Web live". `public` dila ani repo madhe `firebase.json`
    * nasel tar runner SPA cha tatpurta `firebase.json` banavto (commit hot nahi).
    */
-  web?: { firebaseProject: string; only?: string; public?: string };
+  web?: {
+    firebaseProject: string;
+    only?: string;
+    public?: string;
+    /** Hosting site id when it is not the project's default site — used to list / delete preview channels. */
+    site?: string;
+  };
   mobile?: { dir: string };
+  /** Addresses opened after every queue deploy (must answer 2xx, not blank). Not set = the live website, if any. */
+  liveCheck?: string[];
   /** Approve nantar: badallelya files paiki konti `when` ne survat hote tar `run`. */
   deploy?: { when: string; run: string }[];
 }

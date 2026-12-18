@@ -5,6 +5,7 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Download,
   ExternalLink,
   FileText,
@@ -41,6 +42,8 @@ import {
   ceoAction,
   ceoDeployApproved,
   ceoFileUrl,
+  ceoQueueMove,
+  queuePositions,
   fiveHourBlock,
   refreshCeoUsage,
   usageOld,
@@ -78,7 +81,7 @@ import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/Sa
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
-import { ago, clockIst, clockOrDayIst, dateTime, limitTime, stamp } from "@/lib/format";
+import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
 import { useTickets } from "@/api/tickets";
@@ -87,13 +90,17 @@ import { cn } from "@/lib/utils";
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
 const statusTone = (s: CeoStatus): Tone => ticketStatusTone(CEO_TICKET_STATUS[s]);
 /** `waitingLimit` reads "Waiting for limit reset · 10:10 pm" (the reset time Claude reported); the rest use the ticket wording. */
-const statusText = (s: CeoStatus, resetAt?: Date | null) =>
-  s === "waitingLimit" ? `${t("ceo.status.waitingLimit")}${resetAt ? ` · ${limitTime(resetAt)}` : ""}` : ticketStatusLabel(CEO_TICKET_STATUS[s]);
+const statusText = (s: CeoStatus, resetAt?: Date | null, deployCurrent = true) =>
+  s === "waitingLimit"
+    ? `${t("ceo.status.waitingLimit")}${resetAt ? ` · ${limitTime(resetAt)}` : ""}`
+    : s === "deploying"
+      ? t(deployCurrent ? "ceo.status.deploying" : "ceo.queue.waitingShort") // DEV-000193: only the ticket whose turn it is reads "Deploying"
+      : ticketStatusLabel(CEO_TICKET_STATUS[s]);
 
-const StatusBadge = ({ status, resetAt }: { status: CeoStatus; resetAt?: Date | null }) =>
-  status === "waitingLimit" ? (
+const StatusBadge = ({ status, resetAt, deployCurrent }: { status: CeoStatus; resetAt?: Date | null; deployCurrent?: boolean }) =>
+  status === "waitingLimit" || status === "deploying" ? (
     <Badge tone="amber" dot>
-      {statusText(status, resetAt)}
+      {statusText(status, resetAt, deployCurrent)}
     </Badge>
   ) : (
     <TicketStatusBadge status={CEO_TICKET_STATUS[status]} />
@@ -188,7 +195,7 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
       .finally(() => setAsking(false));
   };
   const refreshButton = (
-    <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-1 rounded px-1 text-[11px] font-medium text-fg disabled:opacity-60">
+    <button type="button" title={t("ceo.usage.refreshTip")} onClick={refresh} disabled={busy} className="inline-flex items-center gap-1 rounded px-1 text-[11px] font-medium text-fg disabled:opacity-60">
       <RefreshCw size={11} className={busy ? "animate-spin" : undefined} />
       {t(busy ? "ceo.usage.refreshing" : "ceo.usage.refresh")}
     </button>
@@ -382,7 +389,7 @@ export function Ceo() {
   const wide = useWide();
   const menu = (
     <>
-      <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
+      <Button variant="ghost" size="icon" title={t("ceo.lessons.tip")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
         <Brain className="size-4" />
       </Button>
       {/* "New project" is removed from here and "Add existing repo" lives in Projects. Settings → Sarvi holds the Claude account. */}
@@ -1268,6 +1275,8 @@ function ChatList({
   const [searchOpen, setSearchOpen] = useState(false);
   const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
   const [releasing, setReleasing] = useState<string | null>(null);
+  /** Task being moved in the deploy queue (its arrows are disabled until the server answers). */
+  const [moving, setMoving] = useState<string | null>(null);
   const [deployFor, setDeployFor] = useState<{ id: string; name: string; n: number } | null>(null);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
@@ -1349,7 +1358,21 @@ function ChatList({
     [...new Set(list.map((r) => r.task.projectId ?? NO_PROJECT))]
       .map((id) => ({ id, name: id === NO_PROJECT ? t("ceo.f.noProject") : (projectName(projects, id) ?? id), list: list.filter((r) => (r.task.projectId ?? NO_PROJECT) === id) }))
       .sort((x, y) => x.name.localeCompare(y.name));
-  const readyByProject = groupByProject(secRows.ready);
+  // Deploy queue: number of every approved / deploying task in its project's queue (1..N), in the order they deploy.
+  const queue = queuePositions(tasks);
+  const byQueue = (a: { task: CeoTask }, b: { task: CeoTask }) => (queue.get(a.task.id)?.pos ?? Infinity) - (queue.get(b.task.id)?.pos ?? Infinity);
+  const readyByProject = groupByProject(secRows.ready).map((g) => ({ ...g, list: [...g.list].sort(byQueue) }));
+  const deployingIn = (id: string) => tasks.some((x) => x.kind === "command" && x.status === "deploying" && x.projectId === id);
+  const move = async (task: CeoTask, to: number) => {
+    setMoving(task.id);
+    try {
+      await ceoQueueMove(task.id, to);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMoving(null);
+    }
+  };
   const pendingByProject = groupByProject(secRows.pending);
   // "Deploy approved (N)": N counts every approved task of the project, whatever the search box hides.
   const approvedCount = (id: string) => tasks.filter((x) => x.kind === "command" && x.status === "approved" && x.projectId === id).length;
@@ -1385,6 +1408,11 @@ function ChatList({
     // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
     const act = web || apk ? null : rowAction(task, bucket);
     const title = shortTitle(task, ticketTitles);
+    // Deploy queue: "#2 of 5" + Sarvi's one-line reason; the waiting ones get arrows to change the order.
+    const q = queue.get(task.id);
+    const running = task.status === "deploying" && task.deployCurrent;
+    const movable = task.status === "approved" && !!q && q.total > 1;
+    const runningN = tasks.filter((x) => x.kind === "command" && x.projectId === task.projectId && x.status === "deploying").length;
     return (
       <li key={task.id} className="group relative flex items-center">
         <button
@@ -1393,19 +1421,54 @@ function ChatList({
           title={task.command}
         >
           <p className="line-clamp-2 text-[13px] leading-snug break-words">
+            {q && (
+              <span className="mr-1 inline-block rounded bg-accent/10 px-1 text-[11px] font-semibold text-accent tabular-nums" title={task.queueReason ?? undefined}>
+                #{q.pos}
+              </span>
+            )}
             {task.ticketId && <span className="font-medium text-accent">{task.ticketId} · </span>}
             {title}
           </p>
+          {q && (
+            <p className="truncate text-[11px] leading-snug text-muted" title={task.queueReason ?? undefined}>
+              {running ? t("ceo.queue.now") : task.status === "deploying" ? t("ceo.queue.waiting", { n: q.pos }) : t("ceo.queue.of", { n: q.pos, total: q.total })}
+              {task.queueReason ? ` · ${task.queueReason}` : ""}
+            </p>
+          )}
           <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
             <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>
-              {statusText(task.status, task.limitResetAt)}
+              {statusText(task.status, task.limitResetAt, task.deployCurrent)}
               {act ? ` - ${t(act)}` : ""}
             </span>
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>
+        {movable && q && (
+          <span className="ml-0.5 flex shrink-0 flex-col">
+            <button
+              type="button"
+              disabled={moving === task.id || q.pos <= runningN + 1}
+              onClick={() => move(task, q.pos - 1)}
+              title={t("ceo.queue.up")}
+              aria-label={t("ceo.queue.up")}
+              className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg disabled:opacity-30"
+            >
+              <ChevronUp className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={moving === task.id || q.pos >= q.total}
+              onClick={() => move(task, q.pos + 1)}
+              title={t("ceo.queue.down")}
+              aria-label={t("ceo.queue.down")}
+              className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg disabled:opacity-30"
+            >
+              <ChevronDown className="size-3.5" />
+            </button>
+          </span>
+        )}
       </li>
     );
   };
@@ -1558,8 +1621,8 @@ function ChatList({
                             <div className="flex items-center gap-1.5 px-2.5">
                               <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">{name}</p>
                               {id !== NO_PROJECT && (
-                                <button type="button" disabled={!!releasing} onClick={() => setDeployFor({ id, name, n: approvedCount(id) })} className={projectBtn}>
-                                  {releasing === `${id}:deploy` ? "…" : t("ceo.deployApproved", { n: approvedCount(id) })}
+                                <button type="button" disabled={!!releasing || deployingIn(id)} onClick={() => setDeployFor({ id, name, n: approvedCount(id) })} className={projectBtn} title={deployingIn(id) ? t("ceo.queue.busy") : undefined}>
+                                  {releasing === `${id}:deploy` || deployingIn(id) ? "…" : t("ceo.deployApproved", { n: approvedCount(id) })}
                                 </button>
                               )}
                             </div>
@@ -1944,7 +2007,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           </p>
           <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
-            <StatusBadge status={task.status} resetAt={task.limitResetAt} />
+            <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
           </span>
         </div>
       </ChatTop>
@@ -1972,7 +2035,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               <CeoAvatar busy />
               <div className="min-w-0 flex-1 pt-1.5">
                 <p className="flex items-center gap-2 text-sm font-medium">
-                  <span className="text-shine">{statusText(busy ? task.status : "working")}</span>
+                  <span className="text-shine">{statusText(busy ? task.status : "working", null, task.deployCurrent)}</span>
                   <Typing />
                 </p>
                 {(task.progress || task.waiting) && busy && (
@@ -2091,6 +2154,16 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             )}
           </div>
         </div>
+      )}
+
+      {task.kind === "command" && task.agentMs != null && (
+        <p className="mx-auto w-full max-w-3xl px-3 pb-1 text-[11px] text-muted sm:px-4">
+          {t("ceo.jobStats", {
+            time: jobTime(task.agentMs),
+            cost: task.costUsd != null ? `$${task.costUsd.toFixed(2)}` : t("ceo.jobCostNotReported"),
+            runs: task.agentRuns ?? 1,
+          })}
+        </p>
       )}
 
       {queued && (

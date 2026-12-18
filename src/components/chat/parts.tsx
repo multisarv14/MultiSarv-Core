@@ -14,6 +14,7 @@ import {
   editChatMessage,
   reactChatMessage,
   receiptStatus,
+  SARVI_UID,
   sendChatMessage,
   starChatMessages,
   useChatDoc,
@@ -292,9 +293,9 @@ export function ChatHeader({
       <Avatar name={other.name || other.email} seed={other.uid} size="sm" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold">{other.name}</p>
-        <p className="truncate text-[11px] text-muted">{other.role ? `${other.role} · ${other.email}` : other.email}</p>
+        <p className="truncate text-[11px] text-muted">{[other.role, other.email].filter(Boolean).join(" · ")}</p>
       </div>
-      <CallButtons me={me} peer={other} />
+      {other.uid !== SARVI_UID && <CallButtons me={me} peer={other} />}
       <SearchButton chatId={peerChatId(me, peer)} />
       {actions}
     </header>

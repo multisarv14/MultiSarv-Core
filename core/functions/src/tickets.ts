@@ -696,11 +696,18 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       const deploy = before.status === "deploying" || before.status === "releasing";
       // One lifecycle: a failed Sarvi run puts the ticket on Hold too, so both show the same status. The CEO's own
       // Stop / Cancel is not a failure. A failed release = Live Failed; any other failure = Fix Error.
-      to = after.stopped === true || after.cancelled === true || t.status === "hold" ? null : "hold";
+      // Auto rollback (deploy queue): the live check failed and Sarvi already restored the previous live version, so the
+      // ticket goes back to In Process (changes needed), not Hold.
+      const rolled = before.status === "deploying" && after.rolledBack === true;
+      to = after.stopped === true || after.cancelled === true ? null : rolled ? (t.status === "inProcess" ? null : "inProcess") : t.status === "hold" ? null : "hold";
       reason = before.status === "releasing" ? "liveFailed" : "fixError";
-      headline = deploy ? "Deploy Failed" : "Sarvi Stuck";
+      headline = rolled ? "Deploy Rolled Back" : deploy ? "Deploy Failed" : "Sarvi Stuck";
       text = [
-        deploy ? "✘ Deploy failed — the ticket is on Hold." : "✘ Sarvi got stuck — the ticket is on Hold.",
+        rolled
+          ? "↩ Rolled back — the live check failed after deploying, so the previous live version is back. The ticket is In Process (changes needed)."
+          : deploy
+            ? "✘ Deploy failed — the ticket is on Hold."
+            : "✘ Sarvi got stuck — the ticket is on Hold.",
         last("system").slice(0, 2000),
         'Retry with a comment on this ticket (or move it to In Process), or assign it to a developer.',
         link,
@@ -784,7 +791,8 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
     const taskId = d.get("ceoTaskId");
     if (typeof taskId !== "string" || !taskId) continue;
     const task = (await db.collection("ceoTasks").doc(taskId).get()).data();
-    const ok = task && TICKET_FOR_TASK[String(task.status)];
+    // A rolled-back deploy keeps the ticket In Process (changes needed), not Hold.
+    const ok = task && (task.status === "failed" && task.rolledBack === true ? (["inProcess"] as Status[]) : TICKET_FOR_TASK[String(task.status)]);
     const have = d.get("status") as Status;
     // A ticket the owner put on Hold stays there; only a Hold from a failed run is repaired.
     if (!ok || ok.includes(have) || (have === "hold" && task.status !== "failed")) continue;
@@ -818,6 +826,25 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
   await ref.update({ release: { web, apk } });
+});
+
+/**
+ * Deploy queue number (`ceoTasks.queuePos`, written by `deployQueue.ts`) → the ticket (`deployQueue`), so the ticket list
+ * and detail show "Deploy #3" and why. Cleared when the task leaves the queue.
+ */
+export const onCeoTaskQueueTicket = onDocumentUpdated("ceoTasks/{id}", async (event) => {
+  const after = event.data?.after.data();
+  const before = event.data?.before.data();
+  if (!before || !after?.ticketId) return;
+  const key = (d: typeof after) => `${d.queuePos ?? ""}|${d.queueReason ?? ""}|${d.status === "deploying" && d.deployCurrent !== false ? 1 : 0}`;
+  if (key(before) === key(after)) return;
+  const ref = db.collection("tickets").doc(String(after.ticketId));
+  const t = (await readTicket(ref)) as CeoTicket | undefined;
+  if (!t || t.ceoTaskId !== event.params.id) return;
+  const pos = typeof after.queuePos === "number" ? after.queuePos : null;
+  await ref.update({
+    deployQueue: pos ? { pos, reason: String(after.queueReason ?? ""), running: after.status === "deploying" && after.deployCurrent !== false } : FieldValue.delete(),
+  });
 });
 
 // ── Callables ────────────────────────────────────────────────────────
