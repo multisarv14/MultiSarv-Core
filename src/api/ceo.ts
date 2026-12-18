@@ -316,6 +316,18 @@ export const useCeoEvents = (taskId: string) =>
     [taskId],
   );
 
+/** The newest error line in a task's thread (what Sarvi wrote when it failed). `""` = none recorded, `null` = still loading. */
+export const useCeoLastError = (taskId: string) =>
+  useLive<string>(
+    (set) =>
+      onSnapshot(
+        query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "desc"), limit(10)),
+        (snap) => set(str(snap.docs.find((d) => d.get("error") === true)?.get("text")) ?? ""),
+        showError,
+      ),
+    [taskId],
+  );
+
 /** One changed file of a task. `live` = from the agent's edits while it works; `final` = real git diff (review). */
 export interface CeoChange {
   path: string;

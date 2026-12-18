@@ -118,6 +118,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     super.initState();
     widget.query?.addListener(_onQuery);
     _query = widget.query?.value ?? '';
+    if (_kind == TicketKind.dev) devStatusRequest.addListener(_onStatusRequest);
     _listen();
     _repo.projects().then((p) {
       if (mounted) setState(() => _projects = {for (final x in p) x.id: x.name});
@@ -161,8 +162,21 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
         );
   }
 
+  /// Home summary card: show only that status, for everyone's tickets, on the Dev tab (always the first tab).
+  void _onStatusRequest() {
+    final want = devStatusRequest.value;
+    if (want == null || !mounted) return;
+    devStatusRequest.value = null;
+    setState(() {
+      _mine = false;
+      _status = TicketStatus.values.where((s) => s.name == want).firstOrNull;
+    });
+    DefaultTabController.maybeOf(context)?.animateTo(0);
+  }
+
   @override
   void dispose() {
+    if (_kind == TicketKind.dev) devStatusRequest.removeListener(_onStatusRequest);
     widget.query?.removeListener(_onQuery);
     _projSub?.cancel();
     _sub?.cancel();
