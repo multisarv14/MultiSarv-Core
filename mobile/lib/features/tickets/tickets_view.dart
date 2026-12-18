@@ -104,9 +104,11 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   Map<String, Project> _projectRefs = const {};
   StreamSubscription<List<Project>>? _projSub;
 
-  /// Web sarkha — adhi sagle (access asnare) tickets; "Assigned to me" chip ne fakt majhe.
-  bool _mine = false;
-  TicketStatus? _status;
+  /// Same tabs as web Dev / Client Tickets and the Sarvi screen; Open first.
+  TicketTab _tab = TicketTab.open;
+
+  /// Chosen project ('' = all projects).
+  String _project = '';
   String _query = '';
 
   void _onQuery() {
@@ -168,8 +170,8 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     if (want == null || !mounted) return;
     devStatusRequest.value = null;
     setState(() {
-      _mine = false;
-      _status = TicketStatus.values.where((s) => s.name == want).firstOrNull;
+      _project = '';
+      _tab = TicketTab.values.where((s) => s.name == want).firstOrNull ?? TicketTab.open;
     });
     DefaultTabController.maybeOf(context)?.animateTo(0);
   }
@@ -186,16 +188,42 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   List<Ticket> get _visible {
     final q = _query.trim().toLowerCase();
     return (_tickets ?? const <Ticket>[])
-        .where((t) => !_mine || t.assignedTo?.uid == _me.uid)
-        .where((t) => _status == null ? t.status != TicketStatus.closed : t.status == _status)
+        .where((t) => _project.isEmpty || t.projectId == _project)
+        .where((t) => t.tab == _tab)
         .where((t) => q.isEmpty || t.id.toLowerCase().contains(q) || t.title.toLowerCase().contains(q))
         .toList();
   }
 
-  int _count(TicketStatus? s) => (_tickets ?? const <Ticket>[])
-      .where((t) => !_mine || t.assignedTo?.uid == _me.uid)
-      .where((t) => s == null ? t.status != TicketStatus.closed : t.status == s)
-      .length;
+  /// Tab count: the same rule as the list (chosen project), so a number always equals the rows shown.
+  int _count(TicketTab s) => (_tickets ?? const <Ticket>[]).where((t) => (_project.isEmpty || t.projectId == _project) && t.tab == s).length;
+
+  /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
+  Future<void> _pickProject() async {
+    final ids = {for (final t in _tickets ?? const <Ticket>[]) t.projectId}.where((id) => id.isNotEmpty).toList()
+      ..sort((a, b) => (_projects[a] ?? a).toLowerCase().compareTo((_projects[b] ?? b).toLowerCase()));
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.of(ctx).size.height * 0.6,
+        child: Column(
+          children: [
+            const SheetHeader('Project'),
+            Expanded(
+              child: ListView(
+                children: [
+                  SheetOption(icon: Icons.folder_copy_outlined, label: 'All projects', selected: _project.isEmpty, onTap: () => Navigator.pop(ctx, '')),
+                  for (final id in ids) SheetOption(icon: Icons.folder_copy_outlined, label: _projects[id] ?? id, selected: id == _project, onTap: () => Navigator.pop(ctx, id)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null) setState(() => _project = picked);
+  }
 
   void _open(String id) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: id)));
 
@@ -219,15 +247,20 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
             SliverToBoxAdapter(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: Sp.side),
                 child: Row(
                   children: [
-                    FilterPill(label: 'Assigned to me', selected: _mine, onTap: () => setState(() => _mine = !_mine), icon: Icons.person_rounded),
-                    const SizedBox(width: Sp.md),
-                    FilterPill(label: 'Active  ${_count(null)}', selected: _status == null, onTap: () => setState(() => _status = null)),
-                    for (final s in TicketStatus.values) ...[
-                      const SizedBox(width: Sp.sm),
-                      FilterPill(label: '${s.label}  ${_count(s)}', selected: _status == s, onTap: () => setState(() => _status = s), color: s.color),
+                    // Project filter first, then the same tabs as web (small pills so more tickets fit).
+                    FilterPill(
+                      label: _project.isEmpty ? 'Project' : (_projects[_project] ?? _project),
+                      selected: _project.isNotEmpty,
+                      onTap: _pickProject,
+                      icon: Icons.folder_copy_outlined,
+                      compact: true,
+                    ),
+                    for (final s in TicketTab.values) ...[
+                      const SizedBox(width: Sp.xs),
+                      FilterPill(label: '${s.label} ${_count(s)}', selected: _tab == s, onTap: () => setState(() => _tab = s), color: s.color, compact: true),
                     ],
                   ],
                 ),
@@ -243,7 +276,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
                 child: EmptyState(
                   icon: Icons.confirmation_number_outlined,
                   title: 'No tickets',
-                  body: _mine ? 'Nothing assigned to you here. Turn off "Assigned to me" to see all.' : 'No tickets match these filters.',
+                  body: 'No ${_tab.label} tickets match these filters.',
                 ),
               )
             else
@@ -310,7 +343,7 @@ class TicketTile extends StatelessWidget {
       },
       trailingBottom: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 150),
-        child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
+        child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
       ),
       onTap: onTap,
     );
@@ -318,8 +351,11 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, super.key});
+  const StatusPill(this.status, {this.cancelled = false, this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, super.key});
   final TicketStatus status;
+
+  /// A Closed ticket the owner cancelled reads "Discarded" (same as web).
+  final bool cancelled;
 
   /// Deploy queue number (Approved tickets waiting to deploy) and whether this one is deploying now.
   final int? queuePos;
@@ -348,6 +384,8 @@ class StatusPill extends StatelessWidget {
         // DEV-000193: the ticket being deployed right now reads "Deploying" instead of Approved.
         if (status == TicketStatus.approved && queueRunning)
           Tag('Deploying', Colors.amber.shade800)
+        else if (status == TicketStatus.closed && cancelled)
+          Tag(TicketTab.discarded.label, TicketTab.discarded.color)
         else
           Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
         if (status == TicketStatus.approved && !queueRunning && queuePos != null) Tag('Deploy #$queuePos', Colors.blue),

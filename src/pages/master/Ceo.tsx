@@ -61,6 +61,7 @@ import {
   useCeoProjects,
   useCeoTasks,
   useCeoUsage,
+  taskTab,
   type CeoAction,
   type CeoEvent,
   type CeoNewKind,
@@ -84,11 +85,10 @@ import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { useTickets } from "@/api/tickets";
+import { TICKET_TABS, tabOfTicket, useTicket, useTickets, type TicketTab } from "@/api/tickets";
 import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
-const statusTone = (s: CeoStatus): Tone => ticketStatusTone(CEO_TICKET_STATUS[s]);
 /** `waitingLimit` reads "Waiting for limit reset · 10:10 pm" (the reset time Claude reported); the rest use the ticket wording. */
 const statusText = (s: CeoStatus, resetAt?: Date | null, deployCurrent = true) =>
   s === "waitingLimit"
@@ -1501,8 +1501,9 @@ function ChatList({
           />
         </div>
       )}
-      <div role="tablist" className="mx-3 mb-1 flex border-b border-border">
-        {TABS.map((v) => (
+      {/* Same tabs, names, order and counts as the Dev Tickets page; small chips that wrap so nothing is cut off. */}
+      <div role="tablist" className="mx-3 mb-1 flex flex-wrap gap-1">
+        {TICKET_TABS.map((v) => (
           <button
             key={v}
             type="button"
@@ -1510,11 +1511,11 @@ function ChatList({
             aria-selected={view === v}
             onClick={() => setView(v)}
             className={cn(
-              "-mb-px flex-1 border-b-2 px-1 py-1.5 text-xs font-semibold transition",
-              view === v ? "border-accent text-accent" : "border-transparent text-muted hover:text-fg",
+              "rounded-md px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap transition",
+              view === v ? "bg-accent/10 text-accent" : "text-muted hover:text-fg",
             )}
           >
-            {t(`ceo.f.tab.${v}` as MsgKey)} <span className="tabular-nums">{tabCount[v]}</span>
+            {ticketStatusLabel(v)} <span className="tabular-nums">{tabCount[v]}</span>
           </button>
         ))}
       </div>
@@ -1527,17 +1528,18 @@ function ChatList({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2.5 py-3 text-xs text-muted">
               <span>
                 {filters.project
-                  ? t("ceo.f.noneFor", { tab: t(`ceo.f.tab.${view}` as MsgKey).toLowerCase(), name: current.name })
-                  : t("ceo.f.none", { tab: t(`ceo.f.tab.${view}` as MsgKey).toLowerCase() })}
+                  ? t("ceo.f.noneFor", { tab: ticketStatusLabel(view).toLowerCase(), name: current.name })
+                  : t("ceo.f.none", { tab: ticketStatusLabel(view).toLowerCase() })}
               </span>
-              {TABS.filter((v) => v !== view && tabCount[v] > 0).map((v) => (
+              {TICKET_TABS.filter((v) => v !== view && tabCount[v] > 0).map((v) => (
                 <button key={v} type="button" onClick={() => setView(v)} className="rounded-md bg-accent/10 px-2 py-0.5 font-semibold text-accent hover:bg-accent/20">
-                  {t(v === "active" ? "ceo.f.inActive" : v === "done" ? "ceo.f.inDone" : "ceo.f.inDiscarded", { n: tabCount[v] })}
+                  {t("ceo.f.inTab", { n: tabCount[v], tab: ticketStatusLabel(v) })}
                 </button>
               ))}
             </div>
-          ) : view === "active" ? (
-            SECTIONS.filter((k) => secRows[k].length > 0).map((k) => {
+          ) : view === "approved" ? (
+            <>
+            {SECTIONS.filter((k) => secRows[k].length > 0).map((k) => {
                 const items = secRows[k];
                 // A search opens every section, so a match is never hidden in a collapsed one.
                 const open = secOpen[k] || !!q;
@@ -1551,7 +1553,7 @@ function ChatList({
                     >
                       {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                       {k === "pending" && <Rocket className="size-3.5" />}
-                      <span className={cn(k === "needs" && items.length > 0 && "text-accent")}>{t(`ceo.sec.${k}` as MsgKey)}</span>
+                      <span>{t(`ceo.sec.${k}` as MsgKey)}</span>
                       <span className="tabular-nums">{items.length}</span>
                     </button>
                     {open &&
@@ -1599,7 +1601,9 @@ function ChatList({
                       ))}
                   </section>
                 );
-              })
+              })}
+            {plainRows.length > 0 && <ul className="space-y-0.5">{plainRows.map(renderRow)}</ul>}
+            </>
           ) : (
             <ul className="space-y-0.5">{tabRows.map(renderRow)}</ul>
           )}
@@ -1783,6 +1787,8 @@ const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; c
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const events = useCeoEvents(task.id);
   const project = projects.find((p) => p.id === task.projectId) ?? null;
+  // The header status is the ticket's own (same as the list and the Dev Tickets page).
+  const headTicket = useTicket(task.ticketId ?? undefined).data;
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
@@ -1947,7 +1953,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           </p>
           <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
-            <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
+            {headTicket && task.status !== "waitingLimit" && task.status !== "deploying" ? (
+              <TicketStatusBadge status={tabOfTicket(headTicket)} holdReason={headTicket.holdReason} release={headTicket.release} />
+            ) : (
+              <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
+            )}
           </span>
         </div>
       </ChatTop>

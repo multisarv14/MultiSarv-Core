@@ -10,6 +10,7 @@ import 'package:mime/mime.dart';
 import '../core/backend.dart';
 import '../core/env.dart';
 import '../core/ist.dart';
+import 'ticket_repository.dart' show Ticket, TicketTab;
 
 /// CEO agent — web `src/api/ceo.ts` sarkhech. Reads Firestore (`ceoTasks`, `ceoProjects`),
 /// writes `ceoCommand` / `ceoAction` callables. Fakt super admin (rules ani server tapastat).
@@ -32,6 +33,20 @@ const ceoTicketStatus = {
   'failed': 'hold',
   'waitingLimit': 'inProcess', // own label via ceoStatusText; the ticket stays In Process, never Hold
 };
+
+/// DEV-000192: the tab (and status label) a Sarvi task shows — ONE source with the ticket lists. A task that has a ticket
+/// follows that ticket's status (a Closed ticket is Closed here too, never "Live"); a task without a ticket falls back to its
+/// own status. Same as `taskTab` in src/api/ceo.ts.
+TicketTab ceoTaskTab(CeoTask t, Ticket? ticket) {
+  if (ticket != null) return ticket.tab;
+  if (t.status == 'rejected') return TicketTab.discarded;
+  // Chats that are not commands (add / new project, learn) have no ticket: finished = Live, running = In Process, the rest Open.
+  if (t.kind != 'command') {
+    return t.status == 'done' || t.status == 'deployed' ? TicketTab.live : (ceoTicketStatus[t.status] == 'inProcess' ? TicketTab.inProcess : TicketTab.open);
+  }
+  final name = ceoTicketStatus[t.status] ?? 'open';
+  return TicketTab.values.firstWhere((x) => x.name == name, orElse: () => TicketTab.open);
+}
 
 const _ticketStatusText = {
   'open': 'Open',
