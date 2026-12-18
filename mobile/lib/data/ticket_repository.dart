@@ -323,6 +323,9 @@ class TicketRepository {
 
   Future<void> setStatus(String id, TicketStatus s) => callCore<Object?>('setTicketStatus', {'id': id, 'status': s.name}).then((_) => refresh());
 
+  /// Discard = delete Sarvi's branch (cannot be undone). Hold and reassign never do this; the server needs `confirm: true`.
+  Future<void> discardWork(String id) => callCore<Object?>('discardTicketWork', {'id': id, 'confirm': true}).then((_) => refresh());
+
   Future<void> comment(String id, String text) => callCore<Object?>('addTicketComment', {'id': id, 'text': text}).then((_) => refresh());
 
   void clear() => _projects = null;

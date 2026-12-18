@@ -108,7 +108,26 @@ class _TicketDetailViewState extends State<TicketDetailView> {
         ),
       ),
     );
-    if (to != null) await _run(() => _repo.setStatus(t.id, to), 'Moved to ${to.label}');
+    if (to == null) return;
+    final sarviHold = to == TicketStatus.hold && t.assignedTo?.uid == 'ceo-agent';
+    await _run(() => _repo.setStatus(t.id, to), sarviHold ? "On Hold. Sarvi's work is kept (branch and preview stay)." : 'Moved to ${to.label}');
+  }
+
+  /// Discard deletes Sarvi's branch — separate from Hold, with its own confirmation.
+  Future<void> _discard() async {
+    final t = _t!;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text("Discard Sarvi's work on ${t.id}?"),
+        content: const Text("This deletes Sarvi's branch and all its changes. It cannot be undone. Use Hold instead to pause and keep the work."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Discard work')),
+        ],
+      ),
+    );
+    if (ok == true) await _run(() => _repo.discardWork(t.id), "Discarded Sarvi's work");
   }
 
   Future<void> _assign() async {
@@ -129,6 +148,14 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                 shrinkWrap: true,
                 children: [
                   const SheetHeader('Assign to'),
+                  if (t.assignedTo?.uid == 'ceo-agent')
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+                      child: Text(
+                        'Sarvi stops, but its branch and preview are kept. Use Discard on the ticket to delete the work.',
+                        style: Ty.small.copyWith(color: Wa.muted(ctx)),
+                      ),
+                    ),
                   SheetOption(icon: Icons.person_off_outlined, label: 'Unassigned', onTap: () => Navigator.pop(ctx, (p: null))),
                   for (final p in snap.data!)
                     ListTile(
@@ -217,6 +244,14 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                             ),
                         ],
                       ),
+                      if (_me.can(t.kind.module, 'status') && t.assignedTo?.uid == 'ceo-agent' && (t.status == TicketStatus.uat || t.status == TicketStatus.hold)) ...[
+                        const SizedBox(height: Sp.md),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _discard,
+                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                          label: const Text('Discard work'),
+                        ),
+                      ],
                       if (t.status == TicketStatus.uat && t.previewUrl != null) ...[
                         const SizedBox(height: Sp.md),
                         if (t.testSummary != null) Text(t.testSummary!, style: Ty.small.copyWith(color: Wa.muted(context))),

@@ -179,6 +179,26 @@ export const ticketsMsgs = defineMessages({
     mr: "फक्त या मॉड्यूलचा View ॲक्सेस असलेले युजर्स दिसतात.",
     gu: "ફક્ત આ મૉડ્યુલનો View ઍક્સેસ ધરાવતા યુઝર્સ દેખાય છે.",
   },
+  "tickets.assignSarviNote": {
+    en: "Sarvi stops, but its branch and preview are kept. Use Discard on the ticket to delete the work.",
+    hi: "Sarvi stops, but its branch and preview are kept. Use Discard on the ticket to delete the work.",
+    mr: "Sarvi stops, but its branch and preview are kept. Use Discard on the ticket to delete the work.",
+    gu: "Sarvi stops, but its branch and preview are kept. Use Discard on the ticket to delete the work.",
+  },
+  "tickets.holdKept": {
+    en: "On Hold. Sarvi's work is kept (branch and preview stay).",
+    hi: "On Hold. Sarvi's work is kept (branch and preview stay).",
+    mr: "On Hold. Sarvi's work is kept (branch and preview stay).",
+    gu: "On Hold. Sarvi's work is kept (branch and preview stay).",
+  },
+  "tickets.d.discard": { en: "Discard work", hi: "Discard work", mr: "Discard work", gu: "Discard work" },
+  "tickets.d.discardTitle": { en: "Discard Sarvi's work on {id}?", hi: "Discard Sarvi's work on {id}?", mr: "Discard Sarvi's work on {id}?", gu: "Discard Sarvi's work on {id}?" },
+  "tickets.d.discardBody": {
+    en: "This deletes Sarvi's branch and all its changes. It cannot be undone. Use Hold instead to pause and keep the work.",
+    hi: "This deletes Sarvi's branch and all its changes. It cannot be undone. Use Hold instead to pause and keep the work.",
+    mr: "This deletes Sarvi's branch and all its changes. It cannot be undone. Use Hold instead to pause and keep the work.",
+    gu: "This deletes Sarvi's branch and all its changes. It cannot be undone. Use Hold instead to pause and keep the work.",
+  },
   "tickets.noAssignees": {
     en: "No users have access to this module yet. Give access from Module Access.",
     hi: "अभी किसी यूज़र को इस मॉड्यूल का एक्सेस नहीं। Module Access से दें।",

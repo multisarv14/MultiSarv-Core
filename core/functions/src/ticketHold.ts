@@ -1,0 +1,40 @@
+/**
+ * DEV-000185: Hold pauses a Sarvi ticket, it never discards the work. Pure decisions (no Firestore), so they are unit-tested.
+ * Discard is a separate action: it deletes Sarvi's branch and only runs after the owner confirmed.
+ */
+export interface HoldTask {
+  status?: string;
+  pending?: unknown;
+  needsRunner?: boolean;
+}
+
+const RUNNING = ["routing", "working", "deploying", "releasing"];
+/** Statuses that need a new task: nothing is left to continue. */
+const ENDED = ["rejected", "deployed"];
+/** Statuses a `changes` action can continue on the same branch (same list as `ALLOWED.changes` in ceo.ts). */
+const CONTINUABLE = ["preview", "approved", "failed", "done"];
+/** Statuses `reject` (Discard) is allowed from (same list as `ALLOWED.reject` in ceo.ts). */
+const DISCARDABLE = ["needsProject", "preview", "approved", "failed"];
+
+const busy = (t: HoldTask) => !!t.pending || !!t.needsRunner || RUNNING.includes(String(t.status));
+
+/** What Hold (or a reassign) does to Sarvi's task. Never "reject": the branch, preview and APK stay. */
+export function holdPlan(task: HoldTask | null): "none" | "stop" | "busy" {
+  if (!task) return "none";
+  if (task.pending || task.needsRunner) return "busy";
+  return RUNNING.includes(String(task.status)) ? "stop" : "none";
+}
+
+/** Hold → In Process: continue the same task / branch; a new task only when the old one really ended. */
+export function resumePlan(task: HoldTask | null): "new" | "continue" | "busy" | "none" {
+  if (!task || ENDED.includes(String(task.status))) return "new";
+  if (busy(task)) return "busy";
+  return CONTINUABLE.includes(String(task.status)) ? "continue" : "none";
+}
+
+/** Discard deletes the branch: only with the owner's explicit confirmation and from a status `reject` allows. */
+export function discardPlan(task: HoldTask | null, confirmed: boolean): "reject" | "needsConfirm" | "none" | "busy" {
+  if (!task || !DISCARDABLE.includes(String(task.status))) return "none";
+  if (busy(task)) return "busy";
+  return confirmed ? "reject" : "needsConfirm";
+}

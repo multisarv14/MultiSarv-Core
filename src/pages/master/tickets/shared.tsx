@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import {
   assignTicket,
+  isSarviTicket,
   NEXT_STATUS,
   raiseTicket,
   addTicketComment,
@@ -323,7 +324,7 @@ export function AssignModal({ ticket, onClose }: { ticket: Ticket | null; onClos
       onClose={busy ? () => {} : onClose}
       size="sm"
       title={ticket?.assignedTo ? t("tickets.reassignTitle", { id: ticket?.id ?? "" }) : t("tickets.assignTitle", { id: ticket?.id ?? "" })}
-      description={t("tickets.assignHint")}
+      description={ticket && isSarviTicket(ticket) ? `${t("tickets.assignHint")} ${t("tickets.assignSarviNote")}` : t("tickets.assignHint")}
     >
       {!assignees ? (
         <div className="flex justify-center py-8">
@@ -409,6 +410,7 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
       if (note) await addTicketComment(ticket.id, `Test note: ${note}`);
       await setTicketStatus(ticket.id, s);
       toast.success(t("tickets.toast.status", { id: ticket.id, status: statusLabel(s) }));
+      if (s === "hold" && isSarviTicket(ticket)) toast.info(t("tickets.holdKept"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
