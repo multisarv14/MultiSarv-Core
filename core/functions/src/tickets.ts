@@ -554,6 +554,12 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   if (after.status === "waitingLimit" || before.status === "waitingLimit") {
     await ref.update({ limitWait: after.status === "waitingLimit" ? { at: after.limitResetAt ?? null } : FieldValue.delete() });
   }
+  // A run paused only to take a ticket comment is not a failure: no "stuck" message, no Hold. `runQueued` sends the
+  // queued comment(s) to Sarvi and the ticket goes back to In Process.
+  if (after.status === "failed" && after.stopped === true && (((await ref.get()).get("ceoQueued") as string[] | undefined) ?? []).length) {
+    await runQueued(ref, event.params.id);
+    return;
+  }
   let to: Status | null = null;
   let headline: string;
   let text: string;
