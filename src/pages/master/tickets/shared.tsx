@@ -51,6 +51,7 @@ const STATUS_META: Record<StatusName, { label: MsgKey; tone: Tone }> = {
   live: { label: "tickets.status.live", tone: "green" },
   closed: { label: "tickets.status.closed", tone: "neutral" },
   hold: { label: "tickets.status.hold", tone: "violet" },
+  discarded: { label: "tickets.status.discarded", tone: "neutral" },
 };
 
 /** "Hold - Fix Error" when the reason is known, otherwise the plain status name. */

@@ -807,6 +807,26 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
   return { dryRun: dry, changed: out };
 });
 
+/**
+ * DEV-000192 one-time repair: closed tickets cancelled by the owner before this change have no `cancelled` flag, so the
+ * Discarded tab would miss them. The cancel comment ("Cancelled by the owner …") is the evidence. `dryRun` (default true)
+ * only lists them — nothing is written until the CEO runs it with `dryRun: false`.
+ */
+export const backfillDiscardedTickets = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  const dry = req.data.dryRun !== false;
+  const snap = await db.collection("tickets").where("status", "==", "closed").get();
+  const found: string[] = [];
+  for (const d of snap.docs) {
+    if (d.get("cancelled") === true) continue;
+    const c = await d.ref.collection("comments").where("type", "==", "comment").limit(300).get();
+    if (!c.docs.some((x) => String(x.get("text") ?? "").startsWith("Cancelled by the owner"))) continue;
+    found.push(d.id);
+    if (!dry) await d.ref.update({ cancelled: true });
+  }
+  return { dryRun: dry, changed: found };
+});
+
 /** Release stage of a ticket's Sarvi task: `pending` = merged, not released yet · `live` = released · null = not applicable / unknown. */
 type ReleaseStage = "pending" | "live" | null;
 const releaseStage = (pending: unknown, at: unknown): ReleaseStage => (pending === true ? "pending" : at ? "live" : null);
@@ -1020,7 +1040,8 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
     if (!allowed(cur)) fail("failed-precondition", "badStatusMove");
-    tx.update(ref, { ...statusPatch(to, reason), updatedBy: by, updatedAt: now() });
+    // DEV-000192: a ticket closed without going Live is "Discarded" in every list (web, mobile, Sarvi).
+    tx.update(ref, { ...statusPatch(to, reason), ...(cancel && cur !== "live" && { cancelled: true }), updatedBy: by, updatedAt: now() });
     return cur;
   });
   if (cancel && from !== "live") await log(ref, by, { type: "comment", text: "Cancelled by the owner — the ticket is closed without going Live." });

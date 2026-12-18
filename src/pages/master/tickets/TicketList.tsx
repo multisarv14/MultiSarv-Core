@@ -2,7 +2,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PRIORITIES, TICKET_STATUSES, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PRIORITIES, TICKET_TABS, tabOfTicket, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
@@ -61,11 +61,12 @@ function TicketList({ kind }: { kind: TicketKind }) {
       approved: 0,
       live: 0,
       closed: 0,
+      discarded: 0,
       hold: 0,
     };
     (data ?? []).forEach((tk) => {
       c.all++;
-      c[tk.status]++;
+      c[tabOfTicket(tk)]++;
     });
     return c;
   }, [data]);
@@ -112,7 +113,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
+      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tabOfTicket(tk)} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -171,7 +172,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
           value={view.status}
           onChange={(v) => change({ status: v })}
           options={[
-            ...TICKET_STATUSES.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] })),
+            ...TICKET_TABS.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] })),
             { value: "all", label: t("word.all"), count: counts.all },
           ]}
         />
@@ -258,7 +259,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tabOfTicket(tk)} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
