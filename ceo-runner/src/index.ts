@@ -22,8 +22,8 @@ import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
-import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
+import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, matchingDeploys, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -582,6 +582,8 @@ async function approve(ctx: Ctx) {
 
   const files = await changedFiles(p, dir);
   const plan = await rulesPlan(ctx, p, dir, files, `${p.remotes[0]}/${p.branch}`);
+  // DEV-000174: a missing env / config file stops the deploy BEFORE the push, so nothing half-ships.
+  if (matchingDeploys(p, files).length) await requireEnvFiles(p, dir, ctx.log);
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir, ctx.id, ctx.log);
   const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
@@ -684,6 +686,8 @@ async function deployApproved(ctx: Ctx) {
       if (odd.length) ctx.log(`⚠ commits with a non-noreply email: ${odd.join(" | ")}`);
       const files = await changedFiles(p, dir);
       const plan = await rulesPlan(ctx, p, dir, files, start);
+      // DEV-000174: a missing env / config file stops the deploy BEFORE the push (tickets stay approved).
+      if (matchingDeploys(p, files).length) await requireEnvFiles(p, dir, ctx.log);
       ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
       await pushAll(p, dir, ctx.id, ctx.log);
       pushed = true;
@@ -882,6 +886,8 @@ async function live(ctx: Ctx) {
   const startedAt = Date.now();
   await ctx.set({ status: "releasing", pending: null, progress: null });
   const dir = await releaseWorktree(p, ctx.log);
+  // DEV-000174: before the build and before any rules / index deploy — a missing .env file must stop everything.
+  await requireEnvFiles(p, dir, ctx.log);
   // Production copy cha build — firebase.json madhe predeploy build nasel (Website, JobSarv) tar hosting folder
   // (`dist`) nasto ani deploy "Directory 'dist' … does not exist" ne fail hoto. Checks madhech web build ahe.
   const failed = await runChecks(p, dir, ctx.log);

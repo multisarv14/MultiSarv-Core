@@ -8,8 +8,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { bucket, BUCKET } from "./firebase.ts";
-import type { Project } from "./projects.ts";
+import { requireEnvFiles, type Project } from "./projects.ts";
 import { q, run, sh, tail } from "./sh.ts";
+import { browser } from "./uat.ts";
 
 type Log = (line: string) => void;
 
@@ -41,6 +42,7 @@ async function withHosting<T>(p: Project, dir: string, fn: () => Promise<T>): Pr
 
 export async function webPreview(p: Project, dir: string, taskId: string, log: Log): Promise<string> {
   const web = p.web!;
+  await requireEnvFiles(p, dir, log);
   const channel = `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
@@ -55,8 +57,56 @@ export async function webPreview(p: Project, dir: string, taskId: string, log: L
 /** Web live — production hosting. */
 export async function webLive(p: Project, dir: string, log: Log) {
   const web = p.web!;
+  await requireEnvFiles(p, dir, log);
   log("🚀 hosting deploy");
   await withHosting(p, dir, () => run(`firebase deploy --only ${q(web.only ? `hosting:${web.only}` : "hosting")} --project ${q(web.firebaseProject)}`, dir));
+  await checkLivePage(`https://${web.only ?? web.firebaseProject}.web.app`, log);
+}
+
+/**
+ * DEV-000174: after a web deploy open the live URL in a browser. A blank page or a console / page error
+ * (e.g. Firebase auth/invalid-api-key) fails the step, so a broken release is never reported as live.
+ * If the browser itself cannot start, only a warning is logged (the deploy did happen); a page that was opened is always judged.
+ */
+export async function checkLivePage(url: string, log: Log) {
+  log(`🔎 live page check ${url}`);
+  let out = "";
+  try {
+    const home = await browser();
+    const script = path.join(home, "live-check.cjs");
+    fs.writeFileSync(
+      script,
+      `const { chromium } = require("playwright");
+(async () => {
+  const b = await chromium.launch();
+  const page = await b.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text().slice(0, 200)); });
+  await page.goto(process.argv[2], { waitUntil: "load", timeout: 45000 });
+  await page.waitForTimeout(4000);
+  const text = (await page.locator("body").innerText()).trim();
+  const kids = await page.evaluate(() => document.body.querySelectorAll("*:not(script):not(style):not(noscript)").length);
+  await b.close();
+  console.log("LIVE_RESULT " + JSON.stringify({ chars: text.length, kids, errors: errors.slice(0, 3) }));
+})().catch((e) => { console.error(e); process.exit(2); });
+`,
+    );
+    out = (await sh(`timeout 120 node ${q(script)} ${q(url)}`, home)).out;
+  } catch (e) {
+    log(`⚠ live page check could not run: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
+    return;
+  }
+  const line = out.split("\n").find((l) => l.startsWith("LIVE_RESULT "));
+  if (!line) {
+    log(`⚠ live page check did not finish: ${tail(out, 300)}`);
+    return;
+  }
+  const r = JSON.parse(line.slice("LIVE_RESULT ".length)) as { chars: number; kids: number; errors: string[] };
+  const blank = r.chars === 0 && r.kids <= 1;
+  if (blank || r.errors.length) {
+    throw new Error(`Live page check failed for ${url}: ${blank ? "the page is blank. " : ""}${r.errors.length ? `Console errors: ${r.errors.join(" | ")}` : ""}`.trim());
+  }
 }
 
 /**
@@ -107,7 +157,9 @@ export async function buildApk(p: Project, dir: string, taskId: string, kind: "p
 export async function deployBackend(p: Project, dir: string, files: string[], log: Log, holdRules = false): Promise<{ ran: string[]; held: string[] }> {
   const ran: string[] = [];
   const held: string[] = [];
-  for (const d of matchingDeploys(p, files)) {
+  const deploys = matchingDeploys(p, files);
+  if (deploys.length) await requireEnvFiles(p, dir, log);
+  for (const d of deploys) {
     const cmd = withIndexes(d.run);
     const { now, later } = holdRules ? splitRules(cmd) : { now: cmd, later: null };
     if (later) {

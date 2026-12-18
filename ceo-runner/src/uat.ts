@@ -103,7 +103,7 @@ async function plan(p: Project, dir: string, summary: string): Promise<Step[]> {
 }
 
 /** Playwright, installed into a throw-away folder (never into the repo). */
-async function browser(): Promise<string> {
+export async function browser(): Promise<string> {
   const home = path.join(os.tmpdir(), "sarvi-uat-pw");
   fs.mkdirSync(home, { recursive: true });
   if (!fs.existsSync(path.join(home, "node_modules/playwright"))) {

@@ -104,6 +104,23 @@ export async function fetchCopyFiles(p: Project, dir: string, log: (l: string) =
   }
 }
 
+/**
+ * DEV-000174: preview / Web live / backend deploy nehmi ya function ne survat karto. `copy` madhli kuthli file
+ * (.env.local, keystore) worktree madhe nasel tar deploy thambto — nahitar app config shivay live jato (blank page).
+ * Adhi Secret Manager madhun parat ghenyacha prayatna (secret nantar takla asel).
+ */
+export async function requireEnvFiles(p: Project, dir: string, log: (l: string) => void) {
+  if (!p.copy?.length) return;
+  await fetchCopyFiles(p, dir, log);
+  const missing = p.copy.filter((rel) => !fs.existsSync(path.join(dir, rel)));
+  if (!missing.length) return;
+  throw new Error(
+    `Deploy stopped: required file${missing.length > 1 ? "s" : ""} missing for ${p.name}: ${missing.join(", ")}. ` +
+      `Without ${missing.length > 1 ? "them" : "it"} the app would go live with no config (blank page). ` +
+      `Add ${missing.length > 1 ? "each" : "it"} to Secret Manager: ${missing.map((m) => `npm run upload-file -- ${p.id} ${m}`).join(" ; ")} (secret ${missing.map((m) => fileSecret(p.id, m)).join(", ")}), then try again.`,
+  );
+}
+
 /** README / CLAUDE.md chi survat — project olkhayla madat (clone nasel tar rikama). */
 export function docsOf(p: Project, max = 1500): string {
   for (const f of ["CLAUDE.md", "README.md"]) {
