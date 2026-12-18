@@ -11,10 +11,10 @@
     "copy": [".env.local", "mobile/android/key.properties"],
     "setup": ["cd mobile && flutter pub get"],
     "checks": ["npm run typecheck", "npm --prefix core/functions run build", "cd mobile && flutter analyze --no-fatal-infos --no-fatal-warnings"],
-    "web": { "firebaseProject": "noai-17bdc", "site": "multisarv-admin" },
+    "web": { "firebaseProject": "noai-17bdc", "site": "multisarv-admin" }, "liveCheck": ["https://core.multisarv.com"],
     "mobile": { "dir": "mobile" },
     "deploy": [
-      { "when": "core/", "run": "cd core && firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project multisarv-core" }
+      { "when": "core/", "run": "cd core && firebase deploy --only functions,firestore:rules,firestore:indexes,storage --force --project multisarv-core" }
     ]
   },
   {
