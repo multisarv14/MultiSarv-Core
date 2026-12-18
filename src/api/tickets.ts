@@ -59,6 +59,8 @@ export interface Ticket {
   release: { web: ReleaseStage; apk: ReleaseStage };
   /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
   limitWait: Date | null;
+  /** Sarvi's preview + automatic test result (set when the ticket reaches UAT). `null` = none. */
+  uat: { previewUrl: string; tested: boolean; passed: number; failed: number } | null;
   raisedBy: Person;
   assignedTo: Person | null;
   createdAt: Date | null;
@@ -93,6 +95,12 @@ export interface TicketComment {
   at: Date | null;
 }
 
+function toUat(v: unknown): Ticket["uat"] {
+  const u = v as Record<string, unknown> | null | undefined;
+  if (!u || typeof u.previewUrl !== "string" || !/^https:\/\//.test(u.previewUrl)) return null;
+  return { previewUrl: u.previewUrl, tested: u.tested === true, passed: Number(u.passed ?? 0), failed: Number(u.failed ?? 0) };
+}
+
 const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   id,
   kind: d.kind as TicketKind,
@@ -105,6 +113,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   status: (d.status as TicketStatus) ?? "open",
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
+  uat: toUat(d.uat),
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),

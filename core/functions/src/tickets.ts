@@ -590,7 +590,9 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         after.previewUrl && `Web preview: ${after.previewUrl}`,
         after.apkUrl && `Preview APK: ${after.apkUrl}`,
         last("ceo").slice(0, 3000),
-        'Test it, then: comment what to change (Sarvi replies here) · move to Closed to deploy · Hold to discard.',
+        // DEV-000179: Sarvi already tested the preview — the report is in `last("ceo")`; ask for the approval.
+        after.uatReport ? "Testing done, please approve." : "",
+        'Open the preview, then: comment what to change (Sarvi replies here) · move to Closed to approve · Hold to discard.',
         link,
       ]
         .filter(Boolean)
@@ -638,6 +640,13 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       break;
     default:
       return;
+  }
+  // DEV-000179: the ticket carries the preview link + test result for its "Open preview" button; a new run clears it.
+  if (after.status === "preview" && after.previewUrl) {
+    const r = after.uatReport as { tested?: boolean; passed?: number; failed?: number } | undefined;
+    await ref.update({ uat: { previewUrl: after.previewUrl, tested: r?.tested === true, passed: r?.passed ?? 0, failed: r?.failed ?? 0 } });
+  } else if (after.status === "working" || after.status === "failed") {
+    await ref.update({ uat: FieldValue.delete() });
   }
   if (to) {
     await ref.update({ status: to, updatedBy: CEO_PERSON, updatedAt: now() });

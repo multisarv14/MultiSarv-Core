@@ -94,6 +94,8 @@ class Ticket {
     this.releaseWeb,
     this.releaseApk,
     this.limitWait,
+    this.previewUrl,
+    this.testSummary,
   });
 
   /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
@@ -115,7 +117,26 @@ class Ticket {
     releaseWeb: _stage(d['release'] is Map ? (d['release'] as Map)['web'] : null),
     releaseApk: _stage(d['release'] is Map ? (d['release'] as Map)['apk'] : null),
     limitWait: d['limitWait'] is Map ? _when((d['limitWait'] as Map)['at']) : null,
+    previewUrl: _previewUrl(d['uat']),
+    testSummary: _testSummary(d['uat']),
   );
+
+  /// Preview link of Sarvi's UAT build (DEV-000179); only https links are used.
+  static String? _previewUrl(Object? uat) {
+    final u = uat is Map ? uat['previewUrl'] : null;
+    return u is String && u.startsWith('https://') ? u : null;
+  }
+
+  /// Same wording as the web ticket page.
+  static String? _testSummary(Object? uat) {
+    if (uat is! Map || _previewUrl(uat) == null) return null;
+    if (uat['tested'] != true) return 'Sarvi could not test this automatically';
+    return 'Sarvi tested: ${uat['passed'] ?? 0} passed, ${uat['failed'] ?? 0} failed';
+  }
+
+  /// Set by the server when the ticket reaches UAT with a preview build.
+  final String? previewUrl;
+  final String? testSummary;
 
   /// Set by the server while Sarvi waits for the Claude limit reset: when it resumes.
   final DateTime? limitWait;

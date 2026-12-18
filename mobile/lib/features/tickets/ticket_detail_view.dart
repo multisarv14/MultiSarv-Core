@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
@@ -216,6 +217,16 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                             ),
                         ],
                       ),
+                      if (t.status == TicketStatus.uat && t.previewUrl != null) ...[
+                        const SizedBox(height: Sp.md),
+                        if (t.testSummary != null) Text(t.testSummary!, style: Ty.small.copyWith(color: Wa.muted(context))),
+                        const SizedBox(height: Sp.sm),
+                        OutlinedButton.icon(
+                          onPressed: () => launchUrl(Uri.parse(t.previewUrl!), mode: LaunchMode.externalApplication),
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          label: const Text('Open preview'),
+                        ),
+                      ],
                       const SizedBox(height: Sp.lg),
                       _Card(
                         children: [
