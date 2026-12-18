@@ -468,16 +468,26 @@ export const onSarviChatMessage = onDocumentCreated(
     const by = String(snap.get("by") ?? "");
     // Only a person writing in their own chat with Sarvi (`{uid}__ceo-agent`).
     if (by === CEO_UID || snap.get("kind") === "system" || chatId !== chatIdOf(by, CEO_UID)) return;
+    logger.info("sarvi chat message", { chatId, id, by });
     // A trigger can be delivered twice — answer once.
     try {
       await db.collection("sarviChatRuns").doc(`${chatId}__${id}`).create({ at: now() });
-    } catch {
-      return;
+    } catch (err) {
+      // ALREADY_EXISTS (code 6) = duplicate delivery. Anything else is a real failure: log it and still answer.
+      if ((err as { code?: number }).code === 6) return;
+      logger.error("sarvi chat run claim failed", { chatId, id, err });
     }
-    const me = await loadAdmin(by);
-    if (!me?.active) return;
-    const say = (text: string) => sarviReply(by, text);
+    const say = (text: string) =>
+      sarviReply(by, text).catch((err) => {
+        logger.error("sarvi chat could not post its reply", { chatId, id, err });
+        throw err;
+      });
     try {
+      const me = await loadAdmin(by);
+      if (!me?.active) {
+        logger.warn("sarvi chat: user not active, no answer", { by });
+        return;
+      }
       const attachment = snap.get("attachment") as { type?: string } | null;
       if (!String(snap.get("text") ?? "").trim() && attachment?.type?.startsWith("audio/")) {
         await say("I can't listen to voice notes yet. Please type it, or dictate with the mic on your keyboard — I will do it right away.");
@@ -488,7 +498,8 @@ export const onSarviChatMessage = onDocumentCreated(
       await say(reply);
     } catch (err) {
       logger.error("sarvi chat failed", { chatId, id, err });
-      await say("Something went wrong on my side and I could not finish. Please send it again in a minute.").catch(() => {});
+      const why = String((err as Error)?.message ?? err).replace(/\s+/g, " ").slice(0, 160);
+      await say(`Something went wrong on my side and I could not finish (${why}). Please send it again in a minute.`).catch(() => {});
     }
   },
 );
