@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { bucket, BUCKET } from "./firebase.ts";
+import { bucket, BUCKET, db } from "./firebase.ts";
 import type { Project } from "./projects.ts";
 import { q, run, sh, tail } from "./sh.ts";
 
@@ -39,14 +39,85 @@ async function withHosting<T>(p: Project, dir: string, fn: () => Promise<T>): Pr
   }
 }
 
+/** Preview channel name of a task (Firebase Hosting allows 50 channels per site). */
+export const channelOf = (taskId: string) => `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
+
+/** With this many `ceo-` channels, delete finished ones before a new preview, down to PRUNE_TO. */
+const PRUNE_AT = 40;
+const PRUNE_TO = 35;
+
+const siteArg = (p: Project) => (p.web?.site ? ` --site ${q(p.web.site)}` : "");
+
+async function listCeoChannels(p: Project, dir: string): Promise<{ name: string; created: number }[]> {
+  const out = await withHosting(p, dir, () => run(`firebase hosting:channel:list --project ${q(p.web!.firebaseProject)}${siteArg(p)} --json`, dir));
+  const json = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+  const list: { name?: string; createTime?: string }[] = json?.result?.channels ?? [];
+  return list.map((c) => ({ name: (c.name ?? "").split("/").pop() ?? "", created: Date.parse(c.createTime ?? "") || 0 })).filter((c) => c.name.startsWith("ceo-"));
+}
+
+/**
+ * DEV-000183: a task's preview channel may go only when its work is Live or discarded. Anything else (preview,
+ * approved, changes asked, working, failed) is kept — it may still be in UAT, Review or In Process.
+ */
+async function finishedChannels(): Promise<Set<string>> {
+  const snap = await db.collection("ceoTasks").select("status", "webPending").get();
+  const done = new Set<string>();
+  for (const d of snap.docs) {
+    const status = d.get("status");
+    if (status === "rejected" || (status === "deployed" && d.get("webPending") !== true)) done.add(channelOf(d.id));
+  }
+  return done;
+}
+
+async function deleteChannel(p: Project, dir: string, channel: string) {
+  await withHosting(p, dir, () => run(`firebase hosting:channel:delete ${q(channel)} --project ${q(p.web!.firebaseProject)}${siteArg(p)} --force`, dir));
+}
+
+/** Before a new preview: with 40+ `ceo-` channels, delete the oldest finished ones until 35 are left. Best effort. */
+async function pruneChannels(p: Project, dir: string, log: Log) {
+  try {
+    const all = await listCeoChannels(p, dir);
+    if (all.length < PRUNE_AT) return;
+    const finished = await finishedChannels();
+    const old = all.filter((c) => finished.has(c.name)).sort((a, b) => a.created - b.created);
+    let left = all.length;
+    for (const c of old) {
+      if (left <= PRUNE_TO) break;
+      await deleteChannel(p, dir, c.name);
+      left--;
+      log(`🧹 deleted old preview channel ${c.name}`);
+    }
+    if (left > PRUNE_TO) log(`⚠ ${left} preview channels left; the rest belong to tickets still in progress`);
+  } catch (e) {
+    log(`⚠ preview channel cleanup skipped: ${(e as Error).message.slice(0, 300)}`);
+  }
+}
+
+/** A task went Live or was discarded: delete its own preview channel. Best effort; a missing channel is fine. */
+export async function deletePreview(p: Project, dir: string, taskId: string, log: Log) {
+  if (!p.web) return;
+  try {
+    await deleteChannel(p, dir, channelOf(taskId));
+    log(`🧹 deleted preview channel ${channelOf(taskId)}`);
+  } catch (e) {
+    if (!/not found|404|does not exist/i.test((e as Error).message)) log(`⚠ preview channel delete failed: ${(e as Error).message.slice(0, 300)}`);
+  }
+}
+
 export async function webPreview(p: Project, dir: string, taskId: string, log: Log): Promise<string> {
   const web = p.web!;
-  const channel = `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
+  const channel = channelOf(taskId);
+  await pruneChannels(p, dir, log);
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
   // PROD_REF=HEAD: `scripts/build-hosting.sh` otherwise builds the site root from origin/main, so a preview
   // would show the OLD app at `/` and the task's change only under `/test/`. Other projects ignore the variable.
-  const out = await withHosting(p, dir, () => run(`PROD_REF=HEAD firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir));
+  const out = await withHosting(p, dir, () => run(`PROD_REF=HEAD firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir)).catch((e: Error) => {
+    if (/429|quota|too many channels|RESOURCE_EXHAUSTED/i.test(e.message)) {
+      throw new Error(`Preview quota is full: Firebase Hosting allows only 50 preview channels per site (${web.site ?? web.firebaseProject}) and none could be freed automatically. Delete old preview channels, then send the ticket again.`);
+    }
+    throw e;
+  });
   const url = out.match(new RegExp(`https://[^\\s"]+--${channel}-[^\\s"]+\\.web\\.app`))?.[0];
   if (!url) throw new Error(`Preview URL milala nahi:\n${tail(out, 1000)}`);
   return url;
@@ -306,4 +377,37 @@ export function indexCommands(p: Project, dir: string): string[] {
     out.push(`cd ${q(cmdDir(d.run))} && firebase deploy --only firestore:indexes --project ${q(project)} --non-interactive`);
   }
   return [...new Set(out)];
+}
+
+// ── Live check (deploy queue) ────────────────────────────────────────
+
+/** Addresses opened after a deploy: `liveCheck` of the project, else the live website (when the project has one). */
+export function liveUrls(p: Project): string[] {
+  if (p.liveCheck?.length) return p.liveCheck;
+  return p.web ? [`https://${p.web.site ?? p.web.firebaseProject}.web.app`] : [];
+}
+
+/**
+ * Live check after a deploy: every live address must answer 2xx with a real page (not blank). A deploy needs a moment
+ * to reach users, so each address gets 3 tries, 10 s apart. Returns the failure reason, or null when all is fine
+ * (also when the project has nothing to open: then only the deploy commands themselves vouch for the deploy).
+ */
+export async function liveCheck(p: Project, log: Log, wait = 10_000): Promise<string | null> {
+  for (const url of liveUrls(p)) {
+    let why = "";
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise((r) => setTimeout(r, wait));
+      try {
+        const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000), headers: { "cache-control": "no-cache" } });
+        const body = await res.text();
+        why = !res.ok ? `${url} answered HTTP ${res.status}` : body.trim().length < 100 ? `${url} is blank (${body.trim().length} bytes)` : "";
+      } catch (err) {
+        why = `${url} did not answer (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (!why) break;
+    }
+    log(why ? `✘ live check: ${why}` : `✔ live check: ${url}`);
+    if (why) return why;
+  }
+  return null;
 }

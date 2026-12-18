@@ -119,6 +119,11 @@ export interface CeoTask {
   /** DEV-000171: 2-line summary of a finished task (what was done, files, outcome). The CEO can correct it. */
   summary: string | null;
   summaryEdited: boolean;
+  /** Deploy queue (approved / deploying): number in the project's current queue (1..N), Sarvi's one-line reason, and the ticket being deployed now. */
+  queuePos: number | null;
+  queueReason: string | null;
+  /** `deploying` and its turn has come (the others of the batch wait). */
+  deployCurrent: boolean;
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -177,6 +182,10 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   heldDeploy: strList(d.heldDeploy),
   summary: str(d.summary),
   summaryEdited: d.summaryEdited === true,
+  queuePos: typeof d.queuePos === "number" ? d.queuePos : null,
+  queueReason: str(d.queueReason),
+  // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
+  deployCurrent: d.deployCurrent !== false,
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
@@ -416,7 +425,36 @@ export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: str
 /** DEV-000171: the CEO corrects the summary Sarvi saved on a finished task. */
 export const saveCeoSummary = (taskId: string, text: string) => callCore("ceoTaskSummary", { taskId, text });
 
-/** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
+/**
+ * Position of every task in its project's deploy queue: 1..N, no gaps. The running ticket is first, then the stored
+ * order (`queuePos`, written by the server from Sarvi's / the owner's order); a task without a number yet (approved
+ * before the queue existed) goes by its last update, oldest first. Same rule as the server (`deployQueue.ts`).
+ */
+export function queuePositions(tasks: CeoTask[]): Map<string, { pos: number; total: number }> {
+  const out = new Map<string, { pos: number; total: number }>();
+  const byProject = new Map<string, CeoTask[]>();
+  for (const t of tasks) {
+    if (t.kind !== "command" || !t.projectId || (t.status !== "approved" && t.status !== "deploying")) continue;
+    byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
+  }
+  for (const list of byProject.values()) {
+    list
+      .sort(
+        (a, b) =>
+          Number(b.status === "deploying" && b.deployCurrent) - Number(a.status === "deploying" && a.deployCurrent) ||
+          Number(b.status === "deploying") - Number(a.status === "deploying") ||
+          (a.queuePos ?? Infinity) - (b.queuePos ?? Infinity) ||
+          (a.updatedAt?.getTime() ?? 0) - (b.updatedAt?.getTime() ?? 0),
+      )
+      .forEach((t, i) => out.set(t.id, { pos: i + 1, total: list.length }));
+  }
+  return out;
+}
+
+/** The owner moves a waiting ticket to position `to` (1-based) in the project's deploy queue. */
+export const ceoQueueMove = (taskId: string, to: number) => callCore<{ ok: boolean }>("ceoQueueMove", { taskId, to });
+
+/** "Deploy approved (N)" — deploys the project's approved tasks one at a time, in queue order (rebase on latest main, check, push, backend deploy). */
 /** `confirmSteps`: the CEO saw and confirmed the batch's manual steps (required when any task has them). */
 export const ceoDeployApproved = (projectId: string, confirmSteps = false) =>
   callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId, ...(confirmSteps && { confirmSteps: true }) });
@@ -547,9 +585,20 @@ export interface CeoLesson {
   /** `manual` = tumhi lihilela; nahitar konta task. */
   source: string | null;
   createdAt: Date | null;
+  /** Always in Sarvi's prompt; the tidy step never merges or removes it. */
+  pinned: boolean;
+  /** Set by the tidy step: not in the prompt any more, kept here so it can be shown and undone. */
+  removed: boolean;
+  removedReason: string | null;
+  /** The tidy pass (merge / remove) this lesson belongs to — used by "Undo". */
+  tidyBatch: string | null;
 }
 
 const toLesson = (d: { id: string; get: (f: string) => unknown }): CeoLesson => ({
+  pinned: d.get("pinned") === true,
+  removed: d.get("removed") === true,
+  removedReason: str(d.get("removedReason")),
+  tidyBatch: str(d.get("tidyBatch")),
   id: d.id,
   text: String(d.get("text") ?? ""),
   kind: d.get("kind") === "fact" || d.get("kind") === "rule" ? (d.get("kind") as CeoKind) : "lesson",
@@ -563,7 +612,7 @@ export const useCeoLessons = (projectId: string | null) =>
   useLive<CeoLesson[]>(
     (set) =>
       onSnapshot(
-        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(100)),
+        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(200)),
         (snap) => set(snap.docs.map(toLesson)),
         showError,
       ),
@@ -577,7 +626,10 @@ export const addCeoLesson =(projectId: string | null, text: string, kind: CeoKin
   callCore("ceoLesson", { action: "add", projectId, text, kind, topic });
 export const editCeoLesson = (projectId: string | null, id: string, text: string, kind: CeoKind, topic: string | null) =>
   callCore("ceoLesson", { action: "edit", projectId, id, text, kind, topic });
-export const deleteCeoLesson = (projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
+export const pinCeoLesson = (projectId: string | null, id: string, pinned: boolean) => callCore("ceoLesson", { action: "pin", projectId, id, pinned });
+/** Undo one tidy pass: restores the removed lessons, deletes the merged ones it made. */
+export const undoCeoTidy = (projectId: string | null, batch: string) => callCore("ceoLesson", { action: "undoTidy", projectId, batch });
+export const deleteCeoLesson =(projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
 
 // ── Checklist overrides + About you / About MultiSarv ─────────────────
 
@@ -610,7 +662,7 @@ export function useCeoLearning(projectIds: string[]) {
     setNotes({});
     const off = projectIds.flatMap((id) => [
       onSnapshot(
-        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(100)),
+        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(200)),
         (snap) => setLessons((m) => ({ ...m, [id]: snap.docs.map(toLesson) })),
         showError,
       ),
