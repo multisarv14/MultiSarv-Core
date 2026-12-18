@@ -378,3 +378,36 @@ export function indexCommands(p: Project, dir: string): string[] {
   }
   return [...new Set(out)];
 }
+
+// ── Live check (deploy queue) ────────────────────────────────────────
+
+/** Addresses opened after a deploy: `liveCheck` of the project, else the live website (when the project has one). */
+export function liveUrls(p: Project): string[] {
+  if (p.liveCheck?.length) return p.liveCheck;
+  return p.web ? [`https://${p.web.site ?? p.web.firebaseProject}.web.app`] : [];
+}
+
+/**
+ * Live check after a deploy: every live address must answer 2xx with a real page (not blank). A deploy needs a moment
+ * to reach users, so each address gets 3 tries, 10 s apart. Returns the failure reason, or null when all is fine
+ * (also when the project has nothing to open: then only the deploy commands themselves vouch for the deploy).
+ */
+export async function liveCheck(p: Project, log: Log, wait = 10_000): Promise<string | null> {
+  for (const url of liveUrls(p)) {
+    let why = "";
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise((r) => setTimeout(r, wait));
+      try {
+        const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000), headers: { "cache-control": "no-cache" } });
+        const body = await res.text();
+        why = !res.ok ? `${url} answered HTTP ${res.status}` : body.trim().length < 100 ? `${url} is blank (${body.trim().length} bytes)` : "";
+      } catch (err) {
+        why = `${url} did not answer (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (!why) break;
+    }
+    log(why ? `✘ live check: ${why}` : `✔ live check: ${url}`);
+    if (why) return why;
+  }
+  return null;
+}

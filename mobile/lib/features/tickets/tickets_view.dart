@@ -345,8 +345,12 @@ class StatusPill extends StatelessWidget {
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
-        if (status == TicketStatus.approved && queuePos != null) Tag(queueRunning ? 'Deploying now (#$queuePos)' : 'Deploy #$queuePos', queueRunning ? Colors.green : Colors.blue),
+        // DEV-000193: the ticket being deployed right now reads "Deploying" instead of Approved.
+        if (status == TicketStatus.approved && queueRunning)
+          Tag('Deploying', Colors.amber.shade800)
+        else
+          Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
+        if (status == TicketStatus.approved && !queueRunning && queuePos != null) Tag('Deploy #$queuePos', Colors.blue),
         if (closed && releaseWeb != null) Tag(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
         if (closed && releaseApk != null) Tag(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
       ],

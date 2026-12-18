@@ -90,13 +90,17 @@ import { cn } from "@/lib/utils";
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
 const statusTone = (s: CeoStatus): Tone => ticketStatusTone(CEO_TICKET_STATUS[s]);
 /** `waitingLimit` reads "Waiting for limit reset · 10:10 pm" (the reset time Claude reported); the rest use the ticket wording. */
-const statusText = (s: CeoStatus, resetAt?: Date | null) =>
-  s === "waitingLimit" ? `${t("ceo.status.waitingLimit")}${resetAt ? ` · ${limitTime(resetAt)}` : ""}` : ticketStatusLabel(CEO_TICKET_STATUS[s]);
+const statusText = (s: CeoStatus, resetAt?: Date | null, deployCurrent = true) =>
+  s === "waitingLimit"
+    ? `${t("ceo.status.waitingLimit")}${resetAt ? ` · ${limitTime(resetAt)}` : ""}`
+    : s === "deploying"
+      ? t(deployCurrent ? "ceo.status.deploying" : "ceo.queue.waitingShort") // DEV-000193: only the ticket whose turn it is reads "Deploying"
+      : ticketStatusLabel(CEO_TICKET_STATUS[s]);
 
-const StatusBadge = ({ status, resetAt }: { status: CeoStatus; resetAt?: Date | null }) =>
-  status === "waitingLimit" ? (
+const StatusBadge = ({ status, resetAt, deployCurrent }: { status: CeoStatus; resetAt?: Date | null; deployCurrent?: boolean }) =>
+  status === "waitingLimit" || status === "deploying" ? (
     <Badge tone="amber" dot>
-      {statusText(status, resetAt)}
+      {statusText(status, resetAt, deployCurrent)}
     </Badge>
   ) : (
     <TicketStatusBadge status={CEO_TICKET_STATUS[status]} />
@@ -1435,7 +1439,7 @@ function ChatList({
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
             <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>
-              {statusText(task.status, task.limitResetAt)}
+              {statusText(task.status, task.limitResetAt, task.deployCurrent)}
               {act ? ` - ${t(act)}` : ""}
             </span>
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
@@ -2003,7 +2007,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           </p>
           <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
-            <StatusBadge status={task.status} resetAt={task.limitResetAt} />
+            <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
           </span>
         </div>
       </ChatTop>
@@ -2031,7 +2035,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               <CeoAvatar busy />
               <div className="min-w-0 flex-1 pt-1.5">
                 <p className="flex items-center gap-2 text-sm font-medium">
-                  <span className="text-shine">{statusText(busy ? task.status : "working")}</span>
+                  <span className="text-shine">{statusText(busy ? task.status : "working", null, task.deployCurrent)}</span>
                   <Typing />
                 </p>
                 {(task.progress || task.waiting) && busy && (

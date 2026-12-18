@@ -179,7 +179,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   heldDeploy: strList(d.heldDeploy),
   queuePos: typeof d.queuePos === "number" ? d.queuePos : null,
   queueReason: str(d.queueReason),
-  deployCurrent: d.deployCurrent === true,
+  // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
+  deployCurrent: d.deployCurrent !== false,
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),

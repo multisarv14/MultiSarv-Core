@@ -19,11 +19,11 @@ import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, saveTaskBranch, taskWorktree } from "./git.ts";
+import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, restoreTaskBranch, revertDeploy, SARVI_EMAIL, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, liveCheck, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -459,7 +459,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
 
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
-  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null });
+  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null, rolledBack: null });
   // New round → the live list starts empty (the final diff of the earlier round is replaced below).
   await clearChanges(ctx.ref).catch(() => {});
   const dir = await taskWorktree(p, ctx.id, ctx.log);
@@ -661,16 +661,51 @@ async function approve(ctx: Ctx) {
   await study(ctx, "approved");
 }
 
+/**
+ * A ticket's branch conflicts with the latest production (merge left open in `dir` by `rebaseTaskBranch`).
+ * Sarvi resolves every conflicted file keeping BOTH sides' changes, then the merge is committed. The checks run
+ * afterwards in the caller. Returns null when resolved, else the plain reason it is not safe (caller → Hold).
+ */
+async function resolveConflicts(ctx: Ctx, p: Project, dir: string, id: string, files: string[]): Promise<string | null> {
+  ctx.log(`⚠ ${id}: conflict with the latest ${p.branch} in ${files.join(", ")} — Sarvi resolves it`);
+  await db.collection("ceoTasks").doc(id).collection("events").add({ role: "ceo", text: `Conflict with the latest ${p.branch} in: ${files.join(", ")}. Sarvi is resolving it itself (keeping both sides' changes); checks run again after.`, at: now() });
+  const res = await runAgent({
+    cwd: dir,
+    sessionId: randomUUID(),
+    resume: false,
+    system: [
+      `You are Sarvi, the coding agent of project ${p.name} (${p.type}). Context: ${p.context}`,
+      "A git merge of the latest production branch into one finished ticket is stopped on conflicts. Resolve them.",
+      "Rules: edit only the conflicted files; KEEP the changes of BOTH sides (the ticket's and production's) so neither is lost; remove every conflict marker (<<<<<<<, =======, >>>>>>>); the result must compile and follow the repo's conventions.",
+      "Never run git commit / push / merge / checkout or any deploy: the runner commits after you. If the two sides truly contradict each other and keeping both is not possible, do NOT guess: leave the markers in that file and say why.",
+    ].join("\n"),
+    prompt: `Merging the latest ${p.branch} into this ticket produced conflicts in: ${files.join(", ")}.\nResolve each file keeping both sides' changes, and remove all conflict markers. Do not commit.`,
+    onProgress: ctx.log,
+    signal: ctx.abort.signal,
+  });
+  if (res.stopped) throw new StopError();
+  if (res.limit) return "the Claude usage limit was reached while resolving, so nothing was guessed. Retry after the limit resets.";
+  if (!res.ok) return `Sarvi could not finish the resolution (${(res.text || "no answer").slice(0, 300)}).`;
+  const left = await conflictMarkersLeft(dir, files);
+  if (left.length) return `conflict markers are still in ${left.join(", ")}; the two sides contradict each other, so a person must decide.`;
+  const env = `GIT_AUTHOR_NAME='Sarvi' GIT_AUTHOR_EMAIL=${q(SARVI_EMAIL)} GIT_COMMITTER_NAME='Sarvi' GIT_COMMITTER_EMAIL=${q(SARVI_EMAIL)}`;
+  const done = await sh(`git add -A && ${env} git commit --no-edit`, dir);
+  if (done.code !== 0) return `the merge could not be committed (${done.out.slice(-300).trim()}).`;
+  return null;
+}
+
 // ── "Deploy approved (N)" — one batch per project ────────────────────
 
 /**
  * The CEO pressed "Deploy approved" for a project. This one job hosts the whole queue (`pending.batch` = task ids in
  * queue order; this task is the first of them) and deploys the tickets ONE AT A TIME, in the order shown to the owner:
  *   fetch latest production branch → rebase `ceo/<task>` on it → checks → push → backend deploy → next ticket.
- * A ticket that conflicts (file names in the reason) or breaks the checks goes to Hold and the queue moves on to the
- * next number. The order is read again before each ticket, so the owner can move waiting tickets while this runs.
+ * A conflict with the latest production is resolved by Sarvi itself (both sides kept) and the checks run again; only a
+ * ticket that cannot be resolved safely or breaks the checks goes to Hold. After each push + backend deploy a live
+ * check runs; if it fails, production is put back to the previous version, the ticket returns to In Process with the
+ * reason, and the queue moves on to the next number. The order is read again before each ticket, so the owner can move waiting tickets while this runs.
  * Every deployed task becomes `deployed` — the ticket closes by itself (onCeoTaskTicket). Web live / APK stay manual.
- * Claude is not used here, so the usage limit cannot interrupt it. Nothing runs unless the CEO pressed the button.
+ * Claude is used only to resolve a conflict (a usage limit then puts that one ticket on Hold with the reason). Nothing runs unless the CEO pressed the button.
  */
 async function deployApproved(ctx: Ctx) {
   const p = ctx.project();
@@ -683,7 +718,29 @@ async function deployApproved(ctx: Ctx) {
   const hold = async (id: string, why: string) => {
     ctx.log(`⏸ ${id}: ${why.split("\n")[0]}`);
     await ref(id).collection("events").add({ role: "system", text: `✘ Not deployed — Hold. ${why}\nThe other tickets in the deploy queue were not affected. Comment on the ticket to fix and retry.`.slice(0, 4000), error: true, at: now() });
-    await ref(id).update({ status: "failed", pending: null, needsRunner: false, progress: null, approvedAt: null, deployCurrent: null, updatedAt: now() });
+    await ref(id).update({ status: "failed", pending: null, needsRunner: false, progress: null, approvedAt: null, deployCurrent: null, rolledBack: false, updatedAt: now() });
+    settled.add(id);
+  };
+  /**
+   * Live check failed and production is back on the previous version. The ticket returns to In Process (changes needed:
+   * `rolledBack` tells the ticket mirror), with the reason; the queue moves on. `still` = the check still failing after.
+   */
+  const rolledBack = async (id: string, why: string, still: string | null) => {
+    ctx.log(`↩ ${id}: rolled back — ${why.split("\n")[0]}`);
+    await ref(id).collection("events").add({
+      role: "system",
+      text: [
+        `↩ Rolled back. After deploying, the live check failed, so Sarvi restored the previous live version by itself.`,
+        `Reason: ${why}`,
+        still ? `⚠ The check still fails after the rollback (${still}). Look at it by hand.` : "The previous version is live again and the check passes.",
+        "The ticket is back In Process (changes needed). The other tickets in the queue were not affected. Comment on the ticket to fix and deploy again.",
+      ]
+        .join("\n")
+        .slice(0, 4000),
+      error: true,
+      at: now(),
+    });
+    await ref(id).update({ status: "failed", pending: null, needsRunner: false, progress: null, approvedAt: null, deployCurrent: null, rolledBack: true, updatedAt: now() });
     settled.add(id);
   };
   /** The queue order now: owner moves are read from Firestore; a ticket the owner took out of the queue is dropped. */
@@ -708,14 +765,24 @@ async function deployApproved(ctx: Ctx) {
       n += 1;
       const id = current;
       // Only this ticket is "deploying now"; the others wait for their number.
-      await Promise.all([ref(id).update({ deployCurrent: true, updatedAt: now() }), ...waiting.map((w) => ref(w).update({ deployCurrent: false, updatedAt: now() }))]);
+      await Promise.all([ref(id).update({ deployCurrent: true, rolledBack: null, updatedAt: now() }), ...waiting.map((w) => ref(w).update({ deployCurrent: false, updatedAt: now() }))]);
 
       // 1. Latest production, then rebase this ticket's branch on it. A conflict holds only this ticket.
       ctx.log(`⤵ #${n} ${id}: fetch ${p.branch}, rebase ${branchOf(id)}`);
       const r = await rebaseTaskBranch(p, dir, id);
       if (!r.ok) {
-        await hold(id, r.files.length ? `Rebase conflict with the latest ${p.branch} in: ${r.files.join(", ")}.` : `${r.reason}.`);
-        continue;
+        if (!r.open) {
+          await hold(id, `${r.reason}.`);
+          continue;
+        }
+        // Conflict with the latest production: Sarvi resolves it itself (keeps both sides). Hold only if that is not safe.
+        const unresolved = await resolveConflicts(ctx, p, dir, id, r.files);
+        if (unresolved) {
+          await abandonMerge(p, dir);
+          await hold(id, `Sarvi could not safely merge this ticket with the latest ${p.branch} (${r.files.join(", ")}): ${unresolved}`);
+          continue;
+        }
+        await ref(id).collection("events").add({ role: "ceo", text: `Sarvi resolved the conflict with the latest ${p.branch} in: ${r.files.join(", ")} (both sides kept). Checks run next.`, at: now() });
       }
       const start = (await run(`git rev-parse ${p.remotes[0]}/${p.branch}`, dir)).trim();
 
@@ -734,7 +801,32 @@ async function deployApproved(ctx: Ctx) {
       ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
       await pushAll(p, dir, id, ctx.log);
       pushed = true;
-      const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
+      const live = await headSha(dir);
+      // 4. Live check. A failed backend deploy or a failed check puts production back to how it was (no force push).
+      let bad: string | null = null;
+      let ran: string[] = [];
+      let held: string[] = [];
+      try {
+        ({ ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold));
+        bad = await liveCheck(p, ctx.log);
+      } catch (err) {
+        bad = `Backend deploy failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      if (bad) {
+        ctx.log(`✘ ${id}: ${bad.split("\n")[0]} → rolling back`);
+        try {
+          await revertDeploy(p, dir, start, live, id, ctx.log);
+          // Backend back to the previous version too (same deploy commands, now run on the restored files).
+          await deployBackend(p, dir, files, ctx.log, plan.hold);
+          const still = await liveCheck(p, ctx.log);
+          await restoreTaskBranch(p, dir, live, id, ctx.log);
+          await rolledBack(id, bad, still);
+        } catch (err) {
+          throw new Error(`Live check failed (${bad.split("\n")[0]}). The automatic rollback did not finish: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        pushed = false;
+        continue;
+      }
       const head = (await run("git rev-parse --short HEAD", dir)).trim();
       ctx.stopLog();
       const cur = (await ref(id).get()).data() ?? {};

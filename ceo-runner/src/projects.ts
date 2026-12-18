@@ -47,6 +47,8 @@ export interface ProjectConfig {
     site?: string;
   };
   mobile?: { dir: string };
+  /** Addresses opened after every queue deploy (must answer 2xx, not blank). Not set = the live website, if any. */
+  liveCheck?: string[];
   /** Approve nantar: badallelya files paiki konti `when` ne survat hote tar `run`. */
   deploy?: { when: string; run: string }[];
 }

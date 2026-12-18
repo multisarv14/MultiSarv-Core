@@ -50,6 +50,7 @@ export const ceoMsgs = defineMessages({
   "ceo.queue.now": { en: "Deploying now", hi: "अभी डिप्लॉय हो रहा है", mr: "आत्ता डिप्लॉय होतेय", gu: "હમણાં ડિપ્લૉય થાય છે" },
   "ceo.queue.waiting": { en: "Waiting in the deploy queue (#{n})", hi: "डिप्लॉय queue में इंतज़ार (#{n})", mr: "डिप्लॉय queue मध्ये वाट पाहतेय (#{n})", gu: "ડિપ્લૉય queue માં રાહ (#{n})" },
   "ceo.queue.of": { en: "Deploy #{n} of {total}", hi: "डिप्लॉय #{n} / {total}", mr: "डिप्लॉय #{n} / {total}", gu: "ડિપ્લૉય #{n} / {total}" },
+  "ceo.queue.waitingShort": { en: "Waiting in the deploy queue", hi: "डिप्लॉय queue में इंतज़ार", mr: "डिप्लॉय queue मध्ये वाट पाहतेय", gu: "ડિપ્લૉય queue માં રાહ" },
   "ceo.queue.up": { en: "Deploy earlier", hi: "पहले डिप्लॉय करें", mr: "आधी डिप्लॉय करा", gu: "વહેલા ડિપ્લૉય કરો" },
   "ceo.queue.down": { en: "Deploy later", hi: "बाद में डिप्लॉय करें", mr: "नंतर डिप्लॉय करा", gu: "પછી ડિપ્લૉય કરો" },
   "ceo.queue.busy": { en: "A deploy is running for this project — the next ticket waits for it.", hi: "इस प्रोजेक्ट का डिप्लॉय चल रहा है — अगला टिकट उसका इंतज़ार करेगा।", mr: "या प्रोजेक्टचे डिप्लॉय चालू आहे — पुढचे तिकीट त्याची वाट पाहील.", gu: "આ પ્રોજેક્ટનું ડિપ્લૉય ચાલુ છે — આગલી ટિકિટ તેની રાહ જોશે." },

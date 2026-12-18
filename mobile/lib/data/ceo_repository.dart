@@ -46,7 +46,9 @@ const _ticketStatusText = {
 
 /// Label shown for a Sarvi task status — the ticket wording.
 /// `waitingLimit` reads "Waiting for limit reset · 10:10 pm" ([resetAt] = the time Claude reported).
-String ceoStatusText(String status, [DateTime? resetAt]) {
+/// `deploying` reads "Deploying" only for the ticket whose turn it is ([deployCurrent]); the others wait in the deploy queue.
+String ceoStatusText(String status, [DateTime? resetAt, bool deployCurrent = true]) {
+  if (status == 'deploying') return deployCurrent ? 'Deploying' : 'Waiting in the deploy queue';
   if (status == 'waitingLimit') return resetAt == null ? 'Waiting for limit reset' : 'Waiting for limit reset · ${limitTime(resetAt)}';
   return _ticketStatusText[ceoTicketStatus[status]] ?? status;
 }
@@ -123,7 +125,8 @@ class CeoTask {
         _ => null,
       },
       queueReason = _str(d.data()?['queueReason']),
-      deployCurrent = d.data()?['deployCurrent'] == true,
+      // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
+      deployCurrent = d.data()?['deployCurrent'] != false,
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       stopRequested = d.data()?['stopRequested'] == true,

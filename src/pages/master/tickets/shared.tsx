@@ -73,15 +73,25 @@ export function StatusBadge({
   limitWait?: Date | null;
   holdReason?: HoldReason | null;
 }) {
+  const deploying = status === "approved" && !!queue?.running;
   const chips = (status === "approved" || status === "live" || status === "closed") && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <Badge tone={STATUS_META[status].tone} dot>
-        {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status, holdReason)}
-      </Badge>
-      {status === "approved" && queue && (
+      {deploying ? (
+        // DEV-000193: the ticket being deployed right now reads "Deploying" (then Live, or In Process / Hold with the reason).
+        <span title={queue?.reason || undefined}>
+          <Badge tone="amber" dot>
+            {t("tickets.queue.running")}
+          </Badge>
+        </span>
+      ) : (
+        <Badge tone={STATUS_META[status].tone} dot>
+          {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status, holdReason)}
+        </Badge>
+      )}
+      {status === "approved" && queue && !queue.running && (
         <span title={queue.reason || undefined}>
-          <Badge tone={queue.running ? "green" : "accent"}>{queue.running ? t("tickets.queue.running", { n: queue.pos }) : t("tickets.queue.pos", { n: queue.pos })}</Badge>
+          <Badge tone="accent">{t("tickets.queue.pos", { n: queue.pos })}</Badge>
         </span>
       )}
       {chips.map(([kind, s]) => (

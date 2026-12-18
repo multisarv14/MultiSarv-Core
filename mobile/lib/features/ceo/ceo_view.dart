@@ -394,7 +394,7 @@ class _ChatListState extends State<_ChatList> {
                       Text.rich(
                         TextSpan(
                           children: [
-                            TextSpan(text: '${ceoStatusText(x.status, x.limitResetAt)}${action != null ? ' - $action' : ''}', style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
+                            TextSpan(text: '${ceoStatusText(x.status, x.limitResetAt, x.deployCurrent)}${action != null ? ' - $action' : ''}', style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
                             TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
                           ],
                         ),
@@ -1452,7 +1452,7 @@ class _TaskChatState extends State<_TaskChat> {
                     for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
                     if (task.busy || _acting == 'changes')
                       _Thinking(
-                        label: ceoStatusText(task.busy ? task.status : 'working'),
+                        label: ceoStatusText(task.busy ? task.status : 'working', null, task.deployCurrent),
                         text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
