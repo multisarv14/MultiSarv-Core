@@ -91,6 +91,9 @@ export interface CeoTask {
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
   costUsd: number | null;
+  /** DEV-000172: total Claude time (ms) and number of agent runs of this task, summed over its rounds. `null` = not recorded. */
+  agentMs: number | null;
+  agentRuns: number | null;
   /** Panel choices for the run (`null` = default). */
   model: string | null;
   effort: string | null;
@@ -157,6 +160,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
+  agentMs: typeof d.agentMs === "number" ? d.agentMs : null,
+  agentRuns: typeof d.agentRuns === "number" ? d.agentRuns : null,
   model: str(d.model),
   effort: str(d.effort),
   modelUsed: str(d.modelUsed),

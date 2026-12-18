@@ -678,6 +678,15 @@ class _ChatListState extends State<_ChatList> {
   }
 }
 
+/// DEV-000172: Sarvi's Claude time of a job — `45s`, `3m 20s`, `1h 05m` (same text as the web panel).
+String _jobTime(int ms) {
+  final s = (ms / 1000).round().clamp(0, 1 << 31);
+  if (s < 60) return '${s}s';
+  final m = s ~/ 60;
+  if (m < 60) return '${m}m ${(s % 60).toString().padLeft(2, '0')}s';
+  return '${m ~/ 60}h ${(m % 60).toString().padLeft(2, '0')}m';
+}
+
 /// Khalcha message box — focus var accent border + glow, 📎 ne files, gol send button.
 class _Composer extends StatefulWidget {
   const _Composer({
@@ -1479,6 +1488,14 @@ class _TaskChatState extends State<_TaskChat> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Wrap(spacing: 8, runSpacing: 8, children: actions),
+            ),
+          ),
+        if (task.kind == 'command' && task.agentMs != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text(
+              'Sarvi time ${_jobTime(task.agentMs!)} · Claude cost ${task.costUsd != null ? '\$${task.costUsd!.toStringAsFixed(2)}' : 'not reported'} · ${task.agentRuns ?? 1} run(s)',
+              style: Ty.caption,
             ),
           ),
         if (_queued != null)

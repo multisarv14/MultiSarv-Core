@@ -464,6 +464,8 @@ export const ceoMsgs = defineMessages({
   "ceo.stop": { en: "Stop", hi: "रोकें", mr: "थांबवा", gu: "રોકો" },
   "ceo.stopping": { en: "Stopping…", hi: "रोक रहे हैं…", mr: "थांबवत आहे…", gu: "રોકી રહ્યા છીએ…" },
   "ceo.queue": { en: "Queue this message", hi: "यह संदेश कतार में रखें", mr: "हा मेसेज रांगेत ठेवा", gu: "આ મેસેજ કતારમાં મૂકો" },
+  "ceo.jobStats": { en: "Sarvi time {time} · Claude cost {cost} · {runs} run(s)", hi: "सार्वी समय {time} · Claude लागत {cost} · {runs} रन", mr: "सार्वी वेळ {time} · Claude खर्च {cost} · {runs} रन", gu: "સાર્વી સમય {time} · Claude ખર્ચ {cost} · {runs} રન" },
+  "ceo.jobCostNotReported": { en: "not reported", hi: "रिपोर्ट नहीं", mr: "नोंद नाही", gu: "નોંધ નથી" },
   "ceo.queued": { en: "Queued — sent when the run finishes", hi: "कतार में — रन पूरा होते ही भेजा जाएगा", mr: "रांगेत — रन संपल्यावर पाठवला जाईल", gu: "કતારમાં — રન પૂરો થતાં મોકલાશે" },
   "ceo.queueCancel": { en: "Remove queued message", hi: "कतार का संदेश हटाएँ", mr: "रांगेतला मेसेज काढा", gu: "કતારનો મેસેજ કાઢો" },
   "ceo.pick.model": { en: "Model", hi: "मॉडल", mr: "मॉडेल", gu: "મૉડલ" },

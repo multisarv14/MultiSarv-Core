@@ -120,6 +120,18 @@ class CeoTask {
       manualSteps = [for (final x in (d.data()?['manualSteps'] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x],
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
+      costUsd = switch (d.data()?['costUsd']) {
+        final num n => n.toDouble(),
+        _ => null,
+      },
+      agentMs = switch (d.data()?['agentMs']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
+      agentRuns = switch (d.data()?['agentRuns']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
       stopRequested = d.data()?['stopRequested'] == true,
       createdAt = _when(d.data()?['createdAt']),
       updatedAt = _when(d.data()?['updatedAt']);
@@ -130,6 +142,11 @@ class CeoTask {
 
   /// Model name the runner reported (shown only when Default is picked). null = not reported.
   final String? modelUsed;
+
+  /// DEV-000172: Claude cost (USD, as reported), Claude time (ms) and run count summed over the task's rounds. null = not recorded.
+  final double? costUsd;
+  final int? agentMs;
+  final int? agentRuns;
   final bool stopRequested;
   final String? projectId;
 

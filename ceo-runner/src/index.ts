@@ -11,13 +11,14 @@
  */
 import { randomUUID } from "node:crypto";
 
-import type { DocumentReference } from "firebase-admin/firestore";
+import { FieldValue, type DocumentReference } from "firebase-admin/firestore";
 
 import { attachFiles, type CeoFile } from "./attachments.ts";
 import { claudeLabel } from "./auth.ts";
 import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { askJson, runAgent, type AgentResult } from "./claude.ts";
+import { codeMapPrompt, refreshCodeMap } from "./codemap.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, mergedFiles, mergeTaskBranch, privateEmails, pushAll, releaseWorktree, resetTo, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
@@ -327,7 +328,7 @@ async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
 }
 
 /** Agent la project cha context — kontya project madhe, kashasathi, alikade kay kela, shiklele niyam. */
-function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string) {
+function systemPrompt(p: Project, history: { projectId: string; command: string; status: string }[], lessons: string, codeMap: string) {
   const mine = history.filter((h) => h.projectId === p.id).slice(0, 8);
   return [
     `You are Sarvi, the Multisarv "CEO" coding agent (the CEO's AI assistant; when asked who you are, introduce yourself as Sarvi). This task belongs ONLY to this project:`,
@@ -341,14 +342,21 @@ function systemPrompt(p: Project, history: { projectId: string; command: string;
     p.checks?.length ? `- When done, run these checks and fix failures: ${p.checks.join(" ; ")}` : "",
     "- If the command is ambiguous, choose the safest reasonable interpretation and say so.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
+    codeMap ? "- A code map of this repo is below. Start from it: open only the files you need and use Grep / Glob to find the rest. Do not read the whole repo." : "",
     lessons,
+    codeMap ? `\n${codeMap}` : "",
   ]
     .filter(Boolean)
     .join("\n");
 }
 
 async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise<AgentResult> {
-  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonsFor(p.id)));
+  const system = systemPrompt(p, await recent(ctx.id), lessonsPrompt(await lessonsFor(p.id)), await codeMapPrompt(p, dir, ctx.log));
+  /** DEV-000172: add this run's time and reported cost to the task (summed over all runs of the job). */
+  const meter = (r: AgentResult) =>
+    ctx
+      .set({ agentMs: FieldValue.increment(r.ms), agentRuns: FieldValue.increment(1), ...(r.costUsd !== undefined && { costUsd: FieldValue.increment(r.costUsd) }), codeMapChars: system.length })
+      .catch(() => {});
   ctx.log(`🤖 ${await claudeLabel()}`);
   const had = ctx.task.sessionId;
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
@@ -371,6 +379,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   const effort = ctx.task.pending?.effort ?? ctx.task.effort ?? null;
   const common = { model, effort, signal: ctx.abort.signal };
   let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onEdit: ctx.live.add, ...common });
+  await meter(res);
   if (res.model) await ctx.set({ modelUsed: res.model }).catch(() => {});
   if (!res.ok && resume && !res.text && !res.limit && !res.stopped) {
     // Juna session ya Mac var nahi — navin session, mool command sobat.
@@ -387,6 +396,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       onEdit: ctx.live.add,
       ...common,
     });
+    await meter(res);
   }
   await ctx.live.flush();
   await saveSession(ctx.id, ctx.task.sessionId!).catch((e) => ctx.log(`⚠ session save: ${e.message}`));
@@ -584,6 +594,7 @@ async function approve(ctx: Ctx) {
   const plan = await rulesPlan(ctx, p, dir, files, `${p.remotes[0]}/${p.branch}`);
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir, ctx.id, ctx.log);
+  await refreshCodeMap(p, dir, ctx.log);
   const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
   // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
@@ -687,6 +698,7 @@ async function deployApproved(ctx: Ctx) {
       ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
       await pushAll(p, dir, ctx.id, ctx.log);
       pushed = true;
+      await refreshCodeMap(p, dir, ctx.log);
       const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
       const head = (await run("git rev-parse --short HEAD", dir)).trim();
       const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));

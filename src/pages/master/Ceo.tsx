@@ -78,7 +78,7 @@ import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/Sa
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
-import { ago, clockIst, clockOrDayIst, dateTime, limitTime, stamp } from "@/lib/format";
+import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
 import { useTickets } from "@/api/tickets";
@@ -2091,6 +2091,16 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             )}
           </div>
         </div>
+      )}
+
+      {task.kind === "command" && task.agentMs != null && (
+        <p className="mx-auto w-full max-w-3xl px-3 pb-1 text-[11px] text-muted sm:px-4">
+          {t("ceo.jobStats", {
+            time: jobTime(task.agentMs),
+            cost: task.costUsd != null ? `$${task.costUsd.toFixed(2)}` : t("ceo.jobCostNotReported"),
+            runs: task.agentRuns ?? 1,
+          })}
+        </p>
       )}
 
       {queued && (
