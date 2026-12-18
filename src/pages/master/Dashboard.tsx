@@ -127,7 +127,7 @@ function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index
 }
 
 type Counts = Record<Exclude<TicketRow["status"], "closed">, number>;
-const NO_COUNTS: Counts = { open: 0, inProcess: 0, uat: 0, hold: 0 };
+const NO_COUNTS: Counts = { open: 0, inProcess: 0, uat: 0, readyForApproval: 0, approved: 0, live: 0, hold: 0 };
 
 /** Tickets of one kind — only if the module is visible (otherwise no query). Newest first. */
 function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid: string) {
@@ -140,7 +140,8 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
   for (const x of live) counts[x.status as keyof Counts]++;
   return {
     loading: false as const,
-    uat: live.filter((x) => x.status === "uat").sort(newest),
+    // Tickets waiting for the owner: UAT - Testing and Ready for Approval.
+    uat: live.filter((x) => x.status === "uat" || x.status === "readyForApproval").sort(newest),
     mine: live.filter((x) => x.assignedTo?.uid === uid),
     counts,
   };
@@ -150,6 +151,7 @@ const CARDS: { status: keyof Counts; tone: string }[] = [
   { status: "open", tone: "text-blue-600 dark:text-blue-400" },
   { status: "inProcess", tone: "text-amber-600 dark:text-amber-400" },
   { status: "uat", tone: "text-cyan-600 dark:text-cyan-400" },
+  { status: "readyForApproval", tone: "text-accent" },
   { status: "hold", tone: "text-violet-600 dark:text-violet-400" },
 ];
 
@@ -161,7 +163,7 @@ function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean })
     navigate("/dev-tickets");
   };
   return (
-    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Dev ticket summary">
+    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Dev ticket summary">
       {CARDS.map((c, i) => (
         <button
           key={c.status}
@@ -182,10 +184,22 @@ const STATUS_KEY: Record<TicketRow["status"], MsgKey> = {
   open: "tickets.status.open",
   inProcess: "tickets.status.inProcess",
   uat: "tickets.status.uat",
+  readyForApproval: "tickets.status.readyForApproval",
+  approved: "tickets.status.approved",
+  live: "tickets.status.live",
   closed: "tickets.status.closed",
   hold: "tickets.status.hold",
 };
-const STATUS_TONE: Record<TicketRow["status"], Tone> = { open: "blue", inProcess: "amber", uat: "cyan", closed: "green", hold: "violet" };
+const STATUS_TONE: Record<TicketRow["status"], Tone> = {
+  open: "blue",
+  inProcess: "amber",
+  uat: "cyan",
+  readyForApproval: "accent",
+  approved: "blue",
+  live: "green",
+  closed: "neutral",
+  hold: "violet",
+};
 
 /** One group of "my open tickets" (hidden when empty). */
 function MineGroup({ title, list }: { title: string; list: TicketRow[] }) {
@@ -256,8 +270,8 @@ export function Dashboard() {
               <p className="px-4 py-4 text-sm text-muted">{t("master.dash.myWorkEmpty")}</p>
             ) : (
               <>
-                <MineGroup title="Waiting for your testing" list={mine.filter((x) => x.status === "uat")} />
-                <MineGroup title="Other open tickets" list={mine.filter((x) => x.status !== "uat")} />
+                <MineGroup title="Waiting for your testing" list={mine.filter((x) => x.status === "uat" || x.status === "readyForApproval")} />
+                <MineGroup title="Other open tickets" list={mine.filter((x) => x.status !== "uat" && x.status !== "readyForApproval")} />
               </>
             )}
           </div>

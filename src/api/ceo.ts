@@ -44,7 +44,7 @@ export interface CeoPick {
 
 /**
  * Sarvi task status → the ticket status shown for it. Dev / Client tickets and Sarvi tasks share one
- * status vocabulary (Open, In Process, UAT, Closed, Hold). Display only — the stored `status` is unchanged.
+ * status vocabulary (Open, In Process, UAT - Testing, Ready for Approval, Approved, Live, Closed, Hold). Display only — the stored `status` is unchanged.
  * Keep in sync with `ceoTicketStatus` in mobile/lib/data/ceo_repository.dart.
  */
 export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
@@ -53,10 +53,12 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   working: "inProcess",
   deploying: "inProcess",
   releasing: "inProcess",
-  preview: "uat",
-  approved: "uat",
-  deployed: "closed",
-  done: "closed",
+  // Preview = Sarvi tested it and posted the report (DEV-000179) → waiting for the owner's approval.
+  preview: "readyForApproval",
+  approved: "approved",
+  deployed: "live",
+  // Sarvi only answered (no code): the owner reads it in UAT - Testing. A discarded task is closed (cancelled).
+  done: "uat",
   rejected: "closed",
   failed: "hold",
   // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
@@ -83,6 +85,8 @@ export interface CeoTask {
   projectId: string | null;
   /** Dev ticket raised for this command (e.g. DEV-000045). `null` = none. */
   ticketId: string | null;
+  /** Name of the admin who started the task (author of the first message). */
+  byName: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
@@ -136,6 +140,8 @@ export interface CeoEvent {
   projectId: string | null;
   link: string | null;
   error: boolean;
+  /** Who sent it (set on messages from a ticket comment or an action); older messages fall back to the task owner. */
+  byName: string | null;
   at: Date | null;
 }
 
@@ -147,6 +153,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
   ticketId: str(d.ticketId),
+  byName: str(d.byName),
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
@@ -307,6 +314,7 @@ export const useCeoEvents = (taskId: string) =>
               link: str(e.link),
               files: Array.isArray(e.files) ? (e.files as CeoFile[]) : [],
               error: e.error === true,
+              byName: str(e.byName),
               at: toDate(e.at),
             };
           }),

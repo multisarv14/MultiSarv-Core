@@ -6,19 +6,28 @@ import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 /** Core `tickets` — Client (CLT-…) ani Dev (DEV-…). Writes fakt core functions. */
 export type TicketKind = "client" | "dev";
-export type TicketStatus = "open" | "inProcess" | "uat" | "closed" | "hold";
+export type TicketStatus = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
+/** "Changes Requested" is only a history entry (the owner rejects on preview, the ticket goes back to In Process). */
+export type StatusName = TicketStatus | "changesRequested";
+/** Why a ticket is on Hold; shown as "Hold - <reason>". */
+export type HoldReason = "fixError" | "liveFailed" | "waitingYou";
+export const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou"];
 
 /** Client ani Dev donhi sathi hach kram — tabs, dropdowns, listing sagle ithun. */
-export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "closed", "hold"];
+export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "hold"];
 
 /**
- * Open → In Process → UAT → Closed; UAT fail zala tar parat In Process;
- * In Process / UAT ⇄ Hold (server pan hech tapasto).
+ * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
+ * Changes requested (Ready for Approval / UAT → In Process); Hold from any step but Closed.
+ * Closed only after Live (server checks the same; the owner can Cancel instead). Same table as core `tickets.ts`.
  */
 export const NEXT_STATUS: Record<TicketStatus, TicketStatus[]> = {
-  open: ["inProcess"],
-  inProcess: ["uat", "hold"],
-  uat: ["inProcess", "closed", "hold"],
+  open: ["inProcess", "hold"],
+  inProcess: ["uat", "readyForApproval", "hold"],
+  uat: ["readyForApproval", "approved", "inProcess", "hold"],
+  readyForApproval: ["approved", "inProcess", "hold"],
+  approved: ["live", "inProcess", "hold"],
+  live: ["closed", "hold"],
   closed: [],
   hold: ["inProcess"],
 };
@@ -55,6 +64,8 @@ export interface Ticket {
   /** Project che app module (`nav.ts` MenuKey); juna ticket / Multisarv = null. */
   module: string | null;
   status: TicketStatus;
+  /** Reason while the status is Hold; `null` otherwise (and for old Hold tickets). */
+  holdReason: HoldReason | null;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
   release: { web: ReleaseStage; apk: ReleaseStage };
   /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
@@ -87,6 +98,8 @@ export interface TicketComment {
   text?: string;
   from?: string;
   to?: string;
+  /** Hold reason of a status change to Hold. */
+  reason?: string;
   /** Comment madhe `@mention` kelele. */
   mentions: { uid: string; name: string }[];
   /** Files attached to the comment (Storage). */
@@ -111,6 +124,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   priority: TICKET_PRIORITIES.find((p) => p === d.priority) ?? "medium",
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
+  holdReason: HOLD_REASONS.find((r) => r === d.holdReason) ?? null,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
   uat: toUat(d.uat),
@@ -199,6 +213,7 @@ export function useTicketComments(id: string | undefined): TicketComment[] | nul
               text: x.text,
               from: x.from,
               to: x.to,
+              reason: x.reason,
               mentions: Array.isArray(x.mentions) ? x.mentions : [],
               files: Array.isArray(x.files) ? (x.files as TicketFile[]) : [],
               by: sarviLabel(x.by as Person)!,
@@ -244,7 +259,8 @@ export const raiseTicket = (kind: TicketKind, input: TicketInput & { assignee?: 
   andBump(callCore<{ id: string }>("raiseTicket", { kind, ...input }));
 export const updateTicket = (id: string, input: TicketInput) => andBump(callCore("updateTicket", { id, ...input }));
 export const assignTicket = (id: string, assignee: string | null) => andBump(callCore("assignTicket", { id, assignee }));
-export const setTicketStatus = (id: string, status: TicketStatus) => andBump(callCore("setTicketStatus", { id, status }));
+export const setTicketStatus = (id: string, status: TicketStatus, opts: { holdReason?: HoldReason; cancel?: boolean } = {}) =>
+  andBump(callCore("setTicketStatus", { id, status, ...opts }));
 /** Discard = delete Sarvi's branch (cannot be undone). Hold / reassign never do this. The server needs `confirm: true`. */
 export const discardTicketWork = (id: string) => andBump(callCore("discardTicketWork", { id, confirm: true }));
 /** True for a ticket assigned to Sarvi (the CEO agent). */

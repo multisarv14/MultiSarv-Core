@@ -78,7 +78,7 @@ import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/Sa
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
-import { ago, clockIst, clockOrDayIst, dateTime, limitTime } from "@/lib/format";
+import { ago, clockIst, clockOrDayIst, dateTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
 import { useTickets } from "@/api/tickets";
@@ -1701,7 +1701,14 @@ function Rich({ text }: { text: string }) {
   );
 }
 
-function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
+/** "Ramshree · 18 Dec, 10:06 AM" — author and time of a message. */
+const Byline = ({ name, at, className }: { name: string; at: Date | null; className?: string }) => (
+  <p className={cn("text-[11px] text-muted", className)} title={dateTime(at)}>
+    <span className="font-medium">{name}</span> · {stamp(at)}
+  </p>
+);
+
+function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]; owner: string | null }) {
   if (e.role === "you") {
     const text =
       !e.action || e.action === "changes"
@@ -1715,6 +1722,7 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
         {text && (
           <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{text}</div>
         )}
+        <Byline name={e.byName ?? owner ?? "—"} at={e.at} className="px-2" />
       </li>
     );
   }
@@ -1734,6 +1742,7 @@ function EventItem({ e, projects }: { e: CeoEvent; projects: CeoProject[] }) {
     <li className="animate-rise flex gap-3">
       <CeoAvatar />
       <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words">
+        <Byline name="Sarvi" at={e.at} className="mb-0.5" />
         <Rich text={e.text ?? ""} />
         {e.link && (
           <a href={e.link} className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-accent">
@@ -1956,7 +1965,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </li>
             </>
           ) : (
-            events.map((e) => <EventItem key={e.id} e={e} projects={projects} />)
+            events.map((e) => <EventItem key={e.id} e={e} projects={projects} owner={task.byName} />)
           )}
           {(busy || acting === "changes") && (
             <li className="animate-rise flex gap-3">

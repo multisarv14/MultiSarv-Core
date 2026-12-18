@@ -207,7 +207,7 @@ export async function seedDummy(uid: string, runAs: RunAs) {
   const projects = ["multisarv", ...(await test.collection("projects").get()).docs.map((d) => d.id).filter((id) => id !== "multisarv")];
 
   // Tickets: raise → kahi assign, status pudhe, comments.
-  const FLOW: string[][] = [[], ["inProcess"], ["inProcess", "uat"], ["inProcess", "uat", "closed"], ["inProcess", "hold"], []];
+  const FLOW: string[][] = [[], ["inProcess"], ["inProcess", "uat"], ["inProcess", "uat", "readyForApproval", "approved", "live", "closed"], ["inProcess", "hold"], []];
   for (const [i, t] of TICKETS.entries()) {
     const res = await attempt<{ id: string }>("tickets", "raiseTicket", uid, { ...t, projectId: pick(projects, i) });
     if (!res?.id) continue;
