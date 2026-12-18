@@ -2,13 +2,45 @@ import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Sparkles,
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { CEO_BUSY, useCeoLastError, useCeoProjects, useCeoTasks, useCeoUsage, type CeoTask } from "@/api/ceo";
+import { CEO_BUSY, usageOld, usagePct, usageStale, usageTone, useCeoLastError, useCeoProjects, useCeoTasks, useCeoUsage, type CeoTask, type CeoUsage, type CeoUsageWindow } from "@/api/ceo";
 import { PROVIDER_LABEL, useRegOverview } from "@/api/registry";
 import type { Ticket } from "@/api/tickets";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
+import { t, type MsgKey } from "@/i18n";
+import { clockIst, clockOrDayIst } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { UsageRows } from "./UsageRows";
+/** Home's read-only usage lines: 5-hour and weekly with reset time, and when it was last updated. (The full box with Refresh lives on the Sarvi page.) */
+function HomeUsage({ usage }: { usage: CeoUsage | null }) {
+  if (!usage) return <p className="text-[11px] text-muted">{t("ceo.usage.notReported")}</p>;
+  const stale = usageStale(usage);
+  const row = (label: MsgKey, w: CeoUsageWindow | null) => {
+    const pct = usagePct(w);
+    const old = usageOld(w);
+    const tone = pct != null && !old ? usageTone(pct) : "ok";
+    return (
+      <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
+        <span>{t(label)}:</span>
+        <span className="min-w-0 truncate text-right">
+          {pct != null ? <b className={cn("font-semibold", old ? "text-muted line-through" : tone === "red" ? "text-red-600 dark:text-red-400" : tone === "amber" ? "text-amber-600 dark:text-amber-400" : "text-fg")}>{pct}%</b> : <span>{t("ceo.usage.notReported")}</span>}
+          {old ? <span> · {t("ceo.usage.old")}</span> : w?.resetsAt && <span> · {t("ceo.usage.resets", { when: clockOrDayIst(w.resetsAt) })}</span>}
+        </span>
+      </div>
+    );
+  };
+  return (
+    <div className="space-y-1 text-[11px] text-muted">
+      {row("ceo.usage.fiveHour", usage.fiveHour)}
+      {row("ceo.usage.weekly", usage.sevenDay)}
+      {usage.updatedAt ? (
+        <p className={stale ? "font-medium text-amber-600 dark:text-amber-400" : undefined}>{t(stale ? "ceo.usage.stale" : "ceo.usage.updated", { when: clockIst(usage.updatedAt) })}</p>
+      ) : (
+        <p>{t("ceo.usage.neverUpdated")}</p>
+      )}
+      {stale && <p>{t("ceo.usage.staleNote")}</p>}
+    </div>
+  );
+}
 
 type Item = { key: string; text: ReactNode };
 
@@ -146,7 +178,7 @@ function SarviStatus() {
         <ChevronRight className="size-4 shrink-0 text-muted transition group-hover:translate-x-0.5 group-hover:text-accent" />
       </div>
       <div className="mt-3 border-t border-border pt-2">
-        <UsageRows usage={usage ?? null} />
+        <HomeUsage usage={usage ?? null} />
       </div>
     </Link>
   );
