@@ -122,6 +122,9 @@ class Ticket {
     this.releaseWeb,
     this.releaseApk,
     this.limitWait,
+    this.queuePos,
+    this.queueRunning = false,
+    this.queueReason,
     this.previewUrl,
     this.testSummary,
   });
@@ -146,6 +149,9 @@ class Ticket {
     releaseWeb: _stage(d['release'] is Map ? (d['release'] as Map)['web'] : null),
     releaseApk: _stage(d['release'] is Map ? (d['release'] as Map)['apk'] : null),
     limitWait: d['limitWait'] is Map ? _when((d['limitWait'] as Map)['at']) : null,
+    queuePos: d['deployQueue'] is Map && (d['deployQueue'] as Map)['pos'] is num ? ((d['deployQueue'] as Map)['pos'] as num).toInt() : null,
+    queueRunning: d['deployQueue'] is Map && (d['deployQueue'] as Map)['running'] == true,
+    queueReason: d['deployQueue'] is Map && (d['deployQueue'] as Map)['reason'] is String ? (d['deployQueue'] as Map)['reason'] as String : null,
     previewUrl: _previewUrl(d['uat']),
     testSummary: _testSummary(d['uat']),
   );
@@ -171,6 +177,11 @@ class Ticket {
   final DateTime? limitWait;
   final String? releaseWeb;
   final String? releaseApk;
+
+  /// Deploy queue (server-written, Approved tickets only): position 1..N, whether it deploys now, Sarvi's one-line reason.
+  final int? queuePos;
+  final bool queueRunning;
+  final String? queueReason;
   final String id;
   final TicketKind kind;
   final String title;

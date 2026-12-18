@@ -112,7 +112,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
+      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -258,7 +258,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tk.status} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
