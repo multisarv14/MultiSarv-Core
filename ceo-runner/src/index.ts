@@ -23,7 +23,7 @@ import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, d
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, liveCheck, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, liveCheck, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -633,9 +633,10 @@ async function approve(ctx: Ctx) {
 
   const files = await changedFiles(p, dir);
   const plan = await rulesPlan(ctx, p, dir, files, `${p.remotes[0]}/${p.branch}`);
+  const before = (await run(`git rev-parse ${p.remotes[0]}/${p.branch}`, dir)).trim();
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir, ctx.id, ctx.log);
-  const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold);
+  const { ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold, before);
   // Fakt web / mobile files badallya tar "Web live" / "APK" dakhvaycha — backend-only badal (deploy[].when) nahi.
   const inMobile = (f: string) => !!p.mobile && (p.mobile.dir === "." || f.startsWith(`${p.mobile.dir}/`));
   // The runner itself, CI config and docs are not part of the web app, so they never make "Web live" pending.
@@ -807,7 +808,7 @@ async function deployApproved(ctx: Ctx) {
       let ran: string[] = [];
       let held: string[] = [];
       try {
-        ({ ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold));
+        ({ ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold, start));
         bad = await liveCheck(p, ctx.log);
       } catch (err) {
         bad = `Backend deploy failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -817,7 +818,7 @@ async function deployApproved(ctx: Ctx) {
         try {
           await revertDeploy(p, dir, start, live, id, ctx.log);
           // Backend back to the previous version too (same deploy commands, now run on the restored files).
-          await deployBackend(p, dir, files, ctx.log, plan.hold);
+          await deployBackend(p, dir, files, ctx.log, plan.hold, live, ROLLBACK_PAUSE_MS);
           const still = await liveCheck(p, ctx.log);
           await restoreTaskBranch(p, dir, live, id, ctx.log);
           await rolledBack(id, bad, still);

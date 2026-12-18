@@ -175,9 +175,10 @@ export async function buildApk(p: Project, dir: string, taskId: string, kind: "p
  * (functions, and Firestore indexes, which only add and never break the live website) still runs now.
  * Every command that publishes `firestore:rules` also publishes `firestore:indexes`.
  */
-export async function deployBackend(p: Project, dir: string, files: string[], log: Log, holdRules = false): Promise<{ ran: string[]; held: string[] }> {
+export async function deployBackend(p: Project, dir: string, files: string[], log: Log, holdRules = false, from?: string, pauseBefore = 0): Promise<{ ran: string[]; held: string[] }> {
   const ran: string[] = [];
   const held: string[] = [];
+  let paused = false;
   for (const d of matchingDeploys(p, files)) {
     const cmd = withIndexes(d.run);
     const { now, later } = holdRules ? splitRules(cmd) : { now: cmd, later: null };
@@ -186,11 +187,144 @@ export async function deployBackend(p: Project, dir: string, files: string[], lo
       held.push(later);
     }
     if (!now) continue;
-    log(`🚀 ${now}`);
-    await run(now, dir);
-    ran.push(now);
+    const cmds = await planFunctions(dir, now, from, log);
+    for (const [i, c] of cmds.entries()) {
+      // Rollback: the per-minute write quota of Cloud Run must be free again before the same deploy runs a second time.
+      if (pauseBefore && !paused) {
+        paused = true;
+        log(`⏳ waiting ${pauseBefore / 1000} s so the per-minute deploy quota is free again`);
+        await sleep(pauseBefore);
+      } else if (i > 0) {
+        log(`⏳ ${GROUP_PAUSE_MS / 1000} s pause before the next group of functions`);
+        await sleep(GROUP_PAUSE_MS);
+      }
+      log(`🚀 ${c}`);
+      await runDeploy(c, dir, log);
+      ran.push(c);
+    }
   }
   return { ran, held };
+}
+
+// ── Deploy quota (Cloud Run "WritePerMinutePerProjectRegion") ─────────
+//
+// A deploy of 100+ functions at once hits the Cloud Run write quota and many functions fail with "Failed to update
+// function"; the rollback then ran the same big deploy straight away and failed the same way. So: deploy only the
+// functions that changed, in groups of 15 with a pause, retry on a quota error, and keep the FIRST error lines.
+
+export const DEPLOY_GROUP = 15;
+export const GROUP_PAUSE_MS = 60_000;
+export const QUOTA_RETRY_MS = 90_000;
+export const QUOTA_RETRIES = 3;
+/** Pass as `pauseBefore` of `deployBackend` for an automatic rollback deploy. */
+export const ROLLBACK_PAUSE_MS = 90_000;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const QUOTA_RE = /quota|429|RESOURCE_EXHAUSTED/i;
+
+/** The failure keeps the first error lines (the real reason) and a few last lines, not only the tail. */
+function deployError(cmd: string, code: number, out: string): Error {
+  const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+  const bad = [...new Set(lines.filter((l) => /error|failed|quota|RESOURCE_EXHAUSTED|\b429\b/i.test(l)))];
+  const first = (bad.length ? bad : lines).slice(0, 12).join("\n").slice(0, 2000);
+  const last = lines.slice(-6).join("\n").slice(-700);
+  return new Error(`\`${cmd}\` fail (${code}): ${(bad[0] ?? lines[0] ?? "").slice(0, 200)}\nFirst errors:\n${first}\nLast lines:\n${last}`);
+}
+
+/** Run one deploy command. A quota / 429 / RESOURCE_EXHAUSTED failure waits 90 s and retries the same command up to 3 times. */
+async function runDeploy(cmd: string, dir: string, log: Log): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    const r = await sh(cmd, dir);
+    if (r.code === 0) return;
+    if (attempt >= QUOTA_RETRIES || !QUOTA_RE.test(r.out)) throw deployError(cmd, r.code, r.out);
+    log(`🔁 deploy quota error — waiting ${QUOTA_RETRY_MS / 1000} s, then the same deploy again (${attempt + 2}/${QUOTA_RETRIES + 1})`);
+    await sleep(QUOTA_RETRY_MS);
+  }
+}
+
+const FN_KIND = "callable|baseCallable|onSchedule|onDocument\\w*|onRequest|onCall|onObject\\w*|onMessage\\w*";
+const FN_EXPORT = new RegExp(`^export const (\\w+)\\s*=\\s*(?:${FN_KIND})\\b`, "gm");
+const FN_KIND_ONLY = new RegExp(`^(${FN_KIND})$`);
+const OTHER_CALL = /^export const \w+\s*=\s*([A-Za-z_][\w.]*)\s*[<(]/gm;
+const NOT_FUNCTIONS = new Set(["defineSecret", "defineString", "defineInt", "defineBoolean", "getAuth", "getFirestore", "getStorage"]);
+
+/** Function names exported in a source text; null = it has an export that may be a function we cannot name. */
+function functionNames(text: string): string[] | null {
+  for (const m of text.matchAll(OTHER_CALL)) {
+    if (!NOT_FUNCTIONS.has(m[1]) && !FN_KIND_ONLY.test(m[1])) return null;
+  }
+  return [...text.matchAll(FN_EXPORT)].map((m) => m[1]);
+}
+
+/**
+ * Names of the functions that changed between `from` and HEAD, or null = deploy all (shared files, package.json,
+ * index.ts, a removed function, a deleted file, or anything that cannot be worked out).
+ */
+async function changedFunctions(dir: string, sub: string, from: string): Promise<string[] | null> {
+  const diff = await sh(`git diff --name-only ${q(from)} HEAD`, dir);
+  if (diff.code !== 0) return null;
+  const fnDir = path.posix.join(sub, "functions");
+  const srcDir = `${fnDir}/src/`;
+  const show = async (ref: string, f: string) => {
+    const r = await sh(`git show ${q(`${ref}:${f}`)}`, dir);
+    return r.code === 0 ? r.out : null;
+  };
+  const names = new Set<string>();
+  for (const f of diff.out.split("\n").filter(Boolean)) {
+    if (isRulesFile(f)) continue;
+    if (f === path.posix.join(sub, "firebase.json") || f === path.posix.join(sub, ".firebaserc")) return null;
+    if (!f.startsWith(`${fnDir}/`)) continue;
+    if (!f.startsWith(srcDir)) {
+      if (/\.md$/.test(f)) continue;
+      return null; // package.json, lock file, tsconfig, scripts…
+    }
+    if (!f.endsWith(".ts") || f.endsWith(".test.ts")) continue;
+    const file = f.slice(srcDir.length);
+    if (file.includes("/") || file === "index.ts") return null;
+    const base = file.replace(/\.ts$/, "");
+    // Imported by another file → shared code, any function may use it.
+    const importer = new RegExp(`["']\\./${base}(\\.js|\\.ts)?["']`);
+    for (const other of fs.readdirSync(path.join(dir, srcDir))) {
+      if (other === file || other === "index.ts" || !other.endsWith(".ts") || other.endsWith(".test.ts")) continue;
+      if (importer.test(fs.readFileSync(path.join(dir, srcDir, other), "utf8"))) return null;
+    }
+    const [oldText, newText] = [await show(from, f), await show("HEAD", f)];
+    if (oldText === null || newText === null) return null;
+    const [oldNames, newNames] = [functionNames(oldText), functionNames(newText)];
+    if (!oldNames || !newNames || oldNames.some((n) => !newNames.includes(n))) return null;
+    newNames.forEach((n) => names.add(n));
+  }
+  return [...names];
+}
+
+/**
+ * `firebase deploy --only functions,…` → only the changed functions (`functions:a,functions:b`) plus the other parts
+ * (rules, indexes, storage) in the first command; more than 15 functions → groups of 15. Any other command, or a case
+ * that cannot be narrowed, stays as it is. Returns the commands to run in order (empty = nothing to deploy).
+ */
+async function planFunctions(dir: string, cmd: string, from: string | undefined, log: Log): Promise<string[]> {
+  const only = onlyList(cmd);
+  if (!from || !isFirebaseDeploy(cmd) || !only?.includes("functions")) return [cmd];
+  let names: string[] | null = null;
+  try {
+    names = await changedFunctions(dir, cmdDir(cmd), from);
+  } catch (e) {
+    log(`⚠ could not work out the changed functions (${(e as Error).message.slice(0, 200)}) — deploying all`);
+  }
+  if (!names) {
+    log("ℹ deploying all functions (shared files, package.json or index changed, or a function was removed)");
+    return [cmd];
+  }
+  const rest = only.filter((o) => o !== "functions");
+  if (!names.length && !rest.length) {
+    log("ℹ no function changed — functions are not deployed");
+    return [];
+  }
+  const groups: string[][] = [];
+  for (let i = 0; i < names.length; i += DEPLOY_GROUP) groups.push(names.slice(i, i + DEPLOY_GROUP).map((n) => `functions:${n}`));
+  if (!groups.length) groups.push([]);
+  if (names.length) log(`ℹ ${names.length} changed function(s) in ${groups.length} group(s): ${names.join(", ")}`);
+  return groups.map((g, i) => withOnly(cmd, i === 0 ? [...g, ...rest] : g));
 }
 
 // ── Safe deploy (DEV-000168) ─────────────────────────────────────────
