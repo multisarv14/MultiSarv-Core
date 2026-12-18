@@ -23,7 +23,7 @@ import { branchOf, commitAll, changedFiles, diffStat, discardPath, dropTask, hea
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -754,6 +754,7 @@ async function discardFile(ctx: Ctx) {
 
 async function reject(ctx: Ctx) {
   const p = ctx.task.projectId ? byId.get(ctx.task.projectId) : undefined;
+  if (p) await deletePreview(p, p.root, ctx.id, ctx.log);
   if (p) await dropTask(p, ctx.id);
   await ctx.set({ status: "rejected", pending: null, progress: null });
   await ctx.say("system", "Radd kela — branch ani badal kadhle.");
@@ -851,7 +852,7 @@ async function learnNow(ctx: Ctx) {
  * Clear the pending flag on all of this project's deployed tasks, not only the one that was clicked —
  * otherwise "Web live" / "APK" keeps showing for tasks that are already live.
  */
-async function clearPending(projectId: string, flag: "webPending" | "apkPending", startedAt: number) {
+async function clearPending(projectId: string, flag: "webPending" | "apkPending", startedAt: number): Promise<string[]> {
   const snap = await db.collection("ceoTasks").where("projectId", "==", projectId).where("status", "==", "deployed").where(flag, "==", true).get();
   // A task merged while this release was running is not in it — leave that one pending.
   const shipped = snap.docs.filter((d) => {
@@ -861,6 +862,7 @@ async function clearPending(projectId: string, flag: "webPending" | "apkPending"
   // Also stamp the release time, so these tasks (and their tickets) read "released", not just "not pending".
   const at = flag === "webPending" ? "liveAt" : "apkAt";
   await Promise.all(shipped.map((d) => d.ref.update({ [flag]: false, [at]: d.get(at) ?? now() })));
+  return shipped.map((d) => d.id);
 }
 
 async function apk(ctx: Ctx) {
@@ -901,7 +903,9 @@ async function live(ctx: Ctx) {
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
   await Promise.all(waiting.map((d) => d.ref.update({ heldDeploy: [], rulesLiveAt: now() })));
-  await clearPending(p.id, "webPending", startedAt);
+  const shipped = await clearPending(p.id, "webPending", startedAt);
+  // DEV-000183: their work is Live now, so their preview channels are not needed any more (frees the 50-channel quota).
+  for (const id of shipped) await deletePreview(p, dir, id, ctx.log);
   await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
   const drift = held.length ? [] : await rulesDrift(p, dir, "HEAD", ctx.log);
   await ctx.say(
