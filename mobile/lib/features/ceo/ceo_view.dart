@@ -186,7 +186,7 @@ String? _rowAction(CeoTask t, String? b) => switch (b) {
 
 /// List sections, top to bottom — same as the web Sarvi list. Each task is in ONE section only.
 /// `discarded` stays at the bottom (collapsed) so rejected chats can still be opened.
-const _sections = [('needs', 'NEEDS YOU'), ('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT')];
+const _sections = [('needs', 'REVIEW'), ('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT')];
 const _tabs = [('active', 'Active'), ('done', 'Done'), ('discarded', 'Discarded')];
 
 /// Same grouping as the web list: which tab a chat belongs to.
@@ -345,15 +345,11 @@ class _ChatListState extends State<_ChatList> {
     final on = x.id == selected;
     // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
     final action = web || apk ? null : _rowAction(x, bucket);
-    final danger = bucket == 'attention';
     final color = _statusColor(x.status);
     final muted = Wa.muted(context);
     final age = _ago(x.createdAt);
-    final pill = action != null
-        ? Tag(action, danger ? Colors.red : Wa.accent)
-        : (bucket == 'waiting' ? Text('Waiting for reset', style: Ty.small.copyWith(color: muted)) : null);
-    // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status · project · age,
-    // Review / Fix error pill on the right. The ticket number shows once.
+    // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status [- action] · project · age.
+    // No buttons on rows. The ticket number shows once.
     return Material(
       color: on ? Wa.accent.withValues(alpha: .08) : Colors.transparent,
       child: InkWell(
@@ -383,7 +379,7 @@ class _ChatListState extends State<_ChatList> {
                       Text.rich(
                         TextSpan(
                           children: [
-                            TextSpan(text: ceoStatusText(x.status, x.limitResetAt), style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
+                            TextSpan(text: '${ceoStatusText(x.status, x.limitResetAt)}${action != null ? ' - $action' : ''}', style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
                             TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
                           ],
                         ),
@@ -394,7 +390,6 @@ class _ChatListState extends State<_ChatList> {
                     ],
                   ),
                 ),
-                if (pill != null) ...[const SizedBox(width: Sp.sm), pill],
               ],
             ),
           ),
