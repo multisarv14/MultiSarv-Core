@@ -188,7 +188,7 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
       .finally(() => setAsking(false));
   };
   const refreshButton = (
-    <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-1 rounded px-1 text-[11px] font-medium text-fg disabled:opacity-60">
+    <button type="button" title={t("ceo.usage.refreshTip")} onClick={refresh} disabled={busy} className="inline-flex items-center gap-1 rounded px-1 text-[11px] font-medium text-fg disabled:opacity-60">
       <RefreshCw size={11} className={busy ? "animate-spin" : undefined} />
       {t(busy ? "ceo.usage.refreshing" : "ceo.usage.refresh")}
     </button>

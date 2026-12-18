@@ -254,6 +254,7 @@ export const ceoMsgs = defineMessages({
   "ceo.usage.updated": { en: "Last updated {when}", hi: "आखिरी अपडेट {when}", mr: "शेवटचे अपडेट {when}", gu: "છેલ્લું અપડેટ {when}" },
   "ceo.usage.neverUpdated": { en: "Not updated yet", hi: "अभी अपडेट नहीं हुआ", mr: "अजून अपडेट नाही", gu: "હજી અપડેટ થયું નથી" },
   "ceo.usage.refresh": { en: "Refresh", hi: "Refresh", mr: "Refresh", gu: "Refresh" },
+  "ceo.usage.refreshTip": { en: "Fetch the latest Claude usage", hi: "Fetch the latest Claude usage", mr: "Fetch the latest Claude usage", gu: "Fetch the latest Claude usage" },
   "ceo.usage.refreshing": { en: "Refreshing…", hi: "Refreshing…", mr: "Refreshing…", gu: "Refreshing…" },
   "ceo.usage.refreshFailed": {
     en: "Could not refresh: {why}",
