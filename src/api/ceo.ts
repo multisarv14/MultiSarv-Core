@@ -450,8 +450,12 @@ export const usageTone = (pct: number): "ok" | "amber" | "red" => (pct >= 90 ? "
 /** The backend refreshes every 15 min; a reading older than 30 minutes (or never saved) = stale. */
 export const USAGE_STALE_MS = 30 * 60_000;
 export const usageStale = (u: CeoUsage | null | undefined) => !u?.updatedAt || Date.now() - u.updatedAt.getTime() > USAGE_STALE_MS;
-/** A reading whose reset time already passed belongs to a finished window. */
-export const usageOld = (w: CeoUsageWindow | null | undefined) => !!w?.resetsAt && w.resetsAt.getTime() < Date.now();
+/**
+ * A window reading is old when its reset time already passed (finished window) or Claude itself did not report this
+ * window for 30 minutes (DEV-000186: the doc-level "last updated" can be fresh while this window's number is not).
+ */
+export const usageOld = (w: CeoUsageWindow | null | undefined) =>
+  !!w && ((!!w.resetsAt && w.resetsAt.getTime() < Date.now()) || (!!w.seenAt && Date.now() - w.seenAt.getTime() > USAGE_STALE_MS));
 /** 5-hour window at 95% or more and not reset yet → the reset time (a new task must not start silently). Otherwise null. */
 export const FIVE_HOUR_WARN_PCT = 95;
 export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {

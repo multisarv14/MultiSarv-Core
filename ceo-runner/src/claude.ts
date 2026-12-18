@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 
 import { claudeEnv } from "./auth.ts";
+import { FieldValue } from "firebase-admin/firestore";
+
 import { db, now } from "./firebase.ts";
 
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
@@ -81,10 +83,12 @@ async function saveUsage(i: RateLimitInfo): Promise<boolean> {
   console.log(`ℹ rate_limit_event type=${String(i.rateLimitType)} fields=${Object.keys(i).sort().join(",")}`);
   const key = i.rateLimitType === "five_hour" ? "fiveHour" : i.rateLimitType === "seven_day" ? "sevenDay" : null;
   if (!key) return false;
+  // DEV-000186: the write is a deep merge, so a field this event does not carry would keep its OLD value (a 99% from
+  // before, shown with a fresh time). Every field the event lacks is deleted: no number is better than an old one.
   const win: Record<string, unknown> = { seenAt: now(), fields: Object.keys(i).sort() };
-  if (typeof i.utilization === "number") win.utilization = i.utilization;
-  if (typeof i.resetsAt === "number") win.resetsAt = new Date(i.resetsAt * 1000);
-  if (typeof i.status === "string") win.status = i.status;
+  win.utilization = typeof i.utilization === "number" ? i.utilization : FieldValue.delete();
+  win.resetsAt = typeof i.resetsAt === "number" ? new Date(i.resetsAt * 1000) : FieldValue.delete();
+  win.status = typeof i.status === "string" ? i.status : FieldValue.delete();
   return db.collection("ceoSettings").doc("usage").set({ [key]: win, updatedAt: now() }, { merge: true }).then(() => true, () => false);
 }
 

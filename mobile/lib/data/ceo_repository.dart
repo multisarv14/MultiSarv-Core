@@ -259,22 +259,27 @@ class CeoChange {
 
 /// One Claude plan limit window (`ceoSettings/usage` → `fiveHour` / `sevenDay`). Same rules as web `src/api/ceo.ts`.
 class CeoUsageWindow {
-  CeoUsageWindow({this.utilization, this.resetsAt});
+  CeoUsageWindow({this.utilization, this.resetsAt, this.seenAt});
   static CeoUsageWindow? from(Object? v) {
     if (v is! Map) return null;
     final u = v['utilization'];
-    return CeoUsageWindow(utilization: u is num ? u.toDouble() : null, resetsAt: _when(v['resetsAt']));
+    return CeoUsageWindow(utilization: u is num ? u.toDouble() : null, resetsAt: _when(v['resetsAt']), seenAt: _when(v['seenAt']));
   }
 
   /// 0–1, as Claude reported it.
   final double? utilization;
   final DateTime? resetsAt;
 
+  /// When Claude last reported this window (DEV-000186: the doc-level updatedAt can be fresh while this number is not).
+  final DateTime? seenAt;
+
   /// Whole percent (the colour and the warning use this same number).
   int? get pct => utilization == null ? null : (utilization! * 100).round();
 
-  /// Reset time already passed → the percentage belongs to a finished window.
-  bool get old => resetsAt != null && resetsAt!.isBefore(DateTime.now());
+  /// Reset time already passed (finished window), or Claude did not report this window for 30 minutes.
+  bool get old =>
+      (resetsAt != null && resetsAt!.isBefore(DateTime.now())) ||
+      (seenAt != null && DateTime.now().difference(seenAt!) > const Duration(minutes: 30));
 
   /// Normal under 70%, amber from 70%, red from 90%.
   static String tone(int pct) => pct >= 90 ? 'red' : (pct >= 70 ? 'amber' : 'ok');
