@@ -41,7 +41,7 @@ export const KIND_LABEL: Record<TicketKind, MsgKey> = {
   dev: "master.nav.devTickets",
 };
 
-const STATUS_META: Record<StatusName, { label: MsgKey; tone: Tone }> = {
+const STATUS_META: Record<StatusName | "discarded", { label: MsgKey; tone: Tone }> = {
   open: { label: "tickets.status.open", tone: "blue" },
   inProcess: { label: "tickets.status.inProcess", tone: "amber" },
   uat: { label: "tickets.status.uat", tone: "cyan" },
@@ -50,23 +50,27 @@ const STATUS_META: Record<StatusName, { label: MsgKey; tone: Tone }> = {
   approved: { label: "tickets.status.approved", tone: "blue" },
   live: { label: "tickets.status.live", tone: "green" },
   closed: { label: "tickets.status.closed", tone: "neutral" },
+  discarded: { label: "tickets.status.discarded", tone: "neutral" },
   hold: { label: "tickets.status.hold", tone: "violet" },
 };
 
-/** "Hold - Fix Error" when the reason is known, otherwise the plain status name. */
-export const statusLabel = (s: StatusName, reason?: HoldReason | null) =>
+/** "Hold - Fix Error" when the reason is known, otherwise the plain status name. Also takes the "discarded" tab. */
+export const statusLabel = (s: StatusName | "discarded", reason?: HoldReason | null) =>
   s === "hold" && reason ? `${t(STATUS_META.hold.label)} - ${t(`tickets.hold.${reason}` as MsgKey)}` : t(STATUS_META[s].label);
-export const statusTone = (s: StatusName): Tone => STATUS_META[s].tone;
+export const statusTone = (s: StatusName | "discarded"): Tone => STATUS_META[s].tone;
 
 /** `release` (Sarvi tickets, from Approved on): Web live / APK chips — merged but not released = pending (amber), released = green. */
 export function StatusBadge({
   status,
+  cancelled,
   release,
   limitWait,
   holdReason,
   queue,
 }: {
   status: StatusName;
+  /** A Closed ticket the owner cancelled reads "Discarded". */
+  cancelled?: boolean;
   release?: Ticket["release"];
   /** Deploy queue number (Approved tickets waiting to deploy). */
   queue?: Ticket["deployQueue"];
@@ -74,7 +78,8 @@ export function StatusBadge({
   holdReason?: HoldReason | null;
 }) {
   const deploying = status === "approved" && !!queue?.running;
-  const chips = (status === "approved" || status === "live" || status === "closed") && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
+  const discarded = status === "closed" && !!cancelled;
+  const chips = !discarded && (status === "approved" || status === "live" || status === "closed") && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {deploying ? (
@@ -85,8 +90,8 @@ export function StatusBadge({
           </Badge>
         </span>
       ) : (
-        <Badge tone={STATUS_META[status].tone} dot>
-          {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status, holdReason)}
+        <Badge tone={STATUS_META[discarded ? "discarded" : status].tone} dot>
+          {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(discarded ? "discarded" : status, holdReason)}
         </Badge>
       )}
       {status === "approved" && queue && !queue.running && (

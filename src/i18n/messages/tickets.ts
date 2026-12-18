@@ -77,6 +77,7 @@ export const ticketsMsgs = defineMessages({
   "tickets.d.history": { en: "Status history", hi: "Status history", mr: "Status history", gu: "Status history" },
   "tickets.status.hold": { en: "Hold", hi: "Hold", mr: "Hold", gu: "Hold" },
   "tickets.status.closed": { en: "Closed", hi: "Closed", mr: "Closed", gu: "Closed" },
+  "tickets.status.discarded": { en: "Discarded", hi: "Discarded", mr: "Discarded", gu: "Discarded" },
   "tickets.release.web.pending": { en: "Web live pending", hi: "Web live pending", mr: "Web live pending", gu: "Web live pending" },
   "tickets.release.web.live": { en: "Web live ✓", hi: "Web live ✓", mr: "Web live ✓", gu: "Web live ✓" },
   "tickets.queue.pos": { en: "Deploy #{n}", hi: "डिप्लॉय #{n}", mr: "डिप्लॉय #{n}", gu: "ડિપ્લૉય #{n}" },

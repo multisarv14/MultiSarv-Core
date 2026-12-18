@@ -236,61 +236,18 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
   );
 }
 
-// ── Chat list: grouped by what the CEO must do ──
-type Bucket = "attention" | "preview" | "webNotLive" | "working" | "waiting" | "deployed" | "rejected";
-type Group = "needs" | "working" | "done" | "discarded";
-const TABS = ["active", "done", "discarded"] as const;
+// ── Chat list: same tabs as the Dev Tickets page (DEV-000192) ──
 const NO_PROJECT = "__none";
 /** Stable empty chat for the new-chat screen (voice hook watches `events`). */
 const NO_EVENTS: CeoEvent[] = [];
 const FILTER_KEY = "sarvi.chatFilters";
 
-/** One bucket per chat. `done` (project added) has none — it shows under "All" only. */
-function bucketOf(task: CeoTask, projects: CeoProject[]): Bucket | null {
-  switch (task.status) {
-    case "rejected":
-      return "rejected";
-    case "failed":
-    case "needsProject":
-      return "attention";
-    case "preview":
-    case "approved":
-      return "preview";
-    // Own bucket: not "Working" (Sarvi is idle until the reset) and not "Needs attention" (nothing for you to do).
-    case "waitingLimit":
-      return "waiting";
-    case "routing":
-    case "working":
-    case "deploying":
-    case "releasing":
-      return "working";
-    case "deployed": {
-      const web = projects.find((p) => p.id === task.projectId)?.web;
-      return web && (task.webPending ?? !task.liveAt) ? "webNotLive" : "deployed";
-    }
-    default:
-      return null;
-  }
-}
-
-const groupOf = (b: Bucket | null): Group =>
-  b === "attention" || b === "preview" || b === "webNotLive" ? "needs" : b === "working" || b === "waiting" ? "working" : b === "rejected" ? "discarded" : "done";
-
-/** The one action shown on the right of a row (opens the chat, where the action lives). */
-function rowAction(task: CeoTask, b: Bucket | null): MsgKey | null {
-  if (b === "preview") return task.status === "approved" ? null : "ceo.act.review";
-  if (b === "webNotLive") return "ceo.next.live";
-  if (b === "attention") return task.status === "needsProject" ? "ceo.next.choose" : "ceo.next.fix";
-  return null;
-}
-
-
-// ── Sarvi list sections (top to bottom). Each task is in ONE section only. ──
-type Section = "needs" | "ready" | "pending" | "progress" | "recent";
-const SECTIONS: Section[] = ["needs", "ready", "pending", "progress", "recent"];
+// ── Deploy controls on the Approved tab (top to bottom). Each task is in ONE section only. ──
+type Section = "ready" | "pending";
+const SECTIONS: Section[] = ["ready", "pending"];
 const SECTION_KEY = "sarvi.listSections";
 const loadSections = (): Record<Section, boolean> => {
-  const def = { needs: true, ready: true, pending: true, progress: true, recent: false };
+  const def = { ready: true, pending: true };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(SECTION_KEY) ?? "{}") };
   } catch {
@@ -299,36 +256,20 @@ const loadSections = (): Record<Section, boolean> => {
 };
 
 /**
- * Which section a task belongs to (null = none, e.g. rejected or a project-added chat), and which release
- * buttons it needs. Closed tasks are never in "needs"; a deployed task with nothing left to release goes to "recent".
+ * Approved tab only: the section of a task (null = a plain row) and which release buttons it needs. Approved after UAT
+ * waits for the project's "Deploy approved" button; merged but not yet released waits for Web live / APK.
  */
-function sectionOf(task: CeoTask, projects: CeoProject[]): { sec: Section | null; bucket: Bucket | null; web: boolean; apk: boolean } {
-  const bucket = bucketOf(task, projects);
-  const none = { bucket, web: false, apk: false };
-  if (task.kind !== "command") return { sec: null, ...none };
-  switch (task.status) {
-    case "failed":
-    case "needsProject":
-    case "preview":
-      return { sec: "needs", ...none };
-    // Approved after UAT: waits for the project's "Deploy approved" button.
-    case "approved":
-      return { sec: "ready", ...none };
-    case "routing":
-    case "working":
-    case "deploying":
-    case "releasing":
-    case "waitingLimit":
-      return { sec: "progress", ...none };
-    case "deployed": {
-      const p = projects.find((pr) => pr.id === task.projectId);
-      const web = !!p?.web && (task.webPending ?? !task.liveAt);
-      const apk = !!p?.mobile && (task.apkPending ?? !task.apkAt);
-      return web || apk ? { sec: "pending", bucket, web, apk } : { sec: "recent", ...none };
-    }
-    default:
-      return { sec: null, ...none };
+function sectionOf(task: CeoTask, projects: CeoProject[]): { sec: Section | null; web: boolean; apk: boolean } {
+  const none = { sec: null, web: false, apk: false } as const;
+  if (task.kind !== "command") return none;
+  if (task.status === "approved") return { sec: "ready", web: false, apk: false };
+  if (task.status === "deployed") {
+    const p = projects.find((pr) => pr.id === task.projectId);
+    const web = !!p?.web && (task.webPending ?? !task.liveAt);
+    const apk = !!p?.mobile && (task.apkPending ?? !task.apkAt);
+    if (web || apk) return { sec: "pending", web, apk };
   }
+  return none;
 }
 
 /** Ticket title when known; else the first line of the prompt, cut short. */
@@ -1271,7 +1212,7 @@ function ChatList({
   canMore: boolean;
   onMore: () => void;
 }) {
-  const [view, setView] = useState<"active" | "done" | "discarded">("active");
+  const [view, setView] = useState<TicketTab>("open");
   const [searchOpen, setSearchOpen] = useState(false);
   const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
   const [releasing, setReleasing] = useState<string | null>(null);
@@ -1289,8 +1230,9 @@ function ChatList({
       return next;
     });
   const me = useAdmin();
-  // Short ticket titles for the rows (the task's own text is the whole prompt).
-  const ticketTitles = new Map((useTickets("dev", !isMaster(me)).data ?? []).map((tk) => [tk.id, tk.title]));
+  // Dev tickets by id: the ONE status source of every row (DEV-000192) and the short title (the task's own text is the whole prompt).
+  const ticketById = new Map((useTickets("dev", !isMaster(me)).data ?? []).map((tk) => [tk.id, tk]));
+  const ticketTitles = new Map([...ticketById].map(([id, tk]) => [id, tk.title]));
   const pickRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1311,30 +1253,36 @@ function ChatList({
       </div>
     );
 
-  const rows = tasks.map((task) => ({ task, bucket: bucketOf(task, projects) }));
+  // One row per ticket (its newest Sarvi task, as the ticket follows that one); chats without a ticket each have a row.
+  const newest = new Map<string, CeoTask>();
+  for (const x of tasks) {
+    if (!x.ticketId) continue;
+    const o = newest.get(x.ticketId);
+    if (!o || (x.updatedAt ?? x.createdAt)!.getTime() > (o.updatedAt ?? o.createdAt)!.getTime()) newest.set(x.ticketId, x);
+  }
   const inProject = (task: CeoTask, id: string) => !id || (id === NO_PROJECT ? !task.projectId : task.projectId === id);
   const q = search.trim().toLowerCase();
-  const matchesSearch = (task: CeoTask) => !q || task.command.toLowerCase().includes(q) || (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
-  // Counts use the SAME rules as the list for each tab (Active sections, Done, Discarded) and respect the search,
-  // so a number next to a project is exactly what that tab shows for it.
-  // ONE function decides what each tab lists for a project; tab counts and the list both use it, so a number always
-  // equals the rows shown. RECENT keeps the last 5 per project (the same cap in the list and in every count).
-  type Row = (typeof rows)[number] & ReturnType<typeof sectionOf>;
-  const rowsFor = (v: "active" | "done" | "discarded", id: string): Row[] => {
-    const mine: Row[] = rows.filter((r) => matchesSearch(r.task) && inProject(r.task, id)).map((r) => ({ ...r, ...sectionOf(r.task, projects) }));
-    if (v !== "active") return mine.filter((r) => groupOf(r.bucket) === v).map((r) => ({ ...r, web: false, apk: false }));
-    const seen = new Map<string, number>();
-    const recent = mine
-      .filter((r) => r.sec === "recent")
-      .sort((x, y) => (y.task.updatedAt?.getTime() ?? 0) - (x.task.updatedAt?.getTime() ?? 0))
-      .filter((r) => {
-        const k = r.task.projectId ?? NO_PROJECT;
-        seen.set(k, (seen.get(k) ?? 0) + 1);
-        return (seen.get(k) ?? 0) <= 5;
-      });
-    return [...mine.filter((r) => r.sec && r.sec !== "recent"), ...recent];
-  };
-  const countIn = (v: "active" | "done" | "discarded", id: string) => rowsFor(v, id).length;
+  const matchesSearch = (task: CeoTask) =>
+    !q ||
+    task.command.toLowerCase().includes(q) ||
+    (task.ticketId ?? "").toLowerCase().includes(q) ||
+    (ticketTitles.get(task.ticketId ?? "") ?? "").toLowerCase().includes(q) ||
+    (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
+  type Row = ReturnType<typeof sectionOf> & { task: CeoTask; ticket: Ticket | null; tab: TicketTab };
+  // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
+  // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Dev Tickets page.
+  const rowsFor = (v: TicketTab, id: string): Row[] =>
+    tasks
+      .filter((x) => (!x.ticketId || newest.get(x.ticketId) === x) && matchesSearch(x) && inProject(x, id))
+      .map((x) => {
+        const ticket = (x.ticketId && ticketById.get(x.ticketId)) || null;
+        // Deploy controls (Ready to deploy / Pending deploy) exist on the Approved tab only; any other task is a plain row.
+        const tab = taskTab(x, ticket);
+        return { task: x, ticket, tab, ...(tab === "approved" ? sectionOf(x, projects) : { sec: null, web: false, apk: false }) };
+      })
+      .filter((r) => r.tab === v)
+      .sort((a, b) => (b.task.updatedAt?.getTime() ?? 0) - (a.task.updatedAt?.getTime() ?? 0));
+  const countIn = (v: TicketTab, id: string) => rowsFor(v, id).length;
   const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
   const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
@@ -1342,18 +1290,13 @@ function ChatList({
   const current = allOptions.find((o) => o.id === filters.project) ?? allOptions[0];
   const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
   const tabRows = rowsFor(view, filters.project);
-  const tabCount = { active: countIn("active", filters.project), done: countIn("done", filters.project), discarded: countIn("discarded", filters.project) };
+  const tabCount = Object.fromEntries(TICKET_TABS.map((v) => [v, countIn(v, filters.project)])) as Record<TicketTab, number>;
 
-  // Each task lands in exactly ONE section (see sectionOf). Section counts are the lengths of what is listed.
-    const inSec = tabRows;
+  // Approved tab only: each task is in ONE section (see sectionOf); every other row is plain. Section counts are the lengths of what is listed.
+  const inSec = tabRows;
   const bySec = (k: Section) => inSec.filter((r) => r.sec === k);
-  const secRows: Record<Section, typeof inSec> = {
-    needs: bySec("needs"),
-    ready: bySec("ready"),
-    pending: bySec("pending"),
-    progress: bySec("progress"),
-    recent: bySec("recent"),
-  };
+  const secRows: Record<Section, typeof inSec> = { ready: bySec("ready"), pending: bySec("pending") };
+  const plainRows = inSec.filter((r) => r.sec === null);
   const groupByProject = (list: typeof inSec) =>
     [...new Set(list.map((r) => r.task.projectId ?? NO_PROJECT))]
       .map((id) => ({ id, name: id === NO_PROJECT ? t("ceo.f.noProject") : (projectName(projects, id) ?? id), list: list.filter((r) => (r.task.projectId ?? NO_PROJECT) === id) }))
@@ -1375,7 +1318,9 @@ function ChatList({
   };
   const pendingByProject = groupByProject(secRows.pending);
   // "Deploy approved (N)": N counts every approved task of the project, whatever the search box hides.
-  const approvedCount = (id: string) => tasks.filter((x) => x.kind === "command" && x.status === "approved" && x.projectId === id).length;
+  // A ticket on Hold is never deployed (the server skips it too), so it is not counted.
+  const queued = (x: CeoTask) => x.kind === "command" && x.status === "approved" && ticketById.get(x.ticketId ?? "")?.status !== "hold";
+  const approvedCount = (id: string) => tasks.filter((x) => queued(x) && x.projectId === id).length;
 
   /** Web live / APK are ONE action per project: the first pending task carries it and the runner clears every pending task. */
   const release = async (task: CeoTask, action: "live" | "apk") => {
@@ -1390,7 +1335,7 @@ function ChatList({
     }
   };
   // DEV-000168: the manual steps of every approved task of the project; the dialog lists them and confirming sends them.
-  const stepsFor = (id: string) => tasks.filter((x) => x.kind === "command" && x.status === "approved" && x.projectId === id).flatMap((x) => x.manualSteps.map((m) => ({ m, title: shortTitle(x, ticketTitles) })));
+  const stepsFor = (id: string) => tasks.filter((x) => queued(x) && x.projectId === id).flatMap((x) => x.manualSteps.map((m) => ({ m, title: shortTitle(x, ticketTitles) })));
   const heldFor = (id: string | null | undefined) => [...new Set(tasks.filter((x) => x.status === "deployed" && x.projectId === id).flatMap((x) => x.heldDeploy))];
   const deployApproved = async (projectId: string) => {
     setReleasing(`${projectId}:deploy`);
@@ -1404,9 +1349,14 @@ function ChatList({
     }
   };
 
-  const renderRow = ({ task, bucket, web, apk }: (typeof inSec)[number]) => {
-    // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
-    const act = web || apk ? null : rowAction(task, bucket);
+  const renderRow = ({ task, ticket, tab }: Row) => {
+    // No buttons on rows (Web live / APK sit on the project header). The status is the ticket's own — "Hold - Fix Error"
+    // included — so this page and the Tickets page always agree; only the two Sarvi-only waiting states keep their wording.
+    const own = task.status === "waitingLimit" || task.status === "deploying";
+    const statusName = own ? statusText(task.status, task.limitResetAt, task.deployCurrent) : ticketStatusLabel(tab, ticket?.holdReason);
+    const tone = own ? "amber" : ticketStatusTone(tab);
+    // Merged but not released yet: the ticket stays Approved and says what is pending (never "Live" early).
+    const pendingRelease = !own && tab === "approved" && ticket ? (["web", "apk"] as const).filter((k) => ticket.release[k] === "pending").map((k) => t(`tickets.release.${k}.pending` as MsgKey)) : [];
     const title = shortTitle(task, ticketTitles);
     // Deploy queue: "#2 of 5" + Sarvi's one-line reason; the waiting ones get arrows to change the order.
     const q = queue.get(task.id);
@@ -1437,10 +1387,10 @@ function ChatList({
           )}
           <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
-            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[statusTone(task.status)])} />
-            <span className={cn("truncate font-medium", TEXT[statusTone(task.status)])}>
-              {statusText(task.status, task.limitResetAt, task.deployCurrent)}
-              {act ? ` - ${t(act)}` : ""}
+            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
+            <span className={cn("truncate font-medium", TEXT[tone])}>
+              {statusName}
+              {pendingRelease.length ? ` · ${pendingRelease.join(" · ")}` : ""}
             </span>
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
@@ -1561,8 +1511,9 @@ function ChatList({
           />
         </div>
       )}
-      <div role="tablist" className="mx-3 mb-1 flex border-b border-border">
-        {TABS.map((v) => (
+      {/* Same tabs, names, order and counts as the Dev Tickets page; small chips that wrap so nothing is cut off. */}
+      <div role="tablist" className="mx-3 mb-1 flex flex-wrap gap-1">
+        {TICKET_TABS.map((v) => (
           <button
             key={v}
             type="button"
@@ -1570,11 +1521,11 @@ function ChatList({
             aria-selected={view === v}
             onClick={() => setView(v)}
             className={cn(
-              "-mb-px flex-1 border-b-2 px-1 py-1.5 text-xs font-semibold transition",
-              view === v ? "border-accent text-accent" : "border-transparent text-muted hover:text-fg",
+              "rounded-md px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap transition",
+              view === v ? "bg-accent/10 text-accent" : "text-muted hover:text-fg",
             )}
           >
-            {t(`ceo.f.tab.${v}` as MsgKey)} <span className="tabular-nums">{tabCount[v]}</span>
+            {ticketStatusLabel(v)} <span className="tabular-nums">{tabCount[v]}</span>
           </button>
         ))}
       </div>
@@ -1587,17 +1538,19 @@ function ChatList({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2.5 py-3 text-xs text-muted">
               <span>
                 {filters.project
-                  ? t("ceo.f.noneFor", { tab: t(`ceo.f.tab.${view}` as MsgKey).toLowerCase(), name: current.name })
-                  : t("ceo.f.none", { tab: t(`ceo.f.tab.${view}` as MsgKey).toLowerCase() })}
+                  ? t("ceo.f.noneFor", { tab: ticketStatusLabel(view).toLowerCase(), name: current.name })
+                  : t("ceo.f.none", { tab: ticketStatusLabel(view).toLowerCase() })}
               </span>
-              {TABS.filter((v) => v !== view && tabCount[v] > 0).map((v) => (
+              {TICKET_TABS.filter((v) => v !== view && tabCount[v] > 0).map((v) => (
                 <button key={v} type="button" onClick={() => setView(v)} className="rounded-md bg-accent/10 px-2 py-0.5 font-semibold text-accent hover:bg-accent/20">
-                  {t(v === "active" ? "ceo.f.inActive" : v === "done" ? "ceo.f.inDone" : "ceo.f.inDiscarded", { n: tabCount[v] })}
+                  {t("ceo.f.inTab", { n: tabCount[v], tab: ticketStatusLabel(v) })}
                 </button>
               ))}
             </div>
-          ) : view === "active" ? (
-            SECTIONS.filter((k) => secRows[k].length > 0).map((k) => {
+          ) : (
+            <>
+            {/* Deploy controls (Approved tab only), then every other row of the tab. */}
+            {SECTIONS.filter((k) => secRows[k].length > 0).map((k) => {
                 const items = secRows[k];
                 // A search opens every section, so a match is never hidden in a collapsed one.
                 const open = secOpen[k] || !!q;
@@ -1611,7 +1564,7 @@ function ChatList({
                     >
                       {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                       {k === "pending" && <Rocket className="size-3.5" />}
-                      <span className={cn(k === "needs" && items.length > 0 && "text-accent")}>{t(`ceo.sec.${k}` as MsgKey)}</span>
+                      <span>{t(`ceo.sec.${k}` as MsgKey)}</span>
                       <span className="tabular-nums">{items.length}</span>
                     </button>
                     {open &&
@@ -1659,9 +1612,9 @@ function ChatList({
                       ))}
                   </section>
                 );
-              })
-          ) : (
-            <ul className="space-y-0.5">{tabRows.map(renderRow)}</ul>
+              })}
+            {plainRows.length > 0 && <ul className="space-y-0.5">{plainRows.map(renderRow)}</ul>}
+            </>
           )}
           {canMore && (
             <div className="p-1">

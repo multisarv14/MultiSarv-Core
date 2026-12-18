@@ -18,10 +18,15 @@ const DISCARDABLE = ["needsProject", "preview", "approved", "failed"];
 
 const busy = (t: HoldTask) => !!t.pending || !!t.needsRunner || RUNNING.includes(String(t.status));
 
-/** What Hold (or a reassign) does to Sarvi's task. Never "reject": the branch, preview and APK stay. */
-export function holdPlan(task: HoldTask | null): "none" | "stop" | "busy" {
+/**
+ * What Hold (or a reassign) does to Sarvi's task. Never "reject": the branch, preview and APK stay.
+ * `unqueue` (DEV-000192): an Approved task waits in the deploy queue — Hold takes it out (back to the preview step, work kept)
+ * so "Deploy approved" can never merge a ticket that is on Hold.
+ */
+export function holdPlan(task: HoldTask | null): "none" | "stop" | "unqueue" | "busy" {
   if (!task) return "none";
   if (task.pending || task.needsRunner) return "busy";
+  if (task.status === "approved") return "unqueue";
   return RUNNING.includes(String(task.status)) ? "stop" : "none";
 }
 
