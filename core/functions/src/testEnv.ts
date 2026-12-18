@@ -127,7 +127,7 @@ const OWN: Record<string, (req: CallableRequest<{ fn: string; data?: Record<stri
 
 /** Test mode cha ekach callable: `{ fn: "finInvoices", data: {...} }`. */
 export const testApi = onCall<{ fn?: string; data?: Record<string, unknown> }>(
-  { invoker: "public", timeoutSeconds: 540, memory: "1GiB", maxInstances: 5 },
+  { invoker: "public", timeoutSeconds: 540, memory: "1GiB", maxInstances: 3 },
   async (req) => {
     if (!req.auth) throw new HttpsError("unauthenticated", "core.err.signIn");
     const fn = String(req.data?.fn ?? "");
