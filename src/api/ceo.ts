@@ -119,6 +119,9 @@ export interface CeoTask {
   manualSteps: string[];
   /** Rules deploy commands held back at "Deploy" — "Web live" publishes them with the website (DEV-000168). */
   heldDeploy: string[];
+  /** DEV-000171: 2-line summary of a finished task (what was done, files, outcome). The CEO can correct it. */
+  summary: string | null;
+  summaryEdited: boolean;
   /** Deploy queue (approved / deploying): number in the project's current queue (1..N), Sarvi's one-line reason, and the ticket being deployed now. */
   queuePos: number | null;
   queueReason: string | null;
@@ -182,6 +185,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   deployedAt: toDate(d.deployedAt),
   manualSteps: strList(d.manualSteps),
   heldDeploy: strList(d.heldDeploy),
+  summary: str(d.summary),
+  summaryEdited: d.summaryEdited === true,
   queuePos: typeof d.queuePos === "number" ? d.queuePos : null,
   queueReason: str(d.queueReason),
   // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
@@ -418,6 +423,9 @@ export async function ceoFileUrl(path: string) {
   const { storage, ref, getDownloadURL } = await storageFor();
   return getDownloadURL(ref(storage, path));
 }
+
+/** DEV-000171: the CEO corrects the summary Sarvi saved on a finished task. */
+export const saveCeoSummary = (taskId: string, text: string) => callCore("ceoTaskSummary", { taskId, text });
 
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });

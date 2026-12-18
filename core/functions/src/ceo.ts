@@ -400,6 +400,19 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
 }, [GITHUB_TOKEN]);
 
 /** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
+/**
+ * DEV-000171: the CEO corrects the 2-line summary Sarvi saved on a finished task. `summaryEdited` makes the runner
+ * keep it; the next job on the project reads it. Same SECRET filter as lessons.
+ */
+export const ceoTaskSummary = callable<{ taskId?: string; text?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const id = str(req.data.taskId, "ceoBadAction", 1, 64);
+  await requireCeoTask(by, id);
+  const summary = safeText(req.data.text, 3, 500);
+  await db.collection("ceoTasks").doc(id).update({ summary, summaryAt: now(), summaryBy: by.me.name, summaryEdited: true });
+  return { ok: true };
+});
+
 export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string; pinned?: boolean; batch?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;

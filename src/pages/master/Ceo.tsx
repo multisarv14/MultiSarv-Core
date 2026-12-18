@@ -42,6 +42,7 @@ import {
   ceoAction,
   ceoDeployApproved,
   ceoFileUrl,
+  saveCeoSummary,
   ceoQueueMove,
   queuePositions,
   fiveHourBlock,
@@ -1840,6 +1841,66 @@ const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; c
   </a>
 );
 
+/**
+ * DEV-000171: the 2-line summary Sarvi saved when the task finished. The next job on this project reads it, so the
+ * CEO can correct it here (no passwords or keys — the server rejects them).
+ */
+function TaskSummary({ task }: { task: CeoTask }) {
+  const [edit, setEdit] = useState(false);
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  if (!task.summary) return null;
+  const save = async () => {
+    setSaving(true);
+    try {
+      await saveCeoSummary(task.id, text.trim());
+      toast.success(t("ceo.summary.saved"));
+      setEdit(false);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <li className="rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+          {t("ceo.summary.title")}
+          {task.summaryEdited ? ` · ${t("ceo.summary.corrected")}` : ""}
+        </p>
+        {!edit && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setText(task.summary ?? "");
+              setEdit(true);
+            }}
+          >
+            {t("ceo.summary.edit")}
+          </Button>
+        )}
+      </div>
+      {edit ? (
+        <div className="mt-2 space-y-2">
+          <Textarea rows={3} value={text} maxLength={500} autoFocus onChange={(e) => setText(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setEdit(false)}>
+              {t("ceo.summary.cancel")}
+            </Button>
+            <Button size="sm" variant="primary" loading={saving} disabled={text.trim().length < 3} onClick={() => void save()}>
+              {t("ceo.summary.save")}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-1 whitespace-pre-line">{task.summary}</p>
+      )}
+    </li>
+  );
+}
+
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const events = useCeoEvents(task.id);
   const project = projects.find((p) => p.id === task.projectId) ?? null;
@@ -2014,6 +2075,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
+          <TaskSummary task={task} />
           {!events ? (
             <>
               <li>
