@@ -1,6 +1,7 @@
 import {
   onIdTokenChanged,
   sendPasswordResetEmail,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signOut,
   type User as FbUser,
@@ -96,6 +97,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!CORE.firebase) return;
     const { auth, db } = core();
     let stopProfile: (() => void) | undefined;
+    // DEV-000179: Sarvi's preview test signs in with a short-lived token from the runner (no password). Test builds
+    // only; the token belongs to a tester account that has no claims and no live profile.
+    const hashToken = TEST_MODE ? new URLSearchParams(location.hash.slice(1)).get("sarvi-token") : null;
+    if (hashToken) {
+      history.replaceState(null, "", location.pathname + location.search);
+      signInWithCustomToken(auth, hashToken).catch(() => {});
+    }
     const stopAuth = onIdTokenChanged(auth, (user) => {
       stopProfile?.();
       stopProfile = undefined;

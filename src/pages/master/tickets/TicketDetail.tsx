@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Send,
   CheckCircle2,
+  ExternalLink,
   UserPlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -460,6 +461,13 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {tk.status === "uat" && tk.uat && (
+                <a href={tk.uat.previewUrl} target="_blank" rel="noreferrer">
+                  <Button icon={<ExternalLink className="size-3.5" />} tabIndex={-1}>
+                    {t("tickets.d.openPreview")}
+                  </Button>
+                </a>
+              )}
               {canSendBack && (
                 <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
                   {t("tickets.d.sendBack")}
@@ -484,6 +492,12 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               )}
             </div>
           </div>
+
+          {tk.status === "uat" && tk.uat && (
+            <p className={cn("mt-3 rounded-xl px-3 py-2 text-xs", tk.uat.tested && tk.uat.failed === 0 ? "bg-surface-2" : "bg-amber-500/10 text-amber-600")}>
+              {tk.uat.tested ? t("tickets.d.autoTested", { passed: tk.uat.passed, failed: tk.uat.failed }) : t("tickets.d.autoNotTested")}
+            </p>
+          )}
 
           {/* Short summary: latest result + who has to act */}
           <div className="mt-3 grid gap-2 sm:grid-cols-2">

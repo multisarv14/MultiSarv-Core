@@ -25,6 +25,7 @@ import { ensureGlobalLesson, learn, lessonsFor, lessonsPrompt, studyProject } fr
 import { ensureRepo, loadProject, loadProjects, saveProject, type Project } from "./projects.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
+import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { q, run, sh } from "./sh.ts";
 
@@ -461,13 +462,17 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   }
 
   const manualSteps = await planSteps(ctx, p, dir, files, res.text);
+  // DEV-000179: Sarvi tests the preview itself and posts the report; the ticket then asks the owner to approve.
+  ctx.checkStop();
+  const uat = await testPreview(p, dir, previewUrl, res.text, ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps });
+  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps, ...uatFields(uat) });
   await ctx.say(
     "ceo",
     [
       res.text,
       "```\n" + stat + "\n```",
+      formatReport(uat),
       ...notes.map((n) => `⚠ ${n.slice(0, 1500)}`),
       manualSteps.length ? `Manual steps (you confirm these when you press "Deploy approved"):\n${manualSteps.map((m) => `• ${m}`).join("\n")}` : "",
     ]
