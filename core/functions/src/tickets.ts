@@ -697,12 +697,14 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       // One lifecycle: a failed Sarvi run puts the ticket on Hold too, so both show the same status. The CEO's own
       // Stop / Cancel is not a failure. A failed release = Live Failed; any other failure = Fix Error.
       to = after.stopped === true || after.cancelled === true || t.status === "hold" ? null : "hold";
-      reason = before.status === "releasing" ? "liveFailed" : "fixError";
-      headline = deploy ? "Deploy Failed" : "Sarvi Stuck";
+      // DEV-000173: Sarvi stopped at a risky step and asked for the owner's yes / no — that is Waiting for You, not an error.
+      const asking = typeof after.askCeo === "string" && after.askCeo !== "";
+      reason = asking ? "waitingYou" : before.status === "releasing" ? "liveFailed" : "fixError";
+      headline = asking ? "Sarvi Needs Your Yes" : deploy ? "Deploy Failed" : "Sarvi Stuck";
       text = [
-        deploy ? "✘ Deploy failed — the ticket is on Hold." : "✘ Sarvi got stuck — the ticket is on Hold.",
+        asking ? "❓ Sarvi needs your yes / no before a risky step — the ticket is on Hold." : deploy ? "✘ Deploy failed — the ticket is on Hold." : "✘ Sarvi got stuck — the ticket is on Hold.",
         last("system").slice(0, 2000),
-        'Retry with a comment on this ticket (or move it to In Process), or assign it to a developer.',
+        asking ? 'Answer with a comment on this ticket: "yes" to allow it, or "no" / other instructions to do it another way.' : 'Retry with a comment on this ticket (or move it to In Process), or assign it to a developer.',
         link,
       ]
         .filter(Boolean)
