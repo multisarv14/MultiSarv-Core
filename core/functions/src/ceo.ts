@@ -583,6 +583,7 @@ export async function taskAction(
     tx.update(ref, {
       pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
+      stopped: false,
       needsRunner: !startAt,
       runner: "cloud",
       ...(pid && { projectId: pid }),
