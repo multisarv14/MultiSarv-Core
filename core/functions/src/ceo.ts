@@ -443,19 +443,6 @@ export const ceoLesson = callable<{ action?: string; projectId?: string | null; 
 });
 
 /**
- * DEV-000171: the CEO corrects the 2-line summary Sarvi saved on a finished task. `summaryEdited` makes the runner
- * keep it; the next job on the project reads it. Same SECRET filter as lessons.
- */
-export const ceoTaskSummary = callable<{ taskId?: string; text?: string }>(async (req) => {
-  const by = await requireSuper(req);
-  const id = str(req.data.taskId, "ceoBadAction", 1, 64);
-  await requireCeoTask(by, id);
-  const summary = safeText(req.data.text, 3, 500);
-  await db.collection("ceoTasks").doc(id).update({ summary, summaryAt: now(), summaryBy: by.me.name, summaryEdited: true });
-  return { ok: true };
-});
-
-/**
  * "About you" / "About MultiSarv" notes (`ceoMemory`) and per-project checklist overrides
  * (`ceoProjects/{id}/knowledge/{topic}`). Reads are direct (super admin rules); writes only here.
  */

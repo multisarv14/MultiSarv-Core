@@ -36,7 +36,7 @@ const TOPIC_WORDS: Record<string, string[]> = {
 };
 
 /** Never store passwords / keys / tokens (same patterns as core/functions/src/ceo.ts). */
-export const SECRET = [
+const SECRET = [
   /\b(pass(word|wd)?|pwd|secret|api[_ -]?key|token|private[_ -]?key|credential)s?\b\s*(is|=|:)/i,
   /\bAIza[\w-]{20,}/,
   /\bsk-[\w-]{16,}/,
