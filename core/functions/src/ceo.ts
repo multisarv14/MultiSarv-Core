@@ -759,8 +759,20 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   if (running.docs.some((d) => d.get("projectId") === pid)) fail("failed-precondition", "ceoDeployBusy");
   const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
   // Queue order = the number shown to the owner (`queueRank`); tickets without one yet go by approval time.
-  const mine = snap.docs
-    .filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true)
+  const candidates = snap.docs.filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true);
+  // DEV-000192: a ticket on Hold is never deployed (Hold also takes its task out of the queue; this covers older approved tasks).
+  const held = new Set(
+    (
+      await Promise.all(
+        candidates.map(async (d) => {
+          const tid = d.get("ticketId");
+          return typeof tid === "string" && tid && (await db.collection("tickets").doc(tid).get()).get("status") === "hold" ? d.id : null;
+        }),
+      )
+    ).filter((x): x is string => !!x),
+  );
+  const mine = candidates
+    .filter((d) => !held.has(d.id))
     .sort(
       (a, b) =>
         (typeof a.get("queueRank") === "number" ? a.get("queueRank") : Infinity) - (typeof b.get("queueRank") === "number" ? b.get("queueRank") : Infinity) ||

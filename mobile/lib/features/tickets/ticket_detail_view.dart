@@ -256,7 +256,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                     children: [
                       Row(
                         children: [
-                          Flexible(child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning)),
+                          Flexible(child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning)),
                           const SizedBox(width: Sp.md),
                           PriorityTag(t.priority),
                           const Spacer(),

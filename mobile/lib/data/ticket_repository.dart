@@ -50,6 +50,27 @@ enum TicketStatus {
   };
 }
 
+/// DEV-000192: the ONE tab set of every ticket list — Tickets, the Sarvi screen, and the same on web (`TICKET_TABS` in
+/// src/api/tickets.ts). "Discarded" = a ticket the owner cancelled (closed without going Live). Display only.
+enum TicketTab {
+  open('Open', Color(0xFF0EA5E9)),
+  inProcess('In Process', Color(0xFF6366F1)),
+  uat('UAT - Testing', Color(0xFF06B6D4)),
+  readyForApproval('Ready for Approval', Color(0xFF8B5CF6)),
+  approved('Approved', Color(0xFF3B82F6)),
+  live('Live', Color(0xFF10B981)),
+  closed('Closed', Color(0xFF64748B)),
+  discarded('Discarded', Color(0xFF64748B)),
+  hold('Hold', Color(0xFF94A3B8));
+
+  const TicketTab(this.label, this.color);
+  final String label;
+  final Color color;
+
+  static TicketTab ofStatus(TicketStatus s, {bool cancelled = false}) =>
+      s == TicketStatus.closed && cancelled ? discarded : values.firstWhere((t) => t.name == s.name);
+}
+
 /// Why a ticket is on Hold — shown as "Hold - Fix Error".
 enum HoldReason {
   fixError('Fix Error'),
@@ -119,6 +140,7 @@ class Ticket {
     required this.createdAt,
     required this.updatedAt,
     this.holdReason,
+    this.cancelled = false,
     this.releaseWeb,
     this.releaseApk,
     this.limitWait,
@@ -142,6 +164,7 @@ class Ticket {
     module: d['module'] is String && (d['module'] as String).isNotEmpty ? d['module'] as String : null,
     status: TicketStatus.of(d['status']),
     holdReason: HoldReason.of(d['holdReason']),
+    cancelled: d['cancelled'] == true,
     raisedBy: Person.of(d['raisedBy']),
     assignedTo: Person.of(d['assignedTo']),
     createdAt: _when(d['createdAt']),
@@ -193,6 +216,12 @@ class Ticket {
 
   /// Reason while the status is Hold (null = none / old Hold tickets).
   final HoldReason? holdReason;
+
+  /// Closed by the owner without going Live (Cancel) — listed and labelled as Discarded.
+  final bool cancelled;
+
+  /// The tab this ticket is counted in (same rule as the web `tabOfTicket`).
+  TicketTab get tab => TicketTab.ofStatus(status, cancelled: cancelled);
   final Person? raisedBy;
   final Person? assignedTo;
   final DateTime? createdAt;

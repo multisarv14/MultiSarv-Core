@@ -15,6 +15,7 @@ import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
+import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
@@ -35,6 +36,9 @@ class _CeoViewState extends State<CeoView> {
   final _subs = <StreamSubscription<Object?>>[];
   List<CeoTask>? _tasks;
   List<CeoProject> _projects = const [];
+
+  /// Dev tickets by id — the ONE status source (DEV-000192): every row shows its ticket's status and tab.
+  Map<String, Ticket> _tickets = const {};
   bool _hasKey = true;
   CeoUsage? _usage;
   String? _selected;
@@ -47,6 +51,11 @@ class _CeoViewState extends State<CeoView> {
     _subs
       ..add(_repo.tasks(master: master).listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
       ..add(_repo.projects(master: master).listen((v) => setState(() => _projects = v), onError: (_) {}))
+      ..add(
+        locator<TicketRepository>()
+            .tickets(TicketKind.dev, master: master)
+            .listen((v) => setState(() => _tickets = {for (final t in v) t.id: t}), onError: (_) {}),
+      )
       ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}))
       ..add(_repo.usage().listen((v) => setState(() => _usage = v), onError: (_) {}));
   }
@@ -96,6 +105,7 @@ class _CeoViewState extends State<CeoView> {
             builder: (dc) => _ChatList(
               repo: _repo,
               tasks: _tasks,
+              tickets: _tickets,
               projects: _projects,
               selected: _selected,
               usage: _usage,
@@ -144,18 +154,6 @@ TextSpan _inline(String text, TextStyle base) {
 
 String _projectName(List<CeoProject> ps, String? id) => id == null ? '' : (ps.where((p) => p.id == id).firstOrNull?.name ?? id);
 
-/// Same colours as the ticket statuses on web (Open blue, In Process amber, UAT cyan, Closed green, Hold violet).
-Color _statusColor(String s) => switch (ceoTicketStatus[s]) {
-  'inProcess' => Colors.amber,
-  'uat' => Colors.cyan,
-  'readyForApproval' => Colors.deepPurple.shade300,
-  'approved' => Colors.blue,
-  'live' => Colors.green,
-  'closed' => Colors.blueGrey,
-  'hold' => Colors.deepPurple,
-  _ => Colors.blue,
-};
-
 String _ago(DateTime? d) {
   if (d == null) return '';
   final m = DateTime.now().difference(d).inMinutes;
@@ -167,75 +165,44 @@ String _ago(DateTime? d) {
   return '${m ~/ (60 * 24)}d';
 }
 
-/// One bucket per chat — same groups as the web chat list (Working = routing, working, deploying, releasing;
-/// Needs attention = failed, needsProject). `done` (project added) has none and shows under "All" only.
-String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
-  'rejected' => 'rejected',
-  'failed' || 'needsProject' => 'attention',
-  'preview' || 'approved' => 'preview',
-  'waitingLimit' => 'waiting',
-  'routing' || 'working' || 'deploying' || 'releasing' => 'working',
-  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && t.webReleasePending) ? 'webNotLive' : 'deployed',
-  _ => null,
-};
-
-/// The one action shown on the right of a row (it opens the chat, where the action lives).
-String? _rowAction(CeoTask t, String? b) => switch (b) {
-  'preview' => t.status == 'approved' ? null : 'Review',
-  'webNotLive' => 'Make web live',
-  'attention' => t.status == 'needsProject' ? 'Choose project' : 'Fix error',
-  _ => null,
-};
-
-/// List sections, top to bottom — same as the web Sarvi list. Each task is in ONE section only.
-/// `discarded` stays at the bottom (collapsed) so rejected chats can still be opened.
-const _sections = [('needs', 'REVIEW'), ('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT')];
-const _tabs = [('active', 'Active'), ('done', 'Done'), ('discarded', 'Discarded')];
-
-/// Same grouping as the web list: which tab a chat belongs to.
-String _tabOf(CeoTask t, List<CeoProject> ps) => switch (_bucketOf(t, ps)) {
-  'attention' || 'preview' || 'webNotLive' || 'working' || 'waiting' => 'active',
-  'rejected' => 'discarded',
-  _ => 'done',
-};
+/// The Approved tab shows the deploy controls: READY TO DEPLOY (approved, waits for "Deploy approved") and PENDING DEPLOY
+/// (merged, waits for Web live / APK) per project. Every other tab is a plain list (DEV-000192).
+const _sections = [('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY')];
 const _sectionsKey = 'sarvi.listSections';
 
-/// Section of a task (null = none, e.g. a project-added chat) and the release buttons it needs.
-/// Closed tasks are never in `needs`; a deployed task with nothing left to release goes to `recent`.
+/// Section of a task on the Approved tab (null = plain row) and the release buttons its project header needs.
 ({String? sec, bool web, bool apk}) _sectionOf(CeoTask t, List<CeoProject> ps) {
-  if (t.status == 'rejected') return (sec: 'discarded', web: false, apk: false);
   if (t.kind != 'command') return (sec: null, web: false, apk: false);
-  switch (t.status) {
-    case 'failed' || 'needsProject' || 'preview':
-      return (sec: 'needs', web: false, apk: false);
-    // Approved after UAT: waits for the project's "Deploy approved" button.
-    case 'approved':
-      return (sec: 'ready', web: false, apk: false);
-    case 'routing' || 'working' || 'deploying' || 'releasing' || 'waitingLimit':
-      return (sec: 'progress', web: false, apk: false);
-    case 'deployed':
-      final p = ps.where((p) => p.id == t.projectId).firstOrNull;
-      final web = p?.web == true && t.webReleasePending;
-      final apk = p?.mobile == true && t.apkReleasePending;
-      return (sec: web || apk ? 'pending' : 'recent', web: web, apk: apk);
-    default:
-      return (sec: null, web: false, apk: false);
+  if (t.status == 'approved') return (sec: 'ready', web: false, apk: false);
+  if (t.status == 'deployed') {
+    final p = ps.where((p) => p.id == t.projectId).firstOrNull;
+    final web = p?.web == true && t.webReleasePending;
+    final apk = p?.mobile == true && t.apkReleasePending;
+    if (web || apk) return (sec: 'pending', web: web, apk: apk);
   }
+  return (sec: null, web: false, apk: false);
 }
 
-/// Short row title: the first line of the prompt, cut short (the whole prompt is too long for a list).
-String _shortTitle(CeoTask t) {
-  final s = _clean(t.command).split('\n').first.replaceAll('**', '').replaceAll('`', '').trim();
+final _ticketPrefix = RegExp(r'^\s*(?:(?:dev|client)\s+ticket\s+)?[A-Z]{3}-\d+\s*[:\-–—]\s*', caseSensitive: false);
+
+/// Short row title: the ticket title when known, else the first line of the prompt, cut short. A leading
+/// "Dev ticket DEV-000183:" is dropped — the ticket number already shows beside the title.
+String _shortTitle(CeoTask t, [Ticket? ticket]) {
+  final raw = ticket?.title ?? _clean(t.command).split('\n').first;
+  final s = raw.replaceAll('**', '').replaceAll('`', '').trim().replaceFirst(_ticketPrefix, '');
   return s.length > 70 ? '${s.substring(0, 67)}…' : s;
 }
 
 const _noProject = '__none';
 
 class _ChatList extends StatefulWidget {
-  const _ChatList({required this.repo, required this.tasks, required this.projects, required this.selected, required this.usage, required this.onSelect});
+  const _ChatList({required this.repo, required this.tasks, required this.tickets, required this.projects, required this.selected, required this.usage, required this.onSelect});
   final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoTask>? tasks;
+
+  /// Dev tickets by id — the status source of every row.
+  final Map<String, Ticket> tickets;
   final List<CeoProject> projects;
   final String? selected;
   final void Function(String? id) onSelect;
@@ -246,10 +213,10 @@ class _ChatList extends StatefulWidget {
 
 class _ChatListState extends State<_ChatList> {
   String _project = '';
-  String _tab = 'active';
+  TicketTab _tab = TicketTab.open;
   String _q = '';
-  // RECENT starts collapsed; what the CEO collapses is remembered.
-    final Map<String, bool> _open = {'needs': true, 'ready': true, 'pending': true, 'progress': true, 'recent': false};
+  // The deploy-control sections of the Approved tab; what the CEO collapses is remembered.
+  final Map<String, bool> _open = {'ready': true, 'pending': true};
 
   @override
   void initState() {
@@ -277,7 +244,7 @@ class _ChatListState extends State<_ChatList> {
   bool _inProject(CeoTask t, String p) => p.isEmpty || (p == _noProject ? t.projectId == null : t.projectId == p);
   bool _inSearch(CeoTask t) {
     final q = _q.trim().toLowerCase();
-    return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
+    return q.isEmpty || t.command.toLowerCase().contains(q) || (t.ticketId ?? '').toLowerCase().contains(q) || (widget.tickets[t.ticketId]?.title ?? '').toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
   }
 
   /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
@@ -335,7 +302,7 @@ class _ChatListState extends State<_ChatList> {
           children: [
             Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: Wa.muted(context)),
             const SizedBox(width: Sp.xs),
-            Text(label, style: Ty.label.copyWith(color: key == 'needs' ? Wa.accent : Wa.muted(context))),
+            Text(label, style: Ty.label.copyWith(color: Wa.muted(context))),
             const SizedBox(width: 6),
             Text('$n', style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: Wa.muted(context))),
           ],
@@ -347,12 +314,21 @@ class _ChatListState extends State<_ChatList> {
   /// Deploy queue numbers (1..N per project), rebuilt on every build from the task list.
   Map<String, ({int pos, int total})> _queue = const {};
 
-  Widget _row(CeoTask x, String? bucket, {bool web = false, bool apk = false}) {
+  Widget _row(CeoTask x) {
     final on = x.id == selected;
     final q = _queue[x.id];
-    // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
-    final action = web || apk ? null : _rowAction(x, bucket);
-    final color = _statusColor(x.status);
+    // No buttons on rows (Web live / APK sit on the project header). The status is the ticket's own, "Hold - Fix Error"
+    // included; only the two Sarvi-only waiting states keep their own wording.
+    final ticket = x.ticketId == null ? null : widget.tickets[x.ticketId];
+    final tab = ceoTaskTab(x, ticket);
+    final own = x.status == 'waitingLimit' || x.status == 'deploying';
+    var label = own ? ceoStatusText(x.status, x.limitResetAt, x.deployCurrent) : (tab == TicketTab.hold ? ticketStatusText('hold', ticket?.holdReason) : tab.label);
+    // Merged but not released yet: the ticket stays Approved and says what is pending (never "Live" early).
+    if (!own && tab == TicketTab.approved && ticket != null) {
+      if (ticket.releaseWeb == 'pending') label += ' · Web live pending';
+      if (ticket.releaseApk == 'pending') label += ' · APK pending';
+    }
+    final color = own ? Colors.amber : tab.color;
     final muted = Wa.muted(context);
     final age = _ago(x.createdAt);
     // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status [- action] · project · age.
@@ -376,7 +352,7 @@ class _ChatListState extends State<_ChatList> {
                           children: [
                             if (q != null) TextSpan(text: '#${q.pos}  ', style: const TextStyle(color: Wa.accent, fontWeight: FontWeight.w700)),
                             if (x.ticketId != null) TextSpan(text: '${x.ticketId}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)),
-                            TextSpan(text: _shortTitle(x)),
+                            TextSpan(text: _shortTitle(x, ticket)),
                           ],
                         ),
                         maxLines: 2,
@@ -394,7 +370,7 @@ class _ChatListState extends State<_ChatList> {
                       Text.rich(
                         TextSpan(
                           children: [
-                            TextSpan(text: '${ceoStatusText(x.status, x.limitResetAt, x.deployCurrent)}${action != null ? ' - $action' : ''}', style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
+                            TextSpan(text: label, style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
                             TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
                           ],
                         ),
@@ -492,7 +468,7 @@ class _ChatListState extends State<_ChatList> {
     if (items.isEmpty) {
       return [Padding(padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.sm), child: Text('Nothing here', style: Ty.small.copyWith(color: Wa.muted(context))))];
     }
-    if (key != 'pending' && key != 'ready') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
+    if (key != 'pending' && key != 'ready') return [for (final r in items) _row(r.task)];
     // READY TO DEPLOY and PENDING DEPLOY: grouped by project, with the project's own buttons on the header.
     final ids = {for (final r in items) r.task.projectId ?? _noProject}.toList()..sort((a, b) => _projectName(projects, a == _noProject ? null : a).toLowerCase().compareTo(_projectName(projects, b == _noProject ? null : b).toLowerCase()));
     return [
@@ -503,7 +479,11 @@ class _ChatListState extends State<_ChatList> {
         final name = _projectName(projects, id == _noProject ? null : id);
         final webTask = mine.where((r) => r.info.web).map((r) => r.task).firstOrNull;
         final apkTask = mine.where((r) => r.info.apk).map((r) => r.task).firstOrNull;
-        final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == id) t].length;
+        // A ticket on Hold is never deployed (the server skips it too), so it is not counted.
+        final approved = [
+          for (final t in widget.tasks ?? const <CeoTask>[])
+            if (t.kind == 'command' && t.status == 'approved' && t.projectId == id && widget.tickets[t.ticketId]?.status != TicketStatus.hold) t,
+        ].length;
         return <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(Sp.side, 2, Sp.sm, 2),
@@ -523,7 +503,7 @@ class _ChatListState extends State<_ChatList> {
               ],
             ),
           ),
-          for (final r in mine) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk),
+          for (final r in mine) _row(r.task),
         ];
       }(),
     ];
@@ -533,27 +513,26 @@ class _ChatListState extends State<_ChatList> {
   Widget build(BuildContext context) {
     final all = widget.tasks;
     _queue = CeoTask.queuePositions(all ?? const <CeoTask>[]);
-    // ONE function decides what each tab lists for a project; tab counts and the list both use it, so a number
-    // always equals the rows shown. RECENT keeps the last 5 per project (the same cap in the list and every count).
-    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(String tab, String project) {
+    // One row per ticket (its newest Sarvi task, as the ticket follows that one); chats without a ticket each have a row.
+    final newest = <String, CeoTask>{};
+    for (final t in all ?? const <CeoTask>[]) {
+      final id = t.ticketId;
+      if (id == null) continue;
+      final o = newest[id];
+      if (o == null || (t.updatedAt ?? t.createdAt ?? DateTime(0)).isAfter(o.updatedAt ?? o.createdAt ?? DateTime(0))) newest[id] = t;
+    }
+    // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
+    // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Tickets screen.
+    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(TicketTab tab, String project) {
       final mine = [
         for (final t in all ?? const <CeoTask>[])
-          if (_inSearch(t) && _inProject(t, project)) (task: t, info: _sectionOf(t, projects)),
-      ];
-      if (tab != 'active') {
-        return [for (final r in mine) if (_tabOf(r.task, projects) == tab) (task: r.task, info: (sec: null, web: false, apk: false))];
-      }
-      final recent = mine.where((r) => r.info.sec == 'recent').toList()
-        ..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
-      final seen = <String, int>{};
-      final capped = [
-        for (final r in recent)
-          if ((seen[r.task.projectId ?? _noProject] = (seen[r.task.projectId ?? _noProject] ?? 0) + 1) <= 5) r,
-      ];
-      return [for (final r in mine) if (r.info.sec != null && r.info.sec != 'recent' && r.info.sec != 'discarded') r, ...capped];
+          if ((t.ticketId == null || newest[t.ticketId] == t) && _inSearch(t) && _inProject(t, project) && ceoTaskTab(t, t.ticketId == null ? null : widget.tickets[t.ticketId]) == tab)
+            (task: t, info: tab == TicketTab.approved ? _sectionOf(t, projects) : (sec: null, web: false, apk: false)),
+      ]..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
+      return mine;
     }
     final tabRows = rowsFor(_tab, _project);
-    final tabCount = {for (final tb in _tabs) tb.$1: rowsFor(tb.$1, _project).length};
+    final tabCount = {for (final tb in TicketTab.values) tb: rowsFor(tb, _project).length};
     final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
     final projectChips = [
       ('', 'All projects'),
@@ -619,27 +598,18 @@ class _ChatListState extends State<_ChatList> {
             ),
           ),
         ),
-        // Three text tabs with the count on the tab itself; the chosen project stays when switching tabs.
-        Row(
-          children: [
-            for (final tb in _tabs)
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _tab = tb.$1),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: Sp.touch),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(width: 2, color: _tab == tb.$1 ? Wa.accent : Colors.transparent)),
-                    ),
-                    child: Text(
-                      '${tb.$2} ${tabCount[tb.$1]}',
-                      style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: _tab == tb.$1 ? Wa.accent : Wa.muted(context)),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+        // Same tabs, names, order and counts as the Tickets screen and web; small pills, the chosen project stays when switching tabs.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: Sp.side),
+          child: Row(
+            children: [
+              for (final tb in TicketTab.values) ...[
+                if (tb != TicketTab.values.first) const SizedBox(width: Sp.xs),
+                FilterPill(label: '${tb.label} ${tabCount[tb]}', selected: _tab == tb, onTap: () => setState(() => _tab = tb), color: tb.color, compact: true),
+              ],
+            ],
+          ),
         ),
         Divider(height: 1, color: Wa.border(context)),
         Expanded(
@@ -654,34 +624,35 @@ class _ChatListState extends State<_ChatList> {
               // One empty message only (never empty sections), with a button to each other tab that has chats.
               ? EmptyState(
                   icon: Icons.inbox_outlined,
-                  title: _project.isEmpty ? 'No $_tab chats' : 'No $_tab chats for $currentName',
+                  title: _project.isEmpty ? 'No ${_tab.label} chats' : 'No ${_tab.label} chats for $currentName',
                   action: Wrap(
                     alignment: WrapAlignment.center,
                     spacing: Sp.sm,
                     children: [
-                      for (final tb in _tabs)
-                        if (tb.$1 != _tab && (tabCount[tb.$1] ?? 0) > 0)
+                      for (final tb in TicketTab.values)
+                        if (tb != _tab && (tabCount[tb] ?? 0) > 0)
                           OutlinedButton(
-                            onPressed: () => setState(() => _tab = tb.$1),
-                            child: Text('${tabCount[tb.$1]} in ${tb.$2}'),
+                            onPressed: () => setState(() => _tab = tb),
+                            child: Text('${tabCount[tb]} in ${tb.label}'),
                           ),
                     ],
                   ),
                 )
               : ListView(
                   padding: const EdgeInsets.only(bottom: fabClearance),
-                  children: _tab == 'active'
-                      ? [
-                          for (final g in _sections)
-                            ...() {
-                              final items = tabRows.where((r) => r.info.sec == g.$1).toList();
-                              if (items.isEmpty) return <Widget>[];
-                              // A search opens every section, so a match is never hidden in a collapsed one.
-                              final open = (_open[g.$1] ?? false) || searching;
-                              return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
-                            }(),
-                        ]
-                      : [for (final r in tabRows) _row(r.task, _bucketOf(r.task, projects))],
+                  children: [
+                    // Deploy controls (Approved tab only), then every other row of the tab.
+                    for (final g in _sections)
+                      ...() {
+                        final items = tabRows.where((r) => r.info.sec == g.$1).toList();
+                        if (items.isEmpty) return <Widget>[];
+                        // A search opens every section, so a match is never hidden in a collapsed one.
+                        final open = (_open[g.$1] ?? false) || searching;
+                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
+                      }(),
+                    for (final r in tabRows)
+                      if (r.info.sec == null) _row(r.task),
+                  ],
                 ),
               ),
             ],

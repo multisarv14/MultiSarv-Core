@@ -61,6 +61,7 @@ import {
   useCeoProjects,
   useCeoTasks,
   useCeoUsage,
+  taskTab,
   type CeoAction,
   type CeoEvent,
   type CeoNewKind,
@@ -84,11 +85,10 @@ import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { useTickets } from "@/api/tickets";
+import { TICKET_TABS, useTicket, useTickets, type Ticket, type TicketTab } from "@/api/tickets";
 import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
-const statusTone = (s: CeoStatus): Tone => ticketStatusTone(CEO_TICKET_STATUS[s]);
 /** `waitingLimit` reads "Waiting for limit reset · 10:10 pm" (the reset time Claude reported); the rest use the ticket wording. */
 const statusText = (s: CeoStatus, resetAt?: Date | null, deployCurrent = true) =>
   s === "waitingLimit"
@@ -1796,6 +1796,8 @@ const LinkButton = ({ href, icon, children }: { href: string; icon: ReactNode; c
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const events = useCeoEvents(task.id);
   const project = projects.find((p) => p.id === task.projectId) ?? null;
+  // The header status is the ticket's own (same as the list and the Dev Tickets page).
+  const headTicket = useTicket(task.ticketId ?? undefined).data;
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
@@ -1960,7 +1962,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           </p>
           <span className="flex shrink-0 items-center gap-1.5">
             {project && <Badge tone="accent">{project.name}</Badge>}
-            <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
+            {headTicket && task.status !== "waitingLimit" && task.status !== "deploying" ? (
+              <TicketStatusBadge status={headTicket.status} cancelled={headTicket.cancelled} holdReason={headTicket.holdReason} release={headTicket.release} />
+            ) : (
+              <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
+            )}
           </span>
         </div>
       </ChatTop>
