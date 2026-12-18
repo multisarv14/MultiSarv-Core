@@ -39,6 +39,7 @@ export * from "./tickets.js";
 export * from "./roles.js";
 export * from "./notices.js";
 export * from "./chat.js";
+export * from "./sarviChat.js";
 export * from "./push.js";
 export * from "./calls.js";
 export * from "./garageguru.js";

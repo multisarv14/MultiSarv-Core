@@ -105,3 +105,30 @@ export const ceoRemoveClaudeKey = callable(async (req) => {
   await audit(by, "ceo.claudeKey.remove", { uid: by.uid, email: by.me.email });
   return { ok: true };
 });
+
+let keyCache: { version: string; key: string } | null = null;
+
+/**
+ * The saved Claude key, for Sarvi chat (server-side Messages API calls). Same secret and version the cloud runner reads.
+ * If this service account may not read the secret, this returns null — Sarvi then tells the owner in chat.
+ */
+export async function readClaudeKey(): Promise<{ key: string; subscription: boolean } | null> {
+  const d = (await db.collection("ceoSettings").doc("claude").get()).data() ?? {};
+  const version = d.hasKey === true && typeof d.version === "string" ? d.version : null;
+  if (!version) return null;
+  if (keyCache?.version !== version) {
+    try {
+      const client = await gauth.getClient();
+      const res = await client.request<{ payload: { data: string } }>({ url: secretUrl(`/versions/${version}:access`), validateStatus: () => true });
+      if (res.status !== 200) {
+        console.error("claude key read", res.status);
+        return null;
+      }
+      keyCache = { version, key: Buffer.from(res.data.payload.data, "base64").toString("utf8") };
+    } catch (err) {
+      console.error("claude key read", err);
+      return null;
+    }
+  }
+  return { key: keyCache.key, subscription: isSubscription(keyCache.key) };
+}
