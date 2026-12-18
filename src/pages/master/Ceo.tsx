@@ -382,7 +382,7 @@ export function Ceo() {
   const wide = useWide();
   const menu = (
     <>
-      <Button variant="ghost" size="icon" title={t("ceo.lessons.title")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
+      <Button variant="ghost" size="icon" title={t("ceo.lessons.tip")} aria-label={t("ceo.lessons.title")} onClick={() => navigate("/ceo/learned")}>
         <Brain className="size-4" />
       </Button>
       {/* "New project" is removed from here and "Add existing repo" lives in Projects. Settings → Sarvi holds the Claude account. */}
