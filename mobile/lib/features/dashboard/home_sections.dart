@@ -10,14 +10,14 @@ import '../ceo/ceo_view.dart';
 import '../ceo/usage_panel.dart';
 import '../registry/registry_integrations_view.dart';
 
-/// Home: Open / In Process / UAT / Hold counts of Dev tickets. A tap opens the Dev list filtered to that status.
+/// Home: Open / In Process / UAT - Testing / Ready for Approval / Hold counts of Dev tickets. A tap opens the Dev list filtered to that status.
 class StatusCards extends StatelessWidget {
   const StatusCards({super.key, required this.tickets});
 
   /// null = still loading.
   final List<Ticket>? tickets;
 
-  static const _shown = [TicketStatus.open, TicketStatus.inProcess, TicketStatus.uat, TicketStatus.hold];
+  static const _shown = [TicketStatus.open, TicketStatus.inProcess, TicketStatus.uat, TicketStatus.readyForApproval, TicketStatus.hold];
 
   @override
   Widget build(BuildContext context) => Padding(

@@ -94,23 +94,67 @@ class _TicketDetailViewState extends State<TicketDetailView> {
 
   Future<void> _changeStatus() async {
     final t = _t!;
-    final to = await showModalBottomSheet<TicketStatus>(
+    // Hold is offered once per reason ("Hold - Fix Error"); super admins can also Cancel (close without Live).
+    final canCancel = _me.superAdmin && t.status != TicketStatus.closed && t.status != TicketStatus.live;
+    final pick = await showModalBottomSheet<({TicketStatus to, HoldReason? reason, bool cancel})>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SheetHeader('Move to'),
-            for (final s in t.status.next) SheetOption(icon: Icons.circle, label: s.label, onTap: () => Navigator.pop(ctx, s)),
-            const SizedBox(height: Sp.sm),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SheetHeader('Move to'),
+              for (final s in t.status.next)
+                if (s == TicketStatus.hold)
+                  for (final r in HoldReason.values)
+                    SheetOption(icon: Icons.circle, label: ticketStatusText('hold', r), onTap: () => Navigator.pop(ctx, (to: s, reason: r, cancel: false)))
+                else
+                  SheetOption(icon: Icons.circle, label: s.label, onTap: () => Navigator.pop(ctx, (to: s, reason: null, cancel: false))),
+              if (canCancel)
+                SheetOption(
+                  icon: Icons.cancel_outlined,
+                  label: 'Cancel ticket',
+                  subtitle: 'Closes it without going Live',
+                  danger: true,
+                  onTap: () => Navigator.pop(ctx, (to: TicketStatus.closed, reason: null, cancel: true)),
+                ),
+              const SizedBox(height: Sp.sm),
+            ],
+          ),
         ),
       ),
     );
-    if (to == null) return;
+    if (pick == null) return;
+    final to = pick.to;
     final sarviHold = to == TicketStatus.hold && t.assignedTo?.uid == 'ceo-agent';
-    await _run(() => _repo.setStatus(t.id, to), sarviHold ? "On Hold. Sarvi's work is kept (branch and preview stay)." : 'Moved to ${to.label}');
+    await _run(
+      () => _repo.setStatus(t.id, to, holdReason: pick.reason, cancel: pick.cancel),
+      sarviHold ? "On Hold. Sarvi's work is kept (branch and preview stay)." : 'Moved to ${ticketStatusText(to.name, pick.reason)}',
+    );
+  }
+
+  /// Ready for Approval / UAT - Testing → Approved (the owner's approval) or back to In Process (changes requested).
+  Future<void> _review(bool approve) async {
+    final t = _t!;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(approve ? 'Approve ${t.id}?' : 'Request changes on ${t.id}?'),
+        content: Text(
+          approve
+              ? "Approved tickets are deployed by the project's Deploy approved button. The ticket becomes Live after the release and can then be closed."
+              : 'The ticket goes back to In Process with your comment. Add the comment first so Sarvi or the developer knows what to change.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(approve ? 'Approve' : 'Request changes')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final to = approve ? TicketStatus.approved : TicketStatus.inProcess;
+    await _run(() => _repo.setStatus(t.id, to), approve ? 'Approved' : 'Changes requested');
   }
 
   /// Discard deletes Sarvi's branch — separate from Hold, with its own confirmation.
@@ -212,7 +256,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                     children: [
                       Row(
                         children: [
-                          Flexible(child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait)),
+                          Flexible(child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason)),
                           const SizedBox(width: Sp.md),
                           PriorityTag(t.priority),
                           const Spacer(),
@@ -244,7 +288,39 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                             ),
                         ],
                       ),
-                      if (_me.can(t.kind.module, 'status') && t.assignedTo?.uid == 'ceo-agent' && (t.status == TicketStatus.uat || t.status == TicketStatus.hold)) ...[
+                      if (_me.can(t.kind.module, 'status') && (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval)) ...[
+                        const SizedBox(height: Sp.md),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: _busy ? null : () => _review(true),
+                                icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                                label: const Text('Approve'),
+                              ),
+                            ),
+                            const SizedBox(width: Sp.md),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _busy ? null : () => _review(false),
+                                icon: const Icon(Icons.undo_rounded, size: 18),
+                                label: const Text('Request changes'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_me.can(t.kind.module, 'status') && t.status == TicketStatus.live) ...[
+                        const SizedBox(height: Sp.md),
+                        FilledButton.icon(
+                          onPressed: _busy ? null : () => _run(() => _repo.setStatus(t.id, TicketStatus.closed), 'Closed'),
+                          icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                          label: const Text('Close ticket'),
+                        ),
+                      ],
+                      if (_me.can(t.kind.module, 'status') &&
+                          t.assignedTo?.uid == 'ceo-agent' &&
+                          (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval || t.status == TicketStatus.hold)) ...[
                         const SizedBox(height: Sp.md),
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _discard,
@@ -252,7 +328,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                           label: const Text('Discard work'),
                         ),
                       ],
-                      if (t.status == TicketStatus.uat && t.previewUrl != null) ...[
+                      if ((t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval) && t.previewUrl != null) ...[
                         const SizedBox(height: Sp.md),
                         if (t.testSummary != null) Text(t.testSummary!, style: Ty.small.copyWith(color: Wa.muted(context))),
                         const SizedBox(height: Sp.sm),
@@ -360,7 +436,7 @@ class _CommentTile extends StatelessWidget {
 
   String get _update => switch (c.type) {
     'created' => 'raised this ticket',
-    'status' => 'moved ${TicketStatus.of(c.from).label} → ${TicketStatus.of(c.to).label}',
+    'status' => 'moved ${ticketStatusText(c.from)} → ${ticketStatusText(c.to, HoldReason.of(c.reason))}',
     'assign' => c.to == null ? 'unassigned the ticket' : 'assigned to ${c.to}',
     'edit' => 'edited the ticket',
     _ => '',
@@ -370,7 +446,8 @@ class _CommentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final muted = Wa.muted(context);
     final who = c.by?.label ?? 'Someone';
-    final when = c.at == null ? '' : istDateTime(c.at!);
+    // Author + date/time on every comment and status change, e.g. "Ramshree · 18 Dec, 10:06 AM".
+    final when = c.at == null ? '' : istStamp(c.at!);
     if (c.type != 'comment') {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),

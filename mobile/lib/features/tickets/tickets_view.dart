@@ -310,7 +310,7 @@ class TicketTile extends StatelessWidget {
       },
       trailingBottom: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 150),
-        child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait),
+        child: StatusPill(t.status, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason),
       ),
       onTap: onTap,
     );
@@ -318,8 +318,11 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, this.limitWait, super.key});
+  const StatusPill(this.status, {this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, super.key});
   final TicketStatus status;
+
+  /// Shown as "Hold - Fix Error" while on Hold.
+  final HoldReason? holdReason;
 
   /// Sarvi waits for the Claude limit reset until this time (the ticket is In Process, never Hold).
   final DateTime? limitWait;
@@ -330,14 +333,15 @@ class StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final closed = status == TicketStatus.closed;
+    // Release chips (Web live / APK) show from Approved on.
+    final closed = status == TicketStatus.approved || status == TicketStatus.live || status == TicketStatus.closed;
     return Wrap(
       spacing: 4,
       runSpacing: 4,
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : status.label, status.color),
+        Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
         if (closed && releaseWeb != null) Tag(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
         if (closed && releaseApk != null) Tag(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
       ],

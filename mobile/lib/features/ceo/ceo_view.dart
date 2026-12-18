@@ -148,7 +148,10 @@ String _projectName(List<CeoProject> ps, String? id) => id == null ? '' : (ps.wh
 Color _statusColor(String s) => switch (ceoTicketStatus[s]) {
   'inProcess' => Colors.amber,
   'uat' => Colors.cyan,
-  'closed' => Colors.green,
+  'readyForApproval' => Colors.deepPurple.shade300,
+  'approved' => Colors.blue,
+  'live' => Colors.green,
+  'closed' => Colors.blueGrey,
   'hold' => Colors.deepPurple,
   _ => Colors.blue,
 };
@@ -1402,7 +1405,7 @@ class _TaskChatState extends State<_TaskChat> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
-                    for (final e in events) _Message(e: e, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
                     if (task.busy || _acting == 'changes')
                       _Thinking(
                         label: ceoStatusText(task.busy ? task.status : 'working'),
@@ -1526,8 +1529,11 @@ class _TaskChatState extends State<_TaskChat> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.text});
+  const _Bubble({required this.text, this.by});
   final String text;
+
+  /// "Ramshree · 18 Dec, 10:06 AM" under the bubble.
+  final String? by;
 
   @override
   Widget build(BuildContext context) => Align(
@@ -1536,13 +1542,20 @@ class _Bubble extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 14, left: 48),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.sheet)),
-      child: SelectableText.rich(_inline(text, Ty.body.copyWith(color: Wa.text(context)))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          SelectableText.rich(_inline(text, Ty.body.copyWith(color: Wa.text(context)))),
+          if (by != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(by!, style: Ty.small.copyWith(color: Wa.muted(context)))),
+        ],
+      ),
     ),
   );
 }
 
 class _Message extends StatelessWidget {
-  const _Message({required this.e, required this.youText, required this.onOpen});
+  const _Message({required this.e, required this.youText, required this.onOpen, this.owner});
+  final String? owner;
   final CeoEvent e;
   final String youText;
   final void Function(CeoFile f) onOpen;
@@ -1561,7 +1574,7 @@ class _Message extends StatelessWidget {
                 onOpen: (i) => onOpen(e.files[i]),
               ),
             ),
-          if (youText.isNotEmpty) _Bubble(text: youText),
+          if (youText.isNotEmpty) _Bubble(text: youText, by: '${e.byName ?? owner ?? '—'} · ${istStamp(e.at)}'),
         ],
       );
     }
@@ -1585,6 +1598,8 @@ class _Message extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const SizedBox(height: 4),
+                Text('Sarvi · ${istStamp(e.at)}', style: Ty.small.copyWith(color: Wa.muted(context))),
+                const SizedBox(height: 2),
                 _Rich(text: e.text ?? ''),
                 if (e.link != null)
                   TextButton.icon(

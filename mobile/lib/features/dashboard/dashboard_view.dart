@@ -92,6 +92,9 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
   Iterable<Ticket> get _all => _tickets.values.expand((t) => t);
   Iterable<Ticket> get _active => _all.where((t) => t.status != TicketStatus.closed);
 
+  /// Tickets waiting for the owner: UAT - Testing and Ready for Approval.
+  static bool _waitsForYou(Ticket t) => t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval;
+
   List<Ticket> get _mine {
     final list = _active.where((t) => t.assignedTo?.uid == _me.uid).toList();
     // Gambhir pahile, mag navin.
@@ -224,8 +227,8 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
             if (mine.isEmpty)
               const EmptyState(icon: Icons.celebration_rounded, title: 'Nothing assigned to you right now.')
             else ...[
-              _mineGroup('Waiting for your testing', mine.where((t) => t.status == TicketStatus.uat).toList()),
-              _mineGroup('Other open tickets', mine.where((t) => t.status != TicketStatus.uat).toList()),
+              _mineGroup('Waiting for your testing', mine.where(_waitsForYou).toList()),
+              _mineGroup('Other open tickets', mine.where((t) => !_waitsForYou(t)).toList()),
             ],
           ],
         ],

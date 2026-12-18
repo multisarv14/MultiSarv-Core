@@ -14,6 +14,9 @@ import {
   updateTicket,
   useAssignees,
   KIND_META,
+  HOLD_REASONS,
+  type HoldReason,
+  type StatusName,
   type Ticket,
   type TicketKind,
   type TicketStatus,
@@ -38,24 +41,40 @@ export const KIND_LABEL: Record<TicketKind, MsgKey> = {
   dev: "master.nav.devTickets",
 };
 
-const STATUS_META: Record<TicketStatus, { label: MsgKey; tone: Tone }> = {
+const STATUS_META: Record<StatusName, { label: MsgKey; tone: Tone }> = {
   open: { label: "tickets.status.open", tone: "blue" },
   inProcess: { label: "tickets.status.inProcess", tone: "amber" },
   uat: { label: "tickets.status.uat", tone: "cyan" },
-  closed: { label: "tickets.status.closed", tone: "green" },
+  readyForApproval: { label: "tickets.status.readyForApproval", tone: "accent" },
+  changesRequested: { label: "tickets.status.changesRequested", tone: "amber" },
+  approved: { label: "tickets.status.approved", tone: "blue" },
+  live: { label: "tickets.status.live", tone: "green" },
+  closed: { label: "tickets.status.closed", tone: "neutral" },
   hold: { label: "tickets.status.hold", tone: "violet" },
 };
 
-export const statusLabel = (s: TicketStatus) => t(STATUS_META[s].label);
-export const statusTone = (s: TicketStatus): Tone => STATUS_META[s].tone;
+/** "Hold - Fix Error" when the reason is known, otherwise the plain status name. */
+export const statusLabel = (s: StatusName, reason?: HoldReason | null) =>
+  s === "hold" && reason ? `${t(STATUS_META.hold.label)} - ${t(`tickets.hold.${reason}` as MsgKey)}` : t(STATUS_META[s].label);
+export const statusTone = (s: StatusName): Tone => STATUS_META[s].tone;
 
-/** `release` (Sarvi tickets, once Closed): Web live / APK chips — merged but not released = pending (amber), released = green. */
-export function StatusBadge({ status, release, limitWait }: { status: TicketStatus; release?: Ticket["release"]; limitWait?: Date | null }) {
-  const chips = status === "closed" && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
+/** `release` (Sarvi tickets, from Approved on): Web live / APK chips — merged but not released = pending (amber), released = green. */
+export function StatusBadge({
+  status,
+  release,
+  limitWait,
+  holdReason,
+}: {
+  status: StatusName;
+  release?: Ticket["release"];
+  limitWait?: Date | null;
+  holdReason?: HoldReason | null;
+}) {
+  const chips = (status === "approved" || status === "live" || status === "closed") && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       <Badge tone={STATUS_META[status].tone} dot>
-        {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status)}
+        {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status, holdReason)}
       </Badge>
       {chips.map(([kind, s]) => (
         <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
@@ -380,13 +399,28 @@ export function AssignModal({ ticket, onClose }: { ticket: Ticket | null; onClos
 
 // ── Change status ────────────────────────────────────────────────────
 
-/** Workflow pramane pudhche status — Open → In Process → Closed, In Process ⇄ Hold. */
+/** One menu row: a target status (Hold once per reason) or the owner's Cancel. */
+type MenuItem = { key: string; to: TicketStatus; reason?: HoldReason; cancel?: boolean };
+
+/**
+ * Next statuses of the workflow (Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed,
+ * Hold from any step with a reason). Closed is offered only from Live; super admins can Cancel any open ticket.
+ */
 export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: Ticket; size?: "sm" | "md"; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const next = NEXT_STATUS[ticket.status];
+  const me = useAdmin();
+  const canCancel = (me?.role === "master" || me?.role === "superAdmin") && ticket.status !== "closed";
+  const items: MenuItem[] = [
+    ...NEXT_STATUS[ticket.status].flatMap((s): MenuItem[] =>
+      s === "hold" ? HOLD_REASONS.map((r) => ({ key: `hold-${r}`, to: "hold", reason: r })) : [{ key: s, to: s }],
+    ),
+    // Closed without Live — the owner's own choice, kept apart from the normal flow.
+    ...(canCancel && ticket.status !== "live" ? [{ key: "cancel", to: "closed", cancel: true } satisfies MenuItem] : []),
+  ];
+  const next = items;
 
   useEffect(() => {
     if (!open) return;
@@ -402,25 +436,37 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
   }, [open, align]);
 
   const [closing, setClosing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
-  const change = async (s: TicketStatus, note = "") => {
+  const change = async (s: TicketStatus, note = "", opts: { holdReason?: HoldReason; cancel?: boolean } = {}) => {
     setOpen(false);
     setBusy(true);
     try {
       if (note) await addTicketComment(ticket.id, `Test note: ${note}`);
-      await setTicketStatus(ticket.id, s);
-      toast.success(t("tickets.toast.status", { id: ticket.id, status: statusLabel(s) }));
+      await setTicketStatus(ticket.id, s, opts);
+      toast.success(t("tickets.toast.status", { id: ticket.id, status: statusLabel(s, opts.holdReason) }));
       if (s === "hold" && isSarviTicket(ticket)) toast.info(t("tickets.holdKept"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
       setClosing(false);
+      setCancelling(false);
     }
   };
 
   return (
     <>
+      <ConfirmDialog
+        open={cancelling}
+        onClose={() => setCancelling(false)}
+        onConfirm={() => change("closed", "", { cancel: true })}
+        loading={busy}
+        tone="danger"
+        title={t("tickets.cancelTitle", { id: ticket.id })}
+        description={t("tickets.cancelBody")}
+        confirmLabel={t("tickets.cancel")}
+      />
       {/* Closing is final — always confirm, with an optional test note. */}
       <ConfirmDialog
         open={closing}
@@ -460,21 +506,30 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
               <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
                 {t("tickets.moveTo")}
               </p>
-              {next.map((s) => (
+              {next.map((it) => (
                 <button
-                  key={s}
+                  key={it.key}
                   type="button"
                   onClick={() => {
-                    if (s === "closed") {
+                    if (it.cancel) {
+                      setOpen(false);
+                      setCancelling(true);
+                    } else if (it.to === "closed") {
                       setOpen(false);
                       setClosing(true);
-                    } else void change(s);
+                    } else void change(it.to, "", { holdReason: it.reason });
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition hover:bg-surface-2"
                 >
-                  <StatusBadge status={ticket.status} />
-                  <ArrowRight className="size-3.5 text-muted" />
-                  <StatusBadge status={s} />
+                  {it.cancel ? (
+                    <span className="text-xs font-medium text-red-600 dark:text-red-400">{t("tickets.cancel")}</span>
+                  ) : (
+                    <>
+                      <StatusBadge status={ticket.status} holdReason={ticket.holdReason} />
+                      <ArrowRight className="size-3.5 text-muted" />
+                      <StatusBadge status={it.to} holdReason={it.reason} />
+                    </>
+                  )}
                 </button>
               ))}
             </div>

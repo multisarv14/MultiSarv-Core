@@ -35,6 +35,7 @@ import {
   useTicketComments,
   useTicketPeople,
   useTickets,
+  type HoldReason,
   type Ticket,
   type TicketComment,
   type TicketKind,
@@ -47,7 +48,7 @@ import { applyView, loadView } from "./view";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
 import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
-import { ago, dateTime } from "@/lib/format";
+import { dateTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 import { SaveToDrive } from "@/components/SaveToDrive";
@@ -166,12 +167,15 @@ function FileChip({ f, onRemove, progress }: { f: TicketFile | File; onRemove?: 
 
 type Result ="passed" | "failed" | "pending" | "none";
 
-/** Latest test result — derived from the status log: UAT = pending, UAT → Closed = passed, UAT → In Process = failed. */
+/**
+ * Latest test result — derived from the status log: UAT / Ready for Approval = pending, approved = passed,
+ * Changes Requested (or back to In Process) = failed. Old tickets that went UAT → Closed count as passed.
+ */
 function latestResult(status: TicketStatus, comments: TicketComment[] | null): Result {
-  if (status === "uat") return "pending";
-  const last = [...(comments ?? [])].reverse().find((c) => c.type === "status" && c.from === "uat");
+  if (status === "uat" || status === "readyForApproval") return "pending";
+  const last = [...(comments ?? [])].reverse().find((c) => c.type === "status" && (c.from === "uat" || c.from === "readyForApproval"));
   if (!last) return "none";
-  return last.to === "closed" ? "passed" : last.to === "inProcess" ? "failed" : "none";
+  return last.to === "closed" || last.to === "approved" ? "passed" : last.to === "inProcess" || last.to === "changesRequested" ? "failed" : "none";
 }
 
 const RESULT_TONE: Record<Result, Tone> = { passed: "green", failed: "red", pending: "amber", none: "neutral" };
@@ -179,7 +183,7 @@ const RESULT_TONE: Record<Result, Tone> = { passed: "green", failed: "red", pend
 /** Who has to act next. */
 function nextActor(tk: Ticket): { label: string; person: Ticket["assignedTo"] } {
   if (tk.status === "closed") return { label: t("tickets.d.nobody"), person: null };
-  if (tk.status === "uat") return { label: t("tickets.d.review", { name: tk.raisedBy.name }), person: tk.raisedBy };
+  if (tk.status === "uat" || tk.status === "readyForApproval" || tk.status === "live") return { label: t("tickets.d.review", { name: tk.raisedBy.name }), person: tk.raisedBy };
   if (!tk.assignedTo) return { label: t("tickets.d.needsAssignee"), person: null };
   return { label: t("tickets.d.dev", { name: tk.assignedTo.name }), person: tk.assignedTo };
 }
@@ -197,7 +201,7 @@ function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolea
           <p className="text-xs">
             <span className="font-semibold">{c.by?.name}</span>{" "}
             <span className="text-muted" title={dateTime(c.at)}>
-              · {ago(c.at)}
+              · {stamp(c.at)}
             </span>
             {latest && <Badge tone="blue">{t("tickets.d.latest")}</Badge>}
           </p>
@@ -235,7 +239,7 @@ function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolea
         {t("tickets.log.status")}
         {c.from && <StatusBadge status={c.from as never} />}
         <ArrowRight className="size-3" />
-        {c.to && <StatusBadge status={c.to as never} />}
+        {c.to && <StatusBadge status={c.to as never} holdReason={(c.reason as HoldReason | undefined) ?? null} />}
       </span>
     );
   return (
@@ -245,7 +249,7 @@ function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolea
         <span className="font-medium text-text">{c.by?.name}</span> {what}
       </span>
       <span className="shrink-0" title={dateTime(c.at)}>
-        · {ago(c.at)}
+        · {stamp(c.at)}
       </span>
     </li>
   );
@@ -269,7 +273,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const [progress, setProgress] = useState<number[] | null>(null);
   const [editing, setEditing] = useState(false);
   const [assigning, setAssigning] = useState(false);
-  const [confirm, setConfirm] = useState<"close" | "back" | "discard" | null>(null);
+  const [confirm, setConfirm] = useState<"close" | "approve" | "back" | "discard" | null>(null);
   const [moving, setMoving] = useState(false);
   const [tab, setTab] = useState<"details" | "discussion">("details");
   const [atBottom, setAtBottom] = useState(true);
@@ -393,10 +397,13 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const result = latestResult(tk.status, comments);
   const actor = nextActor(tk);
   const canMove = perms.status;
-  const canClose = canMove && tk.status === "uat";
-  const canSendBack = canClose;
-  // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (UAT or Hold).
-  const canDiscard = canMove && isSarviTicket(tk) && (tk.status === "uat" || tk.status === "hold");
+  const inReview = tk.status === "uat" || tk.status === "readyForApproval";
+  // Closed is allowed only after Live; a ticket that will never go Live is cancelled from the Status menu instead.
+  const canClose = canMove && tk.status === "live";
+  const canApprove = canMove && inReview;
+  const canSendBack = canApprove;
+  // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (review or Hold).
+  const canDiscard = canMove && isSarviTicket(tk) && (inReview || tk.status === "hold");
   const latestId = comments?.filter((c) => c.type === "comment").at(-1)?.id;
 
   return (
@@ -473,7 +480,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} />
+                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} holdReason={tk.holdReason} />
                 <PriorityBadge priority={tk.priority} />
                 <span className="inline-flex items-center gap-1.5 text-muted">
                   {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />
@@ -481,7 +488,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {tk.status === "uat" && tk.uat && (
+              {inReview && tk.uat && (
                 <a href={tk.uat.previewUrl} target="_blank" rel="noreferrer">
                   <Button icon={<ExternalLink className="size-3.5" />} tabIndex={-1}>
                     {t("tickets.d.openPreview")}
@@ -490,12 +497,17 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
               )}
               {canSendBack && (
                 <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
-                  {t("tickets.d.sendBack")}
+                  {t("tickets.d.requestChanges")}
                 </Button>
               )}
               {canDiscard && (
                 <Button icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm("discard")}>
                   {t("tickets.d.discard")}
+                </Button>
+              )}
+              {canApprove && (
+                <Button variant="primary" icon={<CheckCircle2 className="size-3.5" />} onClick={() => setConfirm("approve")}>
+                  {t("tickets.d.approve")}
                 </Button>
               )}
               {canClose && (
@@ -508,8 +520,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                   {tk.assignedTo ? t("tickets.reassign") : t("tickets.assign")}
                 </Button>
               )}
-              {/* Other transitions (Start, Hold, Resume) — only the ones that are valid now. */}
-              {canMove && !canClose && <StatusMenu ticket={tk} size="md" />}
+              {/* Other transitions (Start, Hold with a reason, Resume, Cancel) — only the ones that are valid now. */}
+              {canMove && <StatusMenu ticket={tk} size="md" />}
               {perms.edit && (
                 <Button variant="ghost" size="icon" title={t("tickets.edit")} aria-label={t("tickets.edit")} onClick={() => setEditing(true)}>
                   <Pencil className="size-4" />
@@ -518,7 +530,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             </div>
           </div>
 
-          {tk.status === "uat" && tk.uat && (
+          {inReview && tk.uat && (
             <p className={cn("mt-3 rounded-xl px-3 py-2 text-xs", tk.uat.tested && tk.uat.failed === 0 ? "bg-surface-2" : "bg-amber-500/10 text-amber-600")}>
               {tk.uat.tested ? t("tickets.d.autoTested", { passed: tk.uat.passed, failed: tk.uat.failed }) : t("tickets.d.autoNotTested")}
             </p>
@@ -689,6 +701,16 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
         title={t("tickets.d.closeTitle", { id: tk.id })}
         description={t("tickets.d.closeBody")}
         confirmLabel={t("tickets.d.close")}
+      />
+      <ConfirmDialog
+        open={confirm === "approve"}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => move("approved")}
+        loading={moving}
+        tone="success"
+        title={t("tickets.d.approveTitle", { id: tk.id })}
+        description={t("tickets.d.approveBody")}
+        confirmLabel={t("tickets.d.approve")}
       />
       <ConfirmDialog
         open={confirm === "discard"}

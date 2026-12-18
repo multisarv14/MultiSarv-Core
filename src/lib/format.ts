@@ -67,6 +67,13 @@ export function clockOrDayIst(d: Date): string {
   const get = (type: string) => p.find((x) => x.type === type)?.value ?? "";
   return `${get("weekday")} ${get("day")} ${get("month")}, ${clockIst(d)}`;
 }
+/** Who-and-when stamp for comments and status history: "18 Dec, 10:06 AM" (IST, English — same text on web and in the app). */
+export function stamp(d: Date | null | undefined): string {
+  if (!d) return "—";
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: IST, day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(d);
+  const get = (type: string) => p.find((x) => x.type === type)?.value ?? "";
+  return `${get("day")} ${get("month")}, ${get("hour")}:${get("minute")} ${get("dayPeriod").toUpperCase()}`;
+}
 /** Reset time for "Waiting for limit reset · 10:10 pm" (IST, 12-hour; the day is added when it is not today). */
 export function limitTime(d: Date | null | undefined): string {
   if (!d) return "";

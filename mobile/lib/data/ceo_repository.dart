@@ -16,7 +16,7 @@ import '../core/ist.dart';
 
 const ceoBusy = {'routing', 'working', 'deploying', 'releasing'};
 
-/// Sarvi task status -> ticket status (Open / In Process / UAT / Closed / Hold). Same as web
+/// Sarvi task status -> ticket status (Open / In Process / UAT - Testing / Ready for Approval / Approved / Live / Closed / Hold). Same as web
 /// `CEO_TICKET_STATUS` in src/api/ceo.ts. Display only; the stored status is unchanged.
 const ceoTicketStatus = {
   'routing': 'open',
@@ -24,16 +24,25 @@ const ceoTicketStatus = {
   'working': 'inProcess',
   'deploying': 'inProcess',
   'releasing': 'inProcess',
-  'preview': 'uat',
-  'approved': 'uat',
-  'deployed': 'closed',
-  'done': 'closed',
+  'preview': 'readyForApproval', // Sarvi tested it and posted the report (DEV-000179)
+  'approved': 'approved',
+  'deployed': 'live',
+  'done': 'uat', // Sarvi only answered (no code); a discarded task ('rejected') is closed (cancelled)
   'rejected': 'closed',
   'failed': 'hold',
   'waitingLimit': 'inProcess', // own label via ceoStatusText; the ticket stays In Process, never Hold
 };
 
-const _ticketStatusText = {'open': 'Open', 'inProcess': 'In Process', 'uat': 'UAT', 'closed': 'Closed', 'hold': 'Hold'};
+const _ticketStatusText = {
+  'open': 'Open',
+  'inProcess': 'In Process',
+  'uat': 'UAT - Testing',
+  'readyForApproval': 'Ready for Approval',
+  'approved': 'Approved',
+  'live': 'Live',
+  'closed': 'Closed',
+  'hold': 'Hold',
+};
 
 /// Label shown for a Sarvi task status — the ticket wording.
 /// `waitingLimit` reads "Waiting for limit reset · 10:10 pm" ([resetAt] = the time Claude reported).
@@ -89,6 +98,7 @@ class CeoTask {
       command = '${d.data()?['command'] ?? ''}',
       projectId = _str(d.data()?['projectId']),
       ticketId = _str(d.data()?['ticketId']),
+      byName = _str(d.data()?['byName']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
       candidates = [for (final c in ((d.data()?['match'] as Map?)?['candidates'] as List? ?? const [])) '$c'],
@@ -125,6 +135,9 @@ class CeoTask {
 
   /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
   final String? ticketId;
+
+  /// Name of the admin who started the task (author of its first message).
+  final String? byName;
   final String status;
   final bool waiting;
   final List<String> candidates;
@@ -222,9 +235,15 @@ class CeoEvent {
       projectId = _str(d.data()?['projectId']),
       link = _str(d.data()?['link']),
       files = [for (final f in (d.data()?['files'] as List? ?? const [])) CeoFile.fromMap(f as Map)],
-      error = d.data()?['error'] == true;
+      error = d.data()?['error'] == true,
+      byName = _str(d.data()?['byName']),
+      at = _when(d.data()?['at']);
 
   final String id;
+
+  /// Who sent a "you" message (null on older ones → the task owner) and when.
+  final String? byName;
+  final DateTime? at;
   final String role;
   final String? text;
   final String? action;
