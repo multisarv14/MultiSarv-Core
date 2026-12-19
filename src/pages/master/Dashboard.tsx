@@ -7,7 +7,7 @@ import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { rise } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/data";
 import { Badge, Card, Skeleton, type Tone } from "@/components/ui/primitives";
-import { PRIORITY_RANK, pickOfTab, useTickets, type Ticket as TicketRow, type TicketKind } from "@/api/tickets";
+import { MORE_PICKS, PRIORITY_RANK, TICKET_PICKS, useTickets, type Ticket as TicketRow, type TicketKind, type TicketPick } from "@/api/tickets";
 import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
 import { useCompany } from "@/context/company";
@@ -16,7 +16,8 @@ import { canModule, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects
 import { t, type MsgKey } from "@/i18n";
 
 import { WhatNeedsMe } from "./HomeToday";
-import { DEFAULT_VIEW, saveView } from "./tickets/view";
+import { pickLabel } from "./tickets/shared";
+import { DEFAULT_VIEW, pickCounts, saveView } from "./tickets/view";
 
 export function NoProjects() {
   return (
@@ -126,8 +127,9 @@ function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index
   );
 }
 
-type Counts = Record<Exclude<TicketRow["status"], "closed">, number>;
-const NO_COUNTS: Counts = { open: 0, inProcess: 0, uat: 0, readyForApproval: 0, approved: 0, live: 0, hold: 0 };
+/** Counts of the same buttons the Tickets and Sarvi pages show (Working, Needs me, Live, and the More ones). */
+type Counts = Record<TicketPick, number>;
+const NO_COUNTS = Object.fromEntries(TICKET_PICKS.map((p) => [p, 0])) as Counts;
 
 /** Tickets of one kind — only if the module is visible (otherwise no query). Newest first. */
 function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid: string) {
@@ -136,8 +138,7 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
   if (!data) return { loading: true as const, uat: [] as TicketRow[], mine: [] as TicketRow[], counts: NO_COUNTS };
   const newest = (a: TicketRow, b: TicketRow) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0);
   const live = data.filter((x) => x.status !== "closed");
-  const counts = { ...NO_COUNTS };
-  for (const x of live) counts[x.status as keyof Counts]++;
+  const counts = pickCounts(data, "");
   return {
     loading: false as const,
     // Tickets waiting for the owner: UAT - Testing and Ready for Approval.
@@ -147,34 +148,39 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
   };
 }
 
-const CARDS: { status: keyof Counts; tone: string }[] = [
-  { status: "open", tone: "text-blue-600 dark:text-blue-400" },
-  { status: "inProcess", tone: "text-amber-600 dark:text-amber-400" },
-  { status: "uat", tone: "text-cyan-600 dark:text-cyan-400" },
-  { status: "readyForApproval", tone: "text-accent" },
-  { status: "hold", tone: "text-violet-600 dark:text-violet-400" },
+/** Same four buttons and colours as the Tickets and Sarvi pages: Working blue, Needs me orange, Live green, More gray. */
+const CARDS: { pick: TicketPick | "more"; tone: string }[] = [
+  { pick: "working", tone: "text-[#2563EB]" },
+  { pick: "needsMe", tone: "text-[#EA580C]" },
+  { pick: "live", tone: "text-[#16A34A]" },
+  { pick: "more", tone: "text-[#475569] dark:text-slate-400" },
 ];
 
-/** Big counts of Dev tickets by status. A click opens the Dev Tickets list filtered to that status (same saved view the list uses). */
+/** Big counts of Dev tickets by the shared buttons. A click opens the Dev Tickets list on that button (same saved view the list uses). */
 function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean }) {
   const navigate = useNavigate();
-  const open = (status: keyof Counts) => {
-    // The list has Working / Needs me / Live / More buttons now; a card opens the button that holds its status.
-    saveView("dev", { ...DEFAULT_VIEW, status: pickOfTab(status) });
+  const open = (pick: TicketPick | "more") => {
+    // More opens its first button that has tickets (Closed when all are empty).
+    const target = pick === "more" ? (MORE_PICKS.find((p) => counts[p] > 0) ?? MORE_PICKS[0]) : pick;
+    saveView("dev", { ...DEFAULT_VIEW, status: target });
     navigate("/dev-tickets");
   };
   return (
-    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Dev ticket summary">
+    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Dev ticket summary">
       {CARDS.map((c, i) => (
         <button
-          key={c.status}
+          key={c.pick}
           type="button"
-          onClick={() => open(c.status)}
+          onClick={() => open(c.pick)}
           style={rise(i)}
           className="animate-rise rounded-xl border border-border bg-surface/60 px-4 py-3 text-left transition hover:border-accent/40 hover:bg-surface-2/60"
         >
-          <span className="block text-xs font-medium text-muted">{t(STATUS_KEY[c.status])}</span>
-          {loading ? <Skeleton className="mt-1 h-8 w-12" /> : <span className={`mt-0.5 block text-3xl font-semibold tabular ${c.tone}`}>{counts[c.status]}</span>}
+          <span className="block text-xs font-medium text-muted">{pickLabel(c.pick)}</span>
+          {loading ? (
+            <Skeleton className="mt-1 h-8 w-12" />
+          ) : (
+            <span className={`mt-0.5 block text-3xl font-semibold tabular ${c.tone}`}>{c.pick === "more" ? MORE_PICKS.reduce((n, p) => n + counts[p], 0) : counts[c.pick]}</span>
+          )}
         </button>
       ))}
     </section>

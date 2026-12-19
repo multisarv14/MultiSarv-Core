@@ -43,12 +43,21 @@ export function ProjectMark({ project, size = "md" }: { project: ProjectDef; siz
   );
 }
 
-/** Same mark from a project id (tickets, Sarvi tasks, drive items …) — live from the registry. */
+/** "garage-guru" / "garageguru" / "Garage Guru" → "garageguru": Sarvi project ids and Projects ids can differ only in punctuation. */
+const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Same mark from a project id (tickets, Sarvi tasks, drive items …) — live from the registry (the Projects page).
+ * Sarvi's own project id (e.g. `garageguru`) can differ from the Projects id (`garage-guru`), so when the exact id
+ * is not found the full project is looked up by id / name ignoring punctuation and case — that keeps its logo.
+ */
 export function ProjectLogo({ projectId, name, size = "sm" }: { projectId: string; name?: string; size?: MarkSize }) {
   const all = useProjects();
+  const found =
+    all.find((p) => p.id === projectId) ?? all.find((p) => key(p.id) === key(projectId) || (!!name && key(p.name) === key(name)));
   const project =
     projectId === MULTISARV_PROJECT.id
-      ? { ...MULTISARV_PROJECT, ...all.find((p) => p.id === projectId) }
-      : (all.find((p) => p.id === projectId) ?? { ...MULTISARV_PROJECT, id: projectId, name: name ?? projectId, accent: "#64748b" });
+      ? { ...MULTISARV_PROJECT, ...found }
+      : (found ?? { ...MULTISARV_PROJECT, id: projectId, name: name ?? projectId, accent: "#64748b" });
   return <ProjectMark project={project} size={size} />;
 }

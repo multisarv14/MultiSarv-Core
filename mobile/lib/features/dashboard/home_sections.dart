@@ -10,14 +10,23 @@ import '../ceo/ceo_view.dart';
 import '../ceo/usage_panel.dart';
 import '../registry/registry_integrations_view.dart';
 
-/// Home: Open / In Process / UAT - Testing / Ready for Approval / Hold counts of Dev tickets. A tap opens the Dev list filtered to that status.
+/// Home: the same Working / Needs me / Live / More counts as the Tickets and Sarvi screens (same colours as the web).
+/// A tap opens the Dev list on that button; More opens its first button that has tickets.
 class StatusCards extends StatelessWidget {
   const StatusCards({super.key, required this.tickets});
 
   /// null = still loading.
   final List<Ticket>? tickets;
 
-  static const _shown = [TicketStatus.open, TicketStatus.inProcess, TicketStatus.uat, TicketStatus.readyForApproval, TicketStatus.hold];
+  /// null = the More card.
+  static const List<TicketPick?> _shown = [TicketPick.working, TicketPick.needsMe, TicketPick.live, null];
+
+  int _count(TicketPick p) => tickets!.where((t) => p.tabs.contains(t.tab)).length;
+  int _n(TicketPick? p) => p == null ? TicketPick.more.fold(0, (n, x) => n + _count(x)) : _count(p);
+  String _tabToOpen(TicketPick? p) {
+    final target = p ?? TicketPick.more.firstWhere((x) => _count(x) > 0, orElse: () => TicketPick.more.first);
+    return target.tabs.first.name;
+  }
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -33,7 +42,7 @@ class StatusCards extends StatelessWidget {
                 index: i,
                 child: Pressable(
                   onTap: () {
-                    devStatusRequest.value = _shown[i].name;
+                    devStatusRequest.value = tickets == null ? null : _tabToOpen(_shown[i]);
                     homeTab.value = tabTickets;
                   },
                   child: Container(
@@ -46,15 +55,15 @@ class StatusCards extends StatelessWidget {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            tickets == null ? '—' : '${tickets!.where((t) => t.status == _shown[i]).length}',
-                            style: Ty.hero.copyWith(fontSize: 26, color: _shown[i].color),
+                            tickets == null ? '—' : '${_n(_shown[i])}',
+                            style: Ty.hero.copyWith(fontSize: 26, color: _shown[i]?.color ?? TicketPick.moreColor),
                           ),
                         ),
                         const SizedBox(height: 2),
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
-                          child: Text(_shown[i].label, maxLines: 1, style: Ty.small.copyWith(color: Wa.muted(context))),
+                          child: Text(_shown[i]?.label ?? 'More', maxLines: 1, style: Ty.small.copyWith(color: Wa.muted(context))),
                         ),
                       ],
                     ),

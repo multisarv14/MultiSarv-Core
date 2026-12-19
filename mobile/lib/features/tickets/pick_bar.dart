@@ -26,7 +26,8 @@ class _TicketPickBarState extends State<TicketPickBar> {
   @override
   Widget build(BuildContext context) {
     final moreActive = TicketPick.more.contains(widget.selected);
-    final moreShown = _moreOpen || moreActive;
+    // The sub-buttons stay collapsed until More is tapped, even when one of them is the chosen list.
+    final moreShown = _moreOpen;
     final moreTotal = TicketPick.more.fold<int>(0, (n, p) => n + _n(p));
     Widget pick(TicketPick p) => _PickButton(label: '${p.label} ${_n(p)}', color: p.color, selected: widget.selected == p, onTap: () => widget.onChanged(p));
     return Padding(

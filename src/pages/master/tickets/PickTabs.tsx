@@ -34,7 +34,8 @@ const button = (p: TicketPick | "more", selected: boolean) =>
 export function PickTabs({ value, counts, onChange }: { value: TicketPick; counts: Record<TicketPick, number>; onChange: (p: TicketPick) => void }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreActive = MORE_PICKS.includes(value);
-  const moreShown = moreOpen || moreActive;
+  // The sub-buttons stay collapsed until More is clicked, even when one of them is the chosen list.
+  const moreShown = moreOpen;
   const moreTotal = MORE_PICKS.reduce((n, p) => n + counts[p], 0);
   return (
     <div className="mb-2 space-y-1.5">
