@@ -2,9 +2,9 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PRIORITIES, TICKET_TABS, tabOfTicket, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
-import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
+import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
 import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -17,16 +17,16 @@ import {
   PersonCell,
   PriorityBadge,
   ProjectName,
-  statusLabel,
+  pickLabel,
   StatusBadge,
   StatusMenu,
   TicketFormModal,
   useTicketPerms,
 } from "./shared";
 import { SORT_KEYS, SORT_LABEL, type SortKey } from "./sort";
-import { applyView, loadView, saveView, type TicketView } from "./view";
+import { PickTabs } from "./PickTabs";
+import { applyView, loadView, pickCounts, saveView, type TicketView } from "./view";
 
-type StatusFilter = TicketView["status"];
 const PAGE = 25;
 
 /** Client Tickets / Dev Tickets — list, search, visible filters and actions. */
@@ -52,13 +52,10 @@ function TicketList({ kind }: { kind: TicketKind }) {
   };
 
   // Tab counts follow the chosen project (the same rule as the Sarvi page), so a number is what the tab lists for it.
-  const counts = useMemo(() => {
-    const c = Object.fromEntries(TICKET_TABS.map((s) => [s, 0])) as Record<StatusFilter, number>;
-    (data ?? []).forEach((tk) => {
-      if (!view.project || tk.projectId === view.project) c[tabOfTicket(tk)]++;
-    });
-    return c;
-  }, [data, view.project]);
+  const counts = useMemo(() => pickCounts(data ?? [], view.project), [data, view.project]);
+  // Not chosen yet = the first button that has tickets; the owner's own choice stays.
+  const pick = view.status || firstPick((p) => counts[p]);
+  const otherPicks = TICKET_PICKS.filter((p) => p !== pick && counts[p] > 0);
 
   const projects = useMemo(() => [...new Set((data ?? []).map((tk) => tk.projectId))], [data]);
   const assignees = useMemo(() => {
@@ -157,11 +154,9 @@ function TicketList({ kind }: { kind: TicketKind }) {
       />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Segmented
-          value={view.status}
-          onChange={(v) => change({ status: v })}
-          options={TICKET_TABS.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] }))}
-        />
+        <div className="w-full">
+          <PickTabs value={pick} counts={counts} onChange={(p) => change({ status: p })} />
+        </div>
       </div>
 
       {/* Filters are always visible; the last choice is saved. */}
@@ -257,14 +252,24 @@ function TicketList({ kind }: { kind: TicketKind }) {
           )}
           empty={
             <EmptyState
-              title={data?.length ? t("tickets.noMatch") : t("tickets.empty")}
+              title={data?.length ? (!filtered && otherPicks.length ? t("tickets.nothingHere") : t("tickets.noMatch")) : t("tickets.empty")}
               description={!data?.length && perms.raise ? t("tickets.emptyHint") : undefined}
               action={
-                !data?.length &&
-                perms.raise && (
+                !data?.length && perms.raise ? (
                   <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setRaising(true)}>
                     {t("tickets.raise")}
                   </Button>
+                ) : (
+                  !filtered &&
+                  otherPicks.length > 0 && (
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      {otherPicks.map((p) => (
+                        <button key={p} type="button" onClick={() => change({ status: p })} className="rounded-md bg-accent/10 px-2 py-0.5 text-xs font-semibold text-accent hover:bg-accent/20">
+                          {t("ceo.f.inTab", { n: counts[p], tab: pickLabel(p) })}
+                        </button>
+                      ))}
+                    </div>
+                  )
                 )
               }
             />

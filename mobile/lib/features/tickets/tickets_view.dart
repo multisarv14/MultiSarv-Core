@@ -12,6 +12,7 @@ import '../../data/project_repository.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 import '../projects/projects_view.dart' show ProjectMark;
+import 'pick_bar.dart';
 import 'raise_ticket_view.dart';
 import 'ticket_detail_view.dart';
 
@@ -104,8 +105,10 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   Map<String, Project> _projectRefs = const {};
   StreamSubscription<List<Project>>? _projSub;
 
-  /// Same tabs as web Dev / Client Tickets and the Sarvi screen; Open first.
-  TicketTab _tab = TicketTab.open;
+  /// Same buttons as web Dev / Client Tickets and the Sarvi screen. null = the owner has not chosen yet, so the first
+  /// button that has tickets is shown (never an empty one); their own choice stays.
+  TicketPick? _chosen;
+  TicketPick get _tab => _chosen ?? TicketPick.first(_count);
 
   /// Chosen project ('' = all projects).
   String _project = '';
@@ -171,7 +174,8 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     devStatusRequest.value = null;
     setState(() {
       _project = '';
-      _tab = TicketTab.values.where((s) => s.name == want).firstOrNull ?? TicketTab.open;
+      final tab = TicketTab.values.where((s) => s.name == want).firstOrNull;
+      _chosen = tab == null ? null : TicketPick.ofTab(tab);
     });
     DefaultTabController.maybeOf(context)?.animateTo(0);
   }
@@ -187,15 +191,16 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
 
   List<Ticket> get _visible {
     final q = _query.trim().toLowerCase();
+    final pick = _tab;
     return (_tickets ?? const <Ticket>[])
         .where((t) => _project.isEmpty || t.projectId == _project)
-        .where((t) => t.tab == _tab)
+        .where((t) => pick.tabs.contains(t.tab))
         .where((t) => q.isEmpty || t.id.toLowerCase().contains(q) || t.title.toLowerCase().contains(q))
         .toList();
   }
 
   /// Tab count: the same rule as the list (chosen project), so a number always equals the rows shown.
-  int _count(TicketTab s) => (_tickets ?? const <Ticket>[]).where((t) => (_project.isEmpty || t.projectId == _project) && t.tab == s).length;
+  int _count(TicketPick s) => (_tickets ?? const <Ticket>[]).where((t) => (_project.isEmpty || t.projectId == _project) && s.tabs.contains(t.tab)).length;
 
   /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
   Future<void> _pickProject() async {
@@ -245,25 +250,20 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           slivers: [
             SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-                child: Row(
-                  children: [
-                    // Project filter first, then the same tabs as web (small pills so more tickets fit).
-                    FilterPill(
-                      label: _project.isEmpty ? 'Project' : (_projects[_project] ?? _project),
-                      selected: _project.isNotEmpty,
-                      onTap: _pickProject,
-                      icon: Icons.folder_copy_outlined,
-                      compact: true,
-                    ),
-                    for (final s in TicketTab.values) ...[
-                      const SizedBox(width: Sp.xs),
-                      FilterPill(label: '${s.label} ${_count(s)}', selected: _tab == s, onTap: () => setState(() => _tab = s), color: s.color, compact: true),
-                    ],
-                  ],
-                ),
+              // Project filter first, then the same buttons as web (Working, Needs me, Live, More).
+              child: TicketPickBar(
+                selected: _tab,
+                counts: {for (final p in TicketPick.values) p: _count(p)},
+                onChanged: (p) => setState(() => _chosen = p),
+                leading: [
+                  FilterPill(
+                    label: _project.isEmpty ? 'Project' : (_projects[_project] ?? _project),
+                    selected: _project.isNotEmpty,
+                    onTap: _pickProject,
+                    icon: Icons.folder_copy_outlined,
+                    compact: true,
+                  ),
+                ],
               ),
             ),
             if (_error != null && _tickets == null)
@@ -275,8 +275,18 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
                 hasScrollBody: false,
                 child: EmptyState(
                   icon: Icons.confirmation_number_outlined,
-                  title: 'No tickets',
+                  title: _query.trim().isEmpty && TicketPick.values.any((p) => p != _tab && _count(p) > 0) ? 'Nothing here' : 'No tickets',
                   body: 'No ${_tab.label} tickets match these filters.',
+                  action: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: Sp.sm,
+                    children: [
+                      if (_query.trim().isEmpty)
+                        for (final p in TicketPick.values)
+                          if (p != _tab && _count(p) > 0)
+                            OutlinedButton(onPressed: () => setState(() => _chosen = p), child: Text('${_count(p)} in ${p.label}')),
+                    ],
+                  ),
                 ),
               )
             else

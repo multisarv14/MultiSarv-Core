@@ -76,7 +76,8 @@ import {
 import { useWide } from "@/components/layout/PageTitle";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
-import { StatusBadge as TicketStatusBadge, statusLabel as ticketStatusLabel, statusTone as ticketStatusTone } from "@/pages/master/tickets/shared";
+import { PickTabs } from "@/pages/master/tickets/PickTabs";
+import { StatusBadge as TicketStatusBadge, pickLabel, statusLabel as ticketStatusLabel, statusTone as ticketStatusTone } from "@/pages/master/tickets/shared";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
 import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
@@ -86,7 +87,7 @@ import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { TICKET_TABS, useTicket, useTickets, type Ticket, type TicketTab } from "@/api/tickets";
+import { PICK_TABS, TICKET_PICKS, firstPick, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
 import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
@@ -1213,7 +1214,8 @@ function ChatList({
   canMore: boolean;
   onMore: () => void;
 }) {
-  const [view, setView] = useState<TicketTab>("open");
+  // The owner's own button; null = not chosen yet, so the first button that has chats is shown (never an empty one).
+  const [chosen, setChosen] = useState<TicketPick | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
   const [releasing, setReleasing] = useState<string | null>(null);
@@ -1272,7 +1274,7 @@ function ChatList({
   type Row = ReturnType<typeof sectionOf> & { task: CeoTask; ticket: Ticket | null; tab: TicketTab };
   // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
   // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Dev Tickets page.
-  const rowsFor = (v: TicketTab, id: string): Row[] =>
+  const rowsFor = (v: TicketPick, id: string): Row[] =>
     tasks
       .filter((x) => (!x.ticketId || newest.get(x.ticketId) === x) && matchesSearch(x) && inProject(x, id))
       .map((x) => {
@@ -1281,17 +1283,19 @@ function ChatList({
         const tab = taskTab(x, ticket);
         return { task: x, ticket, tab, ...(tab === "approved" ? sectionOf(x, projects) : { sec: null, web: false, apk: false }) };
       })
-      .filter((r) => r.tab === v)
+      .filter((r) => PICK_TABS[v].includes(r.tab))
       .sort((a, b) => (b.task.updatedAt?.getTime() ?? 0) - (a.task.updatedAt?.getTime() ?? 0));
-  const countIn = (v: TicketTab, id: string) => rowsFor(v, id).length;
+  const countIn = (v: TicketPick, id: string) => rowsFor(v, id).length;
   const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
   const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
   const allOptions = [{ id: "", name: t("ceo.f.allProjects") }, ...options];
   const current = allOptions.find((o) => o.id === filters.project) ?? allOptions[0];
   const pickList = allOptions.filter((o) => !pickQ.trim() || o.name.toLowerCase().includes(pickQ.trim().toLowerCase()));
+  const tabCount = Object.fromEntries(TICKET_PICKS.map((v) => [v, countIn(v, filters.project)])) as Record<TicketPick, number>;
+  const view = chosen ?? firstPick((p) => tabCount[p]);
+  const setView = setChosen;
   const tabRows = rowsFor(view, filters.project);
-  const tabCount = Object.fromEntries(TICKET_TABS.map((v) => [v, countIn(v, filters.project)])) as Record<TicketTab, number>;
 
   // Approved tab only: each task is in ONE section (see sectionOf); every other row is plain. Section counts are the lengths of what is listed.
   const inSec = tabRows;
@@ -1513,22 +1517,8 @@ function ChatList({
         </div>
       )}
       {/* Same tabs, names, order and counts as the Dev Tickets page; small chips that wrap so nothing is cut off. */}
-      <div role="tablist" className="mx-3 mb-1 flex flex-wrap gap-1">
-        {TICKET_TABS.map((v) => (
-          <button
-            key={v}
-            type="button"
-            role="tab"
-            aria-selected={view === v}
-            onClick={() => setView(v)}
-            className={cn(
-              "rounded-md px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap transition",
-              view === v ? "bg-accent/10 text-accent" : "text-muted hover:text-fg",
-            )}
-          >
-            {ticketStatusLabel(v)} <span className="tabular-nums">{tabCount[v]}</span>
-          </button>
-        ))}
+      <div className="mx-3">
+        <PickTabs value={view} counts={tabCount} onChange={setView} />
       </div>
       {!tasks.length ? (
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
@@ -1537,14 +1527,10 @@ function ChatList({
           {!tabRows.length ? (
             // One empty message only (never empty sections), with a button to each other tab that has chats.
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2.5 py-3 text-xs text-muted">
-              <span>
-                {filters.project
-                  ? t("ceo.f.noneFor", { tab: ticketStatusLabel(view).toLowerCase(), name: current.name })
-                  : t("ceo.f.none", { tab: ticketStatusLabel(view).toLowerCase() })}
-              </span>
-              {TICKET_TABS.filter((v) => v !== view && tabCount[v] > 0).map((v) => (
+              <span>{filters.project ? t("ceo.f.nothingFor", { name: current.name }) : t("tickets.nothingHere")}</span>
+              {TICKET_PICKS.filter((v) => v !== view && tabCount[v] > 0).map((v) => (
                 <button key={v} type="button" onClick={() => setView(v)} className="rounded-md bg-accent/10 px-2 py-0.5 font-semibold text-accent hover:bg-accent/20">
-                  {t("ceo.f.inTab", { n: tabCount[v], tab: ticketStatusLabel(v) })}
+                  {t("ceo.f.inTab", { n: tabCount[v], tab: pickLabel(v) })}
                 </button>
               ))}
             </div>

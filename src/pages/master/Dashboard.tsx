@@ -7,7 +7,7 @@ import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { rise } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/data";
 import { Badge, Card, Skeleton, type Tone } from "@/components/ui/primitives";
-import { PRIORITY_RANK, useTickets, type Ticket as TicketRow, type TicketKind } from "@/api/tickets";
+import { PRIORITY_RANK, pickOfTab, useTickets, type Ticket as TicketRow, type TicketKind } from "@/api/tickets";
 import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
 import { useCompany } from "@/context/company";
@@ -159,7 +159,8 @@ const CARDS: { status: keyof Counts; tone: string }[] = [
 function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean }) {
   const navigate = useNavigate();
   const open = (status: keyof Counts) => {
-    saveView("dev", { ...DEFAULT_VIEW, status });
+    // The list has Working / Needs me / Live / More buttons now; a card opens the button that holds its status.
+    saveView("dev", { ...DEFAULT_VIEW, status: pickOfTab(status) });
     navigate("/dev-tickets");
   };
   return (

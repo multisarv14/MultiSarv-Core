@@ -16,6 +16,7 @@ import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
 import '../../data/ticket_repository.dart';
+import '../tickets/pick_bar.dart';
 import '../../services/session_service.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
@@ -213,7 +214,8 @@ class _ChatList extends StatefulWidget {
 
 class _ChatListState extends State<_ChatList> {
   String _project = '';
-  TicketTab _tab = TicketTab.open;
+  /// The owner's button; null = not chosen yet (the first button that has chats is shown).
+  TicketPick? _chosen;
   String _q = '';
   // The deploy-control sections of the Approved tab; what the CEO collapses is remembered.
   final Map<String, bool> _open = {'ready': true, 'pending': true};
@@ -523,16 +525,20 @@ class _ChatListState extends State<_ChatList> {
     }
     // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
     // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Tickets screen.
-    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(TicketTab tab, String project) {
+    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(TicketPick pick, String project) {
       final mine = [
         for (final t in all ?? const <CeoTask>[])
-          if ((t.ticketId == null || newest[t.ticketId] == t) && _inSearch(t) && _inProject(t, project) && ceoTaskTab(t, t.ticketId == null ? null : widget.tickets[t.ticketId]) == tab)
-            (task: t, info: tab == TicketTab.approved ? _sectionOf(t, projects) : (sec: null, web: false, apk: false)),
+          if ((t.ticketId == null || newest[t.ticketId] == t) && _inSearch(t) && _inProject(t, project))
+            if (ceoTaskTab(t, t.ticketId == null ? null : widget.tickets[t.ticketId]) case final tab when pick.tabs.contains(tab))
+              // Deploy sections (Pending deploy / Ready to deploy) exist for Approved rows only; every other row is plain.
+              (task: t, info: tab == TicketTab.approved ? _sectionOf(t, projects) : (sec: null, web: false, apk: false)),
       ]..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
       return mine;
     }
-    final tabRows = rowsFor(_tab, _project);
-    final tabCount = {for (final tb in TicketTab.values) tb: rowsFor(tb, _project).length};
+    final tabCount = {for (final p in TicketPick.values) p: rowsFor(p, _project).length};
+    // Not chosen yet = the first button that has chats (never an empty one); the owner's own choice stays.
+    final tab = _chosen ?? TicketPick.first((p) => tabCount[p] ?? 0);
+    final tabRows = rowsFor(tab, _project);
     final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
     final projectChips = [
       ('', 'All projects'),
@@ -599,18 +605,7 @@ class _ChatListState extends State<_ChatList> {
           ),
         ),
         // Same tabs, names, order and counts as the Tickets screen and web; small pills, the chosen project stays when switching tabs.
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-          child: Row(
-            children: [
-              for (final tb in TicketTab.values) ...[
-                if (tb != TicketTab.values.first) const SizedBox(width: Sp.xs),
-                FilterPill(label: '${tb.label} ${tabCount[tb]}', selected: _tab == tb, onTap: () => setState(() => _tab = tb), color: tb.color, compact: true),
-              ],
-            ],
-          ),
-        ),
+        TicketPickBar(selected: tab, counts: tabCount, onChanged: (p) => setState(() => _chosen = p)),
         Divider(height: 1, color: Wa.border(context)),
         Expanded(
           child: Stack(
@@ -624,15 +619,15 @@ class _ChatListState extends State<_ChatList> {
               // One empty message only (never empty sections), with a button to each other tab that has chats.
               ? EmptyState(
                   icon: Icons.inbox_outlined,
-                  title: _project.isEmpty ? 'No ${_tab.label} chats' : 'No ${_tab.label} chats for $currentName',
+                  title: _project.isEmpty ? 'Nothing here' : 'Nothing here for $currentName',
                   action: Wrap(
                     alignment: WrapAlignment.center,
                     spacing: Sp.sm,
                     children: [
-                      for (final tb in TicketTab.values)
-                        if (tb != _tab && (tabCount[tb] ?? 0) > 0)
+                      for (final tb in TicketPick.values)
+                        if (tb != tab && (tabCount[tb] ?? 0) > 0)
                           OutlinedButton(
-                            onPressed: () => setState(() => _tab = tb),
+                            onPressed: () => setState(() => _chosen = tb),
                             child: Text('${tabCount[tb]} in ${tb.label}'),
                           ),
                     ],

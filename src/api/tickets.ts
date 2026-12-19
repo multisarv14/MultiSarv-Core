@@ -23,6 +23,27 @@ export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "rea
  */
 export type TicketTab = TicketStatus | "discarded";
 export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold"];
+/**
+ * The few buttons the lists show: Working (Open + In Process + UAT - Testing), Needs me (Ready for Approval + Approved),
+ * Live, and More (Closed, Discarded, Hold — picked inside a small menu). Each row still shows its real status.
+ * Same on mobile (`TicketPick` in ticket_repository.dart).
+ */
+export type TicketPick = "working" | "needsMe" | "live" | "closed" | "discarded" | "hold";
+export const TICKET_PICKS: TicketPick[] = ["working", "needsMe", "live", "closed", "discarded", "hold"];
+export const MAIN_PICKS: TicketPick[] = ["working", "needsMe", "live"];
+export const MORE_PICKS: TicketPick[] = ["closed", "discarded", "hold"];
+export const PICK_TABS: Record<TicketPick, TicketTab[]> = {
+  working: ["open", "inProcess", "uat"],
+  needsMe: ["readyForApproval", "approved"],
+  live: ["live"],
+  closed: ["closed"],
+  discarded: ["discarded"],
+  hold: ["hold"],
+};
+export const pickOfTab = (tab: TicketTab): TicketPick => TICKET_PICKS.find((p) => PICK_TABS[p].includes(tab)) ?? "working";
+/** The first button that has chats (Needs me, then Working, then Live, then the More ones); never an empty one if any has chats. */
+export const firstPick = (count: (p: TicketPick) => number): TicketPick =>
+  (["needsMe", "working", "live", ...MORE_PICKS] as TicketPick[]).find((p) => count(p) > 0) ?? "needsMe";
 /** The tab a ticket is counted in. */
 export const tabOfTicket = (tk: { status: TicketStatus; cancelled?: boolean }): TicketTab =>
   tk.status === "closed" && tk.cancelled ? "discarded" : tk.status;

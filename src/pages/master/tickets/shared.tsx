@@ -17,6 +17,7 @@ import {
   HOLD_REASONS,
   type HoldReason,
   type StatusName,
+  type TicketPick,
   type Ticket,
   type TicketKind,
   type TicketStatus,
@@ -57,6 +58,9 @@ const STATUS_META: Record<StatusName | "discarded", { label: MsgKey; tone: Tone 
 /** "Hold - Fix Error" when the reason is known, otherwise the plain status name. Also takes the "discarded" tab. */
 export const statusLabel = (s: StatusName | "discarded", reason?: HoldReason | null) =>
   s === "hold" && reason ? `${t(STATUS_META.hold.label)} - ${t(`tickets.hold.${reason}` as MsgKey)}` : t(STATUS_META[s].label);
+/** Name of a list button: Working / Needs me / Live / More; the entries inside More use their status name. */
+export const pickLabel = (p: TicketPick | "more") =>
+  p === "working" ? t("tickets.pick.working") : p === "needsMe" ? t("tickets.pick.needsMe") : p === "more" ? t("tickets.pick.more") : statusLabel(p);
 export const statusTone = (s: StatusName | "discarded"): Tone => STATUS_META[s].tone;
 
 /** `release` (Sarvi tickets, from Approved on): Web live / APK chips — merged but not released = pending (amber), released = green. */

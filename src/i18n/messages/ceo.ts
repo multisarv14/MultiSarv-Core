@@ -433,6 +433,7 @@ export const ceoMsgs = defineMessages({
   "ceo.f.noMatch": { en: "No chats match these filters", hi: "No chats match these filters", mr: "No chats match these filters", gu: "No chats match these filters" },
   "ceo.f.none": { en: "No {tab} chats", hi: "No {tab} chats", mr: "No {tab} chats", gu: "No {tab} chats" },
   "ceo.f.noneFor": { en: "No {tab} chats for {name}", hi: "No {tab} chats for {name}", mr: "No {tab} chats for {name}", gu: "No {tab} chats for {name}" },
+  "ceo.f.nothingFor": { en: "Nothing here for {name}", hi: "Nothing here for {name}", mr: "Nothing here for {name}", gu: "Nothing here for {name}" },
   "ceo.f.inTab": { en: "{n} in {tab}", hi: "{n} in {tab}", mr: "{n} in {tab}", gu: "{n} in {tab}" },
   "ceo.f.older": { en: "Load older chats", hi: "Load older chats", mr: "Load older chats", gu: "Load older chats" },
   "ceo.next.choose": { en: "Choose project", hi: "Choose project", mr: "Choose project", gu: "Choose project" },

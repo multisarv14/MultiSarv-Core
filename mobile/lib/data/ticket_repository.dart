@@ -71,6 +71,33 @@ enum TicketTab {
       s == TicketStatus.closed && cancelled ? discarded : values.firstWhere((t) => t.name == s.name);
 }
 
+/// The few list buttons: Working (Open + In Process + UAT - Testing), Needs me (Ready for Approval + Approved), Live, and
+/// More (Closed, Discarded, Hold — picked in a second row). Rows still show their real status. Same as `TicketPick` in
+/// src/api/tickets.ts.
+enum TicketPick {
+  working('Working', [TicketTab.open, TicketTab.inProcess, TicketTab.uat]),
+  needsMe('Needs me', [TicketTab.readyForApproval, TicketTab.approved]),
+  live('Live', [TicketTab.live]),
+  closed('Closed', [TicketTab.closed]),
+  discarded('Discarded', [TicketTab.discarded]),
+  hold('Hold', [TicketTab.hold]);
+
+  const TicketPick(this.label, this.tabs);
+  final String label;
+  final List<TicketTab> tabs;
+
+  Color get color => tabs.first.color;
+
+  static const main = [working, needsMe, live];
+  static const more = [closed, discarded, hold];
+
+  static TicketPick ofTab(TicketTab t) => values.firstWhere((p) => p.tabs.contains(t), orElse: () => working);
+
+  /// The first button that has chats (Needs me, Working, Live, then the More ones); never an empty one if any has chats.
+  static TicketPick first(int Function(TicketPick) count) =>
+      [needsMe, working, live, ...more].firstWhere((p) => count(p) > 0, orElse: () => needsMe);
+}
+
 /// Why a ticket is on Hold — shown as "Hold - Fix Error".
 enum HoldReason {
   fixError('Fix Error'),
