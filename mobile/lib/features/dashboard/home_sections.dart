@@ -120,7 +120,7 @@ class _SarviHomeCardState extends State<SarviHomeCard> {
                   padding: const EdgeInsets.all(Sp.md),
                   child: Row(
                     children: [
-                      const Icon(Icons.auto_awesome_rounded, size: 20, color: Wa.accent),
+                      const SarviLogo(size: 28),
                       const SizedBox(width: Sp.sm),
                       Expanded(
                         child: Column(

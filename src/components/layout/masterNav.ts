@@ -1,5 +1,7 @@
+import type { ComponentType } from "react";
+
+import { SarviNavIcon } from "@/components/BrandLogos";
 import {
-  Bot,
   Briefcase,
   Building2,
   CreditCard,
@@ -31,7 +33,7 @@ export interface NavTab {
   to: string;
   label: MsgKey;
   /** Small icon shown in the section tab. */
-  icon?: LucideIcon;
+  icon?: LucideIcon | ComponentType<{ className?: string }>;
   /** Fakt super admin la. */
   superOnly?: boolean;
   /** Master only (Project Access). */
@@ -49,7 +51,7 @@ export interface NavTab {
 export interface MasterNavItem {
   to: string;
   label: MsgKey;
-  icon: LucideIcon;
+  icon: LucideIcon | ComponentType<{ className?: string }>;
   superOnly?: boolean;
   /** Visible when the user can view ANY of these modules (Tickets: client or dev). */
   anyModule?: ModuleKey[];
@@ -66,7 +68,7 @@ export interface MasterNavItem {
  */
 export const MASTER_NAV: MasterNavItem[] = [
   { to: "/", label: "master.nav.home", icon: Home },
-  { to: "/ceo", label: "master.nav.ceo", icon: Bot, superOnly: true },
+  { to: "/ceo", label: "master.nav.ceo", icon: SarviNavIcon, superOnly: true },
   {
     to: "/projects",
     label: "master.nav.projects",
@@ -168,7 +170,7 @@ export const MASTER_NAV: MasterNavItem[] = [
           { to: "/settings/project-access", label: "master.nav.projectAccess", masterOnly: true },
         ],
       },
-      { to: "/settings/sarvi", label: "master.nav.ceo", icon: Bot },
+      { to: "/settings/sarvi", label: "master.nav.ceo", icon: SarviNavIcon },
       { to: "/settings/marketing", label: "master.nav.marketing", icon: Megaphone },
     ],
   },

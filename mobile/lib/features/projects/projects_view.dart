@@ -90,7 +90,10 @@ class ProjectMark extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => ClipOval(
+  Widget build(BuildContext context) => project.id == 'multisarv'
+      // DEV-000212: MultiSarv Core always shows the 4-colour ring, not the company logo.
+      ? Logo(size: size)
+      : ClipOval(
     child: SizedBox.square(
       dimension: size,
       child: project.logo != null ? Image.memory(project.logo!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter()) : _letter(),

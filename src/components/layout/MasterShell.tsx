@@ -3,6 +3,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useCorpList } from "@/api/corporate";
+import { CoreLogo } from "@/components/BrandLogos";
 import { useCompany } from "@/context/company";
 import { canModule, isSuper, signOutAll, useAdmin, useCanTest, type AdminProfile } from "@/context/session";
 import { TestModeSwitch } from "./TestMode";
@@ -48,11 +49,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col gap-4 p-3">
       <div className="flex items-center gap-2.5 px-2 pt-1">
-        {company?.logo ? (
-          <img src={company.logo} alt="" className="size-9 rounded-lg bg-surface object-contain" />
-        ) : (
-          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-9" />
-        )}
+        <CoreLogo className="size-9" />
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>
           <p className="truncate text-[11px] text-muted">{t("master.tagline")}</p>

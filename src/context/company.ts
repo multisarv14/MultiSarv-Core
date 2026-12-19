@@ -80,17 +80,11 @@ const subscribeLogo = (l: () => void) => {
 /** MultiSarv Core's own logo (Settings → Company); "" = none, callers fall back to favicon.svg. */
 export const useCoreLogo = () => useSyncExternalStore(subscribeLogo, () => logo);
 
-/** Company logo asel tar browser tab cha favicon tech; nasel tar Multisarv cha. */
+/** Browser tab: the Core logo (`favicon.svg`) — not the company logo (DEV-000212) — and the title. */
 export function useCompanyFavicon() {
-  const company = useCompany();
   useEffect(() => {
-    const links = document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]');
-    links.forEach((l) => {
-      l.dataset.default ??= l.href;
-      l.href = company?.logo || l.dataset.default;
-    });
     document.title = "MultiSarv Core";
-  }, [company?.logo]);
+  }, []);
 }
 
 /** Fakt super admin (core rules). */

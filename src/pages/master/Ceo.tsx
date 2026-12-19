@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   ArrowUp,
-  Bot,
   Brain,
   ChevronDown,
   ChevronRight,
@@ -75,6 +74,7 @@ import {
   type CeoTask,
 } from "@/api/ceo";
 import { useWide } from "@/components/layout/PageTitle";
+import { SarviLogo } from "@/components/BrandLogos";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
@@ -1133,9 +1133,7 @@ function NewChat({
         </div>
       ) : (
         <div className="animate-fade flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
-          <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-accent/15 to-cyan-400/15 text-accent">
-            <Bot className="size-7" />
-          </span>
+          <SarviLogo className="size-16" />
           <h2 className="mt-5 text-2xl font-semibold tracking-tight sm:text-3xl">{t("ceo.welcome")}</h2>
           <p className="mt-2 max-w-md text-sm text-muted">{t("ceo.welcomeHint")}</p>
           {noKey && (
@@ -1188,7 +1186,7 @@ function NewChat({
 
 const CeoAvatar = ({ busy }: { busy?: boolean }) => (
   <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-accent">
-    <Bot className="size-4" />
+    <SarviLogo className="size-6" />
     {busy && <span className="absolute -inset-0.5 animate-spin rounded-full border-2 border-transparent border-t-accent" />}
   </div>
 );

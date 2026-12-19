@@ -108,12 +108,8 @@ class _SarviDestination extends StatelessWidget {
     icon: Container(
       width: 44,
       height: 34,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Wa.logoFrom, Wa.logoTo]),
-        borderRadius: BorderRadius.circular(17),
-        boxShadow: [BoxShadow(color: Wa.accent.withValues(alpha: .35), blurRadius: 8, offset: const Offset(0, 2))],
-      ),
-      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
+      alignment: Alignment.center,
+      child: const SarviLogo(size: 32),
     ),
     label: 'Sarvi',
   );

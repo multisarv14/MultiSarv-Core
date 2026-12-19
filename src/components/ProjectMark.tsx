@@ -1,5 +1,5 @@
 import { type ProjectDef } from "@/config/projects";
-import { useCoreLogo } from "@/context/company";
+import { CoreLogo } from "@/components/BrandLogos";
 import { MULTISARV_PROJECT, useProjects } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
@@ -15,14 +15,14 @@ const SIZE: Record<MarkSize, string> = {
 
 /**
  * THE project logo — one component for every place a project name / badge appears.
- * Logo set in Projects (`project.logo`) → shown. MultiSarv Core: its own logo (Settings → Company,
- * same as the left menu), `favicon.svg` only as fallback. No logo → letters on the project accent.
+ * Logo set in Projects (`project.logo`) → shown. MultiSarv Core: the 4-colour ring (CoreLogo, same as the
+ * left menu and favicon). No logo → letters on the project accent.
  */
 export function ProjectMark({ project, size = "md" }: { project: ProjectDef; size?: MarkSize }) {
-  const coreLogo = useCoreLogo();
-  const isCore = project.id === MULTISARV_PROJECT.id;
-  const src = project.logo || (isCore ? coreLogo || `${import.meta.env.BASE_URL}favicon.svg` : "");
   const round = size === "xl" ? "rounded-2xl" : size === "xs" ? "rounded" : "rounded-lg";
+  // DEV-000212: MultiSarv Core is always the 4-colour ring, whatever logo is saved on its project row.
+  if (project.id === MULTISARV_PROJECT.id) return <CoreLogo className={SIZE[size].split(" ")[0]} />;
+  const src = project.logo;
 
   if (src) {
     return (

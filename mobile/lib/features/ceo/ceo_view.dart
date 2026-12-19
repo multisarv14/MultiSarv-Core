@@ -1086,12 +1086,7 @@ class _NewChatState extends State<_NewChat> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
-                      child: const Icon(Icons.smart_toy_outlined, color: Wa.accent, size: 28),
-                    ),
+                    const SarviLogo(size: 56),
                     const SizedBox(height: 16),
                     const Text(
                       'What should we build today?',
@@ -1733,7 +1728,7 @@ class _Avatar extends StatelessWidget {
       border: Border.all(color: Wa.border(context)),
       color: Wa.surface(context),
     ),
-    child: Center(child: child ?? const Icon(Icons.smart_toy_outlined, size: 17, color: Wa.accent)),
+    child: Center(child: child ?? const SarviLogo(size: 24)),
   );
 }
 

@@ -1,10 +1,11 @@
-import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Sparkles, Ticket as TicketIcon } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Ticket as TicketIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { CEO_BUSY, usageOld, usagePct, usageStale, usageTone, useCeoLastError, useCeoProjects, useCeoTasks, useCeoUsage, type CeoTask, type CeoUsage, type CeoUsageWindow } from "@/api/ceo";
 import { PROVIDER_LABEL, useRegOverview } from "@/api/registry";
 import type { Ticket } from "@/api/tickets";
+import { SarviLogo } from "@/components/BrandLogos";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
@@ -173,9 +174,7 @@ function SarviStatus() {
   return (
     <Link to="/ceo" className="group mb-6 block rounded-xl border border-border bg-surface/60 p-3 transition hover:bg-surface-2/60 sm:p-4">
       <div className="flex items-center gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-          <Sparkles className="size-4" />
-        </span>
+        <SarviLogo className="size-8" />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2 text-sm font-semibold">
             Sarvi

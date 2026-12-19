@@ -158,43 +158,132 @@ class ThemeToggle extends StatelessWidget {
   }
 }
 
-/// MultiSarv logo — `public/favicon.svg` jasa (gradient tile + "M").
+/// Brand colours of the two logos (DEV-000212). Same as `public/favicon.svg` and web `BrandLogos.tsx`.
+const _brandOrange = Color(0xFFFA8C04);
+const _brandBlue = Color(0xFF0078F7);
+const _brandYellow = Color(0xFFECB30F);
+const _brandCyan = Color(0xFF07BFF1);
+const _brandDeep = Color(0xFF0049F1);
+
+/// MultiSarv Core logo — 4-colour ring, static. Same drawing as `public/favicon.svg`.
 class Logo extends StatelessWidget {
   const Logo({super.key, this.size = 36});
   final double size;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _LogoPainter());
+  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _CoreLogoPainter());
 }
 
-class _LogoPainter extends CustomPainter {
+class _CoreLogoPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 32);
-    const rect = Rect.fromLTWH(0, 0, 32, 32);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(8)),
-      Paint()..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Wa.logoFrom, Wa.logoTo]).createShader(rect),
-    );
-    final m = Path()
-      ..moveTo(8, 22)
-      ..lineTo(8, 10)
-      ..lineTo(16, 17)
-      ..lineTo(24, 10)
-      ..lineTo(24, 22);
-    canvas.drawPath(
-      m,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    // 90x90 box, centre (45, 45): white disc r45, ring r28 stroke 9, hub r9.
+    canvas.scale(size.width / 90);
+    const c = Offset(45, 45);
+    canvas.drawCircle(c, 45, Paint()..color = Colors.white);
+    final ring = Rect.fromCircle(center: c, radius: 28);
+    const quarter = 1.5707963267948966;
+    const colors = [_brandOrange, _brandBlue, _brandYellow, _brandCyan];
+    for (var i = 0; i < 4; i++) {
+      canvas.drawArc(
+        ring,
+        -quarter + i * quarter,
+        quarter,
+        false,
+        Paint()
+          ..color = colors[i]
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 9,
+      );
+    }
+    canvas.drawCircle(c, 9, Paint()..color = _brandDeep);
   }
 
   @override
-  bool shouldRepaint(_LogoPainter oldDelegate) => false;
+  bool shouldRepaint(_CoreLogoPainter oldDelegate) => false;
+}
+
+/// Sarvi logo — 4-petal star turning once in 8 s. Static when [size] is small (< 24) or the phone asks for no animation.
+class SarviLogo extends StatefulWidget {
+  const SarviLogo({super.key, this.size = 24});
+  final double size;
+
+  @override
+  State<SarviLogo> createState() => _SarviLogoState();
+}
+
+class _SarviLogoState extends State<SarviLogo> with SingleTickerProviderStateMixin {
+  AnimationController? _c;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(SarviLogo old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    final on = widget.size >= 24 && !MediaQuery.of(context).disableAnimations;
+    if (on && _c == null) {
+      _c = AnimationController(vsync: this, duration: const Duration(seconds: 8))..repeat();
+    } else if (!on && _c != null) {
+      _c!.dispose();
+      _c = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c;
+    final size = Size.square(widget.size);
+    if (c == null) return CustomPaint(size: size, painter: _SarviLogoPainter(0));
+    return AnimatedBuilder(animation: c, builder: (_, _) => CustomPaint(size: size, painter: _SarviLogoPainter(c.value)));
+  }
+}
+
+class _SarviLogoPainter extends CustomPainter {
+  _SarviLogoPainter(this.turn);
+  final double turn;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 90);
+    const c = Offset(45, 45);
+    canvas.drawCircle(c, 45, Paint()..color = Colors.white);
+    canvas.save();
+    canvas.translate(45, 45);
+    canvas.rotate(turn * 6.283185307179586);
+    canvas.translate(-45, -45);
+    // One petal: tip (x, y), control point 1 on the way to the hub, control point 2 on the way back.
+    void petal(double x, double y, double ax, double ay, double bx, double by, Color col) => canvas.drawPath(
+      Path()
+        ..moveTo(x, y)
+        ..quadraticBezierTo(ax, ay, 45, 45)
+        ..quadraticBezierTo(bx, by, x, y)
+        ..close(),
+      Paint()..color = col,
+    );
+    petal(45, 13, 54, 36, 36, 36, _brandOrange);
+    petal(77, 45, 54, 54, 54, 36, _brandBlue);
+    petal(45, 77, 36, 54, 54, 54, _brandYellow);
+    petal(13, 45, 36, 36, 36, 54, _brandCyan);
+    canvas.restore();
+    canvas.drawCircle(c, 5, Paint()..color = _brandDeep);
+  }
+
+  @override
+  bool shouldRepaint(_SarviLogoPainter old) => old.turn != turn;
 }
 
 ThemeData buildTheme(Brightness b) {
