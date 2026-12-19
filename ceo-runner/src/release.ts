@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { bucket, BUCKET, db } from "./firebase.ts";
-import { requireEnvFiles, type Project } from "./projects.ts";
+import { fetchCopyFiles, isAndroidFile, requireEnvFiles, type Project } from "./projects.ts";
 import { q, run, sh, tail } from "./sh.ts";
 import { browser } from "./uat.ts";
 
@@ -188,8 +188,17 @@ export async function checkLivePage(url: string, log: Log) {
 export async function buildApk(p: Project, dir: string, taskId: string, kind: "preview" | "release", log: Log): Promise<string> {
   const appDir = path.join(dir, p.mobile!.dir);
   const abi = kind === "preview" ? " --target-platform android-arm64" : "";
-  // Production APK needs the Android signing files; a preview build falls back to the debug key.
-  if (kind === "release") await requireEnvFiles(p, dir, log, "apk");
+  // Production APK: app config (.env.local) is required. The Android signing files are optional for now: if they are
+  // missing, gradle signs with the debug key (fine for testing, NOT for the Play Store) and a warning is logged.
+  if (kind === "release") {
+    await requireEnvFiles(p, dir, log, "web");
+    const signing = (p.copy ?? []).filter(isAndroidFile);
+    if (signing.length) {
+      await fetchCopyFiles({ ...p, copy: signing }, dir, log);
+      const missing = signing.filter((rel) => !fs.existsSync(path.join(dir, rel)));
+      if (missing.length) log(`⚠ signing file missing (${missing.join(", ")}): this APK is signed with the DEBUG key, so it cannot go to the Play Store. Upload it with: npm run upload-file -- ${p.id} <file>`);
+    }
+  }
   log(`📦 flutter build apk --release${abi}`);
   // GitHub runners share IPs: Maven Central / Gradle Plugin Portal sometimes answer 429 (Too Many Requests) and
   // Gradle gives up at once. Network errors get two more tries after a pause; other build errors fail right away.
