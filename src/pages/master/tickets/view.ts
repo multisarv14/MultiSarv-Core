@@ -1,4 +1,4 @@
-import { PICK_TABS, TICKET_PICKS, firstPick, tabOfTicket, type Ticket, type TicketKind, type TicketPick, type TicketPriority } from "@/api/tickets";
+import { PICK_TABS, TICKET_PICKS, firstPick, pickOfTab, tabOfTicket, type Ticket, type TicketKind, type TicketPick, type TicketPriority } from "@/api/tickets";
 
 import { sortTickets, type SortKey } from "./sort";
 
@@ -41,9 +41,7 @@ export function pickCounts(data: Ticket[], project: string): Record<TicketPick, 
   const c = Object.fromEntries(TICKET_PICKS.map((p) => [p, 0])) as Record<TicketPick, number>;
   for (const tk of data) {
     if (project && tk.projectId !== project) continue;
-    const tab = tabOfTicket(tk);
-    const p = TICKET_PICKS.find((x) => PICK_TABS[x].includes(tab));
-    if (p) c[p]++;
+    c[pickOfTab(tabOfTicket(tk))]++;
   }
   return c;
 }
