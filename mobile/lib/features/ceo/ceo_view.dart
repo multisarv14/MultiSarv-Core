@@ -219,6 +219,10 @@ class _ChatListState extends State<_ChatList> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      // Solid panel above the list: opaque background, shadow, dimmed barrier (tap outside closes it).
+      backgroundColor: Wa.surface(context),
+      elevation: 16,
+      barrierColor: Colors.black54,
       builder: (ctx) {
         var q = '';
         return StatefulBuilder(

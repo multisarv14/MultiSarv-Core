@@ -44,7 +44,12 @@ export function PickTabs({ value, counts, onChange }: { value: TicketPick; count
             {pickLabel(p)} <span className="tabular-nums">{counts[p]}</span>
           </button>
         ))}
-        <button type="button" aria-expanded={moreShown} onClick={() => setMoreOpen((o) => !o)} className={button("more", moreActive)}>
+        <button type="button" aria-expanded={moreShown} onClick={() => {
+            if (moreActive) return setMoreOpen((o) => !o);
+            // More must list its own tickets: switch to the first More button that has tickets (else Closed).
+            setMoreOpen(true);
+            onChange(MORE_PICKS.find((p) => counts[p] > 0) ?? "closed");
+          }} className={button("more", moreActive)}>
           {pickLabel("more")} <span className="tabular-nums">{moreTotal}</span>
           <ChevronDown className={cn("size-3.5 transition", moreShown && "rotate-180")} aria-hidden />
         </button>

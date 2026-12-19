@@ -46,7 +46,15 @@ class _TicketPickBarState extends State<TicketPickBar> {
                   color: TicketPick.moreColor,
                   selected: moreActive,
                   trailing: moreShown ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                  onTap: () => setState(() => _moreOpen = !_moreOpen),
+                  onTap: () {
+                    if (moreActive) {
+                      setState(() => _moreOpen = !_moreOpen);
+                      return;
+                    }
+                    // More must list its own tickets: switch to the first More button that has tickets (else Closed).
+                    setState(() => _moreOpen = true);
+                    widget.onChanged(TicketPick.more.firstWhere((p) => _n(p) > 0, orElse: () => TicketPick.closed));
+                  },
                 ),
               ],
             ),
