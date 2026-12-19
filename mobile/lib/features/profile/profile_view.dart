@@ -203,7 +203,7 @@ class _ProfileViewState extends State<ProfileView> {
               children: [
                 _Tile(
                   icon: Icons.business_center_rounded,
-                  title: 'Corporate Affairs',
+                  title: 'Founder Hub',
                   subtitle: 'Company, directors, shareholders, investors, compliance',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CorporateHomeView())),
                 ),
