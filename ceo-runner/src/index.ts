@@ -26,6 +26,7 @@ import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, memoryPrompt, s
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
 import { matchProject } from "./router.ts";
+import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, type YesRecord } from "./selfcheck.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { projectHistory, summarize, type ProjectHistory } from "./summaries.ts";
@@ -66,6 +67,10 @@ interface Task {
   heldDeploy?: string[];
   /** DEV-000168: manual steps for the CEO before / after deploy (shown at preview; "Deploy approved" asks to confirm). */
   manualSteps?: string[];
+  /** DEV-000173: the risky step Sarvi stopped at and is waiting for the CEO's yes / no on. */
+  askCeo?: string | null;
+  /** DEV-000173: every recorded CEO answer to such a question (a risky step never runs without one). */
+  ceoYes?: YesRecord[];
   /** Ticket raised from this command: rewrite its title + description in short English once. */
   ticketId?: string | null;
   tidyTicket?: boolean;
@@ -220,7 +225,7 @@ async function dispatch(ctx: Ctx) {
     case "changes":
       // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam. (Not again on a limit restart.)
       if (!ctx.resumed) await study(ctx, "changes");
-      return work(ctx, task.pending!.text ?? "", task.pending!.files);
+      return work(ctx, (await answerYes(ctx, task.pending!.text ?? "")) + (task.pending!.text ?? ""), task.pending!.files);
     case "approve":
       return approve(ctx);
     case "deployApproved":
@@ -396,6 +401,8 @@ function systemPrompt(p: Project, mine: ProjectHistory[], lessons: string, codeM
     "- Never run git commit / push / merge or any deploy — the runner does that after the CEO approves.",
     p.checks?.length ? `- When done, run these checks and fix failures: ${p.checks.join(" ; ")}` : "",
     "- If the command is ambiguous, choose the safest reasonable interpretation and say so.",
+    RISKY_RULE,
+    "- Your work is re-checked against every point of the ticket. Do every point; if you could not test something, say so plainly instead of claiming it works.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
     codeMap ? "- A code map of this repo is below. Start from it: open only the files you need and use Grep / Glob to find the rest. Do not read the whole repo." : "",
     lessons,
@@ -482,6 +489,9 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   let res = await agent(ctx, p, dir, instruction + attached);
 
   ctx.checkStop();
+  // DEV-000173: the agent stopped at a risky step and asked the CEO — nothing more runs until the yes is recorded.
+  const asked = askedYes(res.text);
+  if (asked) return holdForYes(ctx, p, dir, asked, instruction);
   // DEV-000168: the checks include a dry run of changed Firestore / Storage rules and indexes (compiled by Firebase).
   const checkAll = async () => (await runChecks(p, dir, ctx.log)) ?? (await checkRules(p, dir, await touched(p, dir), ctx.log));
   let failed = await checkAll();
@@ -494,6 +504,27 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   }
   ctx.checkStop();
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
+  const askedLate = askedYes(res.text);
+  if (askedLate) return holdForYes(ctx, p, dir, askedLate, instruction);
+
+  // DEV-000173: self-review against the ticket. A requirement that is "not done" gets one more agent pass.
+  ctx.log("📋 requirements tapasat ahe");
+  let review = await selfReview(p, dir, ctx.task.command, instruction, res.text);
+  if (review?.items.some((i) => i.status === "notDone")) {
+    ctx.checkStop();
+    const missing = review.items.filter((i) => i.status === "notDone").map((i) => `- ${i.requirement} (${i.evidence})`);
+    res = await agent(ctx, p, dir, `A review against the ticket found these requirements NOT done. Do them now (do not disable checks):\n${missing.join("\n")}`);
+    ctx.checkStop();
+    const again = askedYes(res.text);
+    if (again) return holdForYes(ctx, p, dir, again, instruction);
+    failed = await checkAll();
+    if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
+    review = await selfReview(p, dir, ctx.task.command, instruction, res.text);
+  }
+  // A risky step found in the change (not just one the agent asked about) also needs a recorded CEO yes.
+  if (review?.risky.length && !(ctx.task.ceoYes ?? []).length) {
+    return holdForYes(ctx, p, dir, `This change contains risky steps: ${review.risky.join("; ")}. Do you approve them (yes / no)?`, instruction);
+  }
 
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);
   await saveTaskBranch(p, dir, ctx.id, ctx.log);
@@ -538,12 +569,13 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   ctx.checkStop();
   const uat = await testPreview(p, dir, previewUrl, res.text, ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps, ...uatFields(uat) });
+  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps, requirementChecklist: review, ...uatFields(uat) });
   await ctx.say(
     "ceo",
     [
       res.text,
       "```\n" + stat + "\n```",
+      formatChecklist(review),
       formatReport(uat),
       ...notes.map((n) => `⚠ ${n.slice(0, 1500)}`),
       manualSteps.length ? `Manual steps (you confirm these when you press "Deploy approved"):\n${manualSteps.map((m) => `• ${m}`).join("\n")}` : "",
@@ -551,6 +583,38 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
       .filter(Boolean)
       .join("\n\n"),
   );
+}
+
+// ── Ask the CEO before a risky step (DEV-000173) ──────────────────────
+
+/**
+ * Keep the work so far on the task branch (not production) and wait for the CEO. The ticket goes to
+ * Hold - Waiting for You; the CEO's comment is the answer (see `answerYes`).
+ */
+async function holdForYes(ctx: Ctx, p: Project, dir: string, question: string, instruction: string) {
+  await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 60)} (waiting for CEO yes)`).catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
+  await saveTaskBranch(p, dir, ctx.id, ctx.log).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
+  ctx.stopLog();
+  await ctx.set({ status: "failed", progress: null, pending: null, askCeo: question });
+  await ctx.say("system", `❓ Sarvi needs your yes before a risky step:\n${question}\n\nNothing risky was done. Reply "yes" on the ticket to allow it, or "no" (or other instructions) to do it another way.`, { error: true });
+}
+
+/**
+ * The CEO's comment after `holdForYes`: record the answer on the task (a risky step never runs without a recorded yes)
+ * and return the note that tells the agent what was answered. "" when no question was open.
+ */
+async function answerYes(ctx: Ctx, reply: string): Promise<string> {
+  const question = ctx.task.askCeo;
+  if (!question) return "";
+  const yes = isYes(reply);
+  const record: YesRecord = { question, answer: yes ? "yes" : "no", at: new Date().toISOString() };
+  ctx.task.askCeo = null;
+  if (yes) ctx.task.ceoYes = [...(ctx.task.ceoYes ?? []), record];
+  await ctx.set({ askCeo: null, ...(yes ? { ceoYes: ctx.task.ceoYes } : {}) });
+  await ctx.say("system", yes ? `✔ CEO yes recorded for: ${question}` : `✖ No yes recorded for: ${question} — Sarvi will not do that step.`);
+  return yes
+    ? `The CEO answered YES to your question "${question}". You may now do exactly that step and nothing riskier.\n\n`
+    : `The CEO did NOT say yes to your question "${question}". Do NOT do that step. Follow the CEO's reply below instead.\n\n`;
 }
 
 // ── Safe deploy (DEV-000168) ─────────────────────────────────────────
