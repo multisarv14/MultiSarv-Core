@@ -43,12 +43,25 @@ export function ProjectMark({ project, size = "md" }: { project: ProjectDef; siz
   );
 }
 
+const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Sarvi tasks use the Sarvi project id ("garageguru"), the panel registry the ticket / core id ("garage-guru").
+ * Exact id first, then the same id or name without dashes / spaces — so the real logo is found either way.
+ */
+export function findProjectForLogo(all: ProjectDef[], projectId: string, name?: string): ProjectDef | undefined {
+  const exact = all.find((p) => p.id === projectId);
+  if (exact) return exact;
+  const keys = [projectId, name ?? ""].map(norm).filter(Boolean);
+  return all.find((p) => keys.includes(norm(p.id)) || keys.includes(norm(p.name)));
+}
+
 /** Same mark from a project id (tickets, Sarvi tasks, drive items …) — live from the registry. */
 export function ProjectLogo({ projectId, name, size = "sm" }: { projectId: string; name?: string; size?: MarkSize }) {
   const all = useProjects();
   const project =
     projectId === MULTISARV_PROJECT.id
       ? { ...MULTISARV_PROJECT, ...all.find((p) => p.id === projectId) }
-      : (all.find((p) => p.id === projectId) ?? { ...MULTISARV_PROJECT, id: projectId, name: name ?? projectId, accent: "#64748b" });
+      : (findProjectForLogo(all, projectId, name) ?? { ...MULTISARV_PROJECT, id: projectId, name: name ?? projectId, accent: "#64748b" });
   return <ProjectMark project={project} size={size} />;
 }

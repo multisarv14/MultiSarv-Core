@@ -76,14 +76,14 @@ class _Gate extends StatelessWidget {
   }
 }
 
-/// Session tapasat astana — logo + pulse.
+/// App opening / checking the session — both animated logos: Core ring + Sarvi star.
 class _Splash extends StatelessWidget {
   const _Splash();
 
   @override
   Widget build(BuildContext context) => const Scaffold(
     body: Center(
-      child: PulseRing(color: Wa.accent, size: 64, radius: 18, child: Logo(size: 64)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [Logo(size: 72), SizedBox(width: Sp.xl), SarviLogo(size: 72)]),
     ),
   );
 }

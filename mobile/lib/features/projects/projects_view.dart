@@ -124,8 +124,20 @@ class ProjectLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<Map<String, Project>>(
     valueListenable: locator<ProjectRepository>().directory,
-    builder: (_, dir, _) => ProjectMark(project: dir[projectId] ?? Project(id: projectId, name: name ?? projectId), size: size),
+    builder: (_, dir, _) => ProjectMark(project: _find(dir) ?? Project(id: projectId, name: name ?? projectId), size: size),
   );
+
+  /// Sarvi id ("garageguru") vs registry id ("garage-guru"): exact id, else same id / name without dashes and spaces.
+  Project? _find(Map<String, Project> dir) {
+    final exact = dir[projectId];
+    if (exact != null) return exact;
+    String norm(String v) => v.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final keys = [projectId, name ?? ''].map(norm).where((k) => k.isNotEmpty).toSet();
+    for (final p in dir.values) {
+      if (keys.contains(norm(p.id)) || keys.contains(norm(p.name))) return p;
+    }
+    return null;
+  }
 }
 
 class ProjectStatusPill extends StatelessWidget {

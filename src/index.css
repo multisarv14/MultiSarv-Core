@@ -465,8 +465,24 @@ body {
   transform-origin: 75px 75px;
   animation: sarvi-spin 8s linear infinite;
 }
+/* Core logo: ring turns every 6 s, centre dot pulses gently (DEV-000212). */
+@keyframes core-pulse {
+  50% {
+    transform: scale(1.18);
+  }
+}
+.core-spin {
+  transform-origin: 305px 75px;
+  animation: sarvi-spin 6s linear infinite;
+}
+.core-pulse {
+  transform-origin: 305px 75px;
+  animation: core-pulse 3s ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .sarvi-spin {
+  .sarvi-spin,
+  .core-spin,
+  .core-pulse {
     animation: none;
   }
 }
