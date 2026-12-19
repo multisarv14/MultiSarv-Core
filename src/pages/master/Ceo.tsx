@@ -1277,9 +1277,6 @@ function ChatList({
     const own = task.status === "waitingLimit" || task.status === "deploying";
     const statusName = own ? statusText(task.status, task.limitResetAt, task.deployCurrent) : ticketStatusLabel(tab, ticket?.holdReason);
     const tone = own ? "amber" : ticketStatusTone(tab);
-    // Small label on a Pending ticket: Pending (waiting for the owner), Approved (queued), Make Live (running now).
-    const waitLabel =
-      tab === "readyForApproval" ? t("tickets.label.pending") : tab === "approved" ? (task.status === "deploying" || ticket?.makeLiveRunning ? t("tickets.makeLive") : t("tickets.label.approved")) : null;
     // Live but not released everywhere yet: say what is still pending (web / APK), and "APK later".
     const pendingRelease = !own && (tab === "live" || tab === "approved") && ticket ? (["web", "apk"] as const).filter((k) => ticket.release[k] === "pending").map((k) => t(`tickets.release.${k}.pending` as MsgKey)) : [];
     if (ticket?.apkLater && tab === "live") pendingRelease.push(t("tickets.apkLater"));
@@ -1322,7 +1319,6 @@ function ChatList({
               {statusName}
               {pendingRelease.length ? ` · ${pendingRelease.join(" · ")}` : ""}
             </span>
-            {waitLabel && <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{waitLabel}</span>}
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>

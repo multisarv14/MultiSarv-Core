@@ -19,7 +19,7 @@ class MakeLiveBar extends StatefulWidget {
 
 class _MakeLiveBarState extends State<MakeLiveBar> {
   final _repo = locator<TicketRepository>();
-  String _apk = 'none';
+  String _apk = 'later';
   bool _busy = false;
 
   static const _apkLabels = {'none': 'Not needed', 'now': 'Build now', 'later': 'Later'};
@@ -65,6 +65,9 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
     });
   }
 
+  /// The existing approval (ticket status Ready for Approval → Approved), same call as the ticket page.
+  Future<void> _approve() => _run(() => _repo.setStatus(widget.ticket.id, TicketStatus.approved));
+
   Future<void> _sendBack() async {
     final c = TextEditingController();
     final text = await showDialog<String>(
@@ -108,10 +111,19 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                FilledButton(
-                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: TicketPick.live.color),
-                  onPressed: _busy ? null : _makeLive,
-                  child: const Text('Make Live'),
+                if (t.status == TicketStatus.readyForApproval)
+                  FilledButton(
+                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: Colors.amber.shade700),
+                    onPressed: _busy ? null : _approve,
+                    child: const Text('Approve'),
+                  ),
+                Tooltip(
+                  message: t.status == TicketStatus.approved ? 'Make Live' : 'Approve first',
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: TicketPick.live.color),
+                    onPressed: _busy || t.status != TicketStatus.approved ? null : _makeLive,
+                    child: const Text('Make Live'),
+                  ),
                 ),
                 DropdownButton<String>(
                   value: _apk,
@@ -119,9 +131,14 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                   underline: const SizedBox.shrink(),
                   style: Ty.caption.copyWith(color: Wa.text(context)),
                   items: [for (final e in _apkLabels.entries) DropdownMenuItem(value: e.key, child: Text('APK: ${e.value}'))],
-                  onChanged: _busy ? null : (v) => setState(() => _apk = v ?? 'none'),
+                  onChanged: _busy ? null : (v) => setState(() => _apk = v ?? 'later'),
                 ),
-                OutlinedButton(style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: _busy ? null : _sendBack, child: const Text('Send back')),
+                IconButton(
+                  tooltip: 'Send back',
+                  icon: const Icon(Icons.undo, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _busy ? null : _sendBack,
+                ),
               ],
             ),
           if (admin && buildApk)

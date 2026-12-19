@@ -37,7 +37,8 @@ export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps
   if (!isSuperRole(me)) fail("permission-denied", "ceoTicketDenied");
   const apk = (APK_CHOICES as readonly string[]).includes(String(req.data.apk)) ? (req.data.apk as ApkChoice) : "none";
   const from = String(data.status);
-  if (from !== "readyForApproval" && from !== "approved") fail("failed-precondition", "badStatusMove");
+  // Approve first: Make Live only ships a ticket the owner has already Approved (the app, web and old builds all hit this).
+  if (from !== "approved") fail("failed-precondition", "makeLiveNeedsApproval");
   const task = await ceoTaskOf(data);
   const choice = { apkChoice: apk, apkLater: apk === "later", makeLiveError: FieldValue.delete() };
 

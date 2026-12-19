@@ -285,10 +285,6 @@ class _ChatListState extends State<_ChatList> {
       if (ticket.releaseWeb == 'pending') label += ' · Web live pending';
       if (ticket.releaseApk == 'pending') label += ' · APK pending';
     }
-    // Small label on tickets waiting for the owner: Pending (Ready for Approval), Approved, Make Live (running).
-    if (TicketPick.pending.tabs.contains(tab)) {
-      label += ' · ${ticket?.makeLiveRunning == true || x.status == 'deploying' ? 'Make Live' : tab == TicketTab.approved ? 'Approved' : 'Pending'}';
-    }
     final color = own ? Colors.amber : tab.color;
     final muted = Wa.muted(context);
     final age = _ago(x.createdAt);

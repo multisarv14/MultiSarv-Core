@@ -1,8 +1,8 @@
-import { Rocket, RotateCcw, Smartphone } from "lucide-react";
+import { Check, Rocket, RotateCcw, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { APK_CHOICES, buildTicketApk, makeTicketLive, sendTicketBack, type ApkChoice, type Ticket } from "@/api/tickets";
+import { APK_CHOICES, buildTicketApk, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -16,12 +16,12 @@ export const isPendingTicket = (tk: Pick<Ticket, "status">) => tk.status === "re
 
 /**
  * The owner's two buttons on a Pending ticket — Make Live (after "Are you sure?") and Send back — with the small APK
- * choice next to Make Live (default "Not needed"). On a Live ticket: a small Build APK when an APK is still to build.
+ * choice next to Make Live (default "Later"), and Approve first on Ready for Approval. On a Live ticket: a small Build APK when an APK is still to build.
  * One component for the Sarvi page, the Tickets list and the ticket page. The server checks who may do it.
  */
 export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; className?: string }) {
   const me = useAdmin();
-  const [apk, setApk] = useState<ApkChoice>("none");
+  const [apk, setApk] = useState<ApkChoice>("later");
   const [confirm, setConfirm] = useState(false);
   const [steps, setSteps] = useState<string[] | null>(null);
   const [back, setBack] = useState(false);
@@ -64,11 +64,24 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
   }
   if (!isPendingTicket(tk)) return null;
   const running = tk.makeLiveRunning && tk.status === "approved";
+  const approved = tk.status === "approved";
 
   return (
     <div className={cn("space-y-1", className)} onClick={(e) => e.stopPropagation()}>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" disabled={busy || running} className={cn(small, "border-[#16A34A] bg-[#16A34A] text-white hover:opacity-90")} onClick={() => setConfirm(true)}>
+        {tk.status === "readyForApproval" && (
+          <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => run(() => setTicketStatus(tk.id, "approved"))}>
+            <Check className="size-3.5" />
+            {t("tickets.approve")}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy || running || !approved}
+          title={approved ? undefined : t("tickets.approve.first")}
+          className={cn(small, approved ? "border-[#16A34A] bg-[#16A34A] text-white hover:opacity-90" : "border-border bg-surface-2 text-muted")}
+          onClick={() => setConfirm(true)}
+        >
           <Rocket className="size-3.5" />
           {running ? `${t("tickets.makeLive")}…` : t("tickets.makeLive")}
         </button>
@@ -86,9 +99,15 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
             </option>
           ))}
         </select>
-        <button type="button" disabled={busy || running} className={cn(small, "border-border bg-surface-2 text-fg hover:bg-border")} onClick={() => setBack(true)}>
+        <button
+          type="button"
+          disabled={busy || running}
+          aria-label={t("tickets.sendBack")}
+          title={t("tickets.sendBack")}
+          className={cn(small, "w-7 justify-center px-0 border-border bg-surface-2 text-fg hover:bg-border")}
+          onClick={() => setBack(true)}
+        >
           <RotateCcw className="size-3.5" />
-          {t("tickets.sendBack")}
         </button>
       </div>
       {tk.makeLiveError && !running && <p className="line-clamp-3 text-[11px] leading-snug whitespace-pre-line text-rose-600">{t("tickets.makeLive.failed", { why: tk.makeLiveError })}</p>}

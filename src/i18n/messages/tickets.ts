@@ -81,6 +81,8 @@ export const ticketsMsgs = defineMessages({
   "tickets.pick.working": { en: "Working", hi: "Working", mr: "Working", gu: "Working" },
   "tickets.pick.pending": { en: "Pending", hi: "Pending", mr: "Pending", gu: "Pending" },
   "tickets.makeLive": { en: "Make Live", hi: "Make Live", mr: "Make Live", gu: "Make Live" },
+  "tickets.approve": { en: "Approve", hi: "Approve", mr: "Approve", gu: "Approve" },
+  "tickets.approve.first": { en: "Approve first", hi: "Approve first", mr: "Approve first", gu: "Approve first" },
   "tickets.makeLive.title": { en: "Make {id} Live?", hi: "Make {id} Live?", mr: "Make {id} Live?", gu: "Make {id} Live?" },
   "tickets.makeLive.body": {
     en: "Are you sure? Sarvi merges it, runs the checks, deploys the backend and the website, and checks the live page, in queue order. If any step fails, everything is rolled back and the ticket stays Pending with the reason.",
@@ -390,6 +392,12 @@ export const ticketsMsgs = defineMessages({
     hi: "यह स्टेटस बदलाव मान्य नहीं (Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold from any step)।",
     mr: "हा स्टेटस बदल चालत नाही (Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold from any step).",
     gu: "આ સ્ટેટસ ફેરફાર માન્ય નથી (Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold from any step).",
+  },
+  "core.err.makeLiveNeedsApproval": {
+    en: "Approve this ticket first — Make Live only works on an Approved ticket.",
+    hi: "पहले इस टिकट को Approve करें — Make Live सिर्फ Approved टिकट पर चलता है।",
+    mr: "आधी हे तिकीट Approve करा — Make Live फक्त Approved तिकिटावर चालते.",
+    gu: "પહેલાં આ ટિકિટ Approve કરો — Make Live ફક્ત Approved ટિકિટ પર ચાલે છે.",
   },
   "core.err.ticketNotFound": { en: "Ticket not found.", hi: "टिकट नहीं मिला।", mr: "तिकीट सापडले नाही.", gu: "ટિકિટ મળી નથી." },
   "core.err.badComment": {

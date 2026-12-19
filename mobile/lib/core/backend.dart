@@ -80,6 +80,7 @@ const _errors = {
   'badModule': 'Select a module of the selected project.',
   'badAssignee': "This user can't be assigned — they need View access to this module.",
   'badStatusMove': "This status change isn't allowed.",
+  'makeLiveNeedsApproval': 'Approve this ticket first — Make Live only works on an Approved ticket.',
   'ticketNotFound': 'Ticket not found.',
   'badComment': 'Comment must be 1–2000 characters.',
   'superOnly': 'Only a super admin can do this.',

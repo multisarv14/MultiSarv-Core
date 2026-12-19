@@ -72,13 +72,10 @@ export function StatusBadge({
   holdReason,
   queue,
   apkLater,
-  makeLive,
 }: {
   status: StatusName;
   /** APK choice "Later" and not built yet: a small "APK later" label (Live tickets). */
   apkLater?: boolean;
-  /** Make Live is running on this Pending ticket: a small "Make Live" label. */
-  makeLive?: boolean;
   /** A Closed ticket the owner cancelled reads "Discarded". */
   cancelled?: boolean;
   release?: Ticket["release"];
@@ -109,7 +106,6 @@ export function StatusBadge({
           <Badge tone="accent">{t("tickets.queue.pos", { n: queue.pos })}</Badge>
         </span>
       )}
-      {makeLive && status === "approved" && <Badge tone="amber">{t("tickets.makeLive")}</Badge>}
       {apkLater && status === "live" && <Badge tone="violet">{t("tickets.apkLater")}</Badge>}
       {chips.map(([kind, s]) => (
         <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
