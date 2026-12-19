@@ -1,6 +1,6 @@
 import { ArchiveRestore, ArrowDown, ArrowUp, Building2, ChevronLeft, ChevronRight, Download, Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
@@ -396,6 +396,12 @@ function CompanyView({ kind, schema }: { kind: CorpKind; schema: CorpSchema }) {
 
   return (
     <>
+      <p className="mb-4 flex flex-wrap items-center gap-x-2 text-sm text-muted">
+        {t("corp.company.brandNote")}
+        <Link to="/settings/company" className="font-medium text-accent hover:underline">
+          {t("corp.company.brandLink")}
+        </Link>
+      </p>
       {!row ? (
         <Card>
           <EmptyState
@@ -437,7 +443,10 @@ function CompanyView({ kind, schema }: { kind: CorpKind; schema: CorpSchema }) {
 
 /** `/corporate/:section` — ekhada section (Directors, Shareholders …), kinds = tabs. */
 export function CorporateSection() {
-  const { section: key } = useParams();
+  const { section: paramKey } = useParams();
+  // /corporate/company and /corporate/directors are static routes (no :section) — take the key from the path.
+  const { pathname } = useLocation();
+  const key = paramKey ?? pathname.split("/")[2];
   const [params, setParams] = useSearchParams();
   const s = useSchema();
   const section = s.section(key);

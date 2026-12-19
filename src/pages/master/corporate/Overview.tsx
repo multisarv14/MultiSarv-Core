@@ -1,11 +1,13 @@
 import { AlertTriangle, BadgeIndianRupee, CalendarClock, ChevronLeft, ChevronRight, Download, Landmark, PieChart, ScrollText, ShieldCheck, TrendingUp, Users } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
-import { fieldLabel, kindLabel, optionLabel, useCorpHistory, useCorpReport, type CorpHistoryItem, type CorpSchema } from "@/api/corporate";
+import { fetchCorpHistory, fieldLabel, kindLabel, optionLabel, useCorpHistory, useCorpReport, type CorpHistoryItem, type CorpSchema } from "@/api/corporate";
 import { ErrorState, PageHeader, StatCard } from "@/components/ui/data";
 import { Badge, Button, Card, CardHeader, Input, Segmented, Select, Skeleton } from "@/components/ui/primitives";
 import { t } from "@/i18n";
+import { errorMessage } from "@/lib/firebase";
 import { date, dateTime, money, moneyCompact, num } from "@/lib/format";
 import { downloadCsv } from "@/lib/utils";
 
@@ -253,18 +255,28 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
   const [page, setPage] = useState(0);
   const params = { kind: kind || undefined, action: action || undefined, q: q.trim() || undefined, from: from || undefined, to: to || undefined };
   const { data, error, refetch, isFetching } = useCorpHistory({ ...params, offset: page * AUDIT_PAGE, limit: AUDIT_PAGE });
-  const all = useCorpHistory({ ...params, offset: 0, limit: 500 });
+  const [exporting, setExporting] = useState(false);
   const open = useOpen(schema);
   const total = data?.total ?? 0;
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    setExporting(true);
+    let rows: CorpHistoryItem[] = [];
+    try {
+      rows = (await fetchCorpHistory({ ...params, offset: 0, limit: 500 })).rows;
+    } catch (err) {
+      toast.error(errorMessage(err));
+      return;
+    } finally {
+      setExporting(false);
+    }
     const kindName = (k: string) => {
       const d = schema.kinds.find((x) => x.kind === k);
       return d ? kindLabel(d) : k;
     };
     downloadCsv(
       `corporate-audit-${new Date().toISOString().slice(0, 10)}.csv`,
-      (all.data?.rows ?? []).map((h: CorpHistoryItem) => ({
+      rows.map((h: CorpHistoryItem) => ({
         [t("corp.audit.when")]: h.at ? new Date(h.at) : "",
         [t("corp.audit.who")]: `${h.byName} <${h.byEmail}>`,
         [t("corp.audit.action")]: actionLabel(h.action),
@@ -300,7 +312,7 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
         <Input type="date" className="w-38" value={from} onChange={(e) => (setFrom(e.target.value), setPage(0))} aria-label={t("corp.filter.from")} />
         <span className="text-xs text-muted">–</span>
         <Input type="date" className="w-38" value={to} onChange={(e) => (setTo(e.target.value), setPage(0))} aria-label={t("corp.filter.to")} />
-        <Button size="sm" className="ml-auto" icon={<Download className="size-3.5" />} disabled={!all.data?.rows.length} onClick={exportCsv}>
+        <Button size="sm" className="ml-auto" icon={<Download className="size-3.5" />} loading={exporting} disabled={!total} onClick={exportCsv}>
           {t("act.exportCsv")}
         </Button>
       </div>
