@@ -471,6 +471,53 @@ export async function mirrorToTicket(taskId: string, by: Person, text: string) {
   await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
 }
 
+/** Ticket steps where Sarvi's work is not running: a reply from the owner puts the ticket back to In Process. */
+const REPLY_MOVES: Status[] = ["open", "uat", "readyForApproval", "hold"];
+
+/**
+ * The owner replies in the Sarvi chat of a task that is already finished or discarded (`rejected`), while its ticket is
+ * not Closed / Live / Discarded: the reply starts new Sarvi work on that ticket again (same as a ticket comment does)
+ * and the ticket shows In Process. Returns false when the ticket is Closed / Live (nothing to reopen) or has no ticket.
+ */
+export async function reopenFromChat(taskId: string, me: AdminDoc, by: Person, text: string): Promise<boolean> {
+  const ticketId = (await db.collection("ceoTasks").doc(taskId).get()).get("ticketId");
+  if (typeof ticketId !== "string" || !ticketId) return false;
+  const ref = db.collection("tickets").doc(ticketId);
+  if (!(await ref.get()).exists) return false;
+  const t = (await readTicket(ref)) as CeoTicket;
+  if (t.status === "closed" || t.status === "live") return false;
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  // The ticket's current Sarvi task must be over (or missing); a running one is answered through its own chat.
+  if (!ceoEnded(await ceoTaskOf(t))) fail("failed-precondition", "ceoBusy");
+  await requireKey();
+  await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
+  await startCeo(ref, by, text.slice(0, 4000));
+  await moveToInProcess(ref, by);
+  // The old chat keeps what was said and where the work went on (the ticket now follows the new task).
+  const events = db.collection("ceoTasks").doc(taskId).collection("events");
+  await events.add({ role: "you", text: text.slice(0, 4000), byName: by.name, at: now() });
+  await events.add({ role: "system", text: `New work started on ${ref.id}; the ticket now follows the new Sarvi chat.`, at: now() });
+  return true;
+}
+
+/** After the owner's reply started Sarvi's work: a ticket waiting at Open / UAT / Ready for Approval / Hold shows In Process. */
+export async function moveToInProcess(ref: FirebaseFirestore.DocumentReference, by: Person) {
+  const st = (await ref.get()).get("status") as Status;
+  if (!REPLY_MOVES.includes(st)) return;
+  await ref.update({ ...statusPatch("inProcess"), updatedAt: now() });
+  await logMove(ref, by, st, "inProcess");
+}
+
+/** The ticket of a task, moved to In Process after the owner's reply in the Sarvi chat (only the ticket that follows this task). */
+export async function replyStartedWork(taskId: string, by: Person) {
+  const ticketId = (await db.collection("ceoTasks").doc(taskId).get()).get("ticketId");
+  if (typeof ticketId !== "string" || !ticketId) return;
+  const ref = db.collection("tickets").doc(ticketId);
+  if (!(await ref.get()).exists) return;
+  if ((await ref.get()).get("ceoTaskId") !== taskId) return;
+  await moveToInProcess(ref, by);
+}
+
 /**
  * Hold / reassign only PAUSE (DEV-000185). The Sarvi task, its branch, preview and APK always stay; a run that is
  * still going is stopped safely (work so far stays on the branch). Deleting the work is `discardTicketWork` only.

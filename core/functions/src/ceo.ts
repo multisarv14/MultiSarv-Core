@@ -539,14 +539,24 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
       return { ok: true, ack: true };
     }
   }
+  // A reply in the chat of a discarded task whose ticket is still open (not Closed / Live): start new work on that ticket.
+  if (action === "changes" && text && !files.length) {
+    const cur = (await db.collection("ceoTasks").doc(taskId).get()).data();
+    if (cur?.status === "rejected" && !cur.pending && !cur.needsRunner) {
+      const { reopenFromChat } = await import("./tickets.js");
+      if (await reopenFromChat(taskId, by.me, { uid: by.uid, name: by.me.name, email: "" }, text)) return { ok: true, reopened: true };
+    }
+  }
   // Only a "changes" message can wait for the reset; release steps (approve / Web live / APK) never do.
   const startAt = action === "changes" && req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
   await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined, startAt);
   // Show what was typed in Sarvi on the ticket too. A ticket failure never blocks the task.
   if (action === "changes" && text) {
     try {
-      const { mirrorToTicket } = await import("./tickets.js");
+      const { mirrorToTicket, replyStartedWork } = await import("./tickets.js");
       await mirrorToTicket(taskId, { uid: by.uid, name: by.me.name, email: "" }, text);
+      // Sarvi works again: a ticket waiting at Open / UAT / Ready for Approval / Hold shows In Process.
+      if (!startAt) await replyStartedWork(taskId, { uid: by.uid, name: by.me.name, email: "" });
     } catch (err) {
       logger.warn("ticket mirror failed", { taskId, err });
     }

@@ -290,6 +290,20 @@ export const useCeoProjects = () => {
   );
 };
 
+/** One chat by id — for a chat opened from a link or a row that is older than the newest `max` of the list. */
+export const useCeoTask = (id: string | null) =>
+  useLive<CeoTask | null>(
+    (set) => {
+      if (!id) return () => {};
+      return onSnapshot(
+        doc(core().db, "ceoTasks", id),
+        (snap) => set(snap.exists() ? resolveLegacyRelease([toTask(snap.id, snap.data())])[0] : null),
+        () => set(null),
+      );
+    },
+    [id],
+  );
+
 /** Newest `max` chats; the chat list raises `max` to load older ones. */
 export const useCeoTasks = (max = 200) => {
   const master = useIsMaster();

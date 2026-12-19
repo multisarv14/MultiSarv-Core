@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
-import '../../app/ui.dart';
 import '../../data/ticket_repository.dart';
 
-/// Working / Needs me / Live / More buttons shared by the Tickets and Sarvi screens (same names as the web).
-/// More opens a second row (on tap) with Closed, Discarded and Hold and their counts.
+/// Working / Needs me / Live / More buttons shared by the Tickets and Sarvi screens (same names and colours as the web).
+/// More (down arrow + count) opens a second row of the same buttons: Closed, Discarded and Hold.
 class TicketPickBar extends StatefulWidget {
   const TicketPickBar({super.key, required this.selected, required this.counts, required this.onChanged, this.leading = const []});
 
@@ -27,35 +26,79 @@ class _TicketPickBarState extends State<TicketPickBar> {
   @override
   Widget build(BuildContext context) {
     final moreActive = TicketPick.more.contains(widget.selected);
+    final moreShown = _moreOpen || moreActive;
     final moreTotal = TicketPick.more.fold<int>(0, (n, p) => n + _n(p));
-    Widget pill(TicketPick p) => FilterPill(label: '${p.label} ${_n(p)}', selected: widget.selected == p, onTap: () => widget.onChanged(p), color: p.color, compact: true);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-          child: Row(
-            children: [
-              for (final w in widget.leading) ...[w, const SizedBox(width: Sp.xs)],
-              for (final p in TicketPick.main) ...[pill(p), const SizedBox(width: Sp.xs)],
-              FilterPill(
-                label: 'More $moreTotal',
-                selected: moreActive,
-                onTap: () => setState(() => _moreOpen = !_moreOpen),
-                icon: (_moreOpen || moreActive) ? Icons.expand_less : Icons.expand_more,
-                compact: true,
-              ),
-            ],
-          ),
-        ),
-        if (_moreOpen || moreActive)
+    Widget pick(TicketPick p) => _PickButton(label: '${p.label} ${_n(p)}', color: p.color, selected: widget.selected == p, onTap: () => widget.onChanged(p));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Sp.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-            child: Row(children: [for (final p in TicketPick.more) ...[pill(p), const SizedBox(width: Sp.xs)]]),
+            child: Row(
+              children: [
+                for (final w in widget.leading) ...[w, const SizedBox(width: Sp.xs)],
+                for (final p in TicketPick.main) ...[pick(p), const SizedBox(width: Sp.xs)],
+                _PickButton(
+                  label: 'More $moreTotal',
+                  color: TicketPick.moreColor,
+                  selected: moreActive,
+                  trailing: moreShown ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                  onTap: () => setState(() => _moreOpen = !_moreOpen),
+                ),
+              ],
+            ),
           ),
-      ],
+          if (moreShown)
+            Padding(
+              padding: const EdgeInsets.only(top: Sp.xs),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: Sp.side),
+                child: Row(children: [for (final p in TicketPick.more) ...[pick(p), const SizedBox(width: Sp.xs)]]),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A real button: rounded, bordered, readable. Selected = solid own colour + white text; others = light neutral + dark text.
+class _PickButton extends StatelessWidget {
+  const _PickButton({required this.label, required this.color, required this.selected, required this.onTap, this.trailing});
+
+  final String label;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? Colors.white : Theme.of(context).colorScheme.onSurface;
+    return Material(
+      color: selected ? color : Wa.surface2(context),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rad.md), side: BorderSide(color: color, width: 1.2)),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Rad.md),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 34),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label, style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: fg)),
+                if (trailing != null) ...[const SizedBox(width: 2), Icon(trailing, size: 18, color: fg)],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

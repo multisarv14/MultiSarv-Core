@@ -122,7 +122,7 @@ class _CeoViewState extends State<CeoView> {
         top: false,
         child: task == null
             ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
-            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, projects: _projects, usage: _usage),
+            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage),
       ),
     );
   }
@@ -1159,10 +1159,13 @@ class _NewChatState extends State<_NewChat> {
 }
 
 class _TaskChat extends StatefulWidget {
-  const _TaskChat({super.key, required this.repo, required this.task, required this.projects, required this.usage});
+  const _TaskChat({super.key, required this.repo, required this.task, required this.ticket, required this.projects, required this.usage});
   final CeoUsage? usage;
   final CeoRepository repo;
   final CeoTask task;
+
+  /// The ticket this chat belongs to (null = none or not loaded yet).
+  final Ticket? ticket;
   final List<CeoProject> projects;
 
   @override
@@ -1204,10 +1207,19 @@ class _TaskChatState extends State<_TaskChat> {
     _flushQueue();
   }
 
+  /// A finished / discarded chat whose ticket is still open (not Closed, Live or Discarded) can be answered: the reply
+  /// starts new work on the ticket (same as the web).
+  bool get _reopenable {
+    final tk = widget.ticket;
+    return !widget.task.busy && tk != null && tk.status != TicketStatus.closed && tk.status != TicketStatus.live && const {'rejected', 'done'}.contains(widget.task.status);
+  }
+
+  bool get _canChange => widget.task.canChange || _reopenable;
+
   /// Run finished and changes are allowed again: send the queued message now.
   void _flushQueue() {
     final q = _queued;
-    if (q == null || _acting != null || !widget.task.canChange) return;
+    if (q == null || _acting != null || !_canChange) return;
     _queued = null;
     _drafts = _queuedDrafts;
     _queuedDrafts = const [];
@@ -1533,14 +1545,14 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: (task.canChange || task.busy) && _queued == null,
-          queueMode: !task.canChange,
+          enabled: (_canChange || task.busy) && _queued == null,
+          queueMode: !_canChange,
           sending: _acting == 'changes',
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
-          onSend: task.canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage,
-          hint: task.canChange
+          onSend: _canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage,
+          hint: _canChange
               ? 'What else should change?'
               : task.busy
               ? 'Sarvi is working… type your next message'

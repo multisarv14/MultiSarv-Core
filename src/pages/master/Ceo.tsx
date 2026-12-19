@@ -60,6 +60,7 @@ import {
   useCeoClaude,
   useCeoEvents,
   useCeoProjects,
+  useCeoTask,
   useCeoTasks,
   useCeoUsage,
   taskTab,
@@ -304,7 +305,10 @@ export function Ceo() {
   const usage = useCeoUsage();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
-  const selected = tasks?.find((x) => x.id === selectedId) ?? null;
+  // A chat older than the loaded list (or opened from a link) is read by id, so a click always opens its chat.
+  const inList = tasks?.find((x) => x.id === selectedId) ?? null;
+  const direct = useCeoTask(selectedId && tasks && !inList ? selectedId : null);
+  const selected = inList ?? direct ?? null;
   const navigate = useNavigate();
   const [open, setOpen] = useState<"new" | null>(null);
   const [history, setHistory] = useState(false);
@@ -1890,7 +1894,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
   // Stop only exists for a normal command that is routing / working (the server checks the same).
   const stoppable = task.kind === "command" && ["routing", "working"].includes(task.status);
-  const typing = stoppable || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status));
+  // A finished / discarded chat whose ticket is still open (not Closed, Live or Discarded) can be answered: the reply starts new work on the ticket.
+  const reopenable = !busy && !!headTicket && !["closed", "live"].includes(headTicket.status) && ["rejected", "done"].includes(task.status);
+  const typing = stoppable || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable;
   // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
   const queue = () =>
     limit.gate((afterReset) => {
@@ -1899,7 +1905,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       drafts.clear();
     });
 
-  const canChange = !busy && ["preview", "approved", "failed", "deployed"].includes(task.status);
+  const canChange = !busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
   const deployHold = (events ?? []).findLast((e) => e.error)?.text?.includes("Not deployed — Hold") === true;
 

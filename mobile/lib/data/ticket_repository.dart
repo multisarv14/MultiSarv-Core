@@ -86,7 +86,16 @@ enum TicketPick {
   final String label;
   final List<TicketTab> tabs;
 
-  Color get color => tabs.first.color;
+  /// Own colour of the button — same on web (`COLOR` in PickTabs.tsx): Working blue, Needs me orange, Live green, the More ones gray.
+  Color get color => switch (this) {
+    working => const Color(0xFF2563EB),
+    needsMe => const Color(0xFFEA580C),
+    live => const Color(0xFF16A34A),
+    closed || discarded || hold => moreColor,
+  };
+
+  /// The "More" button itself.
+  static const moreColor = Color(0xFF475569);
 
   static const main = [working, needsMe, live];
   static const more = [closed, discarded, hold];
