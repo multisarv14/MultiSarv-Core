@@ -45,6 +45,7 @@ import { MentionText, MentionTextarea, mentionsIn } from "@/components/MentionTe
 import { ErrorState } from "@/components/ui/data";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { applyView, loadView } from "./view";
+import { MakeLiveBar } from "./MakeLiveBar";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
 import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -400,7 +401,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const inReview = tk.status === "uat" || tk.status === "readyForApproval";
   // Closed is allowed only after Live; a ticket that will never go Live is cancelled from the Status menu instead.
   const canClose = canMove && tk.status === "live";
-  const canApprove = canMove && inReview;
+  // Pending (Ready for Approval + Approved) uses Make Live / Send back (MakeLiveBar); the plain Approve / Request changes stay for UAT.
+  const canApprove = canMove && tk.status === "uat";
   const canSendBack = canApprove;
   // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (review or Hold).
   const canDiscard = canMove && isSarviTicket(tk) && (inReview || tk.status === "hold");
@@ -480,7 +482,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} makeLive={tk.makeLiveRunning} />
                 <PriorityBadge priority={tk.priority} />
                 <span className="inline-flex items-center gap-1.5 text-muted">
                   {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />
@@ -495,6 +497,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                   </Button>
                 </a>
               )}
+              {canMove && <MakeLiveBar ticket={tk} />}
               {canSendBack && (
                 <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
                   {t("tickets.d.requestChanges")}

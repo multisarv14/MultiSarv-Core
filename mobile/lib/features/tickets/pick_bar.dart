@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../data/ticket_repository.dart';
 
-/// Working / Needs me / Live / More buttons shared by the Tickets and Sarvi screens (same names and colours as the web).
+/// Working / Pending / Live / More buttons shared by the Tickets and Sarvi screens (same names and colours as the web).
 /// More (down arrow + count) opens a second row of the same buttons: Closed, Discarded and Hold.
 class TicketPickBar extends StatefulWidget {
   const TicketPickBar({super.key, required this.selected, required this.counts, required this.onChanged, this.leading = const []});

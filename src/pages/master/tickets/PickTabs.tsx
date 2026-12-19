@@ -8,11 +8,11 @@ import { pickLabel } from "./shared";
 
 /**
  * Own colour of each list button — the same on the phone (`TicketPick.color` in ticket_repository.dart):
- * Working blue, Needs me orange, Live green, More (and its Closed / Discarded / Hold) gray.
+ * Working blue, Pending orange, Live green, More (and its Closed / Discarded / Hold) gray.
  */
 const COLOR: Record<TicketPick | "more", { on: string; off: string }> = {
   working: { on: "border-[#2563EB] bg-[#2563EB] text-white", off: "border-[#2563EB]" },
-  needsMe: { on: "border-[#EA580C] bg-[#EA580C] text-white", off: "border-[#EA580C]" },
+  pending: { on: "border-[#EA580C] bg-[#EA580C] text-white", off: "border-[#EA580C]" },
   live: { on: "border-[#16A34A] bg-[#16A34A] text-white", off: "border-[#16A34A]" },
   more: { on: "border-[#475569] bg-[#475569] text-white", off: "border-[#475569]" },
   closed: { on: "border-[#475569] bg-[#475569] text-white", off: "border-[#475569]" },
@@ -28,7 +28,7 @@ const button = (p: TicketPick | "more", selected: boolean) =>
   );
 
 /**
- * The list buttons shared by the Sarvi page and the Tickets pages: Working, Needs me, Live and More.
+ * The list buttons shared by the Sarvi page and the Tickets pages: Working, Pending, Live and More.
  * More (with a down arrow and its count) opens a second row of the same buttons: Closed, Discarded and Hold.
  */
 export function PickTabs({ value, counts, onChange }: { value: TicketPick; counts: Record<TicketPick, number>; onChange: (p: TicketPick) => void }) {

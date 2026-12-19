@@ -21,7 +21,7 @@ const KINDS = {
 } as const;
 type Kind = keyof typeof KINDS;
 
-type Status = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
+export type Status = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
 /** Why a ticket is on Hold (DEV-000182). Stored in `holdReason` while the status is `hold`. */
 type HoldReason = "fixError" | "liveFailed" | "waitingYou";
 const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou"];
@@ -78,10 +78,10 @@ const person = (uid: string, a: AdminDoc): Person => ({ uid, name: a.name, email
 
 /** Dev ticket "CEO Agent" la assign — agent kaam karto, UAT la preview deto, Closed kela ki deploy. */
 export const CEO_UID = "ceo-agent";
-const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
+export const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
 
 /** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Closed (deploy) / Hold (radd) karu shakto. */
-const canRunCeo = (a: AdminDoc) => isSuperRole(a) || hasModule(a, "devTickets", "assign");
+export const canRunCeo = (a: AdminDoc) => isSuperRole(a) || hasModule(a, "devTickets", "assign");
 
 function kindOf(v: unknown): Kind {
   if (v !== "client" && v !== "dev") fail("invalid-argument", "badTicketKind");
@@ -155,7 +155,7 @@ async function loadTicket(id: unknown, kind?: Kind) {
 }
 
 /** Ticket + permission + Dev scope — ID badalun dusra ticket ughadta yet nahi. */
-async function ticketFor(req: CallableRequest<unknown>, id: unknown, perm: string) {
+export async function ticketFor(req: CallableRequest<unknown>, id: unknown, perm: string) {
   const t = await loadTicket(id);
   const p = await requirePerm(req, t.kind, perm);
   if (!devVisible(p.uid, p.me, t.data)) fail("permission-denied", "ticketDenied");
@@ -163,7 +163,7 @@ async function ticketFor(req: CallableRequest<unknown>, id: unknown, perm: strin
 }
 
 /** Comments / Updates thread — `type` comment kinva system update. */
-const log = (
+export const log = (
   ref: FirebaseFirestore.DocumentReference,
   by: Person,
   entry: { type: "created" | "comment" | "status" | "assign" | "edit"; text?: string; from?: string; to?: string; reason?: string },
@@ -320,7 +320,7 @@ async function notifyTicket(opts: {
   }
 }
 
-const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (await ref.get()).data() as FullTicket;
+export const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (await ref.get()).data() as FullTicket;
 
 // ── CEO Agent ────────────────────────────────────────────────────────
 //
@@ -336,7 +336,7 @@ interface CeoTask {
   needsRunner?: boolean;
 }
 
-async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise<CeoTask | null> {
+export async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise<CeoTask | null> {
   const id = typeof t?.ceoTaskId === "string" ? t.ceoTaskId : null;
   if (!id) return null;
   const snap = await db.collection("ceoTasks").doc(id).get();
@@ -356,7 +356,7 @@ const ceoBusy = (t: CeoTask) => !!t.pending || !!t.needsRunner || ["routing", "w
 const ceoEnded = (t: CeoTask | null) => !t || ["rejected", "failed", "deployed", "done"].includes(String(t.status));
 
 /** Firestore fields for a status change: the hold reason is stored only while the ticket is on Hold. */
-const statusPatch = (to: Status, reason?: HoldReason) => ({
+export const statusPatch = (to: Status, reason?: HoldReason) => ({
   status: to,
   holdReason: to === "hold" ? (reason ?? "waitingYou") : FieldValue.delete(),
 });
@@ -365,7 +365,7 @@ const statusPatch = (to: Status, reason?: HoldReason) => ({
  * History entries for a status change (who + when come from `log`). Readying → In Process is the owner asking for
  * changes: it is logged as "Changes Requested" first, then "In Process".
  */
-async function logMove(ref: FirebaseFirestore.DocumentReference, by: Person, from: string, to: Status, reason?: HoldReason) {
+export async function logMove(ref: FirebaseFirestore.DocumentReference, by: Person, from: string, to: Status, reason?: HoldReason) {
   if ((from === "readyForApproval" || from === "uat") && to === "inProcess") {
     await log(ref, by, { type: "status", from, to: "changesRequested" });
     await log(ref, by, { type: "status", from: "changesRequested", to });
@@ -374,7 +374,7 @@ async function logMove(ref: FirebaseFirestore.DocumentReference, by: Person, fro
   await log(ref, by, { type: "status", from, to, ...(to === "hold" && { reason: reason ?? "waitingYou" }) });
 }
 
-const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
+export const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
   ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by: CEO_PERSON, at: now() });
 
 /** Ticket varun CEO task (title + description = command). Adhicha task chalu / preview asel tar toch. */
@@ -739,7 +739,9 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       if (before.status !== "deploying" && before.status !== "releasing") return;
       // Merged and deployed. The ticket is Live only once nothing is left to release (Web live / APK done, DEV-000182);
       // until then it stays Approved. Closed is never set here — the owner closes a Live ticket.
-      const releasePending = after.webPending === true || after.apkPending === true;
+      // Make Live: the ticket is Live once the website is live. The APK is a separate choice (Not needed / Build now /
+      // Later) and never keeps a ticket Pending; the APK chip and "Build APK" show what is still to build.
+      const releasePending = after.webPending === true;
       const goLive = !releasePending;
       to = t.status === "closed" || t.status === "live" ? null : goLive ? "live" : t.status === "approved" ? null : "approved";
       if (before.status === "releasing" && !goLive) return;
@@ -760,11 +762,15 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       // Auto rollback (deploy queue): the live check failed and Sarvi already restored the previous live version, so the
       // ticket goes back to In Process (changes needed), not Hold.
       const rolled = before.status === "deploying" && after.rolledBack === true;
-      to = after.stopped === true || after.cancelled === true ? null : rolled ? (t.status === "inProcess" ? null : "inProcess") : t.status === "hold" ? null : "hold";
+      // Make Live (`ticketRelease.ts`): any failed step leaves the ticket Pending with the reason on it — never half-live.
+      const makeLive = before.status === "deploying" && !!after.makeLive;
+      to = makeLive || after.stopped === true || after.cancelled === true ? null : rolled ? (t.status === "inProcess" ? null : "inProcess") : t.status === "hold" ? null : "hold";
       reason = before.status === "releasing" ? "liveFailed" : "fixError";
-      headline = rolled ? "Deploy Rolled Back" : deploy ? "Deploy Failed" : "Sarvi Stuck";
+      headline = makeLive ? "Make Live Failed" : rolled ? "Deploy Rolled Back" : deploy ? "Deploy Failed" : "Sarvi Stuck";
       text = [
-        rolled
+        makeLive
+          ? `✘ Make Live did not finish${rolled ? " — the live check failed and the previous live version is back" : ""}. Nothing is half-live: the ticket stays Pending. Fix the reason below, or use Send back.`
+          : rolled
           ? "↩ Rolled back — the live check failed after deploying, so the previous live version is back. The ticket is In Process (changes needed)."
           : deploy
             ? "✘ Deploy failed — the ticket is on Hold."

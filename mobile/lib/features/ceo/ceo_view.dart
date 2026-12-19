@@ -4,7 +4,6 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:mime/mime.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -22,6 +21,7 @@ import '../../services/session_service.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
+import '../tickets/make_live_bar.dart';
 import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -167,23 +167,7 @@ String _ago(DateTime? d) {
   return '${m ~/ (60 * 24)}d';
 }
 
-/// The Approved tab shows the deploy controls: READY TO DEPLOY (approved, waits for "Deploy approved") and PENDING DEPLOY
-/// (merged, waits for Web live / APK) per project. Every other tab is a plain list (DEV-000192).
-const _sections = [('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY')];
-const _sectionsKey = 'sarvi.listSections';
-
-/// Section of a task on the Approved tab (null = plain row) and the release buttons its project header needs.
-({String? sec, bool web, bool apk}) _sectionOf(CeoTask t, List<CeoProject> ps) {
-  if (t.kind != 'command') return (sec: null, web: false, apk: false);
-  if (t.status == 'approved') return (sec: 'ready', web: false, apk: false);
-  if (t.status == 'deployed') {
-    final p = ps.where((p) => p.id == t.projectId).firstOrNull;
-    final web = p?.web == true && t.webReleasePending;
-    final apk = p?.mobile == true && t.apkReleasePending;
-    if (web || apk) return (sec: 'pending', web: web, apk: apk);
-  }
-  return (sec: null, web: false, apk: false);
-}
+// Every tab is a plain list (no Ready to deploy / Pending deploy sections): Pending rows carry Make Live / Send back.
 
 final _ticketPrefix = RegExp(r'^\s*(?:(?:dev|client)\s+ticket\s+)?[A-Z]{3}-\d+\s*[:\-–—]\s*', caseSensitive: false);
 
@@ -218,27 +202,6 @@ class _ChatListState extends State<_ChatList> {
   /// The owner's button; null = not chosen yet (the first button that has chats is shown).
   TicketPick? _chosen;
   String _q = '';
-  // The deploy-control sections of the Approved tab; what the CEO collapses is remembered.
-  final Map<String, bool> _open = {'ready': true, 'pending': true};
-
-  @override
-  void initState() {
-    super.initState();
-    SharedPreferences.getInstance().then((p) {
-      final saved = p.getStringList(_sectionsKey);
-      if (saved == null || !mounted) return;
-      setState(() {
-        for (final k in _open.keys) {
-          _open[k] = saved.contains(k);
-        }
-      });
-    });
-  }
-
-  void _toggle(String key) {
-    setState(() => _open[key] = !(_open[key] ?? false));
-    SharedPreferences.getInstance().then((p) => p.setStringList(_sectionsKey, [for (final e in _open.entries) if (e.value) e.key]));
-  }
 
   List<CeoProject> get projects => widget.projects;
   String? get selected => widget.selected;
@@ -301,25 +264,6 @@ class _ChatListState extends State<_ChatList> {
     if (picked != null) setState(() => _project = picked);
   }
 
-  Widget _groupHeader(String key, String label, int n, bool open) => InkWell(
-    onTap: () => _toggle(key),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Sp.touch),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-        child: Row(
-          children: [
-            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: Wa.muted(context)),
-            const SizedBox(width: Sp.xs),
-            Text(label, style: Ty.label.copyWith(color: Wa.muted(context))),
-            const SizedBox(width: 6),
-            Text('$n', style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: Wa.muted(context))),
-          ],
-        ),
-      ),
-    ),
-  );
-
   /// Deploy queue numbers (1..N per project), rebuilt on every build from the task list.
   Map<String, ({int pos, int total})> _queue = const {};
 
@@ -336,6 +280,10 @@ class _ChatListState extends State<_ChatList> {
     if (!own && tab == TicketTab.approved && ticket != null) {
       if (ticket.releaseWeb == 'pending') label += ' · Web live pending';
       if (ticket.releaseApk == 'pending') label += ' · APK pending';
+    }
+    // Small label on tickets waiting for the owner: Pending (Ready for Approval), Approved, Make Live (running).
+    if (TicketPick.pending.tabs.contains(tab)) {
+      label += ' · ${ticket?.makeLiveRunning == true || x.status == 'deploying' ? 'Make Live' : tab == TicketTab.approved ? 'Approved' : 'Pending'}';
     }
     final color = own ? Colors.amber : tab.color;
     final muted = Wa.muted(context);
@@ -392,6 +340,7 @@ class _ChatListState extends State<_ChatList> {
                         overflow: TextOverflow.ellipsis,
                         style: Ty.caption.copyWith(color: muted),
                       ),
+                      if (ticket != null) MakeLiveBar(ticket: ticket),
                     ],
                   ),
                 ),
@@ -401,126 +350,6 @@ class _ChatListState extends State<_ChatList> {
         ),
       ),
     );
-  }
-
-  String? _releasing;
-
-  /// One release ships every merged task of the project, so there is one Web live / APK button per project.
-  Future<void> _release(CeoTask task, String action) async {
-    final live = action == 'live';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(live ? 'Make web live' : 'Production APK'),
-        content: Text(
-          live
-              ? 'Deploys the current production branch of ${_projectName(projects, task.projectId)} to the website. All merged tasks of this project go live together.'
-              : 'Builds one production APK of ${_projectName(projects, task.projectId)} with all merged tasks.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(live ? 'Make web live' : 'Build APK')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _releasing = '${task.projectId}:$action');
-    try {
-      await widget.repo.action(task.id, action);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    } finally {
-      if (mounted) setState(() => _releasing = null);
-    }
-  }
-
-  /// "Deploy approved (N)": one batch for the whole project. N counts every approved task of it (search does not change it).
-  Future<void> _deployApproved(String projectId) async {
-    final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == projectId) t];
-    final n = approved.length;
-    // DEV-000168: manual steps of the batch; confirming sends them (the server refuses the batch without it).
-    final steps = [for (final t in approved) ...t.manualSteps];
-    final name = _projectName(projects, projectId);
-    final branch = projects.where((p) => p.id == projectId).firstOrNull?.branch ?? 'main';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Deploy approved ($n)'),
-        content: SingleChildScrollView(
-          child: Text(
-            '$name: Sarvi deploys the approved tickets one at a time, in queue order (#1 first). For each one it fetches the latest $branch, rebases the ticket on it, runs the checks, pushes and deploys the backend if needed. '
-            'A ticket with a conflict (file names shown) or a failing check goes to Hold and the queue moves on to the next number. Deployed tickets close by themselves. Web live and APK stay separate buttons.'
-            '${steps.isEmpty ? '' : '\n\nManual steps for this deploy — do the "Before deploy" ones first:\n${steps.map((s) => '• $s').join('\n')}'}',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(steps.isEmpty ? 'Deploy approved ($n)' : 'Steps checked — deploy')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _releasing = '$projectId:deploy');
-    try {
-      await widget.repo.deployApproved(projectId, confirmSteps: steps.isNotEmpty);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    } finally {
-      if (mounted) setState(() => _releasing = null);
-    }
-  }
-
-  /// [onTap] null = disabled (e.g. a deploy is already running for the project).
-  Widget _projectBtn(String label, String key, VoidCallback? onTap) => TextButton(
-    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, Sp.touch)),
-    onPressed: _releasing != null ? null : onTap,
-    child: Text(_releasing == key ? '…' : label, style: Ty.small.copyWith(fontWeight: FontWeight.w700)),
-  );
-
-  /// One section's body: "Nothing here" when empty; PENDING DEPLOY rows are grouped by project.
-  List<Widget> _sectionBody(String key, List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> items) {
-    if (items.isEmpty) {
-      return [Padding(padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.sm), child: Text('Nothing here', style: Ty.small.copyWith(color: Wa.muted(context))))];
-    }
-    if (key != 'pending' && key != 'ready') return [for (final r in items) _row(r.task)];
-    // READY TO DEPLOY and PENDING DEPLOY: grouped by project, with the project's own buttons on the header.
-    final ids = {for (final r in items) r.task.projectId ?? _noProject}.toList()..sort((a, b) => _projectName(projects, a == _noProject ? null : a).toLowerCase().compareTo(_projectName(projects, b == _noProject ? null : b).toLowerCase()));
-    return [
-      for (final id in ids) ...() {
-        final mine = items.where((r) => (r.task.projectId ?? _noProject) == id).toList();
-        if (key == 'ready') mine.sort((a, b) => (_queue[a.task.id]?.pos ?? 1 << 30).compareTo(_queue[b.task.id]?.pos ?? 1 << 30));
-        final deploying = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'deploying' && t.projectId == id) t].isNotEmpty;
-        final name = _projectName(projects, id == _noProject ? null : id);
-        final webTask = mine.where((r) => r.info.web).map((r) => r.task).firstOrNull;
-        final apkTask = mine.where((r) => r.info.apk).map((r) => r.task).firstOrNull;
-        // A ticket on Hold is never deployed (the server skips it too), so it is not counted.
-        final approved = [
-          for (final t in widget.tasks ?? const <CeoTask>[])
-            if (t.kind == 'command' && t.status == 'approved' && t.projectId == id && widget.tickets[t.ticketId]?.status != TicketStatus.hold) t,
-        ].length;
-        return <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Sp.side, 2, Sp.sm, 2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    key == 'pending' ? '${name.isEmpty ? 'No project' : name} (${mine.length})' : (name.isEmpty ? 'No project' : name),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)),
-                  ),
-                ),
-                if (key == 'ready' && id != _noProject) _projectBtn('Deploy approved ($approved)', '$id:deploy', deploying ? null : () => _deployApproved(id)),
-                if (webTask != null) _projectBtn('Web live', '$id:live', () => _release(webTask, 'live')),
-                if (apkTask != null) _projectBtn('APK', '$id:apk', () => _release(apkTask, 'apk')),
-              ],
-            ),
-          ),
-          for (final r in mine) _row(r.task),
-        ];
-      }(),
-    ];
   }
 
   @override
@@ -537,14 +366,13 @@ class _ChatListState extends State<_ChatList> {
     }
     // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
     // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Tickets screen.
-    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(TicketPick pick, String project) {
+    List<CeoTask> rowsFor(TicketPick pick, String project) {
       final mine = [
         for (final t in all ?? const <CeoTask>[])
           if ((t.ticketId == null || newest[t.ticketId] == t) && _inSearch(t) && _inProject(t, project))
             if (ceoTaskTab(t, t.ticketId == null ? null : widget.tickets[t.ticketId]) case final tab when pick.tabs.contains(tab))
-              // Deploy sections (Pending deploy / Ready to deploy) exist for Approved rows only; every other row is plain.
-              (task: t, info: tab == TicketTab.approved ? _sectionOf(t, projects) : (sec: null, web: false, apk: false)),
-      ]..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
+              t,
+      ]..sort((a, b) => (b.updatedAt ?? b.createdAt ?? DateTime(0)).compareTo(a.updatedAt ?? a.createdAt ?? DateTime(0)));
       return mine;
     }
     final tabCount = {for (final p in TicketPick.values) p: rowsFor(p, _project).length};
@@ -558,7 +386,6 @@ class _ChatListState extends State<_ChatList> {
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
     final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
-    final searching = _q.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -648,17 +475,7 @@ class _ChatListState extends State<_ChatList> {
               : ListView(
                   padding: const EdgeInsets.only(bottom: fabClearance),
                   children: [
-                    // Deploy controls (Approved tab only), then every other row of the tab.
-                    for (final g in _sections)
-                      ...() {
-                        final items = tabRows.where((r) => r.info.sec == g.$1).toList();
-                        if (items.isEmpty) return <Widget>[];
-                        // A search opens every section, so a match is never hidden in a collapsed one.
-                        final open = (_open[g.$1] ?? false) || searching;
-                        return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
-                      }(),
-                    for (final r in tabRows)
-                      if (r.info.sec == null) _row(r.task),
+                    for (final r in tabRows) _row(r),
                   ],
                 ),
               ),
@@ -666,7 +483,8 @@ class _ChatListState extends State<_ChatList> {
           ),
         ),
         Divider(height: 1, color: Wa.border(context)),
-        UsagePanel(usage: widget.usage),
+        // ONE small usage line at the very bottom (account-wide; it does not change with the project filter).
+        UsageLine(usage: widget.usage),
       ],
     );
   }

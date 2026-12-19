@@ -10,16 +10,17 @@ void main() {
   });
 
   test('the four buttons and their groups', () {
-    expect(TicketPick.main.map((p) => p.label), ['Working', 'Needs me', 'Live']);
+    expect(TicketPick.main.map((p) => p.label), ['Working', 'Pending', 'Live']);
     expect(TicketPick.more.map((p) => p.label), ['Closed', 'Discarded', 'Hold']);
     expect(TicketPick.working.tabs, [TicketTab.open, TicketTab.inProcess, TicketTab.uat]);
-    expect(TicketPick.needsMe.tabs, [TicketTab.readyForApproval, TicketTab.approved]);
+    expect(TicketPick.pending.tabs, [TicketTab.readyForApproval, TicketTab.approved]);
     expect(TicketPick.ofTab(TicketTab.discarded), TicketPick.discarded);
   });
 
   test('opens on the first button with chats', () {
     expect(TicketPick.first((p) => p == TicketPick.live ? 2 : 0), TicketPick.live);
-    expect(TicketPick.first((_) => 1), TicketPick.needsMe);
+    expect(TicketPick.first((_) => 1), TicketPick.working);
+    expect(TicketPick.first((p) => p == TicketPick.pending || p == TicketPick.live ? 1 : 0), TicketPick.pending);
     expect(TicketPick.first((p) => p == TicketPick.working ? 1 : 0), TicketPick.working);
   });
 }

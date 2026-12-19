@@ -24,26 +24,26 @@ export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "rea
 export type TicketTab = TicketStatus | "discarded";
 export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold"];
 /**
- * The few buttons the lists show: Working (Open + In Process + UAT - Testing), Needs me (Ready for Approval + Approved),
- * Live, and More (Closed, Discarded, Hold — picked inside a small menu). Each row still shows its real status.
- * Same on mobile (`TicketPick` in ticket_repository.dart).
+ * The three buttons the lists show: Working (Open + In Process + UAT - Testing), Pending (Ready for Approval + Approved —
+ * waiting for the owner) and Live, plus a small More (Closed, Discarded, Hold). Each row still shows its real status.
+ * Defined ONCE here; the phone has its twin (`TicketPick` in ticket_repository.dart).
  */
-export type TicketPick = "working" | "needsMe" | "live" | "closed" | "discarded" | "hold";
-export const TICKET_PICKS: TicketPick[] = ["working", "needsMe", "live", "closed", "discarded", "hold"];
-export const MAIN_PICKS: TicketPick[] = ["working", "needsMe", "live"];
+export type TicketPick = "working" | "pending" | "live" | "closed" | "discarded" | "hold";
+export const TICKET_PICKS: TicketPick[] = ["working", "pending", "live", "closed", "discarded", "hold"];
+export const MAIN_PICKS: TicketPick[] = ["working", "pending", "live"];
 export const MORE_PICKS: TicketPick[] = ["closed", "discarded", "hold"];
 export const PICK_TABS: Record<TicketPick, TicketTab[]> = {
   working: ["open", "inProcess", "uat"],
-  needsMe: ["readyForApproval", "approved"],
+  pending: ["readyForApproval", "approved"],
   live: ["live"],
   closed: ["closed"],
   discarded: ["discarded"],
   hold: ["hold"],
 };
 export const pickOfTab = (tab: TicketTab): TicketPick => TICKET_PICKS.find((p) => PICK_TABS[p].includes(tab)) ?? "working";
-/** The first button that has chats (Needs me, then Working, then Live, then the More ones); never an empty one if any has chats. */
+/** The first button (left to right) that has tickets, then the More ones; never an empty one if any has tickets. */
 export const firstPick = (count: (p: TicketPick) => number): TicketPick =>
-  (["needsMe", "working", "live", ...MORE_PICKS] as TicketPick[]).find((p) => count(p) > 0) ?? "needsMe";
+  ([...MAIN_PICKS, ...MORE_PICKS] as TicketPick[]).find((p) => count(p) > 0) ?? "working";
 /** The tab a ticket is counted in. */
 export const tabOfTicket = (tk: { status: TicketStatus; cancelled?: boolean }): TicketTab =>
   tk.status === "closed" && tk.cancelled ? "discarded" : tk.status;
@@ -106,6 +106,16 @@ export interface Ticket {
   deployQueue: { pos: number; reason: string; running: boolean } | null;
   /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
   limitWait: Date | null;
+  /** The ticket's Sarvi task (Make Live / Send back / Build APK act on it). `null` = not a Sarvi ticket. */
+  ceoTaskId: string | null;
+  /** APK choice set at Make Live. `null` = older ticket. */
+  apkChoice: ApkChoice | null;
+  /** APK choice "Later" and not built yet — shown as a small "APK later" label. */
+  apkLater: boolean;
+  /** Make Live is running (merge, checks, deploy, live check). */
+  makeLiveRunning: boolean;
+  /** Why the last Make Live stopped; the ticket stayed Pending. `null` = no error. */
+  makeLiveError: string | null;
   /** Sarvi's preview + automatic test result (set when the ticket reaches UAT). `null` = none. */
   uat: { previewUrl: string; tested: boolean; passed: number; failed: number } | null;
   raisedBy: Person;
@@ -113,6 +123,9 @@ export interface Ticket {
   createdAt: Date | null;
   updatedAt: Date | null;
 }
+
+export type ApkChoice = "none" | "now" | "later";
+export const APK_CHOICES: ApkChoice[] = ["none", "now", "later"];
 
 /** `pending` = merged, not released yet · `live` = released. */
 export type ReleaseStage = "pending" | "live" | null;
@@ -169,6 +182,11 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   cancelled: d.cancelled === true,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
   deployQueue: toQueue(d.deployQueue),
+  ceoTaskId: typeof d.ceoTaskId === "string" && d.ceoTaskId ? d.ceoTaskId : null,
+  apkChoice: APK_CHOICES.find((c) => c === d.apkChoice) ?? null,
+  apkLater: d.apkLater === true,
+  makeLiveRunning: d.makeLiveRunning === true,
+  makeLiveError: typeof d.makeLiveError === "string" && d.makeLiveError ? d.makeLiveError : null,
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
   uat: toUat(d.uat),
   raisedBy: d.raisedBy as Person,
@@ -304,6 +322,16 @@ export const updateTicket = (id: string, input: TicketInput) => andBump(callCore
 export const assignTicket = (id: string, assignee: string | null) => andBump(callCore("assignTicket", { id, assignee }));
 export const setTicketStatus = (id: string, status: TicketStatus, opts: { holdReason?: HoldReason; cancel?: boolean } = {}) =>
   andBump(callCore("setTicketStatus", { id, status, ...opts }));
+/**
+ * Make Live: merge, checks, backend deploy, website and live check in queue order (the existing release steps).
+ * `steps` comes back (nothing started) when Sarvi listed manual steps — show them, then call again with `confirmSteps`.
+ */
+export const makeTicketLive = (id: string, apk: ApkChoice, confirmSteps = false) =>
+  andBump(callCore<{ ok: boolean; steps?: string[] }>("ticketMakeLive", { id, apk, ...(confirmSteps && { confirmSteps: true }) }));
+/** Send back: the ticket returns to Working and Sarvi gets the text as the change request. */
+export const sendTicketBack = (id: string, text: string) => andBump(callCore<{ ok: boolean }>("ticketSendBack", { id, text }));
+/** Build APK on a Live ticket: the existing production APK build of its Sarvi task. */
+export const buildTicketApk = (ceoTaskId: string) => andBump(callCore<{ ok: boolean }>("ceoAction", { taskId: ceoTaskId, action: "apk" }));
 /** Discard = delete Sarvi's branch (cannot be undone). Hold / reassign never do this. The server needs `confirm: true`. */
 export const discardTicketWork = (id: string) => andBump(callCore("discardTicketWork", { id, confirm: true }));
 /** True for a ticket assigned to Sarvi (the CEO agent). */

@@ -58,9 +58,9 @@ const STATUS_META: Record<StatusName | "discarded", { label: MsgKey; tone: Tone 
 /** "Hold - Fix Error" when the reason is known, otherwise the plain status name. Also takes the "discarded" tab. */
 export const statusLabel = (s: StatusName | "discarded", reason?: HoldReason | null) =>
   s === "hold" && reason ? `${t(STATUS_META.hold.label)} - ${t(`tickets.hold.${reason}` as MsgKey)}` : t(STATUS_META[s].label);
-/** Name of a list button: Working / Needs me / Live / More; the entries inside More use their status name. */
+/** Name of a list button: Working / Pending / Live / More; the entries inside More use their status name. */
 export const pickLabel = (p: TicketPick | "more") =>
-  p === "working" ? t("tickets.pick.working") : p === "needsMe" ? t("tickets.pick.needsMe") : p === "more" ? t("tickets.pick.more") : statusLabel(p);
+  p === "working" ? t("tickets.pick.working") : p === "pending" ? t("tickets.pick.pending") : p === "more" ? t("tickets.pick.more") : statusLabel(p);
 export const statusTone = (s: StatusName | "discarded"): Tone => STATUS_META[s].tone;
 
 /** `release` (Sarvi tickets, from Approved on): Web live / APK chips — merged but not released = pending (amber), released = green. */
@@ -71,8 +71,14 @@ export function StatusBadge({
   limitWait,
   holdReason,
   queue,
+  apkLater,
+  makeLive,
 }: {
   status: StatusName;
+  /** APK choice "Later" and not built yet: a small "APK later" label (Live tickets). */
+  apkLater?: boolean;
+  /** Make Live is running on this Pending ticket: a small "Make Live" label. */
+  makeLive?: boolean;
   /** A Closed ticket the owner cancelled reads "Discarded". */
   cancelled?: boolean;
   release?: Ticket["release"];
@@ -103,6 +109,8 @@ export function StatusBadge({
           <Badge tone="accent">{t("tickets.queue.pos", { n: queue.pos })}</Badge>
         </span>
       )}
+      {makeLive && status === "approved" && <Badge tone="amber">{t("tickets.makeLive")}</Badge>}
+      {apkLater && status === "live" && <Badge tone="violet">{t("tickets.apkLater")}</Badge>}
       {chips.map(([kind, s]) => (
         <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
           {t(`tickets.release.${kind}.${s}` as MsgKey)}

@@ -120,7 +120,10 @@ AppBar subBar(BuildContext context, String title, {List<Widget>? actions, Prefer
 
 /// One list row: round avatar, title, up to 2 short lines, date (or any trailing widget) on the right.
 class AppRow extends StatelessWidget {
-  const AppRow({super.key, required this.leading, required this.title, this.titleLines = 1, this.lines = const [], this.trailing, this.trailingBottom, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
+  const AppRow({super.key, required this.leading, required this.title, this.titleLines = 1, this.lines = const [], this.trailing, this.trailingBottom, this.footer, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
+
+  /// Optional action area under the text lines (e.g. Make Live / Send back).
+  final Widget? footer;
 
   /// Round avatar / logo, 40dp (radius 20 / size 40).
   final Widget leading;
@@ -169,6 +172,7 @@ class AppRow extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 2),
                       child: DefaultTextStyle.merge(style: Ty.caption.copyWith(color: Wa.muted(context)), maxLines: 1, overflow: TextOverflow.ellipsis, child: l),
                     ),
+                  if (footer != null) footer!,
                 ],
               ),
             ),

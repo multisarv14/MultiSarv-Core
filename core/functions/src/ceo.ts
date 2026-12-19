@@ -180,7 +180,7 @@ async function requireCeoProject(by: Awaited<ReturnType<typeof requireSuper>>, c
 }
 
 /** Same for an existing task. A task without a project (new project / routing) belongs to Master and its creator. */
-async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
+export async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
   const t = await db.collection("ceoTasks").doc(taskId).get();
   if (!t.exists) fail("not-found", "ceoBadTask");
   const pid = t.get("projectId");
@@ -732,7 +732,7 @@ export async function taskAction(
  * Approve = the CEO is happy after UAT. Only marks the task "approved" (no runner, no merge, no deploy).
  * The merge, checks, push and backend deploy run once per project when the CEO presses "Deploy approved".
  */
-async function approveTask(taskId: string, byName?: string) {
+export async function approveTask(taskId: string, byName?: string) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -776,6 +776,14 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   const by = await requireSuper(req);
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
+  return startDeployBatch(pid, by.me.name, req.data.confirmSteps === true);
+}, [GITHUB_TOKEN]);
+
+/**
+ * The deploy batch itself (the body of "Deploy approved"), unchanged. Make Live (`makeLive.ts`) calls it too — the
+ * runner is only started, never changed.
+ */
+export async function startDeployBatch(pid: string, byName: string, confirmSteps: boolean) {
   await requireKey();
   // One deploy at a time per project: while any ticket of the queue is deploying, the next one waits.
   const running = await db.collection("ceoTasks").where("status", "==", "deploying").get();
@@ -805,7 +813,7 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   // DEV-000168: Sarvi lists manual steps at preview (one-time setup, migrations, rules + website order…). The batch
   // starts only after the CEO saw that list and confirmed it — a missed step (DEV-000167's Master setup) broke access.
   const steps = mine.flatMap((d) => ((d.get("manualSteps") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim()));
-  if (steps.length && req.data.confirmSteps !== true) fail("failed-precondition", "ceoConfirmSteps");
+  if (steps.length && !confirmSteps) fail("failed-precondition", "ceoConfirmSteps");
   const ids = mine.map((d) => d.id);
   const lead = mine[0].ref;
   const claimed = await db.runTransaction(async (tx) => {
@@ -829,10 +837,10 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
         action: "deployApproved",
         text: own.length ? `Deploy approved (${ids.length}) — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : `Deploy approved (${ids.length})`,
         projectId: pid,
-        byName: by.me.name,
+        byName,
         at: now(),
       });
-      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: by.me.name });
+      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: byName });
     }
     return true;
   });
@@ -845,7 +853,7 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
     throw err;
   }
   return { ok: true, count: ids.length };
-}, [GITHUB_TOKEN]);
+}
 
 /** The owner moves a waiting ticket in the deploy queue (position `to`, 1-based). Sarvi's own order stays the default. */
 export const ceoQueueMove = callable<{ taskId?: string; to?: number }>(async (req) => {

@@ -3,7 +3,6 @@ import {
   ArrowUp,
   Brain,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   Download,
   ExternalLink,
@@ -39,7 +38,6 @@ import {
   CEO_MAX_FILE,
   CEO_MAX_FILES,
   ceoAction,
-  ceoDeployApproved,
   ceoFileUrl,
   saveCeoSummary,
   ceoQueueMove,
@@ -79,6 +77,8 @@ import { ProjectLogo } from "@/components/ProjectMark";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { PickTabs } from "@/pages/master/tickets/PickTabs";
+import { MakeLiveBar } from "@/pages/master/tickets/MakeLiveBar";
+import { UsageLine } from "@/components/UsageLine";
 import { StatusBadge as TicketStatusBadge, pickLabel, statusLabel as ticketStatusLabel, statusTone as ticketStatusTone } from "@/pages/master/tickets/shared";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
@@ -246,35 +246,8 @@ const NO_PROJECT = "__none";
 const NO_EVENTS: CeoEvent[] = [];
 const FILTER_KEY = "sarvi.chatFilters";
 
-// ── Deploy controls on the Approved tab (top to bottom). Each task is in ONE section only. ──
-type Section = "ready" | "pending";
-const SECTIONS: Section[] = ["ready", "pending"];
-const SECTION_KEY = "sarvi.listSections";
-const loadSections = (): Record<Section, boolean> => {
-  const def = { ready: true, pending: true };
-  try {
-    return { ...def, ...JSON.parse(localStorage.getItem(SECTION_KEY) ?? "{}") };
-  } catch {
-    return def;
-  }
-};
-
-/**
- * Approved tab only: the section of a task (null = a plain row) and which release buttons it needs. Approved after UAT
- * waits for the project's "Deploy approved" button; merged but not yet released waits for Web live / APK.
- */
-function sectionOf(task: CeoTask, projects: CeoProject[]): { sec: Section | null; web: boolean; apk: boolean } {
-  const none = { sec: null, web: false, apk: false } as const;
-  if (task.kind !== "command") return none;
-  if (task.status === "approved") return { sec: "ready", web: false, apk: false };
-  if (task.status === "deployed") {
-    const p = projects.find((pr) => pr.id === task.projectId);
-    const web = !!p?.web && (task.webPending ?? !task.liveAt);
-    const apk = !!p?.mobile && (task.apkPending ?? !task.apkAt);
-    if (web || apk) return { sec: "pending", web, apk };
-  }
-  return none;
-}
+// The deploy sections ("Ready to deploy", "Pending deploy") and the project buttons "Deploy approved (N)" / "Web live" /
+// "APK" are gone: a Pending ticket has Make Live and Send back (MakeLiveBar). The deploy queue still runs behind it.
 
 /** Ticket title when known; else the first line of the prompt, cut short. */
 function shortTitle(task: CeoTask, titles: Map<string, string>): string {
@@ -303,7 +276,6 @@ export function Ceo() {
       return next;
     });
   const claude = useCeoClaude();
-  const usage = useCeoUsage();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
   // A chat older than the loaded list (or opened from a link) is read by id, so a click always opens its chat.
@@ -395,10 +367,8 @@ export function Ceo() {
             canMore={!!tasks && tasks.length >= max}
             onMore={() => setMax((m) => m + 300)}
           />
-          <div className="border-t border-border px-4 py-2.5">
-            <p className="mb-1 text-[11px] font-semibold">{t("ceo.usage.title")}</p>
-            <UsageRows usage={usage ?? null} />
-          </div>
+          {/* Claude usage: one small line at the very bottom (the rest of the panel is for the tickets). */}
+          <UsageLine className="border-t border-border px-3 py-1.5" />
         </aside>
         <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
 
@@ -1220,21 +1190,11 @@ function ChatList({
   // The owner's own button; null = not chosen yet, so the first button that has chats is shown (never an empty one).
   const [chosen, setChosen] = useState<TicketPick | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [liveTask, setLiveTask] = useState<CeoTask | null>(null);
-  const [releasing, setReleasing] = useState<string | null>(null);
   /** Task being moved in the deploy queue (its arrows are disabled until the server answers). */
   const [moving, setMoving] = useState<string | null>(null);
-  const [deployFor, setDeployFor] = useState<{ id: string; name: string; n: number } | null>(null);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
-  const [secOpen, setSecOpen] = useState(loadSections);
-  const toggleSec = (k: Section) =>
-    setSecOpen((o) => {
-      const next = { ...o, [k]: !o[k] };
-      localStorage.setItem(SECTION_KEY, JSON.stringify(next));
-      return next;
-    });
   const me = useAdmin();
   // Dev tickets by id: the ONE status source of every row (DEV-000192) and the short title (the task's own text is the whole prompt).
   const ticketById = new Map((useTickets("dev", !isMaster(me)).data ?? []).map((tk) => [tk.id, tk]));
@@ -1274,7 +1234,7 @@ function ChatList({
     (task.ticketId ?? "").toLowerCase().includes(q) ||
     (ticketTitles.get(task.ticketId ?? "") ?? "").toLowerCase().includes(q) ||
     (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
-  type Row = ReturnType<typeof sectionOf> & { task: CeoTask; ticket: Ticket | null; tab: TicketTab };
+  type Row = { task: CeoTask; ticket: Ticket | null; tab: TicketTab };
   // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
   // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Dev Tickets page.
   const rowsFor = (v: TicketPick, id: string): Row[] =>
@@ -1282,9 +1242,7 @@ function ChatList({
       .filter((x) => (!x.ticketId || newest.get(x.ticketId) === x) && matchesSearch(x) && inProject(x, id))
       .map((x) => {
         const ticket = (x.ticketId && ticketById.get(x.ticketId)) || null;
-        // Deploy controls (Ready to deploy / Pending deploy) exist on the Approved tab only; any other task is a plain row.
-        const tab = taskTab(x, ticket);
-        return { task: x, ticket, tab, ...(tab === "approved" ? sectionOf(x, projects) : { sec: null, web: false, apk: false }) };
+        return { task: x, ticket, tab: taskTab(x, ticket) };
       })
       .filter((r) => PICK_TABS[v].includes(r.tab))
       .sort((a, b) => (b.task.updatedAt?.getTime() ?? 0) - (a.task.updatedAt?.getTime() ?? 0));
@@ -1300,20 +1258,8 @@ function ChatList({
   const setView = setChosen;
   const tabRows = rowsFor(view, filters.project);
 
-  // Approved tab only: each task is in ONE section (see sectionOf); every other row is plain. Section counts are the lengths of what is listed.
-  const inSec = tabRows;
-  const bySec = (k: Section) => inSec.filter((r) => r.sec === k);
-  const secRows: Record<Section, typeof inSec> = { ready: bySec("ready"), pending: bySec("pending") };
-  const plainRows = inSec.filter((r) => r.sec === null);
-  const groupByProject = (list: typeof inSec) =>
-    [...new Set(list.map((r) => r.task.projectId ?? NO_PROJECT))]
-      .map((id) => ({ id, name: id === NO_PROJECT ? t("ceo.f.noProject") : (projectName(projects, id) ?? id), list: list.filter((r) => (r.task.projectId ?? NO_PROJECT) === id) }))
-      .sort((x, y) => x.name.localeCompare(y.name));
   // Deploy queue: number of every approved / deploying task in its project's queue (1..N), in the order they deploy.
   const queue = queuePositions(tasks);
-  const byQueue = (a: { task: CeoTask }, b: { task: CeoTask }) => (queue.get(a.task.id)?.pos ?? Infinity) - (queue.get(b.task.id)?.pos ?? Infinity);
-  const readyByProject = groupByProject(secRows.ready).map((g) => ({ ...g, list: [...g.list].sort(byQueue) }));
-  const deployingIn = (id: string) => tasks.some((x) => x.kind === "command" && x.status === "deploying" && x.projectId === id);
   const move = async (task: CeoTask, to: number) => {
     setMoving(task.id);
     try {
@@ -1324,47 +1270,19 @@ function ChatList({
       setMoving(null);
     }
   };
-  const pendingByProject = groupByProject(secRows.pending);
-  // "Deploy approved (N)": N counts every approved task of the project, whatever the search box hides.
-  // A ticket on Hold is never deployed (the server skips it too), so it is not counted.
-  const queued = (x: CeoTask) => x.kind === "command" && x.status === "approved" && ticketById.get(x.ticketId ?? "")?.status !== "hold";
-  const approvedCount = (id: string) => tasks.filter((x) => queued(x) && x.projectId === id).length;
-
-  /** Web live / APK are ONE action per project: the first pending task carries it and the runner clears every pending task. */
-  const release = async (task: CeoTask, action: "live" | "apk") => {
-    setReleasing(`${task.projectId}:${action}`);
-    try {
-      await ceoAction(task.id, action);
-      setLiveTask(null);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setReleasing(null);
-    }
-  };
-  // DEV-000168: the manual steps of every approved task of the project; the dialog lists them and confirming sends them.
-  const stepsFor = (id: string) => tasks.filter((x) => queued(x) && x.projectId === id).flatMap((x) => x.manualSteps.map((m) => ({ m, title: shortTitle(x, ticketTitles) })));
-  const heldFor = (id: string | null | undefined) => [...new Set(tasks.filter((x) => x.status === "deployed" && x.projectId === id).flatMap((x) => x.heldDeploy))];
-  const deployApproved = async (projectId: string) => {
-    setReleasing(`${projectId}:deploy`);
-    try {
-      await ceoDeployApproved(projectId, stepsFor(projectId).length > 0);
-      setDeployFor(null);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setReleasing(null);
-    }
-  };
 
   const renderRow = ({ task, ticket, tab }: Row) => {
-    // No buttons on rows (Web live / APK sit on the project header). The status is the ticket's own — "Hold - Fix Error"
-    // included — so this page and the Tickets page always agree; only the two Sarvi-only waiting states keep their wording.
+    // The status is the ticket's own — "Hold - Fix Error" included — so this page and the Tickets page always agree; only
+    // the two Sarvi-only waiting states keep their wording. Pending tickets get Make Live / Send back under the row.
     const own = task.status === "waitingLimit" || task.status === "deploying";
     const statusName = own ? statusText(task.status, task.limitResetAt, task.deployCurrent) : ticketStatusLabel(tab, ticket?.holdReason);
     const tone = own ? "amber" : ticketStatusTone(tab);
-    // Merged but not released yet: the ticket stays Approved and says what is pending (never "Live" early).
-    const pendingRelease = !own && tab === "approved" && ticket ? (["web", "apk"] as const).filter((k) => ticket.release[k] === "pending").map((k) => t(`tickets.release.${k}.pending` as MsgKey)) : [];
+    // Small label on a Pending ticket: Pending (waiting for the owner), Approved (queued), Make Live (running now).
+    const waitLabel =
+      tab === "readyForApproval" ? t("tickets.label.pending") : tab === "approved" ? (task.status === "deploying" || ticket?.makeLiveRunning ? t("tickets.makeLive") : t("tickets.label.approved")) : null;
+    // Live but not released everywhere yet: say what is still pending (web / APK), and "APK later".
+    const pendingRelease = !own && (tab === "live" || tab === "approved") && ticket ? (["web", "apk"] as const).filter((k) => ticket.release[k] === "pending").map((k) => t(`tickets.release.${k}.pending` as MsgKey)) : [];
+    if (ticket?.apkLater && tab === "live") pendingRelease.push(t("tickets.apkLater"));
     const title = shortTitle(task, ticketTitles);
     // Deploy queue: "#2 of 5" + Sarvi's one-line reason; the waiting ones get arrows to change the order.
     const q = queue.get(task.id);
@@ -1372,7 +1290,8 @@ function ChatList({
     const movable = task.status === "approved" && !!q && q.total > 1;
     const runningN = tasks.filter((x) => x.kind === "command" && x.projectId === task.projectId && x.status === "deploying").length;
     return (
-      <li key={task.id} className="group relative flex items-center">
+      <li key={task.id} className="group relative">
+       <div className="flex items-center">
         <button
           className={cn("min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface", task.id === selectedId && "bg-surface shadow-card")}
           onClick={() => onSelect(task.id)}
@@ -1403,6 +1322,7 @@ function ChatList({
               {statusName}
               {pendingRelease.length ? ` · ${pendingRelease.join(" · ")}` : ""}
             </span>
+            {waitLabel && <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{waitLabel}</span>}
             <span className="shrink-0 text-muted">· {ago(task.createdAt)}</span>
           </p>
         </button>
@@ -1430,6 +1350,8 @@ function ChatList({
             </button>
           </span>
         )}
+       </div>
+        {ticket && (tab === "readyForApproval" || tab === "approved" || tab === "live") && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
       </li>
     );
   };
@@ -1546,73 +1468,7 @@ function ChatList({
               ))}
             </div>
           ) : (
-            <>
-            {/* Deploy controls (Approved tab only), then every other row of the tab. */}
-            {SECTIONS.filter((k) => secRows[k].length > 0).map((k) => {
-                const items = secRows[k];
-                // A search opens every section, so a match is never hidden in a collapsed one.
-                const open = secOpen[k] || !!q;
-                return (
-                  <section key={k} className="mb-1">
-                    <button
-                      type="button"
-                      aria-expanded={open}
-                      onClick={() => toggleSec(k)}
-                      className="flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-fg"
-                    >
-                      {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                      {k === "pending" && <Rocket className="size-3.5" />}
-                      <span>{t(`ceo.sec.${k}` as MsgKey)}</span>
-                      <span className="tabular-nums">{items.length}</span>
-                    </button>
-                    {open &&
-                      (k === "ready" ? (
-                        readyByProject.map(({ id, name, list }) => (
-                          <div key={id} className="mt-0.5">
-                            <div className="flex items-center gap-1.5 px-2.5">
-                              <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">{name}</p>
-                              {id !== NO_PROJECT && (
-                                <button type="button" disabled={!!releasing || deployingIn(id)} onClick={() => setDeployFor({ id, name, n: approvedCount(id) })} className={projectBtn} title={deployingIn(id) ? t("ceo.queue.busy") : undefined}>
-                                  {releasing === `${id}:deploy` || deployingIn(id) ? "…" : t("ceo.deployApproved", { n: approvedCount(id) })}
-                                </button>
-                              )}
-                            </div>
-                            <ul className="space-y-0.5">{list.map(renderRow)}</ul>
-                          </div>
-                        ))
-                      ) : k === "pending" ? (
-                        pendingByProject.map(({ id, name, list }) => {
-                          const webTask = list.find((r) => r.web)?.task;
-                          const apkTask = list.find((r) => r.apk)?.task;
-                          return (
-                            <div key={id} className="mt-0.5">
-                              <div className="flex items-center gap-1.5 px-2.5">
-                                <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">
-                                  {name} <span className="tabular-nums text-muted">({list.length})</span>
-                                </p>
-                                {webTask && (
-                                  <button type="button" disabled={!!releasing} onClick={() => setLiveTask(webTask)} className={projectBtn}>
-                                    {releasing === `${id}:live` ? "…" : t("ceo.pd.web")}
-                                  </button>
-                                )}
-                                {apkTask && (
-                                  <button type="button" disabled={!!releasing} onClick={() => release(apkTask, "apk")} className={projectBtn}>
-                                    {releasing === `${id}:apk` ? "…" : t("ceo.pd.apk")}
-                                  </button>
-                                )}
-                              </div>
-                              <ul className="space-y-0.5">{list.map(renderRow)}</ul>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <ul className="space-y-0.5">{items.map(renderRow)}</ul>
-                      ))}
-                  </section>
-                );
-              })}
-            {plainRows.length > 0 && <ul className="space-y-0.5">{plainRows.map(renderRow)}</ul>}
-            </>
+            <ul className="space-y-0.5">{tabRows.map(renderRow)}</ul>
           )}
           {canMore && (
             <div className="p-1">
@@ -1623,54 +1479,10 @@ function ChatList({
           )}
         </div>
       )}
-      <ConfirmDialog
-        open={!!deployFor}
-        onClose={() => setDeployFor(null)}
-        onConfirm={() => deployFor && deployApproved(deployFor.id)}
-        title={t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
-        description={
-          <div className="space-y-2">
-            <p>{t("ceo.deployApprovedBody", { project: deployFor?.name ?? "", branch: projects.find((p) => p.id === deployFor?.id)?.branch ?? "main" })}</p>
-            {deployFor && stepsFor(deployFor.id).length > 0 && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-amber-700 dark:text-amber-300">
-                <p className="font-semibold">{t("ceo.manualSteps")}</p>
-                <ul className="mt-1 list-disc space-y-1 pl-4">
-                  {stepsFor(deployFor.id).map((s, i) => (
-                    <li key={i}>
-                      <span className="text-muted">{s.title}: </span>
-                      {s.m}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        }
-        confirmLabel={deployFor && stepsFor(deployFor.id).length > 0 ? t("ceo.manualStepsConfirm") : t("ceo.deployApproved", { n: deployFor?.n ?? 0 })}
-        tone="success"
-        loading={!!releasing}
-      />
-      <ConfirmDialog
-        open={!!liveTask}
-        onClose={() => setLiveTask(null)}
-        onConfirm={() => liveTask && release(liveTask, "live")}
-        title={t("ceo.live")}
-        description={
-          <div className="space-y-2">
-            <p>{t("ceo.liveBody", { branch: projects.find((p) => p.id === liveTask?.projectId)?.branch ?? "main" })}</p>
-            {heldFor(liveTask?.projectId).length > 0 && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-amber-700 dark:text-amber-300">{t("ceo.liveWithRules")}</p>
-            )}
-          </div>
-        }
-        confirmLabel={t("ceo.live")}
-        loading={!!releasing}
-      />
     </>
   );
 }
 
-const projectBtn = "h-6 shrink-0 rounded-md bg-accent/10 px-2 text-[11px] font-semibold whitespace-nowrap text-accent hover:bg-accent/20 disabled:opacity-50";
 const iconBtn = "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition";
 const idleBtn = "border-border bg-surface text-fg hover:border-accent/60";
 

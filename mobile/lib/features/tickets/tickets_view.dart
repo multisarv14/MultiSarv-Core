@@ -12,6 +12,9 @@ import '../../data/project_repository.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 import '../projects/projects_view.dart' show ProjectMark;
+import '../../data/ceo_repository.dart';
+import '../ceo/usage_panel.dart';
+import 'make_live_bar.dart';
 import 'pick_bar.dart';
 import 'raise_ticket_view.dart';
 import 'ticket_detail_view.dart';
@@ -100,6 +103,8 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   List<Ticket>? _tickets;
   String? _error;
   Map<String, String> _projects = const {};
+  CeoUsage? _usage;
+  StreamSubscription<CeoUsage>? _usageSub;
 
   /// Full project objects (logo + colour) for the row logo — same source as the Projects tab.
   Map<String, Project> _projectRefs = const {};
@@ -125,6 +130,12 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     _query = widget.query?.value ?? '';
     if (_kind == TicketKind.dev) devStatusRequest.addListener(_onStatusRequest);
     _listen();
+    _usageSub = CeoRepository().usage().listen(
+      (u) {
+        if (mounted) setState(() => _usage = u);
+      },
+      onError: (Object _) {},
+    );
     _repo.projects().then((p) {
       if (mounted) setState(() => _projects = {for (final x in p) x.id: x.name});
     });
@@ -185,6 +196,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
     if (_kind == TicketKind.dev) devStatusRequest.removeListener(_onStatusRequest);
     widget.query?.removeListener(_onQuery);
     _projSub?.cancel();
+    _usageSub?.cancel();
     _sub?.cancel();
     super.dispose();
   }
@@ -250,7 +262,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           slivers: [
             SliverToBoxAdapter(
-              // Project filter first, then the same buttons as web (Working, Needs me, Live, More).
+              // Project filter first, then the same buttons as web (Working, Pending, Live, More).
               child: TicketPickBar(
                 selected: _tab,
                 counts: {for (final p in TicketPick.values) p: _count(p)},
@@ -298,6 +310,8 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
                   child: TicketTile(ticket: list[i], project: _projects[list[i].projectId], projectRef: _projectRefs[list[i].projectId], onTap: () => _open(list[i].id)),
                 ),
               ),
+            // One small usage line at the very bottom.
+            SliverToBoxAdapter(child: UsageLine(usage: _usage)),
             // Room under the last row so the floating button never covers it.
             const SliverToBoxAdapter(child: SizedBox(height: fabClearance)),
           ],
@@ -351,6 +365,7 @@ class TicketTile extends StatelessWidget {
         final d? => Text(istListDate(d)),
         null => null,
       },
+      footer: MakeLiveBar(ticket: t),
       trailingBottom: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 150),
         child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),

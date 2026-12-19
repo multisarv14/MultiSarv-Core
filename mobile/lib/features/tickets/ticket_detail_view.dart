@@ -12,6 +12,7 @@ import '../../data/ticket_repository.dart';
 import '../../services/push_service.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
+import 'make_live_bar.dart';
 import 'tickets_view.dart';
 
 /// Ek ticket (web TicketDetail) — mahiti, status badal, assign, comments / updates.
@@ -263,6 +264,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                           Text(t.kind.label, style: Ty.small.copyWith(color: Wa.muted(context))),
                         ],
                       ),
+                      MakeLiveBar(ticket: t),
                       const SizedBox(height: Sp.md),
                       Text(t.title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
                       const SizedBox(height: Sp.md),

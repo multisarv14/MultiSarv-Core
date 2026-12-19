@@ -6,7 +6,7 @@ import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, useTickets, type
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
-import { isMaster, useAdmin } from "@/context/session";
+import { isMaster, isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { date, dateTime } from "@/lib/format";
 
@@ -24,7 +24,9 @@ import {
   useTicketPerms,
 } from "./shared";
 import { SORT_KEYS, SORT_LABEL, type SortKey } from "./sort";
+import { MakeLiveBar } from "./MakeLiveBar";
 import { PickTabs } from "./PickTabs";
+import { UsageLine } from "@/components/UsageLine";
 import { applyView, loadView, pickCounts, saveView, type TicketView } from "./view";
 
 const PAGE = 25;
@@ -94,12 +96,13 @@ function TicketList({ kind }: { kind: TicketKind }) {
               </>
             ) : null}
           </span>
+          <MakeLiveBar ticket={tk} className="mt-1" />
         </div>
       ),
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} /> },
+      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} makeLive={tk.makeLiveRunning} /> },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -240,9 +243,10 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} makeLive={tk.makeLiveRunning} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
+              <MakeLiveBar ticket={tk} />
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
                 <PriorityBadge priority={tk.priority} />
                 <PersonCell person={tk.assignedTo} />
@@ -284,6 +288,9 @@ function TicketList({ kind }: { kind: TicketKind }) {
           </Button>
         </div>
       )}
+
+      {/* Claude usage: one small line at the very bottom (Sarvi account, so only for Master / super admins). */}
+      {isSuper(me) && <UsageLine className="mt-4 border-t border-border pt-2" />}
 
       <TicketFormModal kind={kind} open={raising} onClose={() => setRaising(false)} onRaised={(id) => navigate(`${base}/${id}`)} />
       <TicketFormModal kind={kind} ticket={editing} open={!!editing} onClose={() => setEditing(null)} />
