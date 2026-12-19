@@ -1,6 +1,7 @@
 import { Briefcase, Camera, PlayCircle, Users, type LucideIcon } from "lucide-react";
 
 import { PLATFORM_LABEL, type Platform } from "@/api/marketing";
+import { useCoreLogo } from "@/context/company";
 
 export const PLATFORM_ICON: Record<Platform, LucideIcon> = {
   // lucide no longer ships brand logos, so generic icons stand in.
@@ -35,6 +36,7 @@ function wrap(text: string, width: number, maxLines: number): string[] {
  * Pure SVG drawn in the browser: no image API, no paid service.
  */
 export function PostImage({ headline, topic }: { headline: string; topic: string }) {
+  const logo = useCoreLogo();
   const lines = wrap(headline || "Your headline appears here", 22, 4);
   return (
     <svg viewBox="0 0 400 400" className="w-full rounded-xl" role="img" aria-label={headline}>
@@ -48,10 +50,18 @@ export function PostImage({ headline, topic }: { headline: string; topic: string
       <circle cx="360" cy="40" r="120" fill="#fff" opacity="0.08" />
       <circle cx="30" cy="390" r="90" fill="#fff" opacity="0.08" />
       {/* Logo (same mark as the favicon) */}
-      <g transform="translate(28 28) scale(1.5)">
-        <rect width="32" height="32" rx="8" fill="#fff" fillOpacity="0.18" />
-        <path d="M8 22V10l8 7 8-7v12" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      </g>
+      {logo ? (
+        // The real MultiSarv Core logo (Settings → Company), not a generic mark.
+        <>
+          <rect x="28" y="28" width="48" height="48" rx="10" fill="#fff" />
+          <image href={logo} x="32" y="32" width="40" height="40" preserveAspectRatio="xMidYMid meet" />
+        </>
+      ) : (
+        <g transform="translate(28 28) scale(1.5)">
+          <rect width="32" height="32" rx="8" fill="#fff" fillOpacity="0.18" />
+          <path d="M8 22V10l8 7 8-7v12" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      )}
       <text x="88" y="62" fill="#fff" fontSize="22" fontWeight="700" fontFamily="system-ui, sans-serif">
         MultiSarv
       </text>

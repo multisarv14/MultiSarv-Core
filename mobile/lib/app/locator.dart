@@ -32,7 +32,7 @@ void setupLocator() {
     ..registerLazySingleton(ChatRepository.new)
     ..registerLazySingleton(TicketRepository.new)
     ..registerLazySingleton(InboxRepository.new)
-    ..registerLazySingleton(ProjectRepository.new)
+    ..registerLazySingleton(ProjectRepository.new, dispose: (r) => r.stop())
     ..registerLazySingleton(CorporateRepository.new)
     ..registerLazySingleton(DriveRepository.new)
     ..registerLazySingleton(PushService.new)

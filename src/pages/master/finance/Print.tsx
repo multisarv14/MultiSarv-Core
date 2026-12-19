@@ -6,6 +6,7 @@ import { fmtDate, inr, MODE_LABEL, stateName, useInvoice, useReceipts } from "@/
 import { ErrorState } from "@/components/ui/data";
 import { Button, Spinner } from "@/components/ui/primitives";
 import { useCompany } from "@/context/company";
+import { useProjects } from "@/context/projects";
 
 /** 1,23,456 → "One Lakh Twenty Three Thousand Four Hundred Fifty Six" (Indian system). */
 function words(n: number): string {
@@ -52,12 +53,15 @@ function Sheet({ title, children, ready }: { title: string; children: React.Reac
   );
 }
 
-function SellerHead({ doc, number, date }: { doc: string; number: string; date: string }) {
+function SellerHead({ doc, number, date, projectId }: { doc: string; number: string; date: string; projectId?: string | null }) {
   const c = useCompany();
+  const projects = useProjects();
+  // The document's own project logo (set in Projects); company logo when the project has none / no project.
+  const logo = (projectId ? projects.find((p) => p.id === projectId)?.logo : null) || c?.logo;
   return (
     <div className="flex items-start justify-between gap-6 border-b-2 border-neutral-800 pb-4">
       <div className="flex items-start gap-3">
-        {c?.logo && <img src={c.logo} alt="" className="size-14 object-contain" />}
+        {logo && <img src={logo} alt="" className="size-14 object-contain" />}
         <div>
           <p className="text-xl font-bold">{c?.name || "Company"}</p>
           <p className="max-w-sm text-neutral-600">{[c?.address, c?.city, c?.state, c?.pincode].filter(Boolean).join(", ")}</p>
@@ -90,7 +94,7 @@ export function InvoicePrint() {
   const title = inv.status === "draft" ? "DRAFT INVOICE" : inv.status === "cancelled" ? "CANCELLED INVOICE" : "Tax Invoice";
   return (
     <Sheet title={`Invoice ${inv.number ?? "draft"}`} ready>
-      <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} />
+      <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} projectId={inv.projectId} />
       <div className="mt-5 grid grid-cols-2 gap-6">
         <div>
           <p className="text-[11px] font-semibold text-neutral-500 uppercase">Bill to</p>
@@ -206,7 +210,7 @@ export function ReceiptPrint() {
   if (!r) return <p className="p-8">Receipt not found.</p>;
   return (
     <Sheet title={`Receipt ${r.number}`} ready>
-      <SellerHead doc={r.status === "cancelled" ? "CANCELLED RECEIPT" : "Payment Receipt"} number={r.number} date={r.date} />
+      <SellerHead doc={r.status === "cancelled" ? "CANCELLED RECEIPT" : "Payment Receipt"} number={r.number} date={r.date} projectId={r.projectId} />
       <div className="mt-8 space-y-3 text-[14px] leading-relaxed">
         <p>
           Received with thanks from <b>{r.client.name}</b>

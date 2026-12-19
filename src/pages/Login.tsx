@@ -21,10 +21,11 @@ import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 
 import { Backdrop } from "@/components/layout/Backdrop";
-import { ProjectMark } from "@/components/layout/ProjectSwitcher";
+import { ProjectMark } from "@/components/ProjectMark";
 import { rise } from "@/components/ui/motion";
 import { Button, Input, Label } from "@/components/ui/primitives";
 import { BUILT_IN_PROJECTS } from "@/config/projects";
+import { MULTISARV_PROJECT } from "@/context/projects";
 import { resetPassword, signIn, signOutAll, useSession } from "@/context/session";
 import { useTheme } from "@/context/theme";
 import { LANGUAGES, t, useLang } from "@/i18n";
@@ -102,7 +103,7 @@ function Orbit() {
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
         <span className="animate-pulse-ring absolute inset-0 rounded-2xl bg-accent/30" />
         <span className="relative flex size-16 items-center justify-center rounded-2xl bg-surface shadow-pop">
-          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-9" />
+          <ProjectMark project={MULTISARV_PROJECT} size="lg" />
         </span>
       </div>
     </div>
@@ -319,7 +320,7 @@ export function Login() {
       <div className="relative mx-auto flex min-h-full max-w-6xl flex-col px-4 py-6 sm:px-6">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-8" />
+            <ProjectMark project={MULTISARV_PROJECT} />
             <span className="text-sm font-semibold tracking-tight">MultiSarv Core</span>
           </div>
           <div className="flex items-center gap-2">

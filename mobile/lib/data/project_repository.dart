@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import '../core/env.dart';
 
@@ -99,8 +101,44 @@ Uint8List? _bytes(String dataUrl) {
 /// Code madhle projects (web `BUILT_IN_PROJECTS`).
 const _builtIn = [Project(id: 'noai', name: 'NOAI', tagline: 'Workforce marketplace')];
 
+/// MultiSarv Core itself (web `MULTISARV_PROJECT`): not a `projects` doc — its logo is the company logo (Settings → Company).
+const _core = Project(id: 'multisarv', name: 'MultiSarv Core', tagline: 'MultiSarv Core');
+
 class ProjectRepository {
   final _db = AppEnv.db;
+
+  final _directory = ValueNotifier<Map<String, Project>>({'multisarv': _core});
+  StreamSubscription<List<Project>>? _dirProjects;
+  StreamSubscription<Object?>? _dirCompany;
+  Uint8List? _coreLogo;
+  List<Project> _dirList = const [];
+
+  /// Live id → project map for the shared [ProjectLogo] widget — one listener for the whole app, started on first use.
+  /// Changing a logo in Projects (or Settings → Company for Core) updates every place without a rebuild of the app.
+  ValueListenable<Map<String, Project>> get directory {
+    _dirProjects ??= all().listen((l) {
+      _dirList = l;
+      _publish();
+    }, onError: (Object _) {});
+    _dirCompany ??= _db.collection('settings').doc('company').snapshots().listen((d) {
+      final logo = d.data()?['logo'];
+      _coreLogo = logo is String && logo.contains(',') ? _bytes(logo) : null;
+      _publish();
+    }, onError: (Object _) {});
+    return _directory;
+  }
+
+  void _publish() => _directory.value = {
+    for (final p in _dirList) p.id: p,
+    'multisarv': Project(id: _core.id, name: _core.name, tagline: _core.tagline, logo: _coreLogo),
+  };
+
+  void stop() {
+    _dirProjects?.cancel();
+    _dirCompany?.cancel();
+    _dirProjects = null;
+    _dirCompany = null;
+  }
 
   /// Sagle projects live (built-in pahile, mag naav kramane).
   Stream<List<Project>> all() => _db.collection('projects').snapshots().map((s) {

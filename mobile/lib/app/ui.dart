@@ -335,8 +335,12 @@ class SheetHeader extends StatelessWidget {
 
 /// Row inside a bottom sheet / menu (44px+ target, icon on the left).
 class SheetOption extends StatelessWidget {
-  const SheetOption({super.key, required this.icon, required this.label, required this.onTap, this.subtitle, this.danger = false, this.selected = false});
-  final IconData icon;
+  const SheetOption({super.key, this.icon, this.leading, required this.label, required this.onTap, this.subtitle, this.danger = false, this.selected = false})
+    : assert(icon != null || leading != null);
+  final IconData? icon;
+
+  /// Custom left widget (e.g. a project logo); replaces [icon].
+  final Widget? leading;
   final String label;
   final String? subtitle;
   final VoidCallback? onTap;
@@ -348,7 +352,7 @@ class SheetOption extends StatelessWidget {
     final c = danger ? Theme.of(context).colorScheme.error : Wa.text(context);
     return ListTile(
       onTap: onTap,
-      leading: Icon(icon, color: danger ? c : (selected ? Wa.accent : Wa.muted(context))),
+      leading: leading ?? Icon(icon, color: danger ? c : (selected ? Wa.accent : Wa.muted(context))),
       title: Text(label, style: Ty.title.copyWith(color: c, fontWeight: FontWeight.w500)),
       subtitle: subtitle == null ? null : Text(subtitle!, style: Ty.caption.copyWith(color: Wa.muted(context))),
       trailing: selected ? const Icon(Icons.check_rounded, color: Wa.accent) : null,

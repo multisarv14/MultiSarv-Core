@@ -75,6 +75,7 @@ import {
   type CeoTask,
 } from "@/api/ceo";
 import { useWide } from "@/components/layout/PageTitle";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { PickTabs } from "@/pages/master/tickets/PickTabs";
@@ -1394,7 +1395,10 @@ function ChatList({
               {task.queueReason ? ` · ${task.queueReason}` : ""}
             </p>
           )}
-          <p className="truncate text-[11px] leading-snug font-medium text-muted">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</p>
+          <p className="flex items-center gap-1 truncate text-[11px] leading-snug font-medium text-muted">
+            {task.projectId && <ProjectLogo projectId={task.projectId} name={projectName(projects, task.projectId) ?? undefined} size="xs" />}
+            <span className="truncate">{projectName(projects, task.projectId) ?? t("ceo.f.noProject")}</span>
+          </p>
           <p className="flex items-center gap-1 text-[11px] leading-snug">
             <span className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
             <span className={cn("truncate font-medium", TEXT[tone])}>
@@ -1466,7 +1470,11 @@ function ChatList({
           onClick={() => setPickOpen((o) => !o)}
           className={cn("inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition", filters.project ? "border-accent bg-accent/10 text-accent" : idleBtn)}
         >
-          <FolderKanban className="size-4 shrink-0" />
+          {filters.project && filters.project !== NO_PROJECT ? (
+            <ProjectLogo projectId={filters.project} name={current.name} size="xs" />
+          ) : (
+            <FolderKanban className="size-4 shrink-0" />
+          )}
           <span className="min-w-0 flex-1 truncate text-left">{current.name}</span>
           <ChevronDown className="size-3.5 shrink-0" />
         </button>
@@ -1498,6 +1506,7 @@ function ChatList({
                     }}
                     className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2", filters.project === o.id && "bg-accent/10 font-semibold text-accent")}
                   >
+                    {o.id && o.id !== NO_PROJECT && <ProjectLogo projectId={o.id} name={o.name} size="xs" />}
                     <span className="min-w-0 flex-1 truncate">{o.name}</span>
                   </button>
                 </li>
@@ -2014,7 +2023,12 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             {task.command}
           </p>
           <span className="flex shrink-0 items-center gap-1.5">
-            {project && <Badge tone="accent">{project.name}</Badge>}
+            {project && (
+              <Badge tone="accent">
+                <ProjectLogo projectId={project.id} name={project.name} size="xs" />
+                {project.name}
+              </Badge>
+            )}
             {headTicket && task.status !== "waitingLimit" && task.status !== "deploying" ? (
               <TicketStatusBadge status={headTicket.status} cancelled={headTicket.cancelled} holdReason={headTicket.holdReason} release={headTicket.release} />
             ) : (
@@ -2081,6 +2095,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               <div className="flex flex-wrap gap-2">
                 {(task.match?.candidates ?? []).map((id) => (
                   <Button key={id} size="sm" loading={acting === "pick"} onClick={() => act("pick", { projectId: id })}>
+                    <ProjectLogo projectId={id} name={projectName(projects, id) ?? undefined} size="xs" />
                     {projectName(projects, id)}
                   </Button>
                 ))}

@@ -30,6 +30,7 @@ import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, Input, Segmented, Select, Skeleton, Textarea, type Tone } from "@/components/ui/primitives";
 import { t } from "@/i18n";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { errorMessage } from "@/lib/firebase";
 import { dateTime } from "@/lib/format";
 import { KIND_LABEL, projectLearning, STATUS_LABEL, TOPICS, type ProjectLearning, type TopicState } from "@/lib/ceoLearning";
@@ -131,6 +132,7 @@ function ProjectCard({ x, open, toggle }: { x: ProjectLearning; open: boolean; t
       <button className="flex w-full items-center gap-3 p-4 text-left" onClick={toggle} aria-expanded={open}>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
+            <ProjectLogo projectId={p.id} name={p.name} size="sm" />
             <span className="truncate font-medium">{p.name}</span>
             <span className="text-xs text-muted">
               {x.known} known · {x.partial} partial · {x.unknown} unknown
@@ -574,7 +576,10 @@ function PlanTab({ all }: { all: ProjectLearning[] | null }) {
       {todo.map(({ x, rows }) => (
         <Card key={x.project.id} className="p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <span className="font-medium">{x.project.name}</span>
+            <span className="flex items-center gap-2 font-medium">
+              <ProjectLogo projectId={x.project.id} name={x.project.name} size="sm" />
+              {x.project.name}
+            </span>
             <span className="flex items-center gap-2">
               <LearnAll project={x.project} states={x.states} />
               <span className="text-sm tabular text-muted">{x.percent}% learned</span>
@@ -636,10 +641,13 @@ function AboutTab({ about, all }: { about: "you" | "company"; all?: ProjectLearn
           <ul className="divide-y divide-border rounded-lg border border-border">
             {all.map((x) => (
               <li key={x.project.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className="font-medium">{x.project.name}</span>
-                  <span className="block truncate text-xs text-muted">
-                    {x.project.type} · {x.project.github ?? "no repo"}
+                <span className="flex min-w-0 items-center gap-2">
+                  <ProjectLogo projectId={x.project.id} name={x.project.name} size="sm" />
+                  <span className="min-w-0">
+                    <span className="font-medium">{x.project.name}</span>
+                    <span className="block truncate text-xs text-muted">
+                      {x.project.type} · {x.project.github ?? "no repo"}
+                    </span>
                   </span>
                 </span>
                 <span className="text-sm tabular text-muted">{x.percent}%</span>

@@ -110,6 +110,21 @@ class ProjectMark extends StatelessWidget {
   );
 }
 
+/// THE project logo on mobile, by project id — live from [ProjectRepository.directory], so a logo changed in Projects
+/// shows everywhere (Sarvi, Home, Tickets …). MultiSarv Core uses its company logo; no logo = letter on the accent.
+class ProjectLogo extends StatelessWidget {
+  const ProjectLogo({super.key, required this.projectId, this.name, this.size = 24});
+  final String projectId;
+  final String? name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Map<String, Project>>(
+    valueListenable: locator<ProjectRepository>().directory,
+    builder: (_, dir, _) => ProjectMark(project: dir[projectId] ?? Project(id: projectId, name: name ?? projectId), size: size),
+  );
+}
+
 class ProjectStatusPill extends StatelessWidget {
   const ProjectStatusPill(this.status, {super.key});
   final String status;

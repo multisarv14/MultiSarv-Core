@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { CEO_BUSY, usageOld, usagePct, usageStale, usageTone, useCeoLastError, useCeoProjects, useCeoTasks, useCeoUsage, type CeoTask, type CeoUsage, type CeoUsageWindow } from "@/api/ceo";
 import { PROVIDER_LABEL, useRegOverview } from "@/api/registry";
 import type { Ticket } from "@/api/tickets";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { clockIst, clockOrDayIst } from "@/lib/format";
@@ -98,6 +99,7 @@ function ErrorLine({ task, projectName }: { task: CeoTask; projectName: string }
         : ((reason.split("\n")[0] ?? "").replace(/^[✘✗x]\s*/i, "").trim().slice(0, 110) || "Failed — no reason recorded");
   return (
     <>
+      {task.projectId && <ProjectLogo projectId={task.projectId} name={projectName} size="xs" />}{" "}
       <span className="font-mono">{number ?? projectName}</span> · {title} — <span className="text-red-600 dark:text-red-400">{why}</span>
     </>
   );
@@ -120,8 +122,8 @@ function SarviRows() {
       const p = projects?.find((pr) => pr.id === x.projectId);
       return (!!p?.web && (x.webPending ?? !x.liveAt)) || (!!p?.mobile && (x.apkPending ?? !x.apkAt));
     });
-  const byProject = new Map<string, number>();
-  for (const x of pending) byProject.set(name(x.projectId), (byProject.get(name(x.projectId)) ?? 0) + 1);
+  const byProject = new Map<string, { n: number; id: string | null }>();
+  for (const x of pending) byProject.set(name(x.projectId), { n: (byProject.get(name(x.projectId))?.n ?? 0) + 1, id: x.projectId });
 
   return (
     <>
@@ -143,7 +145,15 @@ function SarviRows() {
         loading={loading}
         to="/ceo"
         clear="Nothing waiting to go live"
-        items={[...byProject].map(([p, n]) => ({ key: p, text: `${p} · ${n} ${n === 1 ? "task" : "tasks"}` }))}
+        items={[...byProject].map(([p, { n, id }]) => ({
+          key: p,
+          text: (
+            <span className="inline-flex items-center gap-1.5">
+              {id && <ProjectLogo projectId={id} name={p} size="xs" />}
+              {p} · {n} {n === 1 ? "task" : "tasks"}
+            </span>
+          ),
+        }))}
       />
     </>
   );

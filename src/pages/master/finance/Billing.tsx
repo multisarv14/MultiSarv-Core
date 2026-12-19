@@ -27,7 +27,7 @@ import { Modal } from "@/components/ui/overlay";
 import { Badge, Button, EmptyState, Input, Segmented, Select, Textarea } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
 
-import { ClientModal, ClientSelect, Field, ProjectSelect, useProjectName } from "./shared";
+import { ClientModal, ClientSelect, Field, ProjectLabel, ProjectSelect, useProjectName } from "./shared";
 
 type Tab = "overview" | "plans" | "clients";
 
@@ -90,7 +90,7 @@ function Overview() {
   );
 
   const columns: Column<{ id: string; name: string }>[] = [
-    { key: "name", header: "Project", sticky: true, cell: (r) => <span className="font-medium whitespace-nowrap">{r.name}</span> },
+    { key: "name", header: "Project", sticky: true, cell: (r) => <span className="font-medium whitespace-nowrap">{r.id ? <ProjectLabel id={r.id} /> : r.name}</span> },
     {
       key: "status",
       header: "Status",
@@ -393,7 +393,7 @@ function Clients({ onEdit }: { onEdit: (c: Client) => void }) {
 
   const columns: Column<Client>[] = [
     { key: "name", header: "Client", sticky: true, cell: (c) => <span className="font-medium">{c.name}</span> },
-    { key: "project", header: "Project", cell: (c) => <span className="text-xs">{projectName(c.projectId)}</span> },
+    { key: "project", header: "Project", cell: (c) => <span className="text-xs"><ProjectLabel id={c.projectId} /></span> },
     { key: "gstin", header: "GSTIN", hideSm: true, cell: (c) => <span className="font-mono text-xs">{c.gstin || "—"}</span> },
     { key: "state", header: "State", hideSm: true, cell: (c) => <span className="text-xs">{stateName(c.stateCode) || c.state || "—"}</span> },
     { key: "email", header: "Email", hideMd: true, cell: (c) => <span className="text-xs">{c.email || "—"}</span> },

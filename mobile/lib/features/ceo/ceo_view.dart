@@ -16,6 +16,7 @@ import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
 import '../../data/ticket_repository.dart';
+import '../projects/projects_view.dart' show ProjectLogo;
 import '../tickets/pick_bar.dart';
 import '../../services/session_service.dart';
 import 'changes_card.dart';
@@ -279,7 +280,13 @@ class _ChatListState extends State<_ChatList> {
                       child: ListView(
                         children: [
                           for (final o in list)
-                            SheetOption(icon: Icons.folder_copy_outlined, label: o.$2, selected: o.$1 == _project, onTap: () => Navigator.pop(ctx, o.$1)),
+                            SheetOption(
+                              icon: o.$1.isEmpty || o.$1 == _noProject ? Icons.folder_copy_outlined : null,
+                              leading: o.$1.isEmpty || o.$1 == _noProject ? null : ProjectLogo(projectId: o.$1, name: o.$2, size: 28),
+                              label: o.$2,
+                              selected: o.$1 == _project,
+                              onTap: () => Navigator.pop(ctx, o.$1),
+                            ),
                         ],
                       ),
                     ),
@@ -373,7 +380,12 @@ class _ChatListState extends State<_ChatList> {
                         TextSpan(
                           children: [
                             TextSpan(text: label, style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
-                            TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
+                            const TextSpan(text: ' · '),
+                            if (x.projectId != null) ...[
+                              WidgetSpan(alignment: PlaceholderAlignment.middle, child: ProjectLogo(projectId: x.projectId!, name: _projectName(projects, x.projectId), size: 14)),
+                              const TextSpan(text: ' '),
+                            ],
+                            TextSpan(text: '${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
                           ],
                         ),
                         maxLines: 1,
@@ -595,7 +607,7 @@ class _ChatListState extends State<_ChatList> {
               onPressed: () => _pickProject(projectChips),
               child: Row(
                 children: [
-                  const Icon(Icons.folder_copy_outlined, size: 18),
+                  if (_project.isEmpty || _project == _noProject) const Icon(Icons.folder_copy_outlined, size: 18) else ProjectLogo(projectId: _project, name: currentName, size: 22),
                   const SizedBox(width: Sp.sm),
                   Expanded(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(fontWeight: FontWeight.w600))),
                   const Icon(Icons.expand_more, size: 20),
@@ -1134,7 +1146,11 @@ class _NewChatState extends State<_NewChat> {
                   style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
                   items: [
                     const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
-                    for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
+                    for (final p in widget.projects)
+                      DropdownMenuItem(
+                        value: p.id,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [ProjectLogo(projectId: p.id, name: p.name, size: 20), const SizedBox(width: 8), Text(p.name)]),
+                      ),
                   ],
                   selectedItemBuilder: (ctx) => [
                     const SizedBox.shrink(),
@@ -1142,7 +1158,7 @@ class _NewChatState extends State<_NewChat> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
+                          ProjectLogo(projectId: p.id, name: p.name, size: 18),
                           const SizedBox(width: 6),
                           Text(p.name, maxLines: 1),
                         ],
@@ -1462,6 +1478,7 @@ class _TaskChatState extends State<_TaskChat> {
                   children: [
                     for (final id in {...task.candidates, ...widget.projects.map((p) => p.id)})
                       ActionChip(
+                        avatar: ProjectLogo(projectId: id, name: _projectName(widget.projects, id), size: 20),
                         label: Text(_projectName(widget.projects, id)),
                         onPressed: _acting != null ? null : () => _act('pick', projectId: id),
                       ),
