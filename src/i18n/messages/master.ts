@@ -117,10 +117,10 @@ export const master = defineMessages({
 
   // ── Settings → Module Access ──
   "master.access.subtitle": {
-    en: "Pick an admin, then choose which projects they see and which menus they can use in each.",
-    hi: "एडमिन चुनें, फिर वे कौन से प्रोजेक्ट देखें और हर प्रोजेक्ट में कौन से मेनू इस्तेमाल करें, यह चुनें।",
-    mr: "ॲडमिन निवडा, मग त्यांना कोणते प्रोजेक्ट दिसतील आणि प्रत्येकात कोणते मेनू वापरता येतील ते निवडा.",
-    gu: "એડમિન પસંદ કરો, પછી તેઓ કયા પ્રોજેક્ટ જુએ અને દરેકમાં કયા મેનૂ વાપરે તે પસંદ કરો.",
+    en: "Pick a user, then give or remove their panel module rights. Projects and menus per project are on the Project Access tab.",
+    hi: "यूज़र चुनें, फिर उनके पैनल मॉड्यूल अधिकार दें या हटाएँ। प्रोजेक्ट और हर प्रोजेक्ट के मेनू Project Access टैब में हैं।",
+    mr: "युजर निवडा, मग त्यांचे पॅनल मॉड्यूल अधिकार द्या किंवा काढा. प्रोजेक्ट आणि प्रत्येक प्रोजेक्टचे मेनू Project Access टॅबमध्ये आहेत.",
+    gu: "યુઝર પસંદ કરો, પછી તેમના પૅનલ મૉડ્યુલ અધિકાર આપો અથવા કાઢો. પ્રોજેક્ટ અને દરેક પ્રોજેક્ટના મેનૂ Project Access ટૅબમાં છે.",
   },
   "master.access.unsaved": { en: "Unsaved changes", hi: "बदलाव सेव नहीं हुए", mr: "बदल सेव्ह झाले नाहीत", gu: "ફેરફાર સેવ થયા નથી" },
   "master.access.reset": { en: "Reset", hi: "रीसेट", mr: "रीसेट", gu: "રીસેટ" },
@@ -128,10 +128,10 @@ export const master = defineMessages({
   // ── Settings → Project Access (Master only; app text stays English in every language) ──
   "master.nav.projectAccess": { en: "Project Access", hi: "Project Access", mr: "Project Access", gu: "Project Access" },
   "master.projectAccess.subtitle": {
-    en: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
-    hi: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
-    mr: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
-    gu: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data.",
+    en: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data. Below, choose the menus the user can use in each project.",
+    hi: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data. Below, choose the menus the user can use in each project.",
+    mr: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data. Below, choose the menus the user can use in each project.",
+    gu: "Pick a user and tick the projects they may access. Everyone except Master sees only their assigned projects: projects, tickets, Sarvi tasks and other project data. Below, choose the menus the user can use in each project.",
   },
   "master.projectAccess.user": { en: "User", hi: "User", mr: "User", gu: "User" },
   "master.projectAccess.pickUser": { en: "Select a user", hi: "Select a user", mr: "Select a user", gu: "Select a user" },
@@ -166,7 +166,8 @@ export const master = defineMessages({
     gu: "પૅનલમાં અને આગળ ઇન્વૉઇસ તથા રસીદો પર વપરાતી કંપનીની માહિતી.",
   },
   "master.company.basic": { en: "Basic details", hi: "मूल जानकारी", mr: "मूलभूत माहिती", gu: "મૂળભૂત માહિતી" },
-  "master.company.name": { en: "Company name", hi: "कंपनी का नाम", mr: "कंपनीचे नाव", gu: "કંપનીનું નામ" },
+  "master.company.contact": { en: "Contact", hi: "संपर्क", mr: "संपर्क", gu: "સંપર્ક" },
+  "master.company.name":{ en: "Company name", hi: "कंपनी का नाम", mr: "कंपनीचे नाव", gu: "કંપનીનું નામ" },
   "master.company.namePlaceholder": { en: "Your company", hi: "आपकी कंपनी", mr: "तुमची कंपनी", gu: "તમારી કંપની" },
   "master.company.phone": { en: "Contact number", hi: "संपर्क नंबर", mr: "संपर्क नंबर", gu: "સંપર્ક નંબર" },
   "master.company.website": { en: "Website", hi: "वेबसाइट", mr: "वेबसाइट", gu: "વેબસાઇટ" },

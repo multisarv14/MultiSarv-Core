@@ -12,6 +12,7 @@ import { getStorage } from "firebase-admin/storage";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { pushTo } from "./push.js";
+import { CEO_UID } from "./tickets.js";
 import { callable, db, FieldValue, fail, loadAdmin, now, str, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 /** Storage rules sobat same. */
@@ -44,6 +45,9 @@ const GROUP_DESC_MAX = 500;
 /** Group photo — client 512px JPEG banavto; file naav `group-photo-*` (message attachments pasun vegla). */
 const GROUP_PHOTO_PREFIX = "group-photo-";
 const GROUP_PHOTO_TYPE = /^image\/(png|jpe?g|webp)$/;
+
+/** Sarvi as a chat partner (DEV-000183): answers in the 1:1 chat `{uid}__ceo-agent`, see sarviChat.ts. */
+export const SARVI_USER: AdminDoc = { name: "Sarvi", email: "", role: "admin", active: true, projects: {} };
 
 interface ChatDoc {
   type?: "group";
@@ -106,14 +110,27 @@ export const listChatUsers = callable(async (req) => {
     db.collection("roles").get(),
   ]);
   const roleName = new Map(roles.docs.map((r) => [r.id, String(r.get("name") ?? "")]));
-  return admins.docs
+  const people = admins.docs
     .filter((d) => d.id !== uid)
     .map((d) => {
       const a = d.data() as AdminDoc & { roleId?: string | null };
       return { uid: d.id, name: a.name, email: a.email, role: a.roleId ? (roleName.get(a.roleId) ?? null) : null };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+  return [{ uid: CEO_UID, name: SARVI_USER.name, email: "", role: "AI assistant" }, ...people];
 });
+
+/** Sarvi's reply in its 1:1 chat with `userUid` (called by the Sarvi chat trigger). Pushes to the user like any message. */
+export async function sarviReply(userUid: string, text: string) {
+  const chatId = chatIdOf(userUid, CEO_UID);
+  const other = await loadAdmin(userUid);
+  return post({ chatId, ref: db.collection("chats").doc(chatId), group: null, to: userUid, other }, CEO_UID, SARVI_USER, {
+    text: text.slice(0, 4000),
+    attachment: null,
+    replyTo: null,
+    mentions: [],
+  });
+}
 
 /** Group madhe "X ne group banavla" sarkhe message (`kind: "system"`). */
 function systemMessage(batch: FirebaseFirestore.WriteBatch, chat: FirebaseFirestore.DocumentReference, uid: string, name: string, text: string) {
@@ -142,7 +159,8 @@ async function resolveTarget(uid: string, data: { to?: unknown; chatId?: unknown
   }
   const to = str(data.to, "chatBadUser", 1, 128);
   if (to === uid) fail("invalid-argument", "chatBadUser");
-  const other = await loadAdmin(to);
+  // Sarvi (the AI chief of staff) has no admin doc — it is a virtual chat partner.
+  const other = to === CEO_UID ? SARVI_USER : await loadAdmin(to);
   if (!other?.active) fail("failed-precondition", "chatBadUser");
   const chatId = chatIdOf(uid, to);
   return { chatId, ref: db.collection("chats").doc(chatId), group: null, to, other };
@@ -220,6 +238,8 @@ async function post(t: Target, uid: string, me: AdminDoc, m: Outgoing) {
     messageId: msg.id,
   };
   if (!t.group) {
+    // Sarvi has no device — its trigger (sarviChat.ts) reads the message instead.
+    if (t.to === CEO_UID) return msg.id;
     await pushTo(t.to, { ...push, title: me.name, body: preview });
     return msg.id;
   }

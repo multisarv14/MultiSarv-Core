@@ -1,0 +1,36 @@
+# Claude usage probe (DEV-000178) — refreshes ceoSettings/usage without a task. Started by the Core functions
+# `ceoUsageTick` (every 15 min, only when the reading is old) and `ceoUsageRefresh` (the Refresh button).
+name: CEO usage
+run-name: "CEO usage probe"
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ceo-usage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ceo-runner/package-lock.json
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - name: Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Probe
+        working-directory: ceo-runner
+        run: |
+          npm ci --no-audit --no-fund
+          npm run usage

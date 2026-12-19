@@ -6,7 +6,7 @@ import { HttpsError, onCall, type CallableRequest, type FunctionsErrorCode } fro
 import type { SecretParam } from "firebase-functions/params";
 
 initializeApp();
-setGlobalOptions({ region: "asia-south1", maxInstances: 10 });
+setGlobalOptions({ region: "asia-south1", maxInstances: 3 });
 
 /**
  * Test mode (`core-test` codebase, `testApi`): CORE_ENV=test → sagle reads / writes `test`

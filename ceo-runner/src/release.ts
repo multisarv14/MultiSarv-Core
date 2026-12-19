@@ -7,9 +7,10 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { bucket, BUCKET } from "./firebase.ts";
-import type { Project } from "./projects.ts";
+import { bucket, BUCKET, db } from "./firebase.ts";
+import { fetchCopyFiles, isAndroidFile, requireEnvFiles, type Project } from "./projects.ts";
 import { q, run, sh, tail } from "./sh.ts";
+import { browser } from "./uat.ts";
 
 type Log = (line: string) => void;
 
@@ -39,14 +40,86 @@ async function withHosting<T>(p: Project, dir: string, fn: () => Promise<T>): Pr
   }
 }
 
+/** Preview channel name of a task (Firebase Hosting allows 50 channels per site). */
+export const channelOf = (taskId: string) => `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
+
+/** With this many `ceo-` channels, delete finished ones before a new preview, down to PRUNE_TO. */
+const PRUNE_AT = 40;
+const PRUNE_TO = 35;
+
+const siteArg = (p: Project) => (p.web?.site ? ` --site ${q(p.web.site)}` : "");
+
+async function listCeoChannels(p: Project, dir: string): Promise<{ name: string; created: number }[]> {
+  const out = await withHosting(p, dir, () => run(`firebase hosting:channel:list --project ${q(p.web!.firebaseProject)}${siteArg(p)} --json`, dir));
+  const json = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+  const list: { name?: string; createTime?: string }[] = json?.result?.channels ?? [];
+  return list.map((c) => ({ name: (c.name ?? "").split("/").pop() ?? "", created: Date.parse(c.createTime ?? "") || 0 })).filter((c) => c.name.startsWith("ceo-"));
+}
+
+/**
+ * DEV-000183: a task's preview channel may go only when its work is Live or discarded. Anything else (preview,
+ * approved, changes asked, working, failed) is kept — it may still be in UAT, Review or In Process.
+ */
+async function finishedChannels(): Promise<Set<string>> {
+  const snap = await db.collection("ceoTasks").select("status", "webPending").get();
+  const done = new Set<string>();
+  for (const d of snap.docs) {
+    const status = d.get("status");
+    if (status === "rejected" || (status === "deployed" && d.get("webPending") !== true)) done.add(channelOf(d.id));
+  }
+  return done;
+}
+
+async function deleteChannel(p: Project, dir: string, channel: string) {
+  await withHosting(p, dir, () => run(`firebase hosting:channel:delete ${q(channel)} --project ${q(p.web!.firebaseProject)}${siteArg(p)} --force`, dir));
+}
+
+/** Before a new preview: with 40+ `ceo-` channels, delete the oldest finished ones until 35 are left. Best effort. */
+async function pruneChannels(p: Project, dir: string, log: Log) {
+  try {
+    const all = await listCeoChannels(p, dir);
+    if (all.length < PRUNE_AT) return;
+    const finished = await finishedChannels();
+    const old = all.filter((c) => finished.has(c.name)).sort((a, b) => a.created - b.created);
+    let left = all.length;
+    for (const c of old) {
+      if (left <= PRUNE_TO) break;
+      await deleteChannel(p, dir, c.name);
+      left--;
+      log(`🧹 deleted old preview channel ${c.name}`);
+    }
+    if (left > PRUNE_TO) log(`⚠ ${left} preview channels left; the rest belong to tickets still in progress`);
+  } catch (e) {
+    log(`⚠ preview channel cleanup skipped: ${(e as Error).message.slice(0, 300)}`);
+  }
+}
+
+/** A task went Live or was discarded: delete its own preview channel. Best effort; a missing channel is fine. */
+export async function deletePreview(p: Project, dir: string, taskId: string, log: Log) {
+  if (!p.web) return;
+  try {
+    await deleteChannel(p, dir, channelOf(taskId));
+    log(`🧹 deleted preview channel ${channelOf(taskId)}`);
+  } catch (e) {
+    if (!/not found|404|does not exist/i.test((e as Error).message)) log(`⚠ preview channel delete failed: ${(e as Error).message.slice(0, 300)}`);
+  }
+}
+
 export async function webPreview(p: Project, dir: string, taskId: string, log: Log): Promise<string> {
   const web = p.web!;
-  const channel = `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
+  await requireEnvFiles(p, dir, log);
+  const channel = channelOf(taskId);
+  await pruneChannels(p, dir, log);
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
   // PROD_REF=HEAD: `scripts/build-hosting.sh` otherwise builds the site root from origin/main, so a preview
   // would show the OLD app at `/` and the task's change only under `/test/`. Other projects ignore the variable.
-  const out = await withHosting(p, dir, () => run(`PROD_REF=HEAD firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir));
+  const out = await withHosting(p, dir, () => run(`PROD_REF=HEAD firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir)).catch((e: Error) => {
+    if (/429|quota|too many channels|RESOURCE_EXHAUSTED/i.test(e.message)) {
+      throw new Error(`Preview quota is full: Firebase Hosting allows only 50 preview channels per site (${web.site ?? web.firebaseProject}) and none could be freed automatically. Delete old preview channels, then send the ticket again.`);
+    }
+    throw e;
+  });
   const url = out.match(new RegExp(`https://[^\\s"]+--${channel}-[^\\s"]+\\.web\\.app`))?.[0];
   if (!url) throw new Error(`Preview URL milala nahi:\n${tail(out, 1000)}`);
   return url;
@@ -55,8 +128,57 @@ export async function webPreview(p: Project, dir: string, taskId: string, log: L
 /** Web live — production hosting. */
 export async function webLive(p: Project, dir: string, log: Log) {
   const web = p.web!;
+  await requireEnvFiles(p, dir, log);
   log("🚀 hosting deploy");
   await withHosting(p, dir, () => run(`firebase deploy --only ${q(web.only ? `hosting:${web.only}` : "hosting")} --project ${q(web.firebaseProject)}`, dir));
+  // The project's own live address (liveCheck) first: the default <project>.web.app can be a different, empty site (e.g. Core is on multisarv-admin).
+  await checkLivePage(p.liveCheck?.[0] ?? `https://${web.only ?? web.firebaseProject}.web.app`, log);
+}
+
+/**
+ * DEV-000174: after a web deploy open the live URL in a browser. A blank page or a console / page error
+ * (e.g. Firebase auth/invalid-api-key) fails the step, so a broken release is never reported as live.
+ * If the browser itself cannot start, only a warning is logged (the deploy did happen); a page that was opened is always judged.
+ */
+export async function checkLivePage(url: string, log: Log) {
+  log(`🔎 live page check ${url}`);
+  let out = "";
+  try {
+    const home = await browser();
+    const script = path.join(home, "live-check.cjs");
+    fs.writeFileSync(
+      script,
+      `const { chromium } = require("playwright");
+(async () => {
+  const b = await chromium.launch();
+  const page = await b.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text().slice(0, 200)); });
+  await page.goto(process.argv[2], { waitUntil: "load", timeout: 45000 });
+  await page.waitForTimeout(4000);
+  const text = (await page.locator("body").innerText()).trim();
+  const kids = await page.evaluate(() => document.body.querySelectorAll("*:not(script):not(style):not(noscript)").length);
+  await b.close();
+  console.log("LIVE_RESULT " + JSON.stringify({ chars: text.length, kids, errors: errors.slice(0, 3) }));
+})().catch((e) => { console.error(e); process.exit(2); });
+`,
+    );
+    out = (await sh(`timeout 120 node ${q(script)} ${q(url)}`, home)).out;
+  } catch (e) {
+    log(`⚠ live page check could not run: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
+    return;
+  }
+  const line = out.split("\n").find((l) => l.startsWith("LIVE_RESULT "));
+  if (!line) {
+    log(`⚠ live page check did not finish: ${tail(out, 300)}`);
+    return;
+  }
+  const r = JSON.parse(line.slice("LIVE_RESULT ".length)) as { chars: number; kids: number; errors: string[] };
+  const blank = r.chars === 0 && r.kids <= 1;
+  if (blank || r.errors.length) {
+    throw new Error(`Live page check failed for ${url}: ${blank ? "the page is blank. " : ""}${r.errors.length ? `Console errors: ${r.errors.join(" | ")}` : ""}`.trim());
+  }
 }
 
 /**
@@ -66,6 +188,17 @@ export async function webLive(p: Project, dir: string, log: Log) {
 export async function buildApk(p: Project, dir: string, taskId: string, kind: "preview" | "release", log: Log): Promise<string> {
   const appDir = path.join(dir, p.mobile!.dir);
   const abi = kind === "preview" ? " --target-platform android-arm64" : "";
+  // Production APK: app config (.env.local) is required. The Android signing files are optional for now: if they are
+  // missing, gradle signs with the debug key (fine for testing, NOT for the Play Store) and a warning is logged.
+  if (kind === "release") {
+    await requireEnvFiles(p, dir, log, "web");
+    const signing = (p.copy ?? []).filter(isAndroidFile);
+    if (signing.length) {
+      await fetchCopyFiles({ ...p, copy: signing }, dir, log);
+      const missing = signing.filter((rel) => !fs.existsSync(path.join(dir, rel)));
+      if (missing.length) log(`⚠ signing file missing (${missing.join(", ")}): this APK is signed with the DEBUG key, so it cannot go to the Play Store. Upload it with: npm run upload-file -- ${p.id} <file>`);
+    }
+  }
   log(`📦 flutter build apk --release${abi}`);
   // GitHub runners share IPs: Maven Central / Gradle Plugin Portal sometimes answer 429 (Too Many Requests) and
   // Gradle gives up at once. Network errors get two more tries after a pause; other build errors fail right away.
@@ -104,10 +237,13 @@ export async function buildApk(p: Project, dir: string, taskId: string, kind: "p
  * (functions, and Firestore indexes, which only add and never break the live website) still runs now.
  * Every command that publishes `firestore:rules` also publishes `firestore:indexes`.
  */
-export async function deployBackend(p: Project, dir: string, files: string[], log: Log, holdRules = false): Promise<{ ran: string[]; held: string[] }> {
+export async function deployBackend(p: Project, dir: string, files: string[], log: Log, holdRules = false, from?: string, pauseBefore = 0): Promise<{ ran: string[]; held: string[] }> {
   const ran: string[] = [];
   const held: string[] = [];
-  for (const d of matchingDeploys(p, files)) {
+  const deploys = matchingDeploys(p, files);
+  if (deploys.length) await requireEnvFiles(p, dir, log);
+  let paused = false;
+  for (const d of deploys) {
     const cmd = withIndexes(d.run);
     const { now, later } = holdRules ? splitRules(cmd) : { now: cmd, later: null };
     if (later) {
@@ -115,11 +251,158 @@ export async function deployBackend(p: Project, dir: string, files: string[], lo
       held.push(later);
     }
     if (!now) continue;
-    log(`🚀 ${now}`);
-    await run(now, dir);
-    ran.push(now);
+    const cmds = await planFunctions(dir, now, from, log);
+    for (const [i, c] of cmds.entries()) {
+      // Rollback: the per-minute write quota of Cloud Run must be free again before the same deploy runs a second time.
+      if (pauseBefore && !paused) {
+        paused = true;
+        log(`⏳ waiting ${pauseBefore / 1000} s so the per-minute deploy quota is free again`);
+        await sleep(pauseBefore);
+      } else if (i > 0) {
+        log(`⏳ ${GROUP_PAUSE_MS / 1000} s pause before the next group of functions`);
+        await sleep(GROUP_PAUSE_MS);
+      }
+      log(`🚀 ${c}`);
+      await runDeploy(c, dir, log);
+      ran.push(c);
+    }
   }
   return { ran, held };
+}
+
+// ── Deploy quota (Cloud Run "WritePerMinutePerProjectRegion") ─────────
+//
+// A deploy of 100+ functions at once hits the Cloud Run write quota and many functions fail with "Failed to update
+// function"; the rollback then ran the same big deploy straight away and failed the same way. So: deploy only the
+// functions that changed, in groups of 15 with a pause, retry on a quota error, and keep the FIRST error lines.
+
+export const DEPLOY_GROUP = 15;
+export const GROUP_PAUSE_MS = 60_000;
+export const QUOTA_RETRY_MS = 90_000;
+export const QUOTA_RETRIES = 3;
+/** Pass as `pauseBefore` of `deployBackend` for an automatic rollback deploy. */
+export const ROLLBACK_PAUSE_MS = 90_000;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const QUOTA_RE = /quota|429|RESOURCE_EXHAUSTED/i;
+
+/** The failure keeps the first error lines (the real reason) and a few last lines, not only the tail. */
+function deployError(cmd: string, code: number, out: string): Error {
+  const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+  const bad = [...new Set(lines.filter((l) => /error|failed|quota|RESOURCE_EXHAUSTED|\b429\b/i.test(l)))];
+  const first = (bad.length ? bad : lines).slice(0, 12).join("\n").slice(0, 2000);
+  const last = lines.slice(-6).join("\n").slice(-700);
+  return new Error(`\`${cmd}\` fail (${code}): ${(bad[0] ?? lines[0] ?? "").slice(0, 200)}\nFirst errors:\n${first}\nLast lines:\n${last}`);
+}
+
+/** Run one deploy command. A quota / 429 / RESOURCE_EXHAUSTED failure waits 90 s and retries the same command up to 3 times. */
+async function runDeploy(cmd: string, dir: string, log: Log): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    const r = await sh(cmd, dir);
+    if (r.code === 0) return;
+    if (attempt >= QUOTA_RETRIES || !QUOTA_RE.test(r.out)) throw deployError(cmd, r.code, r.out);
+    log(`🔁 deploy quota error — waiting ${QUOTA_RETRY_MS / 1000} s, then the same deploy again (${attempt + 2}/${QUOTA_RETRIES + 1})`);
+    await sleep(QUOTA_RETRY_MS);
+  }
+}
+
+const FN_KIND = "callable|baseCallable|onSchedule|onDocument\\w*|onRequest|onCall|onObject\\w*|onMessage\\w*";
+const FN_EXPORT = new RegExp(`^export const (\\w+)\\s*=\\s*(?:${FN_KIND})\\b`, "gm");
+const FN_KIND_ONLY = new RegExp(`^(${FN_KIND})$`);
+const OTHER_CALL = /^export const \w+\s*=\s*([A-Za-z_][\w.]*)\s*[<(]/gm;
+const NOT_FUNCTIONS = new Set(["defineSecret", "defineString", "defineInt", "defineBoolean", "getAuth", "getFirestore", "getStorage"]);
+
+/** Function names exported in a source text; null = it has an export that may be a function we cannot name. */
+function functionNames(text: string): string[] | null {
+  for (const m of text.matchAll(OTHER_CALL)) {
+    if (!NOT_FUNCTIONS.has(m[1]) && !FN_KIND_ONLY.test(m[1])) return null;
+  }
+  return [...text.matchAll(FN_EXPORT)].map((m) => m[1]);
+}
+
+/**
+ * Names of the functions that changed between `from` and HEAD, or null = deploy all (shared files, package.json,
+ * index.ts, a removed function, a deleted file, or anything that cannot be worked out).
+ */
+async function changedFunctions(dir: string, sub: string, from: string): Promise<string[] | null> {
+  const diff = await sh(`git diff --name-only ${q(from)} HEAD`, dir);
+  if (diff.code !== 0) return null;
+  const fnDir = path.posix.join(sub, "functions");
+  const srcDir = `${fnDir}/src/`;
+  const show = async (ref: string, f: string) => {
+    const r = await sh(`git show ${q(`${ref}:${f}`)}`, dir);
+    return r.code === 0 ? r.out : null;
+  };
+  const names = new Set<string>();
+  for (const f of diff.out.split("\n").filter(Boolean)) {
+    if (isRulesFile(f)) continue;
+    if (f === path.posix.join(sub, "firebase.json") || f === path.posix.join(sub, ".firebaserc")) return null;
+    if (!f.startsWith(`${fnDir}/`)) continue;
+    if (!f.startsWith(srcDir)) {
+      if (/\.md$/.test(f)) continue;
+      return null; // package.json, lock file, tsconfig, scripts…
+    }
+    if (!f.endsWith(".ts") || f.endsWith(".test.ts")) continue;
+    const file = f.slice(srcDir.length);
+    if (file.includes("/") || file === "index.ts") return null;
+    const base = file.replace(/\.ts$/, "");
+    // Imported by another file → shared code, any function may use it.
+    const importer = new RegExp(`["']\\./${base}(\\.js|\\.ts)?["']`);
+    for (const other of fs.readdirSync(path.join(dir, srcDir))) {
+      if (other === file || other === "index.ts" || !other.endsWith(".ts") || other.endsWith(".test.ts")) continue;
+      if (importer.test(fs.readFileSync(path.join(dir, srcDir, other), "utf8"))) return null;
+    }
+    const [oldText, newText] = [await show(from, f), await show("HEAD", f)];
+    if (oldText === null || newText === null) return null;
+    const [oldNames, newNames] = [functionNames(oldText), functionNames(newText)];
+    if (!oldNames || !newNames || oldNames.some((n) => !newNames.includes(n))) return null;
+    newNames.forEach((n) => names.add(n));
+  }
+  return [...names];
+}
+
+/** `core:` when the functions in `<sub>/firebase.json` live in a named codebase, else "". */
+export function functionsCodebase(dir: string, sub: string): string {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, sub, "firebase.json"), "utf8")) as { functions?: unknown };
+    const list = Array.isArray(cfg.functions) ? cfg.functions : cfg.functions ? [cfg.functions] : [];
+    const c = (list as { codebase?: string }[]).find((f) => f && typeof f === "object" && f.codebase && f.codebase !== "default")?.codebase;
+    return c ? `${c}:` : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * `firebase deploy --only functions,…` → only the changed functions (`functions:a,functions:b`) plus the other parts
+ * (rules, indexes, storage) in the first command; more than 15 functions → groups of 15. Any other command, or a case
+ * that cannot be narrowed, stays as it is. Returns the commands to run in order (empty = nothing to deploy).
+ */
+async function planFunctions(dir: string, cmd: string, from: string | undefined, log: Log): Promise<string[]> {
+  const only = onlyList(cmd);
+  if (!from || !isFirebaseDeploy(cmd) || !only?.includes("functions")) return [cmd];
+  let names: string[] | null = null;
+  try {
+    names = await changedFunctions(dir, cmdDir(cmd), from);
+  } catch (e) {
+    log(`⚠ could not work out the changed functions (${(e as Error).message.slice(0, 200)}) — deploying all`);
+  }
+  if (!names) {
+    log("ℹ deploying all functions (shared files, package.json or index changed, or a function was removed)");
+    return [cmd];
+  }
+  const rest = only.filter((o) => o !== "functions");
+  if (!names.length && !rest.length) {
+    log("ℹ no function changed — functions are not deployed");
+    return [];
+  }
+  // A named codebase in firebase.json (Core: "core") must be part of the filter: `functions:core:name`. Plain `functions:name` fails with "No function matches given --only filters".
+  const prefix = functionsCodebase(dir, cmdDir(cmd));
+  const groups: string[][] = [];
+  for (let i = 0; i < names.length; i += DEPLOY_GROUP) groups.push(names.slice(i, i + DEPLOY_GROUP).map((n) => `functions:${prefix}${n}`));
+  if (!groups.length) groups.push([]);
+  if (names.length) log(`ℹ ${names.length} changed function(s) in ${groups.length} group(s): ${names.join(", ")}`);
+  return groups.map((g, i) => withOnly(cmd, i === 0 ? [...g, ...rest] : g));
 }
 
 // ── Safe deploy (DEV-000168) ─────────────────────────────────────────
@@ -306,4 +589,37 @@ export function indexCommands(p: Project, dir: string): string[] {
     out.push(`cd ${q(cmdDir(d.run))} && firebase deploy --only firestore:indexes --project ${q(project)} --non-interactive`);
   }
   return [...new Set(out)];
+}
+
+// ── Live check (deploy queue) ────────────────────────────────────────
+
+/** Addresses opened after a deploy: `liveCheck` of the project, else the live website (when the project has one). */
+export function liveUrls(p: Project): string[] {
+  if (p.liveCheck?.length) return p.liveCheck;
+  return p.web ? [`https://${p.web.site ?? p.web.firebaseProject}.web.app`] : [];
+}
+
+/**
+ * Live check after a deploy: every live address must answer 2xx with a real page (not blank). A deploy needs a moment
+ * to reach users, so each address gets 3 tries, 10 s apart. Returns the failure reason, or null when all is fine
+ * (also when the project has nothing to open: then only the deploy commands themselves vouch for the deploy).
+ */
+export async function liveCheck(p: Project, log: Log, wait = 10_000): Promise<string | null> {
+  for (const url of liveUrls(p)) {
+    let why = "";
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise((r) => setTimeout(r, wait));
+      try {
+        const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000), headers: { "cache-control": "no-cache" } });
+        const body = await res.text();
+        why = !res.ok ? `${url} answered HTTP ${res.status}` : body.trim().length < 100 ? `${url} is blank (${body.trim().length} bytes)` : "";
+      } catch (err) {
+        why = `${url} did not answer (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (!why) break;
+    }
+    log(why ? `✘ live check: ${why}` : `✔ live check: ${url}`);
+    if (why) return why;
+  }
+  return null;
 }

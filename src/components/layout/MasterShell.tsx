@@ -3,6 +3,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useCorpList } from "@/api/corporate";
+import { CoreLogo } from "@/components/BrandLogos";
 import { useCompany } from "@/context/company";
 import { canModule, isSuper, signOutAll, useAdmin, useCanTest, type AdminProfile } from "@/context/session";
 import { TestModeSwitch } from "./TestMode";
@@ -70,11 +71,7 @@ function Sidebar({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed
   return (
     <div className={cn("flex h-full flex-col gap-4 p-3", collapsed && "items-center px-2")}>
       <div className={cn("flex items-center gap-2.5 px-2 pt-1", collapsed && "px-0")}>
-        {company?.logo ? (
-          <img src={company.logo} alt="" className="size-9 rounded-lg bg-surface object-contain" />
-        ) : (
-          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-9" />
-        )}
+        <CoreLogo className="size-9" />
         {!collapsed && (
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>
@@ -122,7 +119,8 @@ function TabBar() {
   const item = MASTER_NAV.find((n) => n.tabs && allowed(me, n) && itemActive(n, pathname));
   const tabs = useMemo(() => (item?.tabs ?? []).filter((tab) => allowed(me, tab)), [item, me]);
   if (!item || tabs.length < 2) return null;
-  const current = tabs.find((tab) => (tab.match ?? [tab.to]).some((m) => under(pathname, m)));
+  // `end` tabs (Founder Hub → Dashboard) are selected on their own path only, not on every page under it.
+  const current = tabs.find((tab) => (tab.end ? pathname.replace(/\/+$/, "") === tab.to : (tab.match ?? [tab.to]).some((m) => under(pathname, m))));
   // Inner tabs: a small button group (one pill container, the selected one is filled).
   const row = (list: NavTab[]) => (
     <div className="table-scroll mt-3 max-w-full overflow-x-auto" role="tablist">

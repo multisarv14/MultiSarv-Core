@@ -51,43 +51,40 @@ export function useCompany(): CompanyProfile | null {
   return company;
 }
 
-// One shared listener for the logo, because many project marks (every ticket row) ask for it.
-let sharedLogo = "";
-const logoSubs = new Set<() => void>();
+/**
+ * One shared live listener for the company logo — many project marks on one page must not open
+ * one Firestore listener each. Starts with the first subscriber, stops with the last.
+ */
+let logo = "";
 let stopLogo: (() => void) | null = null;
-const subscribeLogo = (cb: () => void) => {
-  logoSubs.add(cb);
+const logoListeners = new Set<() => void>();
+const subscribeLogo = (l: () => void) => {
+  logoListeners.add(l);
   stopLogo ??= onSnapshot(
     ref(),
     (snap) => {
-      sharedLogo = String(snap.data()?.logo ?? "");
-      logoSubs.forEach((f) => f());
+      logo = String(snap.data()?.logo ?? "");
+      logoListeners.forEach((x) => x());
     },
     () => {},
   );
   return () => {
-    logoSubs.delete(cb);
-    if (!logoSubs.size) {
+    logoListeners.delete(l);
+    if (logoListeners.size === 0) {
       stopLogo?.();
       stopLogo = null;
     }
   };
 };
 
-/** The company logo (the one at the top of the left menu); "" until loaded or when none is set. */
-export const useCompanyLogo = () => useSyncExternalStore(subscribeLogo, () => sharedLogo);
+/** MultiSarv Core's own logo (Settings → Company); "" = none, callers fall back to favicon.svg. */
+export const useCoreLogo = () => useSyncExternalStore(subscribeLogo, () => logo);
 
-/** Company logo asel tar browser tab cha favicon tech; nasel tar Multisarv cha. */
+/** Browser tab: the Core logo (`favicon.svg`) — not the company logo (DEV-000212) — and the title. */
 export function useCompanyFavicon() {
-  const company = useCompany();
   useEffect(() => {
-    const links = document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]');
-    links.forEach((l) => {
-      l.dataset.default ??= l.href;
-      l.href = company?.logo || l.dataset.default;
-    });
     document.title = "MultiSarv Core";
-  }, [company?.logo]);
+  }, []);
 }
 
 /** Fakt super admin (core rules). */

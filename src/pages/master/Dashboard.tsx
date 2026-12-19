@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Lock } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ArrowRight, Lock, Plug } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { cachedQueues, fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { rise } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/data";
 import { Badge, Card, Skeleton, type Tone } from "@/components/ui/primitives";
-import { PRIORITY_RANK, useTickets, type Ticket as TicketRow, type TicketKind } from "@/api/tickets";
+import { PRIORITY_RANK, pickOfTab, useTickets, type Ticket as TicketRow, type TicketKind } from "@/api/tickets";
 import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
 import { useCompany } from "@/context/company";
@@ -16,6 +16,7 @@ import { canModule, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects
 import { t, type MsgKey } from "@/i18n";
 
 import { WhatNeedsMe } from "./HomeToday";
+import { DEFAULT_VIEW, saveView } from "./tickets/view";
 
 export function NoProjects() {
   return (
@@ -30,7 +31,10 @@ export function NoProjects() {
 }
 
 /** Ek project chi oli — connection ani pending queues. */
-function ProjectRow({ project, index }: { project: ProjectDef; index: number }) {
+/** Same rule as the Projects page: no Firebase connection = "Not connected" (not an access problem). */
+const isNotConnected = (p: ProjectDef) => !p.builtIn && !p.firebase;
+
+function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index: number; canConnect: boolean }) {
   const auth = useProjectAuth(project);
   const isAdmin = auth.status === "admin";
   const menus = isAdmin ? auth.menus : [];
@@ -45,6 +49,34 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
     initialDataUpdatedAt: 0,
   });
   const queues = projectQueueItems(project, data);
+
+  // No Firebase connection yet: one clear "Not connected · Connect" state instead of a row of dashes.
+  if (isNotConnected(project)) {
+    return (
+      <li className="animate-rise" style={{ ["--accent" as string]: project.accent, ...rise(index + 4) }}>
+        <div className="group flex items-center gap-4 rounded-xl px-3 py-3 transition hover:bg-surface-2/60">
+          <Link to={`${projectBase(project)}`} className="flex min-w-0 flex-1 items-center gap-3">
+            <ProjectMark project={project} />
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold group-hover:text-accent">{project.name}</span>
+              <span className="block truncate text-[11px] text-muted" title={project.tagline}>
+                {project.tagline}
+              </span>
+            </span>
+          </Link>
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <Badge tone="amber">{t("projects.notConnected")}</Badge>
+            {canConnect && (
+              <Link to="/projects" className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium transition hover:border-accent/40 hover:text-accent">
+                <Plug className="size-3.5" />
+                {t("projects.connect.cta")}
+              </Link>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+  }
 
   return (
     <li className="animate-rise" style={{ ["--accent" as string]: project.accent, ...rise(index + 4) }}>
@@ -84,9 +116,6 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
             <Badge>{t("home.checking")}</Badge>
           ) : auth.status === "error" ? (
             <Badge tone="amber">{t("access.home.offline")}</Badge>
-          ) : !project.builtIn && !project.firebase ? (
-            // Same rule as the Projects page — a project with no Firebase connection is "Not connected", not an access problem.
-            <Badge tone="amber">{t("projects.notConnected")}</Badge>
           ) : (
             <Badge tone="red">{t("home.noAdmin")}</Badge>
           )}
@@ -97,31 +126,108 @@ function ProjectRow({ project, index }: { project: ProjectDef; index: number }) 
   );
 }
 
+type Counts = Record<Exclude<TicketRow["status"], "closed">, number>;
+const NO_COUNTS: Counts = { open: 0, inProcess: 0, uat: 0, readyForApproval: 0, approved: 0, live: 0, hold: 0 };
+
 /** Tickets of one kind — only if the module is visible (otherwise no query). Newest first. */
 function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid: string) {
   const { data } = useTickets(kind, scoped, enabled);
   if (!enabled) return null;
-  if (!data) return { loading: true as const, uat: [] as TicketRow[], mine: [] as TicketRow[] };
+  if (!data) return { loading: true as const, uat: [] as TicketRow[], mine: [] as TicketRow[], counts: NO_COUNTS };
   const newest = (a: TicketRow, b: TicketRow) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0);
   const live = data.filter((x) => x.status !== "closed");
+  const counts = { ...NO_COUNTS };
+  for (const x of live) counts[x.status as keyof Counts]++;
   return {
     loading: false as const,
-    uat: live.filter((x) => x.status === "uat").sort(newest),
+    // Tickets waiting for the owner: UAT - Testing and Ready for Approval.
+    uat: live.filter((x) => x.status === "uat" || x.status === "readyForApproval").sort(newest),
     mine: live.filter((x) => x.assignedTo?.uid === uid),
+    counts,
   };
+}
+
+const CARDS: { status: keyof Counts; tone: string }[] = [
+  { status: "open", tone: "text-blue-600 dark:text-blue-400" },
+  { status: "inProcess", tone: "text-amber-600 dark:text-amber-400" },
+  { status: "uat", tone: "text-cyan-600 dark:text-cyan-400" },
+  { status: "readyForApproval", tone: "text-accent" },
+  { status: "hold", tone: "text-violet-600 dark:text-violet-400" },
+];
+
+/** Big counts of Dev tickets by status. A click opens the Dev Tickets list filtered to that status (same saved view the list uses). */
+function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean }) {
+  const navigate = useNavigate();
+  const open = (status: keyof Counts) => {
+    // The list has Working / Needs me / Live / More buttons now; a card opens the button that holds its status.
+    saveView("dev", { ...DEFAULT_VIEW, status: pickOfTab(status) });
+    navigate("/dev-tickets");
+  };
+  return (
+    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Dev ticket summary">
+      {CARDS.map((c, i) => (
+        <button
+          key={c.status}
+          type="button"
+          onClick={() => open(c.status)}
+          style={rise(i)}
+          className="animate-rise rounded-xl border border-border bg-surface/60 px-4 py-3 text-left transition hover:border-accent/40 hover:bg-surface-2/60"
+        >
+          <span className="block text-xs font-medium text-muted">{t(STATUS_KEY[c.status])}</span>
+          {loading ? <Skeleton className="mt-1 h-8 w-12" /> : <span className={`mt-0.5 block text-3xl font-semibold tabular ${c.tone}`}>{counts[c.status]}</span>}
+        </button>
+      ))}
+    </section>
+  );
 }
 
 const STATUS_KEY: Record<TicketRow["status"], MsgKey> = {
   open: "tickets.status.open",
   inProcess: "tickets.status.inProcess",
   uat: "tickets.status.uat",
+  readyForApproval: "tickets.status.readyForApproval",
+  approved: "tickets.status.approved",
+  live: "tickets.status.live",
   closed: "tickets.status.closed",
   hold: "tickets.status.hold",
 };
-const STATUS_TONE: Record<TicketRow["status"], Tone> = { open: "blue", inProcess: "amber", uat: "cyan", closed: "green", hold: "violet" };
+const STATUS_TONE: Record<TicketRow["status"], Tone> = {
+  open: "blue",
+  inProcess: "amber",
+  uat: "cyan",
+  readyForApproval: "accent",
+  approved: "blue",
+  live: "green",
+  closed: "neutral",
+  hold: "violet",
+};
+
+/** One group of "my open tickets" (hidden when empty). */
+function MineGroup({ title, list }: { title: string; list: TicketRow[] }) {
+  if (!list.length) return null;
+  return (
+    <div className="border-b border-border last:border-b-0">
+      <p className="bg-surface-2/50 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+        {title} · {list.length}
+      </p>
+      <ul className="divide-y divide-border">
+        {list.slice(0, 5).map((x) => (
+          <li key={x.id}>
+            <Link to={`/${x.kind === "dev" ? "dev" : "client"}-tickets/${x.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm transition hover:bg-surface-2/60">
+              <span className="w-14 shrink-0 font-mono text-xs text-muted">#{x.number}</span>
+              <span className="min-w-0 flex-1 truncate font-medium">{x.title}</span>
+              <Badge tone={STATUS_TONE[x.status]}>{t(STATUS_KEY[x.status])}</Badge>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {list.length > 5 && <p className="px-4 pb-2 text-xs text-muted">+{list.length - 5} more</p>}
+    </div>
+  );
+}
 
 /**
- * Home — "What needs me today" first (Sarvi errors, pending deploys, UAT tickets, sync errors),
+ * Home — summary cards, Sarvi status, "What needs me today" first (Sarvi errors, pending deploys, UAT tickets, sync errors),
  * then my open tickets and the projects list. Each row only shows if the user can see that area.
  */
 export function Dashboard() {
@@ -147,6 +253,8 @@ export function Dashboard() {
     <>
       <PageHeader title={t("master.nav.home")} description={`${t("master.dash.role", { role })} · ${company?.name || t("home.title")}`} />
 
+      {dev && <SummaryCards counts={dev.counts} loading={dev.loading} />}
+
       <WhatNeedsMe isSuper={sup} canRegistry={canModule(me, "projectRegistry", "view")} uat={uat} uatLoading={!!(client?.loading || dev?.loading)} />
 
       {(client || dev) && (
@@ -162,17 +270,10 @@ export function Dashboard() {
             ) : mine.length === 0 ? (
               <p className="px-4 py-4 text-sm text-muted">{t("master.dash.myWorkEmpty")}</p>
             ) : (
-              <ul className="divide-y divide-border">
-                {mine.slice(0, 6).map((x) => (
-                  <li key={x.id}>
-                    <Link to={`/${x.kind === "dev" ? "dev" : "client"}-tickets/${x.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm transition hover:bg-surface-2/60">
-                      <span className="w-14 shrink-0 font-mono text-xs text-muted">#{x.number}</span>
-                      <span className="min-w-0 flex-1 truncate font-medium">{x.title}</span>
-                      <Badge tone={STATUS_TONE[x.status]}>{t(STATUS_KEY[x.status])}</Badge>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <MineGroup title="Waiting for your testing" list={mine.filter((x) => x.status === "uat" || x.status === "readyForApproval")} />
+                <MineGroup title="Other open tickets" list={mine.filter((x) => x.status !== "uat" && x.status !== "readyForApproval")} />
+              </>
             )}
           </div>
         </section>
@@ -189,8 +290,8 @@ export function Dashboard() {
           <NoProjects />
         ) : (
           <ul className="overflow-hidden rounded-xl border border-border bg-surface/60 p-1">
-            {projects.map((p, i) => (
-              <ProjectRow key={p.id} project={p} index={i} />
+            {[...projects].sort((a, b) => Number(isNotConnected(a)) - Number(isNotConnected(b))).map((p, i) => (
+              <ProjectRow key={p.id} project={p} index={i} canConnect={sup} />
             ))}
           </ul>
         )}

@@ -2,6 +2,7 @@ import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 
 import { PROVIDER_LABEL, shortDate, useRegHistory, useRegProjects, type Activity } from "@/api/registry";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Input, Select } from "@/components/ui/primitives";
@@ -42,7 +43,7 @@ export function RegistryHistory() {
         </span>
       ),
     },
-    { key: "project", header: "Project", hideSm: true, cell: (a) => <span className="text-xs">{a.projectId ? (names.get(a.projectId) ?? a.projectId) : "—"}</span> },
+    { key: "project", header: "Project", hideSm: true, cell: (a) => <span className="inline-flex items-center gap-1.5 text-xs">{a.projectId ? <><ProjectLogo projectId={a.projectId} name={names.get(a.projectId)} size="xs" />{names.get(a.projectId) ?? a.projectId}</> : "—"}</span> },
     { key: "actor", header: "By", hideMd: true, cell: (a) => <span className="text-xs">{a.actor}</span> },
     { key: "source", header: "Source", hideMd: true, cell: (a) => <span className="text-xs text-muted">{a.source === "system" ? "System" : (PROVIDER_LABEL[a.provider ?? ""] ?? "Provider")}</span> },
   ];

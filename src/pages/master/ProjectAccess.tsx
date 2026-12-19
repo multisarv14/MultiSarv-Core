@@ -1,4 +1,4 @@
-import { Check, Crown, Layers, RotateCcw } from "lucide-react";
+import { Check, Crown, KeyRound, Layers, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -8,7 +8,7 @@ import { type AdminProfile } from "@/context/session";
 import { t } from "@/i18n";
 import { callCore, errorMessage } from "@/lib/firebase";
 
-import { shownName, useAdmins } from "./admins";
+import { AccessMatrix, shownName, useAdmins, type Access } from "./admins";
 
 interface Option {
   id: string;
@@ -16,6 +16,13 @@ interface Option {
 }
 
 const key = (ids: string[]) => [...ids].sort().join("|");
+const menuKey = (a: Access) =>
+  JSON.stringify(
+    Object.keys(a)
+      .filter((id) => a[id]?.length)
+      .sort()
+      .map((id) => [id, [...a[id]].sort()]),
+  );
 
 /** What a user can reach today when Project Access was never saved for them (server `legacyProjectIds`). */
 function currentIds(a: AdminProfile, options: Option[]): string[] {
@@ -34,6 +41,7 @@ export function ProjectAccess() {
   const [options, setOptions] = useState<Option[] | null>(null);
   const [uid, setUid] = useState("");
   const [draft, setDraft] = useState<string[]>([]);
+  const [menus, setMenus] = useState<Access>({});
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -57,7 +65,17 @@ export function ProjectAccess() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.uid, savedKey]);
 
-  const dirty = !!selected && (key(draft) !== savedKey || selected.projectAccess === null);
+  // Menus per project (moved here from Module Access): admins only; super admins and Master see every menu.
+  const menusEditable = selected?.role === "admin";
+  const savedMenusKey = selected ? menuKey(selected.projects) : "";
+  useEffect(() => {
+    setMenus(selected ? structuredClone(selected.projects) : {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.uid, savedMenusKey]);
+
+  const projectsDirty = !!selected && (key(draft) !== savedKey || selected.projectAccess === null);
+  const menusDirty = !!selected && menusEditable && menuKey(menus) !== savedMenusKey;
+  const dirty = projectsDirty || menusDirty;
 
   const toggle = (id: string) => setDraft((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
 
@@ -65,7 +83,8 @@ export function ProjectAccess() {
     if (!selected) return;
     setSaving(true);
     try {
-      await callCore("setProjectAccess", { uid: selected.uid, projects: draft });
+      if (projectsDirty) await callCore("setProjectAccess", { uid: selected.uid, projects: draft });
+      if (menusDirty) await callCore("updateAdmin", { uid: selected.uid, projects: menus });
       toast.success(t("master.projectAccess.saved", { name: shownName(selected) }));
     } catch (err) {
       toast.error(errorMessage(err));
@@ -81,7 +100,7 @@ export function ProjectAccess() {
       {!admins || !options ? (
         <Skeleton className="h-80 rounded-2xl" />
       ) : (
-        <div className="max-w-2xl space-y-5">
+        <div className="max-w-3xl space-y-5">
           <div>
             <Label>{t("master.projectAccess.user")}</Label>
             <Select value={uid} onChange={(e) => setUid(e.target.value)} aria-label={t("master.projectAccess.user")}>
@@ -140,9 +159,24 @@ export function ProjectAccess() {
 
               {draft.length === 0 && <p className="mt-3 text-xs text-muted">{t("master.projectAccess.none")}</p>}
 
+              {menusEditable && (
+                <>
+                  <div className="mt-6 mb-2 flex items-baseline justify-between gap-3">
+                    <span className="flex items-center gap-1.5 text-xs font-medium">
+                      <KeyRound className="size-3.5" /> {t("access.editor.access")}
+                    </span>
+                    <span className="text-[11px] text-muted">{t("access.editor.accessHint")}</span>
+                  </div>
+                  <AccessMatrix value={menus} onChange={setMenus} />
+                </>
+              )}
+
               <div className="mt-5 flex items-center justify-end gap-2">
                 {dirty && <span className="mr-auto text-xs text-amber-600 dark:text-amber-400">{t("master.access.unsaved")}</span>}
-                <Button icon={<RotateCcw className="size-3.5" />} disabled={!dirty || saving} onClick={() => setDraft(saved)}>
+                <Button icon={<RotateCcw className="size-3.5" />} disabled={!dirty || saving} onClick={() => {
+                    setDraft(saved);
+                    setMenus(structuredClone(selected.projects));
+                  }}>
                   {t("master.access.reset")}
                 </Button>
                 <Button variant="primary" icon={<Check className="size-4" />} loading={saving} disabled={!dirty} onClick={save}>

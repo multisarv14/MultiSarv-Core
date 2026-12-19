@@ -26,7 +26,7 @@ import { Badge, Button, Card, EmptyState, Input, Segmented, Select, Skeleton, Te
 import { useProjects } from "@/context/projects";
 import { downloadCsv } from "@/lib/utils";
 
-import { Field, ProjectSelect, useProjectName } from "./shared";
+import { Field, ProjectLabel, ProjectSelect, useProjectName } from "./shared";
 
 type Tab = "overview" | "ledger" | "accounts";
 
@@ -91,7 +91,6 @@ function Overview({ toolbar }: { toolbar: HTMLElement | null }) {
   const s = useSummary(from || undefined, to || undefined);
   const accounts = useAccounts();
   const projects = useProjects();
-  const projectName = useProjectName();
   const d = s.data;
 
   const totals = useMemo(() => {
@@ -158,7 +157,9 @@ function Overview({ toolbar }: { toolbar: HTMLElement | null }) {
                 <tbody className="divide-y divide-border">
                   {projectRows.map((p) => (
                     <tr key={p.id || "general"}>
-                      <td className="px-4 py-2 font-medium whitespace-nowrap">{projectName(p.id)}</td>
+                      <td className="px-4 py-2 font-medium whitespace-nowrap">
+                        <ProjectLabel id={p.id} />
+                      </td>
                       <td className="px-4 py-2 text-right whitespace-nowrap tabular">{inr(p.income)}</td>
                       <td className="px-4 py-2 text-right whitespace-nowrap tabular">{inr(p.expense)}</td>
                       <td className={`px-4 py-2 text-right font-medium whitespace-nowrap tabular ${p.income - p.expense < 0 ? "text-rose-600 dark:text-rose-400" : ""}`}>{inr(p.income - p.expense)}</td>

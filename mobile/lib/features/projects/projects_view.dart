@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -91,24 +90,15 @@ class ProjectMark extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    if (project.id == multisarvCore.id) ensureCompanyLogo();
-    return ClipOval(
-      child: SizedBox.square(dimension: size, child: project.id == multisarvCore.id ? _coreLogo() : _body()),
-    );
-  }
-
-  /// MultiSarv Core is not a document in `projects`: its logo is the company logo (top of the web left menu), the app icon until it loads.
-  Widget _coreLogo() => ValueListenableBuilder<Uint8List?>(
-    valueListenable: companyLogo,
-    builder: (_, bytes, _) => bytes != null
-        ? Image.memory(bytes, fit: BoxFit.contain, errorBuilder: (_, _, _) => _appIcon())
-        : _appIcon(),
+  Widget build(BuildContext context) => project.id == 'multisarv'
+      // DEV-000212: MultiSarv Core always shows the 4-colour ring, not the company logo.
+      ? Logo(size: size)
+      : ClipOval(
+    child: SizedBox.square(
+      dimension: size,
+      child: project.logo != null ? Image.memory(project.logo!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter()) : _letter(),
+    ),
   );
-
-  Widget _appIcon() => Image.asset('assets/icon/icon.png', fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter());
-
-  Widget _body() => project.logo != null ? Image.memory(project.logo!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter()) : _letter();
 
   Widget _letter() => DecoratedBox(
     decoration: BoxDecoration(
@@ -120,6 +110,21 @@ class ProjectMark extends StatelessWidget {
         style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .42),
       ),
     ),
+  );
+}
+
+/// THE project logo on mobile, by project id — live from [ProjectRepository.directory], so a logo changed in Projects
+/// shows everywhere (Sarvi, Home, Tickets …). MultiSarv Core uses its company logo; no logo = letter on the accent.
+class ProjectLogo extends StatelessWidget {
+  const ProjectLogo({super.key, required this.projectId, this.name, this.size = 24});
+  final String projectId;
+  final String? name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Map<String, Project>>(
+    valueListenable: locator<ProjectRepository>().directory,
+    builder: (_, dir, _) => ProjectMark(project: dir[projectId] ?? Project(id: projectId, name: name ?? projectId), size: size),
   );
 }
 

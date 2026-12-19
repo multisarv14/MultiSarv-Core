@@ -808,7 +808,7 @@ export const regHistory = callable<{ projectId?: string; type?: string; provider
 // ── GitHub webhook ───────────────────────────────────────────────────
 
 /** Signature + delivery ID (create → duplicate / replay nakar). Kaam trigger madhe. */
-export const regGithubWebhook = onRequest({ region: "asia-south1", invoker: "public", maxInstances: 5 }, async (req, res) => {
+export const regGithubWebhook = onRequest({ region: "asia-south1", invoker: "public", maxInstances: 3 }, async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).send("POST only");
     return;

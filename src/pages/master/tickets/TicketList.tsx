@@ -2,12 +2,12 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PRIORITIES, TICKET_STATUSES, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
-import { Button, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
+import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
-import { isMaster, useAdmin } from "@/context/session";
+import { isMaster, isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { date, dateTime } from "@/lib/format";
 
@@ -18,16 +18,18 @@ import {
   PersonCell,
   PriorityBadge,
   ProjectName,
-  statusLabel,
+  pickLabel,
   StatusBadge,
   StatusMenu,
   TicketFormModal,
   useTicketPerms,
 } from "./shared";
 import { SORT_KEYS, SORT_LABEL, type SortKey } from "./sort";
-import { applyView, loadView, saveView, type TicketView } from "./view";
+import { MakeLiveBar } from "./MakeLiveBar";
+import { PickTabs } from "./PickTabs";
+import { UsageLine } from "@/components/UsageLine";
+import { applyView, loadView, pickCounts, saveView, type TicketView } from "./view";
 
-type StatusFilter = TicketView["status"];
 const PAGE = 25;
 
 /** Client Tickets / Dev Tickets — list, search, visible filters and actions. */
@@ -52,14 +54,11 @@ function TicketList({ kind }: { kind: TicketKind }) {
     setShown(PAGE);
   };
 
-  const counts = useMemo(() => {
-    const c: Record<StatusFilter, number> = { all: 0, open: 0, inProcess: 0, uat: 0, closed: 0, hold: 0 };
-    (data ?? []).forEach((tk) => {
-      c.all++;
-      c[tk.status]++;
-    });
-    return c;
-  }, [data]);
+  // Tab counts follow the chosen project (the same rule as the Sarvi page), so a number is what the tab lists for it.
+  const counts = useMemo(() => pickCounts(data ?? [], view.project), [data, view.project]);
+  // Not chosen yet = the first button that has tickets; the owner's own choice stays.
+  const pick = view.status || firstPick((p) => counts[p]);
+  const otherPicks = TICKET_PICKS.filter((p) => p !== pick && counts[p] > 0);
 
   const projects = useMemo(() => [...new Set((data ?? []).map((tk) => tk.projectId))], [data]);
   const assignees = useMemo(() => {
@@ -70,6 +69,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
 
   const rows = useMemo(() => applyView(data ?? [], view, me.uid, q), [data, view, me.uid, q]);
   const visible = rows.slice(0, shown);
+  const filtered = !!view.project || !!view.assignee || view.priority !== "all" || view.who !== "all" || !!q;
 
   const columns: Column<Ticket>[] = [
     {
@@ -97,12 +97,13 @@ function TicketList({ kind }: { kind: TicketKind }) {
               </>
             ) : null}
           </span>
+          <MakeLiveBar ticket={tk} className="mt-1" />
         </div>
       ),
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} /> },
+      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} /> },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -157,14 +158,9 @@ function TicketList({ kind }: { kind: TicketKind }) {
       />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Segmented
-          value={view.status}
-          onChange={(v) => change({ status: v })}
-          options={[
-            ...TICKET_STATUSES.map((s) => ({ value: s, label: statusLabel(s), count: counts[s] })),
-            { value: "all", label: t("word.all"), count: counts.all },
-          ]}
-        />
+        <div className="w-full">
+          <PickTabs value={pick} counts={counts} onChange={(p) => change({ status: p })} />
+        </div>
       </div>
 
       {/* Search stays visible; every filter lives in the Filter panel. The last choice is saved. */}
@@ -251,9 +247,10 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
+              <MakeLiveBar ticket={tk} />
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
                 <PriorityBadge priority={tk.priority} />
                 <PersonCell person={tk.assignedTo} />
@@ -263,14 +260,24 @@ function TicketList({ kind }: { kind: TicketKind }) {
           )}
           empty={
             <EmptyState
-              title={data?.length ? t("tickets.noMatch") : t("tickets.empty")}
+              title={data?.length ? (!filtered && otherPicks.length ? t("tickets.nothingHere") : t("tickets.noMatch")) : t("tickets.empty")}
               description={!data?.length && perms.raise ? t("tickets.emptyHint") : undefined}
               action={
-                !data?.length &&
-                perms.raise && (
+                !data?.length && perms.raise ? (
                   <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setRaising(true)}>
                     {t("tickets.raise")}
                   </Button>
+                ) : (
+                  !filtered &&
+                  otherPicks.length > 0 && (
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      {otherPicks.map((p) => (
+                        <button key={p} type="button" onClick={() => change({ status: p })} className="rounded-md bg-accent/10 px-2 py-0.5 text-xs font-semibold text-accent hover:bg-accent/20">
+                          {t("ceo.f.inTab", { n: counts[p], tab: pickLabel(p) })}
+                        </button>
+                      ))}
+                    </div>
+                  )
                 )
               }
             />
@@ -285,6 +292,9 @@ function TicketList({ kind }: { kind: TicketKind }) {
           </Button>
         </div>
       )}
+
+      {/* Claude usage: one small line at the very bottom (Sarvi account, so only for Master / super admins). */}
+      {isSuper(me) && <UsageLine className="mt-4 border-t border-border pt-2" />}
 
       <TicketFormModal kind={kind} open={raising} onClose={() => setRaising(false)} onRaised={(id) => navigate(`${base}/${id}`)} />
       <TicketFormModal kind={kind} ticket={editing} open={!!editing} onClose={() => setEditing(null)} />

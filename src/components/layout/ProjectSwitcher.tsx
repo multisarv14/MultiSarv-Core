@@ -3,53 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { projectBase, templateOf, type ProjectDef } from "@/config/projects";
-import { useCompanyLogo } from "@/context/company";
 import { useAdmin, useVisibleProjects } from "@/context/session";
 import { t } from "@/i18n";
-import { cn } from "@/lib/utils";
+import { ProjectMark } from "@/components/ProjectMark";
 
-export function ProjectMark({ project, size = "md" }: { project: ProjectDef; size?: "sm" | "md" | "lg" | "xl" }) {
-  const companyLogo = useCompanyLogo();
-  // Multisarv (master panel) — the same logo as the top of the left menu (company logo, else the app icon).
-  if (project.id === "multisarv") {
-    return (
-      <img
-        src={companyLogo || `${import.meta.env.BASE_URL}favicon.svg`}
-        alt=""
-        className={cn("shrink-0 rounded-lg bg-surface object-contain shadow-sm", size === "sm" && "size-6", size === "md" && "size-8", size === "lg" && "size-11", size === "xl" && "size-20 rounded-2xl")}
-      />
-    );
-  }
-  if (project.logo) {
-    return (
-      <img
-        src={project.logo}
-        alt=""
-        className={cn(
-          "shrink-0 rounded-lg bg-white object-contain shadow-sm ring-1 ring-border",
-          size === "sm" && "size-6",
-          size === "md" && "size-8",
-          size === "lg" && "size-11",
-          size === "xl" && "size-20 rounded-2xl p-1",
-        )}
-      />
-    );
-  }
-  return (
-    <span
-      className={cn(
-        "flex shrink-0 items-center justify-center rounded-lg font-bold text-white shadow-sm",
-        size === "sm" && "size-6 text-[10px]",
-        size === "md" && "size-8 text-xs",
-        size === "lg" && "size-11 text-base",
-        size === "xl" && "size-20 rounded-2xl text-2xl",
-      )}
-      style={{ background: `linear-gradient(135deg, ${project.accent}, color-mix(in oklab, ${project.accent} 55%, #06b6d4))` }}
-    >
-      {project.name.slice(0, 2).toUpperCase()}
-    </span>
-  );
-}
+/** The shared logo lives in components/ProjectMark.tsx; re-exported so existing imports keep working. */
+export { ProjectMark };
 
 /** Master dropdown — ekach page var rahun dusra project. */
 export function ProjectSwitcher({ current }: { current: ProjectDef }) {

@@ -19,6 +19,9 @@ final navigatorKey = GlobalKey<NavigatorState>();
 /// Home tab — see the tab* indexes below (a push tap changes it).
 final homeTab = ValueNotifier<int>(0);
 
+/// Home summary card tap: the Dev tickets list shows only this status (`TicketStatus.name`), then clears it. null = nothing asked.
+final devStatusRequest = ValueNotifier<String?>(null);
+
 /// Bottom-bar tab indexes (same names / order as the web menu: Home, Sarvi, Projects, Tickets, then Chats).
 /// The Sarvi button sits between Home and Projects and is not a tab. Account opens from the avatar.
 const tabHome = 0, tabChats = 1, tabTickets = 2, tabProjects = 3;
@@ -29,7 +32,7 @@ void setupLocator() {
     ..registerLazySingleton(ChatRepository.new)
     ..registerLazySingleton(TicketRepository.new)
     ..registerLazySingleton(InboxRepository.new)
-    ..registerLazySingleton(ProjectRepository.new)
+    ..registerLazySingleton(ProjectRepository.new, dispose: (r) => r.stop())
     ..registerLazySingleton(CorporateRepository.new)
     ..registerLazySingleton(DriveRepository.new)
     ..registerLazySingleton(PushService.new)

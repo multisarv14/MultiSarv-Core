@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { shortDate, useIntegrations, useRegProjects, useRegResources, type DataStatus, type ProjectRow, type Resource, type ResourceType } from "@/api/registry";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, Card, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
@@ -393,7 +394,14 @@ function GridView({ tab, grid, projects, loading, syncStatus }: { tab: Tab; grid
     if (r.nodes?.[c.key]) return r.nodes[c.key];
     if (v == null || v === "") return r.missing.includes(c.key) ? <span className="text-xs font-medium text-rose-600 dark:text-rose-400">Missing</span> : <span className="text-muted">—</span>;
     if (c.kind === "date") return <span title={shortDate(String(v))} className="text-xs whitespace-nowrap">{ago(String(v))}</span>;
-    if (c.key === "project" && !overview) return r.projectId ? <span className="font-medium">{v}</span> : <Badge tone={r.mapping === "ignored" ? "neutral" : "amber"}>{r.mapping === "ignored" ? "Ignored" : "Unmapped"}</Badge>;
+    if (c.key === "project" && overview && r.projectId)
+      return (
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <ProjectLogo projectId={r.projectId} name={String(v)} size="xs" />
+          {v}
+        </span>
+      );
+    if (c.key === "project" && !overview) return r.projectId ? <span className="inline-flex items-center gap-1.5 font-medium"><ProjectLogo projectId={r.projectId} name={String(v)} size="xs" />{v}</span> : <Badge tone={r.mapping === "ignored" ? "neutral" : "amber"}>{r.mapping === "ignored" ? "Ignored" : "Unmapped"}</Badge>;
     if (overview && (c.key === "unmapped" || c.key === "naming")) return Number(v) > 0 ? <Badge tone="amber">{v}</Badge> : <span className="text-muted">0</span>;
     if (overview && c.key === "missingTxt") return <Badge tone="red">{v}</Badge>;
     return <span className={cn("text-xs sm:text-sm", c.kind === "num" && "tabular-nums")}>{v}</span>;

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useRegProjects, type ProjectRow } from "@/api/registry";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Input, Select } from "@/components/ui/primitives";
@@ -37,6 +38,7 @@ export function RegistryProjects() {
       cell: (p) => (
         <div className="min-w-40">
           <p className="flex items-center gap-1.5 font-medium">
+            <ProjectLogo projectId={p.id} name={p.name} size="sm" />
             {p.name}
             {p.warnings.length > 0 && (
               <span title={p.warnings.join("\n")} className="text-amber-500">
@@ -116,7 +118,10 @@ export function RegistryProjects() {
         card={(p) => (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <p className="font-medium">{p.name}</p>
+              <p className="flex items-center gap-1.5 font-medium">
+                <ProjectLogo projectId={p.id} name={p.name} size="sm" />
+                {p.name}
+              </p>
               <DataBadge status={p.syncStatus ?? "notAvailable"} at={p.lastSync} compact />
             </div>
             <div className="flex items-center gap-3 text-xs text-muted">

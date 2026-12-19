@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowLeft, ExternalLink } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { dayDate, shortDate, TYPE_LABEL, useRegProject, type Resource, type ResourceType } from "@/api/registry";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { ErrorState } from "@/components/ui/data";
 import { Badge, Card, CardHeader, EmptyState, KV, Skeleton } from "@/components/ui/primitives";
 
@@ -50,9 +51,12 @@ export function RegistryProject() {
         <ArrowLeft className="size-3.5" /> All projects
       </Link>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>
-          <p className="mt-1 text-sm text-muted">{p.tagline || p.id}</p>
+        <div className="flex items-center gap-3">
+          <ProjectLogo projectId={p.id} name={p.name} size="lg" />
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>
+            <p className="mt-1 text-sm text-muted">{p.tagline || p.id}</p>
+          </div>
         </div>
         <div className="flex items-center gap-3">
           <Platforms p={p.platforms} />

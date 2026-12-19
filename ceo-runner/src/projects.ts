@@ -39,8 +39,16 @@ export interface ProjectConfig {
    * Firebase Hosting — preview channel ani "Web live". `public` dila ani repo madhe `firebase.json`
    * nasel tar runner SPA cha tatpurta `firebase.json` banavto (commit hot nahi).
    */
-  web?: { firebaseProject: string; only?: string; public?: string };
+  web?: {
+    firebaseProject: string;
+    only?: string;
+    public?: string;
+    /** Hosting site id when it is not the project's default site — used to list / delete preview channels. */
+    site?: string;
+  };
   mobile?: { dir: string };
+  /** Addresses opened after every queue deploy (must answer 2xx, not blank). Not set = the live website, if any. */
+  liveCheck?: string[];
   /** Approve nantar: badallelya files paiki konti `when` ne survat hote tar `run`. */
   deploy?: { when: string; run: string }[];
 }
@@ -103,6 +111,33 @@ export async function fetchCopyFiles(p: Project, dir: string, log: (l: string) =
     fs.writeFileSync(path.join(dir, rel), Buffer.from(res.data.payload.data, "base64"), { mode: 0o600 });
   }
 }
+
+/**
+ * DEV-000174: preview / Web live / backend deploy nehmi ya function ne survat karto. `copy` madhli kuthli file
+ * (.env.local, keystore) worktree madhe nasel tar deploy thambto — nahitar app config shivay live jato (blank page).
+ * Adhi Secret Manager madhun parat ghenyacha prayatna (secret nantar takla asel).
+ */
+export async function requireEnvFiles(p: Project, dir: string, log: (l: string) => void, scope: ReleaseScope = "web") {
+  const files = filesFor(p, scope);
+  if (!files.length) return;
+  await fetchCopyFiles({ ...p, copy: files }, dir, log);
+  const missing = files.filter((rel) => !fs.existsSync(path.join(dir, rel)));
+  if (!missing.length) return;
+  throw new Error(
+    `Deploy stopped: required file${missing.length > 1 ? "s" : ""} missing for ${p.name}: ${missing.join(", ")}. ` +
+      `Without ${missing.length > 1 ? "them" : "it"} the app would go live with no config (blank page). ` +
+      `Add ${missing.length > 1 ? "each" : "it"} to Secret Manager: ${missing.map((m) => `npm run upload-file -- ${p.id} ${m}`).join(" ; ")} (secret ${missing.map((m) => fileSecret(p.id, m)).join(", ")}), then try again.`,
+  );
+}
+
+/** What is being released: web live / preview / backend deploy ("web") or a production APK ("apk"). */
+export type ReleaseScope = "web" | "apk";
+
+/** Android signing files (keystore, key.properties, anything under android/) — only an APK build needs these. */
+export const isAndroidFile = (rel: string) => /(^|\/)android\//.test(rel) || /\.(jks|keystore)$/i.test(rel) || /(^|\/)(key|keystore)\.properties$/i.test(rel);
+
+/** The required-file check covers only what is released: web / backend never ask for Android signing files. */
+export const filesFor = (p: { copy?: string[] }, scope: ReleaseScope) => (p.copy ?? []).filter((rel) => scope === "apk" || !isAndroidFile(rel));
 
 /** README / CLAUDE.md chi survat — project olkhayla madat (clone nasel tar rikama). */
 export function docsOf(p: Project, max = 1500): string {

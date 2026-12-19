@@ -11,8 +11,9 @@ import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
+import { moveInQueue } from "./deployQueue.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
+import { callable, db, fail, FieldValue, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
 
 export type CeoStatus =
   | "routing"
@@ -104,6 +105,66 @@ export async function dispatchCloud(taskId: string, fresh: boolean) {
   fail("unavailable", "ceoCloudDispatch");
 }
 
+/**
+ * DEV-000178 — Claude usage reading (`ceoSettings/usage`). Root cause of the stale 99%: it was written ONLY by the
+ * runner while a task ran (`saveUsage` in ceo-runner/src/claude.ts). With no task running nothing wrote it, and after a
+ * limit reset nothing replaced the old numbers. Now a probe job (`.github/workflows/ceo-usage.yml`) refreshes it:
+ * by the scheduler below, and on demand from the Refresh button.
+ */
+const USAGE_STALE_MS = 25 * 60_000;
+const USAGE_PROBE_GRACE_MS = 5 * 60_000;
+
+async function dispatchUsageProbe(): Promise<boolean> {
+  const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-usage.yml/dispatches`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+    body: JSON.stringify({ ref: WORKFLOW_REF }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch((err) => {
+    console.error("ceo usage dispatch", err);
+    return null;
+  });
+  return !!res?.ok;
+}
+
+/** Start one probe unless one was started in the last 5 minutes. Returns false when the job could not be started. */
+async function startUsageProbe(): Promise<boolean> {
+  const ref = db.collection("ceoSettings").doc("usage");
+  const busy = await db.runTransaction(async (tx) => {
+    const d = await tx.get(ref);
+    const at = (d.get("refreshRequestedAt")?.toMillis?.() as number | undefined) ?? 0;
+    if (d.get("refreshing") === true && Date.now() - at < USAGE_PROBE_GRACE_MS) return true;
+    tx.set(ref, { refreshing: true, refreshRequestedAt: now(), probeError: null }, { merge: true });
+    return false;
+  });
+  if (busy) return true;
+  const ok = await dispatchUsageProbe();
+  if (!ok) await ref.set({ refreshing: false, probeAt: now(), probeError: "The usage job could not be started (GitHub dispatch failed)." }, { merge: true });
+  return ok;
+}
+
+/** Refresh button (web + mobile): fetch the current Claude reading now. */
+export const ceoUsageRefresh = callable(async (req) => {
+  await requireSuper(req);
+  await requireKey();
+  if (!(await startUsageProbe())) fail("unavailable", "ceoCloudDispatch");
+  return { started: true };
+}, [GITHUB_TOKEN]);
+
+/** Regular refresh: every 15 minutes, only when the reading is older than 25 min or a window reset after it was read. */
+export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60, secrets: [GITHUB_TOKEN] }, async () => {
+  if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) return;
+  const d = await db.collection("ceoSettings").doc("usage").get();
+  const updated = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
+  // A probe ran a moment ago (even if it got nothing) — do not start another one every tick.
+  if (Date.now() - ((d.get("probeAt")?.toMillis?.() as number | undefined) ?? 0) < 14 * 60_000) return;
+  const passed = ["fiveHour", "sevenDay"].some((k) => {
+    const r = (d.get(`${k}.resetsAt`)?.toMillis?.() as number | undefined) ?? 0;
+    return r > 0 && r < Date.now(); // a finished window is still shown — read again
+  });
+  if (Date.now() - updated > USAGE_STALE_MS || passed) await startUsageProbe();
+});
+
 const projectId = (v: unknown) =>
   typeof v === "string" && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail("invalid-argument", "ceoBadProject");
 
@@ -119,7 +180,7 @@ async function requireCeoProject(by: Awaited<ReturnType<typeof requireSuper>>, c
 }
 
 /** Same for an existing task. A task without a project (new project / routing) belongs to Master and its creator. */
-async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
+export async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
   const t = await db.collection("ceoTasks").doc(taskId).get();
   if (!t.exists) fail("not-found", "ceoBadTask");
   const pid = t.get("projectId");
@@ -339,11 +400,44 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
 }, [GITHUB_TOKEN]);
 
 /** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
-export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string }>(async (req) => {
+/**
+ * DEV-000171: the CEO corrects the 2-line summary Sarvi saved on a finished task. `summaryEdited` makes the runner
+ * keep it; the next job on the project reads it. Same SECRET filter as lessons.
+ */
+export const ceoTaskSummary = callable<{ taskId?: string; text?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const id = str(req.data.taskId, "ceoBadAction", 1, 64);
+  await requireCeoTask(by, id);
+  const summary = safeText(req.data.text, 3, 500);
+  await db.collection("ceoTasks").doc(id).update({ summary, summaryAt: now(), summaryBy: by.me.name, summaryEdited: true });
+  return { ok: true };
+});
+
+export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string; pinned?: boolean; batch?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid) await requireCeoProject(by, pid);
   const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
+  // Pinned lessons are always in Sarvi's prompt and the tidy step never merges or removes them.
+  if (req.data.action === "pin") {
+    const ref = col.doc(str(req.data.id, "ceoBadAction", 1, 64));
+    const snap = await ref.get();
+    if (!snap.exists || snap.get("removed") === true) fail("not-found", "ceoBadAction");
+    await ref.update({ pinned: req.data.pinned === true, updatedAt: now() });
+    return { ok: true };
+  }
+  // Undo one tidy pass: bring back the lessons it removed and delete the merged lessons it created.
+  if (req.data.action === "undoTidy") {
+    const snap = await col.where("tidyBatch", "==", str(req.data.batch, "ceoBadAction", 1, 64)).get();
+    if (snap.empty) fail("not-found", "ceoBadAction");
+    const wb = db.batch();
+    for (const d of snap.docs) {
+      if (d.get("source") === "tidy") wb.delete(d.ref);
+      else wb.update(d.ref, { removed: FieldValue.delete(), removedAt: FieldValue.delete(), removedReason: FieldValue.delete(), mergedInto: FieldValue.delete(), replacedBy: FieldValue.delete(), tidyBatch: FieldValue.delete(), updatedAt: now() });
+    }
+    await wb.commit();
+    return { ok: true, restored: snap.docs.filter((d) => d.get("source") !== "tidy").length };
+  }
   if (req.data.action === "delete") {
     await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
     return { ok: true };
@@ -445,14 +539,24 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
       return { ok: true, ack: true };
     }
   }
+  // A reply in the chat of a discarded task whose ticket is still open (not Closed / Live): start new work on that ticket.
+  if (action === "changes" && text && !files.length) {
+    const cur = (await db.collection("ceoTasks").doc(taskId).get()).data();
+    if (cur?.status === "rejected" && !cur.pending && !cur.needsRunner) {
+      const { reopenFromChat } = await import("./tickets.js");
+      if (await reopenFromChat(taskId, by.me, { uid: by.uid, name: by.me.name, email: "" }, text)) return { ok: true, reopened: true };
+    }
+  }
   // Only a "changes" message can wait for the reset; release steps (approve / Web live / APK) never do.
   const startAt = action === "changes" && req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
   await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined, startAt);
   // Show what was typed in Sarvi on the ticket too. A ticket failure never blocks the task.
   if (action === "changes" && text) {
     try {
-      const { mirrorToTicket } = await import("./tickets.js");
+      const { mirrorToTicket, replyStartedWork } = await import("./tickets.js");
       await mirrorToTicket(taskId, { uid: by.uid, name: by.me.name, email: "" }, text);
+      // Sarvi works again: a ticket waiting at Open / UAT / Ready for Approval / Hold shows In Process.
+      if (!startAt) await replyStartedWork(taskId, { uid: by.uid, name: by.me.name, email: "" });
     } catch (err) {
       logger.warn("ticket mirror failed", { taskId, err });
     }
@@ -556,6 +660,34 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
 });
 
 /**
+ * A learn step that failed (Claude limit / no answer) is retried here. The runner saved `learnRetry: { outcome, at, tries }`
+ * on the task and told the task chat. This starts a runner job for it (action `learnRetry`) once `at` has passed.
+ * It never changes the task's status and waits while the task is busy with something else.
+ */
+export const ceoRetryLearn = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+  const due = await db.collection("ceoTasks").where("learnRetry.at", "<=", new Date()).limit(20).get();
+  // One per tick, so retries do not use up the limit again at once.
+  for (const d of due.docs) {
+    const claimed = await db.runTransaction(async (tx) => {
+      const s = await tx.get(d.ref);
+      const r = s.get("learnRetry") as { outcome?: string; at?: unknown } | null | undefined;
+      if (!r?.at || s.get("pending") || s.get("needsRunner") === true || s.get("status") === "working") return null;
+      tx.update(d.ref, { pending: { action: "learnRetry", text: r.outcome ?? "changes", projectId: s.get("projectId") ?? null }, needsRunner: true, runner: "cloud", "learnRetry.at": null, updatedAt: now() });
+      return r.outcome ?? "changes";
+    });
+    if (!claimed) continue;
+    try {
+      await dispatchCloud(d.id, false);
+    } catch (err) {
+      console.error("ceoRetryLearn", d.id, err);
+      // Job did not start — try again in 10 minutes. (dispatchCloud cleared pending / needsRunner.)
+      await d.ref.update({ "learnRetry.at": new Date(Date.now() + 10 * 60_000) });
+    }
+    return;
+  }
+});
+
+/**
  * Task la action (CEO page kinva ticket varun). Runner kaam karat asel tar `ceoBusy`, status la chalat
  * nasel tar `ceoBadAction`. `byName` — ticket varun ali tar sambhashanat kon.
  */
@@ -583,6 +715,7 @@ export async function taskAction(
     tx.update(ref, {
       pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
+      stopped: false,
       needsRunner: !startAt,
       runner: "cloud",
       ...(pid && { projectId: pid }),
@@ -599,7 +732,7 @@ export async function taskAction(
  * Approve = the CEO is happy after UAT. Only marks the task "approved" (no runner, no merge, no deploy).
  * The merge, checks, push and backend deploy run once per project when the CEO presses "Deploy approved".
  */
-async function approveTask(taskId: string, byName?: string) {
+export async function approveTask(taskId: string, byName?: string) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -643,16 +776,44 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   const by = await requireSuper(req);
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
+  return startDeployBatch(pid, by.me.name, req.data.confirmSteps === true);
+}, [GITHUB_TOKEN]);
+
+/**
+ * The deploy batch itself (the body of "Deploy approved"), unchanged. Make Live (`makeLive.ts`) calls it too — the
+ * runner is only started, never changed.
+ */
+export async function startDeployBatch(pid: string, byName: string, confirmSteps: boolean) {
   await requireKey();
+  // One deploy at a time per project: while any ticket of the queue is deploying, the next one waits.
+  const running = await db.collection("ceoTasks").where("status", "==", "deploying").get();
+  if (running.docs.some((d) => d.get("projectId") === pid)) fail("failed-precondition", "ceoDeployBusy");
   const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
-  const mine = snap.docs
-    .filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true)
-    .sort((a, b) => (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0));
+  // Queue order = the number shown to the owner (`queueRank`); tickets without one yet go by approval time.
+  const candidates = snap.docs.filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true);
+  // DEV-000192: a ticket on Hold is never deployed (Hold also takes its task out of the queue; this covers older approved tasks).
+  const held = new Set(
+    (
+      await Promise.all(
+        candidates.map(async (d) => {
+          const tid = d.get("ticketId");
+          return typeof tid === "string" && tid && (await db.collection("tickets").doc(tid).get()).get("status") === "hold" ? d.id : null;
+        }),
+      )
+    ).filter((x): x is string => !!x),
+  );
+  const mine = candidates
+    .filter((d) => !held.has(d.id))
+    .sort(
+      (a, b) =>
+        (typeof a.get("queueRank") === "number" ? a.get("queueRank") : Infinity) - (typeof b.get("queueRank") === "number" ? b.get("queueRank") : Infinity) ||
+        (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0),
+    );
   if (!mine.length) fail("failed-precondition", "ceoBadAction");
   // DEV-000168: Sarvi lists manual steps at preview (one-time setup, migrations, rules + website order…). The batch
   // starts only after the CEO saw that list and confirmed it — a missed step (DEV-000167's Master setup) broke access.
   const steps = mine.flatMap((d) => ((d.get("manualSteps") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim()));
-  if (steps.length && req.data.confirmSteps !== true) fail("failed-precondition", "ceoConfirmSteps");
+  if (steps.length && !confirmSteps) fail("failed-precondition", "ceoConfirmSteps");
   const ids = mine.map((d) => d.id);
   const lead = mine[0].ref;
   const claimed = await db.runTransaction(async (tx) => {
@@ -663,6 +824,8 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
       const isLead = d.id === lead.id;
       tx.update(d.ref, {
         status: "deploying",
+        // Only the first ticket deploys now; the rest wait their turn (the runner moves this flag on).
+        deployCurrent: isLead,
         progress: null,
         stopRequested: false,
         updatedAt: now(),
@@ -674,10 +837,10 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
         action: "deployApproved",
         text: own.length ? `Deploy approved (${ids.length}) — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : `Deploy approved (${ids.length})`,
         projectId: pid,
-        byName: by.me.name,
+        byName,
         at: now(),
       });
-      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: by.me.name });
+      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: byName });
     }
     return true;
   });
@@ -690,7 +853,16 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
     throw err;
   }
   return { ok: true, count: ids.length };
-}, [GITHUB_TOKEN]);
+}
+
+/** The owner moves a waiting ticket in the deploy queue (position `to`, 1-based). Sarvi's own order stays the default. */
+export const ceoQueueMove = callable<{ taskId?: string; to?: number }>(async (req) => {
+  const by = await requireSuper(req);
+  const id = typeof req.data.taskId === "string" ? req.data.taskId : "";
+  await requireCeoTask(by, id);
+  await moveInQueue(id, Number(req.data.to), by.me.name);
+  return { ok: true };
+});
 
 /**
  * Ticket cha project → CEO project. Adhi `ticketProjectId` (id vegla asel tar, udaharan garage-guru →
