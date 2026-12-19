@@ -87,7 +87,8 @@ function TabBar() {
   const item = MASTER_NAV.find((n) => n.tabs && allowed(me, n) && itemActive(n, pathname));
   const tabs = useMemo(() => (item?.tabs ?? []).filter((tab) => allowed(me, tab)), [item, me]);
   if (!item || tabs.length < 2) return null;
-  const current = tabs.find((tab) => (tab.match ?? [tab.to]).some((m) => under(pathname, m)));
+  // `end` tabs (Founder Hub → Dashboard) are selected on their own path only, not on every page under it.
+  const current = tabs.find((tab) => (tab.end ? pathname.replace(/\/+$/, "") === tab.to : (tab.match ?? [tab.to]).some((m) => under(pathname, m))));
   // Inner tabs: a small button group (one pill container, the selected one is filled).
   const row = (list: NavTab[]) => (
     <div className="table-scroll mt-3 max-w-full overflow-x-auto" role="tablist">

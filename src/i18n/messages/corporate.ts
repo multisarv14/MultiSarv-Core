@@ -8,7 +8,16 @@ const m = (en: string, hi: string, mr: string, gu: string): Tr => ({ en, hi, mr,
  * cha label ch disto, itar bhashet he; nasel tar English.
  */
 export const corporateMsgs = defineMessages({
-  "master.nav.corporate": m("Corporate Affairs", "कॉर्पोरेट अफेयर्स", "कॉर्पोरेट अफेअर्स", "કોર્પોરેટ અફેર્સ"),
+  "master.nav.corporate": m("Founder Hub", "Founder Hub", "Founder Hub", "Founder Hub"),
+  "master.nav.founderHub": m("Founder Hub", "Founder Hub", "Founder Hub", "Founder Hub"),
+  "corp.nav.dashboard": m("Dashboard", "डैशबोर्ड", "डॅशबोर्ड", "ડેશબોર્ડ"),
+  "corp.notFound.title": m("Page not found", "पेज नहीं मिला", "पेज सापडले नाही", "પેજ મળ્યું નથી"),
+  "corp.notFound.desc": m(
+    "There is no Founder Hub page at this address. Pick a page from the menu above.",
+    "इस पते पर Founder Hub का कोई पेज नहीं है। ऊपर के मेनू से पेज चुनें।",
+    "या पत्त्यावर Founder Hub चे पेज नाही. वरील मेनूमधून पेज निवडा.",
+    "આ સરનામે Founder Hub નું કોઈ પેજ નથી. ઉપરના મેનુમાંથી પેજ પસંદ કરો.",
+  ),
   "corp.nav.overview": m("Overview & Reports", "अवलोकन और रिपोर्ट", "आढावा आणि रिपोर्ट", "ઝાંખી અને રિપોર્ટ"),
   "corp.subtitle": m(
     "Confidential legal, ownership, shareholder and investor records of the company",

@@ -13,7 +13,7 @@ import 'corporate_record_view.dart';
 import 'corporate_widgets.dart';
 import '../../core/env.dart';
 
-/// Corporate Affairs (web `/corporate`) — fakt super admin. Reports + 10 sections + audit log.
+/// Founder Hub (web `/corporate`) — fakt super admin. Dashboard + the sections in [_menuSections] + audit log.
 /// Server pan pratyek call la super admin tapasto; ithe fakt UI.
 class CorporateHomeView extends StatefulWidget {
   const CorporateHomeView({super.key});
@@ -21,6 +21,10 @@ class CorporateHomeView extends StatefulWidget {
   @override
   State<CorporateHomeView> createState() => _CorporateHomeViewState();
 }
+
+/// Founder Hub menu — same pages and order as the web sub-menu (masterNav.ts). Share Capital, Assets & IP and
+/// Related Parties still exist in the schema but are not in the menu.
+const _menuSections = ['company', 'directors', 'shareholders', 'investors', 'compliance', 'documents', 'meetings'];
 
 class _CorporateHomeViewState extends State<CorporateHomeView> {
   final _repo = locator<CorporateRepository>();
@@ -84,7 +88,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
   Widget build(BuildContext context) {
     final appBar = subBar(
       context,
-      'Corporate Affairs',
+      'Founder Hub',
       actions: [
         if (_schema != null)
           IconButton(
@@ -97,7 +101,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
     if (!_super) {
       return Scaffold(
         appBar: appBar,
-        body: const EmptyState(icon: Icons.lock_outline_rounded, title: 'Only super admins can open Corporate Affairs.'),
+        body: const EmptyState(icon: Icons.lock_outline_rounded, title: 'Only super admins can open Founder Hub.'),
       );
     }
     final schema = _schema;
@@ -118,7 +122,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
     final company = r['company'] as Map?;
     final counts = (r['counts'] as Map?) ?? const {};
     final cap = (r['capital'] as Map?)?['latest'] as Map?;
-    final val = (r['valuation'] as Map?)?['latest'] as Map?;
+    final menu = [for (final k in _menuSections) ...schema.sections.where((x) => x.key == k)];
     final inv = (r['investors'] as Map?) ?? const {};
     final comp = (r['compliance'] as Map?) ?? const {};
     final due = [...(comp['overdue'] as List? ?? const []), ...(comp['upcoming'] as List? ?? const [])].cast<Map>();
@@ -171,7 +175,7 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
               children: [
                 _Stat('Active directors', corpNum(n(counts['directors'])), Icons.manage_accounts_rounded, Wa.accent),
                 _Stat('Paid-up capital', cap == null ? '—' : corpMoneyShort(n(cap['paidUpCapital'])), Icons.account_balance_rounded, const Color(0xFF0EA5E9)),
-                _Stat('Latest valuation', val == null ? '—' : corpMoneyShort(n(val['valuation'])), Icons.trending_up_rounded, const Color(0xFF8B5CF6)),
+                // "Latest valuation" is hidden until a valuation source exists (FH-01).
                 _Stat(
                   'Compliance overdue',
                   '${(comp['overdue'] as List? ?? const []).length}',
@@ -186,15 +190,22 @@ class _CorporateHomeViewState extends State<CorporateHomeView> {
             CorpCard(
               child: Column(
                 children: [
-                  for (var i = 0; i < schema.sections.length; i++) ...[
+                  for (var i = 0; i < menu.length; i++) ...[
                     if (i > 0) Divider(height: 1, indent: 56, color: Wa.border(context)),
                     ListTile(
-                      leading: Icon(corpSectionIcons[schema.sections[i].key] ?? Icons.folder_rounded, color: Wa.accent),
-                      title: Text(schema.sections[i].label, style: Ty.title.copyWith(color: Wa.text(context))),
+                      leading: Icon(corpSectionIcons[menu[i].key] ?? Icons.folder_rounded, color: Wa.accent),
+                      title: Text(menu[i].label, style: Ty.title.copyWith(color: Wa.text(context))),
                       trailing: Icon(Icons.chevron_right_rounded, color: Wa.muted(context)),
-                      onTap: () => _section(schema.sections[i]),
+                      onTap: () => _section(menu[i]),
                     ),
                   ],
+                  Divider(height: 1, indent: 56, color: Wa.border(context)),
+                  ListTile(
+                    leading: Icon(Icons.history_rounded, color: Wa.accent),
+                    title: Text('Audit log', style: Ty.title.copyWith(color: Wa.text(context))),
+                    trailing: Icon(Icons.chevron_right_rounded, color: Wa.muted(context)),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CorporateAuditView(schema: schema))),
+                  ),
                 ],
               ),
             ),
