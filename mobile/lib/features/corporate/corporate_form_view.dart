@@ -53,7 +53,7 @@ class _CorporateFormViewState extends State<CorporateFormView> {
     super.dispose();
   }
 
-  List<CorpField> get _visible => _kind.fields.where((f) => corpVisible(_kind.kind, f, _form)).toList();
+  List<CorpField> get _visible => _kind.fields.where((f) => corpVisible(_kind.kind, f, _form) && !corpSettingsOwned(_kind.kind, f)).toList();
 
   String? _error(CorpField f) {
     if (_serverField == f.key) return 'Please check this value';
