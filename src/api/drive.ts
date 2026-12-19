@@ -145,11 +145,51 @@ export async function uploadDriveVersion(item: DriveItem, file: File) {
 /** "Save to SarvDrive" for a Storage attachment (Corporate / Ticket / Chat). Lands in the "From Core" folder. */
 export const saveToDrive = (path: string, name?: string) => callCore<{ id: string; folderId: string }>("driveImport", { path, name });
 
+const LOAD_LIMIT_MS = 10_000;
+const RETRY_LIMIT_MS = 6_000;
+
+/**
+ * Storage object → Blob, with a hard time limit (DEV-000166).
+ * The file bytes come straight from the Storage bucket, so the bucket must allow this web address (CORS). When it
+ * does not, the browser blocks every answer and the Storage SDK keeps retrying for minutes, which looked like a
+ * spinner that never stops. Now retries stop after 6 seconds and the user sees a clear error after 10 at most.
+ * The real fix is the bucket CORS setting in `core/storage.cors.json` (applied by hand, see that file's notes in the PR).
+ */
+async function loadStorageBlob(path: string): Promise<Blob> {
+  const { storage, ref, getBlob } = await storageFor();
+  const s = storage as unknown as { maxOperationRetryTime: number; maxDownloadRetryTime?: number };
+  s.maxOperationRetryTime = RETRY_LIMIT_MS;
+  s.maxDownloadRetryTime = RETRY_LIMIT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(t("drive.loadFailed"))), LOAD_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([
+      getBlob(ref(storage, path)).catch((e: { code?: string }) => {
+        // A blocked (CORS) or dropped answer reaches the SDK as "retry limit exceeded" / "unknown": say what to do.
+        if (e?.code === "storage/retry-limit-exceeded" || e?.code === "storage/unknown") throw new Error(t("drive.loadFailed"));
+        throw e;
+      }),
+      limit,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** File → object URL for the in-app preview (audited as "open", not as a download). Caller revokes the URL. */
+export async function loadDrivePreview(item: DriveItem): Promise<{ url: string; name: string; type: string; previewable: boolean }> {
+  const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: false });
+  const blob = await loadStorageBlob(meta.path);
+  const url = URL.createObjectURL(new Blob([blob], { type: meta.type }));
+  return { url, name: meta.name, type: meta.type, previewable: /^(application\/pdf|image\/|text\/)/.test(meta.type) };
+}
+
 /** Version / any file → Blob (audited like a download). */
 export async function fetchDriveBlob(item: DriveItem, version?: number): Promise<{ blob: Blob; name: string }> {
   const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: true, version });
-  const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
+  const blob = await loadStorageBlob(meta.path);
   return { blob: new Blob([blob], { type: meta.type }), name: meta.name };
 }
 
@@ -175,8 +215,7 @@ export async function uploadDriveFile(parentId: string | null, file: File) {
  */
 export async function openDriveFile(item: DriveItem, download = false, version?: number): Promise<boolean> {
   const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download, version });
-  const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
+  const blob = await loadStorageBlob(meta.path);
   const url = URL.createObjectURL(new Blob([blob], { type: meta.type }));
   const previewable = /^(application\/pdf|image\/|text\/)/.test(meta.type);
   if (download || !previewable) {

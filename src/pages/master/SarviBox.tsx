@@ -2,7 +2,7 @@ import { Check, ChevronDown, Gauge, Mic, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { CEO_EFFORTS, CEO_MODELS, type CeoPick } from "@/api/ceo";
+import { CEO_EFFORTS, CEO_MODEL_FALLBACK, CEO_MODELS, useCeoTasks, type CeoPick } from "@/api/ceo";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +40,20 @@ const prettyModel = (id: string) => {
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
 };
 
+/**
+ * Version each model name really runs: the newest chat that reported a model id ("claude-sonnet-5-5") decides
+ * "sonnet" → "Sonnet 5.5". A model no chat has used yet shows its plain name — no version is guessed.
+ */
+function useModelLabels(): Record<string, string> {
+  const tasks = useCeoTasks(300);
+  const out: Record<string, string> = {};
+  for (const m of CEO_MODELS) {
+    const used = tasks?.find((x) => x.modelUsed?.toLowerCase().startsWith(`claude-${m.id}-`))?.modelUsed;
+    out[m.id] = used ? prettyModel(used) : (CEO_MODEL_FALLBACK[m.id] ?? m.label);
+  }
+  return out;
+}
+
 /** Small drop-up list (opens above the box, closes on outside click / Esc). */
 function Chip({ icon, label, title, options, value, onPick }: { icon: React.ReactNode; label: string; title: string; options: { id: string | null; label: string }[]; value: string | null; onPick: (id: string | null) => void }) {
   const [open, setOpen] = useState(false);
@@ -56,14 +70,14 @@ function Chip({ icon, label, title, options, value, onPick }: { icon: React.Reac
     };
   }, [open]);
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative min-w-0">
       <button
         type="button"
         title={title}
         aria-label={title}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-border bg-surface-2/60 px-2.5 text-xs font-medium text-muted transition hover:text-text"
+        className="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 text-xs font-medium whitespace-nowrap text-muted transition hover:text-text"
       >
         {icon}
         <span className="truncate">{label}</span>
@@ -96,17 +110,18 @@ function Chip({ icon, label, title, options, value, onPick }: { icon: React.Reac
 
 /** Model chip + effort chip. `usedModel` = the model name Claude reported for this chat (shown when "Default" is picked). */
 export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChange: (n: Partial<CeoPick>) => void; usedModel?: string | null }) {
-  const modelLabel = CEO_MODELS.find((m) => m.id === pick.model)?.label ?? (usedModel ? prettyModel(usedModel) : t("ceo.pick.default"));
+  const names = useModelLabels();
+  const modelLabel = (pick.model && names[pick.model]) || (usedModel ? prettyModel(usedModel) : t("ceo.pick.default"));
   const effortLabel = CEO_EFFORTS.find((e) => e.id === pick.effort)?.label ?? t("ceo.pick.default");
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 shrink items-center gap-1.5">
       <Chip
         icon={<Sparkles className="size-3.5 shrink-0" />}
         label={modelLabel}
         title={t("ceo.pick.model")}
         value={pick.model}
         onPick={(id) => onChange({ model: id })}
-        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: m.label }))]}
+        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: names[m.id] }))]}
       />
       <Chip
         icon={<Gauge className="size-3.5 shrink-0" />}
@@ -206,7 +221,7 @@ export function MicButton({ value, onChange, disabled }: { value: string; onChan
         aria-pressed={on}
         title={on ? t("ceo.mic.stop") : t("ceo.mic.start")}
         aria-label={on ? t("ceo.mic.stop") : t("ceo.mic.start")}
-        className={cn("relative flex size-9 shrink-0 items-center justify-center rounded-full transition hover:bg-surface-2 disabled:opacity-40", on ? "bg-rose-500/10 text-rose-500" : "text-muted hover:text-text")}
+        className={cn("relative flex size-8 shrink-0 items-center justify-center rounded-full transition hover:bg-surface-2 disabled:opacity-40", on ? "bg-rose-500/10 text-rose-500" : "text-muted hover:text-text")}
       >
         <Mic className="size-4" />
         {on && <span className="absolute inset-0 animate-ping rounded-full bg-rose-500/20" />}

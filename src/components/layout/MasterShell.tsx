@@ -1,4 +1,4 @@
-import { Languages, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { Languages, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun, X } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -39,7 +39,29 @@ const linkCls = (active: boolean) =>
     active ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
   );
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+/** Desktop menu: open (icons + names) or collapsed (icons only). The choice is remembered. */
+const MENU_KEY = "core.menu.collapsed";
+function useMenuCollapsed() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(MENU_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () =>
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(MENU_KEY, c ? "0" : "1");
+      } catch {
+        /* storage unavailable — the choice just is not remembered */
+      }
+      return !c;
+    });
+  return [collapsed, toggle] as const;
+}
+
+function Sidebar({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed?: boolean }) {
   const me = useAdmin();
   const company = useCompany();
   const { pathname } = useLocation();
@@ -47,25 +69,35 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const brand = company?.name || "MultiSarv Core";
 
   return (
-    <div className="flex h-full flex-col gap-4 p-3">
-      <div className="flex items-center gap-2.5 px-2 pt-1">
+    <div className={cn("flex h-full flex-col gap-4 p-3", collapsed && "items-center px-2")}>
+      <div className={cn("flex items-center gap-2.5 px-2 pt-1", collapsed && "px-0")}>
         <CoreLogo className="size-9" />
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>
-          <p className="truncate text-[11px] text-muted">{t("master.tagline")}</p>
-        </div>
+        {!collapsed && (
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>
+            <p className="truncate text-[11px] text-muted">{t("master.tagline")}</p>
+          </div>
+        )}
       </div>
 
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
+      <nav className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain", collapsed && "w-full")}>
         {nav.map((n) => {
           const active = itemActive(n, pathname);
           // Open the first tab this user is allowed to see.
           const target = n.tabs?.find((tab) => allowed(me, tab))?.to ?? n.to;
           return (
-            <NavLink key={n.to} to={target} onClick={onNavigate} className={linkCls(active)} aria-current={active ? "page" : undefined}>
+            <NavLink
+              key={n.to}
+              to={target}
+              onClick={onNavigate}
+              title={collapsed ? t(n.label) : undefined}
+              aria-label={collapsed ? t(n.label) : undefined}
+              className={cn(linkCls(active), collapsed && "justify-center px-0")}
+              aria-current={active ? "page" : undefined}
+            >
               {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
               <n.icon className="size-4 transition-transform group-hover:scale-110" />
-              <span className="flex-1">{t(n.label)}</span>
+              {!collapsed && <span className="flex-1">{t(n.label)}</span>}
             </NavLink>
           );
         })}
@@ -216,6 +248,7 @@ function ProfileMenu() {
 export function MasterShell() {
   const company = useCompany();
   const [mobileNav, setMobileNav] = useState(false);
+  const [collapsed, toggleCollapsed] = useMenuCollapsed();
   const location = useLocation();
   const pageLabel = matchNav(FLAT_NAV, location.pathname)?.label;
 
@@ -225,8 +258,8 @@ export function MasterShell() {
     <TitleSlotProvider>
       <div className="relative isolate flex min-h-full">
         <Backdrop fixed />
-        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl lg:block">
-          <Sidebar />
+        <aside className={cn("sticky top-0 hidden h-dvh shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl transition-[width] lg:block", collapsed ? "w-16" : "w-64")}>
+          <Sidebar collapsed={collapsed} />
         </aside>
 
         {mobileNav && (
@@ -245,6 +278,18 @@ export function MasterShell() {
           <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-bg/50 px-4 backdrop-blur-xl sm:px-6">
             <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNav(true)}>
               <Menu className="size-5" />
+            </Button>
+            {/* Desktop: collapse / expand the left menu (remembered). */}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden lg:inline-flex"
+              title={t(collapsed ? "shell.menuExpand" : "shell.menuCollapse")}
+              aria-label={t(collapsed ? "shell.menuExpand" : "shell.menuCollapse")}
+              aria-pressed={collapsed}
+              onClick={toggleCollapsed}
+            >
+              {collapsed ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}
             </Button>
             <HeaderTitle fallback={pageLabel ? t(pageLabel) : company?.name || "MultiSarv Core"} />
             <div className="ml-auto flex shrink-0 items-center gap-1">

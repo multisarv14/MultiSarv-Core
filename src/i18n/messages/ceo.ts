@@ -10,10 +10,10 @@ export const ceoMsgs = defineMessages({
   "master.nav.ceo": { en: "Sarvi", hi: "Sarvi", mr: "Sarvi", gu: "Sarvi" },
   "ceo.beta": { en: "Beta", hi: "बीटा", mr: "बीटा", gu: "બીટા" },
   "ceo.subtitle": {
-    en: "Tell Sarvi what to change — it works on a separate branch, shows a preview, and deploys only after you approve",
-    hi: "Sarvi को बताएं क्या बदलना है — वह अलग ब्रांच पर काम करके प्रीव्यू दिखाएगी, आपकी मंज़ूरी के बाद ही डिप्लॉय",
-    mr: "Sarvi ला सांगा काय बदलायचे — ती वेगळ्या ब्रांचवर काम करून प्रिव्ह्यू दाखवेल, तुमच्या होकारानंतरच डिप्लॉय",
-    gu: "Sarvi ને કહો શું બદલવું — તે અલગ બ્રાન્ચ પર કામ કરી પ્રિવ્યૂ બતાવશે, તમારી મંજૂરી પછી જ ડિપ્લૉય",
+    en: "You approve before anything goes live",
+    hi: "आपकी मंज़ूरी के बिना कुछ भी लाइव नहीं होता",
+    mr: "तुमच्या होकाराशिवाय काहीही लाइव्ह होत नाही",
+    gu: "તમારી મંજૂરી વિના કંઈ લાઇવ થતું નથી",
   },
   "ceo.placeholder": {
     en: "e.g. In Garage Guru, add vehicle-number search on the job card list",

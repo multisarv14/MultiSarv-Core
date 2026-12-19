@@ -17,14 +17,15 @@ import {
   PieChart,
   Scale,
   Megaphone,
-  Network,
   Newspaper,
+  Radar,
   ReceiptText,
   Settings,
   Share2,
   SlidersHorizontal,
   Ticket,
-  FolderKanban,
+  Folders,
+  Headset,
   UserRound,
   Users,
   Wallet,
@@ -79,14 +80,14 @@ export const MASTER_NAV: MasterNavItem[] = [
   {
     to: "/projects",
     label: "master.nav.projects",
-    icon: FolderKanban,
+    icon: Folders,
     match: ["/projects", "/registry"],
     tabs: [
-      { to: "/projects", label: "master.nav.projects", icon: FolderKanban },
+      { to: "/projects", label: "master.nav.projects", icon: Folders },
       {
         to: "/registry",
         label: "master.nav.registry",
-        icon: Network,
+        icon: Radar,
         module: "projectRegistry",
         children: [
           { to: "/registry", label: "reg.nav.dashboard", end: true },
@@ -100,14 +101,15 @@ export const MASTER_NAV: MasterNavItem[] = [
     ],
   },
   {
-    to: "/client-tickets",
+    to: "/dev-tickets",
     label: "master.nav.tickets",
     icon: Ticket,
     anyModule: ["clientTickets", "devTickets"],
     match: ["/client-tickets", "/dev-tickets"],
+    // Dev Tickets first = the default tab.
     tabs: [
-      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Ticket, module: "clientTickets" },
       { to: "/dev-tickets", label: "master.nav.devTickets", icon: Wrench, module: "devTickets" },
+      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Headset, module: "clientTickets" },
     ],
   },
   {

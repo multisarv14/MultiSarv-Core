@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { useRegProjects, type ProjectRow } from "@/api/registry";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Input, Select } from "@/components/ui/primitives";
 
 import { ago, DataBadge, Platforms, useFirebaseProjectId } from "./shared";
@@ -94,14 +95,18 @@ export function RegistryProjects() {
   return (
     <>
       <PageHeader title="All Projects" description="Every Core project with the cloud, code and store resources mapped to it. Hover a badge for when it was last read." />
-      <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+      <div className="mb-3 flex items-center gap-2">
         <Input icon={<Search className="size-4" />} placeholder="Search name or Firebase ID" value={q} onChange={(e) => setQ(e.target.value)} className="sm:max-w-72" />
-        <Select value={filter} onChange={(e) => setFilter(e.target.value)} className="sm:w-56">
-          <option value="all">All projects</option>
-          <option value="warnings">With naming warnings</option>
-          <option value="unmapped">Nothing mapped</option>
-          <option value="live">Live in a store</option>
-        </Select>
+        <FilterMenu active={filter !== "all" ? 1 : 0} onReset={() => setFilter("all")}>
+          <FilterField label="Show">
+            <Select value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="all">All projects</option>
+              <option value="warnings">With naming warnings</option>
+              <option value="unmapped">Nothing mapped</option>
+              <option value="live">Live in a store</option>
+            </Select>
+          </FilterField>
+        </FilterMenu>
       </div>
       <DataTable
         columns={cols}

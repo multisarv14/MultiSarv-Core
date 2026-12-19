@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { fetchCorpHistory, fieldLabel, kindLabel, optionLabel, useCorpHistory, useCorpReport, type CorpHistoryItem, type CorpSchema } from "@/api/corporate";
 import { ErrorState, PageHeader, StatCard } from "@/components/ui/data";
+import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, Card, CardHeader, Input, Select, Skeleton } from "@/components/ui/primitives";
 import { t } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
@@ -283,25 +284,44 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
         <div className="w-full sm:w-56">
           <Input value={q} placeholder={t("corp.audit.search")} onChange={(e) => (setQ(e.target.value), setPage(0))} />
         </div>
-        <Select className="w-48" value={kind} onChange={(e) => (setKind(e.target.value), setPage(0))}>
-          <option value="">{t("corp.audit.allTypes")}</option>
-          {schema.kinds.map((k) => (
-            <option key={k.kind} value={k.kind}>
-              {kindLabel(k)}
-            </option>
-          ))}
-        </Select>
-        <Select className="w-40" value={action} onChange={(e) => (setAction(e.target.value), setPage(0))}>
-          <option value="">{t("corp.audit.allActions")}</option>
-          {HISTORY_ACTIONS.map((a) => (
-            <option key={a} value={a}>
-              {actionLabel(a)}
-            </option>
-          ))}
-        </Select>
-        <Input type="date" className="w-38" value={from} onChange={(e) => (setFrom(e.target.value), setPage(0))} aria-label={t("corp.filter.from")} />
-        <span className="text-xs text-muted">–</span>
-        <Input type="date" className="w-38" value={to} onChange={(e) => (setTo(e.target.value), setPage(0))} aria-label={t("corp.filter.to")} />
+        <FilterMenu
+          className="order-last ml-0"
+          active={(kind ? 1 : 0) + (action ? 1 : 0) + (from ? 1 : 0) + (to ? 1 : 0)}
+          onReset={() => {
+            setKind("");
+            setAction("");
+            setFrom("");
+            setTo("");
+            setPage(0);
+          }}
+        >
+          <FilterField label={t("corp.audit.type")}>
+            <Select value={kind} onChange={(e) => (setKind(e.target.value), setPage(0))}>
+              <option value="">{t("corp.audit.allTypes")}</option>
+              {schema.kinds.map((k) => (
+                <option key={k.kind} value={k.kind}>
+                  {kindLabel(k)}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+          <FilterField label={t("corp.audit.action")}>
+            <Select value={action} onChange={(e) => (setAction(e.target.value), setPage(0))}>
+              <option value="">{t("corp.audit.allActions")}</option>
+              {HISTORY_ACTIONS.map((a) => (
+                <option key={a} value={a}>
+                  {actionLabel(a)}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+          <FilterField label={t("corp.filter.from")}>
+            <Input type="date" value={from} onChange={(e) => (setFrom(e.target.value), setPage(0))} aria-label={t("corp.filter.from")} />
+          </FilterField>
+          <FilterField label={t("corp.filter.to")}>
+            <Input type="date" value={to} onChange={(e) => (setTo(e.target.value), setPage(0))} aria-label={t("corp.filter.to")} />
+          </FilterField>
+        </FilterMenu>
         <Button size="sm" className="ml-auto" icon={<Download className="size-3.5" />} loading={exporting} disabled={!total} onClick={exportCsv}>
           {t("act.exportCsv")}
         </Button>

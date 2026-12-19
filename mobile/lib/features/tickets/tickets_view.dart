@@ -336,7 +336,7 @@ class TicketTile extends StatelessWidget {
   final VoidCallback onTap;
 
   Widget _logo(BuildContext context) {
-    final p = projectRef;
+    final p = projectRef ?? (ticket.projectId == multisarvCore.id ? multisarvCore : null);
     if (p != null) return ProjectMark(project: p);
     final name = project ?? '';
     return Container(

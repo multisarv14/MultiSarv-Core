@@ -895,9 +895,10 @@ function ChatInput({
           drafts.add(e.dataTransfer.files);
         }}
         className={cn(
-          "relative rounded-3xl border bg-surface shadow-card transition-all duration-200",
-          "focus-within:border-accent/40 focus-within:shadow-[0_6px_24px_-10px_rgb(0_0_0/0.18)]",
-          drag ? "border-accent border-dashed bg-accent/5" : "border-border",
+          // Compact, like the mobile app: filled box, no border until focused.
+          "relative rounded-2xl border bg-surface-2 transition-all duration-200",
+          "focus-within:border-accent",
+          drag ? "border-accent border-dashed bg-accent/5" : "border-transparent",
           disabled && "opacity-60",
         )}
       >
@@ -931,9 +932,9 @@ function ChatInput({
               if (ok && !sending) onSend();
             }
           }}
-          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
+          className="block max-h-[220px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-0.5 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
         />
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-2.5 pb-2.5">
+        <div className="flex min-w-0 flex-nowrap items-center gap-1 px-2 pb-1.5">
           <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
           <button
             type="button"
@@ -941,12 +942,14 @@ function ChatInput({
             onClick={() => picker.current?.click()}
             aria-label={t("ceo.attach")}
             title={t("ceo.attach")}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-text disabled:opacity-40"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface hover:text-text disabled:opacity-40"
           >
             <Paperclip className="size-4" />
           </button>
-          <div className="min-w-0 flex-1">{left}</div>
-          {tools && <div className="order-last w-full min-w-0 sm:order-none sm:w-auto">{tools}</div>}
+          {/* One row, like the mobile app: attach, project, model, effort, call, language + mic, send. */}
+          {left}
+          {tools}
+          <div className="min-w-0 flex-1" />
           {voice}
           <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
           {onStop && (
@@ -956,7 +959,7 @@ function ChatInput({
               title={stopping ? t("ceo.stopping") : t("ceo.stop")}
               disabled={stopping}
               onClick={onStop}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 dark:text-rose-400"
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 dark:text-rose-400"
             >
               {stopping ? <Spinner className="size-3.5 text-current" /> : <Square className="size-3 fill-current" />}
               {stopping ? t("ceo.stopping") : t("ceo.stop")}
@@ -969,15 +972,15 @@ function ChatInput({
             disabled={!ok || sending}
             onClick={onSend}
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-full transition-all duration-200",
-              ok || sending ? "scale-100 bg-accent text-accent-fg shadow-sm hover:scale-105 hover:opacity-95" : "bg-surface-2 text-muted",
+              "flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+              ok || sending ? "scale-100 bg-accent text-accent-fg shadow-sm hover:scale-105 hover:opacity-95" : "bg-border text-muted",
             )}
           >
             {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
           </button>
         </div>
         {drag && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-3xl text-sm font-medium text-accent">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl text-sm font-medium text-accent">
             <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
           </div>
         )}
@@ -1135,7 +1138,7 @@ function NewChat({
             aria-label={t("ceo.projects.title")}
             required
             className={cn(
-              "h-8 max-w-full cursor-pointer truncate rounded-full border bg-surface-2/60 pr-7 pl-3 text-xs font-medium transition outline-none focus:border-accent",
+              "h-8 max-w-36 min-w-0 cursor-pointer truncate rounded-full border bg-surface pr-7 pl-3 text-xs font-medium transition outline-none focus:border-accent",
               projectId ? "border-border text-muted hover:text-text" : "border-amber-500/60 text-amber-700 dark:text-amber-300",
             )}
           >
@@ -1398,7 +1401,7 @@ function ChatList({
           <X className="size-4" />
         </Button>
         {pickOpen && (
-          <div className="absolute top-[3.25rem] right-3 left-3 z-30rounded-xl border border-border bg-surface p-2 shadow-pop">
+          <div className="absolute top-[3.25rem] right-3 left-3 z-30 rounded-xl border border-border bg-surface p-2 shadow-pop">
             <Input
               icon={<Search className="size-4" />}
               value={pickQ}

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/theme.dart';
+import '../../data/ceo_repository.dart';
 
 /// Models and effort levels Sarvi can pass to the run. Same allow-list as the web box
 /// and the Functions check (core/functions/src/ceo.ts). null = Default (the runner's own).
@@ -15,6 +16,30 @@ const ceoEfforts = <({String id, String label})>[
   (id: 'medium', label: 'Medium'),
   (id: 'high', label: 'High'),
 ];
+
+/// Used only while no chat has reported a version yet (the runner's real id wins). Keep in sync with `CEO_MODEL_FALLBACK` in src/api/ceo.ts.
+const ceoModelFallback = {'sonnet': 'Sonnet 5.5', 'opus': 'Opus 5.5', 'fable': 'Fable 5.2'};
+
+/// "claude-sonnet-5-5" -> "Sonnet 5.5" (display only).
+String prettyModel(String id) {
+  final m = RegExp(r'^claude-([a-z]+)-(\d+)(?:-(\d+))?').firstMatch(id);
+  if (m == null) return id;
+  final name = m.group(1)!;
+  return '${name[0].toUpperCase()}${name.substring(1)} ${m.group(2)}${m.group(3) != null ? '.${m.group(3)}' : ''}';
+}
+
+/// Version each model really runs: the newest chat that reported a model id decides it ("sonnet" -> "Sonnet 5.5").
+/// A model no chat has used yet keeps its plain name; no version is guessed. `tasks` must be newest first.
+Map<String, String> modelVersionsOf(Iterable<CeoTask> tasks) => {
+  for (final m in ceoModels)
+    m.id: switch (tasks.map((t) => t.modelUsed).whereType<String>().where((u) => u.toLowerCase().startsWith('claude-${m.id}-')).firstOrNull) {
+      final used? => prettyModel(used),
+      null => ceoModelFallback[m.id] ?? m.label,
+    },
+};
+
+/// Shared by every PickChips: the Sarvi screen refreshes it whenever the task list changes.
+final ceoModelNames = ValueNotifier<Map<String, String>>(const {});
 
 /// The picked model and effort, kept on the phone between launches.
 class CeoPick extends ChangeNotifier {
@@ -53,8 +78,9 @@ class PickChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: pick,
+      listenable: Listenable.merge([pick, ceoModelNames]),
       builder: (context, _) {
+        final names = ceoModelNames.value;
         final m = ceoModels.where((x) => x.id == pick.model).firstOrNull;
         final e = ceoEfforts.where((x) => x.id == pick.effort).firstOrNull;
         return Row(
@@ -62,9 +88,9 @@ class PickChips extends StatelessWidget {
           children: [
             _Chip(
               icon: Icons.memory_rounded,
-              label: m?.label ?? (usedModel ?? 'Model'),
+              label: m == null ? (usedModel != null ? prettyModel(usedModel!) : 'Model') : (names[m.id] ?? m.label),
               enabled: enabled,
-              options: [for (final x in ceoModels) (id: x.id, label: x.label)],
+              options: [for (final x in ceoModels) (id: x.id, label: names[x.id] ?? x.label)],
               selected: pick.model,
               onPick: (id) => pick.set(model: id, clearModel: id == null),
             ),

@@ -5,8 +5,11 @@ import {
   Download,
   FolderInput,
   FolderPlus,
+  ExternalLink,
   HardDrive,
   Info,
+  LayoutGrid,
+  List as ListIcon,
   MoreVertical,
   Pencil,
   Search,
@@ -40,8 +43,9 @@ import {
   type DriveView,
 } from "@/api/drive";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterField, FilterMenu } from "@/components/ui/FilterMenu";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
-import { Badge, Button, Input, Segmented, Spinner } from "@/components/ui/primitives";
+import { Badge, Button, Input, Segmented, Select, Spinner } from "@/components/ui/primitives";
 import { canModule, isSuper, useAdmin } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
@@ -51,6 +55,18 @@ import { zipBlobs } from "@/lib/zip";
 
 import { DetailsDrawer } from "./Details";
 import { FileBadge, groupOf, type Kind } from "./fileKind";
+import { FilePreview } from "./Preview";
+
+/** List / Grid choice, remembered in this browser. */
+const LAYOUT_KEY = "core.drive.layout";
+type Layout = "list" | "grid";
+const loadLayout = (): Layout => {
+  try {
+    return localStorage.getItem(LAYOUT_KEY) === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+};
 
 const fmtSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 const when = (ms: number) => (ms ? date(new Date(ms)) : "—");
@@ -155,6 +171,16 @@ export function Drive() {
   const [quotaMb, setQuotaMb] = useState("");
   const usage = useDriveUsage();
   const [details, setDetails] = useState<DriveItem | null>(null);
+  const [preview, setPreview] = useState<DriveItem | null>(null);
+  const [layout, setLayoutState] = useState<Layout>(loadLayout);
+  const setLayout = (l: Layout) => {
+    setLayoutState(l);
+    try {
+      localStorage.setItem(LAYOUT_KEY, l);
+    } catch {
+      /* storage unavailable — the choice just is not remembered */
+    }
+  };
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
@@ -275,9 +301,10 @@ export function Drive() {
       setFolderId(item.id);
       return;
     }
+    // Click = in-app preview (it has Download and a ⋯ menu). Download = save the file.
+    if (!download) return setPreview(item);
     try {
-      const previewed = await openDriveFile(item, download);
-      if (!download && !previewed) toast.info(t("drive.noPreview"));
+      await openDriveFile(item, true);
     } catch (e) {
       toast.error(errorMessage(e));
     }
@@ -383,8 +410,9 @@ export function Drive() {
         </span>
       ),
     },
-    { key: "name", header: t("drive.col.name"), cell: nameCell },
-    { key: "owner", header: t("drive.col.owner"), hideSm: true, cell: (r) => <span className="text-muted">{r.ownerUid === me.uid ? t("drive.d.you") : r.ownerName || "—"}</span> },
+    // The name takes the leftover width and truncates, so the row actions on the right are never pushed off screen.
+    { key: "name", header: t("drive.col.name"), className: "w-full max-w-0", cell: nameCell },
+    { key: "owner", header: t("drive.col.owner"), hideMd: true, cell: (r) => <span className="text-muted">{r.ownerUid === me.uid ? t("drive.d.you") : r.ownerName || "—"}</span> },
     {
       key: "date",
       header: inTrash ? t("drive.col.trashed") : t("drive.col.modified"),
@@ -392,7 +420,7 @@ export function Drive() {
       cell: (r) => <span className="text-muted tabular">{when(inTrash ? r.trashedAt : r.updatedAt)}</span>,
     },
     { key: "size", header: t("drive.col.size"), hideMd: true, cell: (r) => <span className="text-muted tabular">{r.type === "file" ? fmtSize(r.size) : "—"}</span> },
-    { key: "act", header: "", className: "w-px", cell: actions },
+    { key: "act", header: "", className: "w-px whitespace-nowrap", cell: actions },
   ];
 
   const emptyText = query
@@ -462,8 +490,54 @@ export function Drive() {
             { value: "trash", label: <span className="flex items-center gap-1.5"><Trash2 className="size-3.5" />{t("drive.tab.trash")}</span> },
           ]}
         />
-        <div className="w-full sm:w-72">
-          <Input icon={<Search className="size-4" />} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("drive.search")} />
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
+            <Input icon={<Search className="size-4" />} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("drive.search")} />
+          </div>
+          <Segmented<Layout>
+            value={layout}
+            onChange={setLayout}
+            options={[
+              { value: "list", label: <span className="flex items-center gap-1.5" title={t("drive.view.list")}><ListIcon className="size-3.5" /><span className="hidden sm:inline">{t("drive.view.list")}</span></span> },
+              { value: "grid", label: <span className="flex items-center gap-1.5" title={t("drive.view.grid")}><LayoutGrid className="size-3.5" /><span className="hidden sm:inline">{t("drive.view.grid")}</span></span> },
+            ]}
+          />
+          <FilterMenu
+            active={(typeFilter !== "all" ? 1 : 0) + (labelFilter ? 1 : 0)}
+            onReset={() => {
+              setTypeFilter("all");
+              setLabelFilter(null);
+            }}
+          >
+            <FilterField label={t("drive.filter.type")}>
+              <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}>
+                {TYPE_CHIPS.filter((c) => c.key === "all" || counts[c.key] || typeFilter === c.key).map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {t(c.label)} ({c.key === "all" ? all.length : (counts[c.key] ?? 0)})
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+            {labels.length > 0 && (
+              <FilterField label={t("drive.filter.label")}>
+                <Select value={labelFilter ?? ""} onChange={(e) => setLabelFilter(e.target.value || null)}>
+                  <option value="">{t("drive.type.all")}</option>
+                  {labels.map((l) => (
+                    <option key={l} value={l}>
+                      # {l}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+            )}
+            <FilterField label={t("drive.sort")}>
+              <Select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                <option value="name">{t("drive.sort.name")}</option>
+                <option value="modified">{t("drive.sort.modified")}</option>
+                <option value="size">{t("drive.sort.size")}</option>
+              </Select>
+            </FilterField>
+          </FilterMenu>
         </div>
       </div>
 
@@ -500,55 +574,6 @@ export function Drive() {
             </span>
           ))}
         </nav>
-      )}
-
-      {/* Type chips with counts + sort */}
-      {all.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            {TYPE_CHIPS.filter((c) => c.key === "all" || counts[c.key]).map((c) => {
-              const active = typeFilter === c.key;
-              const n = c.key === "all" ? all.length : counts[c.key];
-              return (
-                <button
-                  key={c.key}
-                  onClick={() => setTypeFilter(c.key)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition",
-                    active ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:bg-surface-2 hover:text-text",
-                  )}
-                >
-                  {t(c.label)}
-                  <span className="tabular opacity-70">{n}</span>
-                </button>
-              );
-            })}
-            {labels.map((l) => (
-              <button
-                key={l}
-                onClick={() => setLabelFilter(labelFilter === l ? null : l)}
-                className={cn(
-                  "inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition",
-                  labelFilter === l ? "border-sky-500 bg-sky-500/10 text-sky-600" : "border-dashed border-border text-muted hover:bg-surface-2 hover:text-text",
-                )}
-              >
-                # {l}
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2 text-xs text-muted">
-            {t("drive.sort")}
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as Sort)}
-              className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-text"
-            >
-              <option value="name">{t("drive.sort.name")}</option>
-              <option value="modified">{t("drive.sort.modified")}</option>
-              <option value="size">{t("drive.sort.size")}</option>
-            </select>
-          </label>
-        </div>
       )}
 
       {/* Bulk actions */}
@@ -589,6 +614,39 @@ export function Drive() {
 
       {list.isError && !list.data ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      ) : layout === "grid" ? (
+        list.isLoading ? (
+          <div className="flex h-40 items-center justify-center">
+            <Spinner />
+          </div>
+        ) : rows.length === 0 ? (
+          empty
+        ) : (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {rows.map((r) => (
+              <li key={r.id} className={cn("group relative flex cursor-pointer flex-col gap-3 rounded-xl border bg-surface p-3 transition hover:bg-surface-2", sel.has(r.id) ? "border-accent" : "border-border")} onClick={() => void openItem(r)}>
+                <div className="flex items-start justify-between gap-1">
+                  <span onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" className="size-4 accent-[var(--accent)]" aria-label={`${t("drive.selectRow")} ${r.name}`} checked={sel.has(r.id)} onChange={() => toggleSel(r.id)} />
+                  </span>
+                  <span onClick={(e) => e.stopPropagation()}>
+                    <RowMenu items={menuFor(r)} />
+                  </span>
+                </div>
+                <div className="flex justify-center">
+                  <FileBadge item={r} large />
+                </div>
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-medium" title={r.name}>{r.name}</span>
+                    {r.shared && <Users className="size-3.5 shrink-0 text-muted" aria-label={t("drive.shared")} />}
+                  </p>
+                  <p className="truncate text-xs text-muted">{[r.type === "file" ? fmtSize(r.size) : t("drive.folder"), when(inTrash ? r.trashedAt : r.updatedAt)].join(" · ")}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )
       ) : (
         <DataTable
           columns={columns}
@@ -691,6 +749,23 @@ export function Drive() {
         loading={busy}
         onConfirm={() => dialog?.kind === "purge" && void run(() => purgeDriveItem(dialog.item.id))}
       />
+
+      {preview && (
+        <FilePreview
+          item={preview}
+          onClose={() => setPreview(null)}
+          onDownload={() => void openItem(preview, true)}
+          menu={
+            <RowMenu
+              items={[
+                { label: t("drive.act.download"), icon: <Download className="size-4 text-muted" />, onClick: () => void openItem(preview, true) },
+                { label: t("drive.openNewTab"), icon: <ExternalLink className="size-4 text-muted" />, onClick: () => void openDriveFile(preview).catch((e) => toast.error(errorMessage(e))) },
+                { label: t("drive.act.details"), icon: <Info className="size-4 text-muted" />, onClick: () => { setPreview(null); setDetails(preview); } },
+              ]}
+            />
+          }
+        />
+      )}
 
       {details && (
         <DetailsDrawer
