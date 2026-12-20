@@ -357,7 +357,8 @@ export const finInvoiceAction = callable<{ id?: string; action?: string; to?: st
   const s = await seller();
   if (TEST) await testOutbox("email", { to, subject: `Invoice ${number}`, invoiceId: id });
   else await nodemailer.createTransport(SMTP_URL.value()).sendMail({
-    from: `"${(s.name || "Multisarv").replace(/["<>]/g, "")}" <${FROM_ADDR}>`,
+    // DEV-000222: sender display name is just "MultiSarv" (was the seller's company name); the address is unchanged.
+    from: `MultiSarv <${FROM_ADDR}>`,
     replyTo: s.email || undefined,
     to,
     subject: `Invoice ${inv.number} from ${s.name || "Multisarv"} – ${inr(inv.total)}`,
