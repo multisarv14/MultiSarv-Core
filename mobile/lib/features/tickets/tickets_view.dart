@@ -216,8 +216,8 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
 
   /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
   Future<void> _pickProject() async {
-    final ids = {for (final t in _tickets ?? const <Ticket>[]) t.projectId}.where((id) => id.isNotEmpty).toList()
-      ..sort((a, b) => (_projects[a] ?? a).toLowerCase().compareTo((_projects[b] ?? b).toLowerCase()));
+    // Same project list as the Sarvi screen (shared directory), not only the projects that have tickets.
+    final options = projectFilterOptions(locator<ProjectRepository>().directory.value, [for (final t in _tickets ?? const <Ticket>[]) t.projectId], names: _projects);
     final picked = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -235,7 +235,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
               child: ListView(
                 children: [
                   SheetOption(icon: Icons.folder_copy_outlined, label: 'All projects', selected: _project.isEmpty, onTap: () => Navigator.pop(ctx, '')),
-                  for (final id in ids) SheetOption(icon: Icons.folder_copy_outlined, label: _projects[id] ?? id, selected: id == _project, onTap: () => Navigator.pop(ctx, id)),
+                  for (final o in options) SheetOption(icon: Icons.folder_copy_outlined, label: o.$2, selected: o.$1 == _project, onTap: () => Navigator.pop(ctx, o.$1)),
                 ],
               ),
             ),
@@ -337,6 +337,8 @@ class TicketTile extends StatelessWidget {
 
   Widget _logo(BuildContext context) {
     final p = projectRef;
+    // DEV-000222: MultiSarv Core is always the Core ring, even before the project list has loaded (no grey "M").
+    if (ticket.projectId == 'multisarv') return const Logo(size: 40);
     if (p != null) return ProjectMark(project: p);
     final name = project ?? '';
     return Container(

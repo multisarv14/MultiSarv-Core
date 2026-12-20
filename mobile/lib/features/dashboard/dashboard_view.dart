@@ -166,7 +166,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
             ),
           ),
           if (_me.can(TicketKind.dev.module, 'view')) ...[
-            StatusCards(tickets: _tickets[TicketKind.dev]?.where((t) => t.status != TicketStatus.closed).toList()),
+            StatusCards(tickets: _tickets[TicketKind.dev]),
             const SizedBox(height: Sp.md),
           ],
           Padding(
