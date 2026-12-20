@@ -246,8 +246,10 @@ class _CoreLogoPainter extends CustomPainter {
           ..strokeWidth = 9,
       );
     }
-    final pulse = 1 + 0.18 * (0.5 - 0.5 * math.cos(t * 4 * math.pi));
-    canvas.drawCircle(c, 9 * pulse, Paint()..color = _brandDeep);
+    // Hub radius 9 → 10.5 → 9 linearly every 3 s (same as `core-logo-animated.svg`).
+    final f = (t * 2) % 1;
+    final hub = 9 + 1.5 * (1 - (2 * f - 1).abs());
+    canvas.drawCircle(c, hub, Paint()..color = _brandDeep);
   }
 
   @override
