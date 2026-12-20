@@ -1164,19 +1164,7 @@ const CeoAvatar = ({ busy }: { busy?: boolean }) => (
 
 const projectName = (projects: CeoProject[], id: string | null) => (id ? (projects.find((p) => p.id === id)?.name ?? id) : null);
 
-/** Davikadchi chats list — command chi pahili oli, status cha thipka, vel. */
-function ChatList({
-  tasks,
-  projects,
-  selectedId,
-  onSelect,
-  filters,
-  onFilter,
-  canMore,
-  onMore,
-  onNew,
-  onClose,
-}: {
+type ChatListProps = {
   onNew: () => void;
   onClose: () => void;
   tasks: CeoTask[] | null;
@@ -1187,7 +1175,30 @@ function ChatList({
   onFilter: (patch: Partial<{ project: string }>) => void;
   canMore: boolean;
   onMore: () => void;
-}) {
+};
+
+/**
+ * DEV-000221: the Working / Pending / Live / More buttons and the Chats chip are on screen from the first paint, even while
+ * the Sarvi tasks are still loading (the rows show a skeleton meanwhile); they used to appear only after the tasks arrived.
+ */
+function ChatList(props: ChatListProps) {
+  return <ChatListBody {...props} tasks={props.tasks ?? []} loading={!props.tasks} />;
+}
+
+/** Davikadchi chats list — command chi pahili oli, status cha thipka, vel. */
+function ChatListBody({
+  loading,
+  tasks,
+  projects,
+  selectedId,
+  onSelect,
+  filters,
+  onFilter,
+  canMore,
+  onMore,
+  onNew,
+  onClose,
+}: Omit<ChatListProps, "tasks"> & { tasks: CeoTask[]; loading: boolean }) {
   // The owner's own button; null = not chosen yet, so the first button that has chats is shown (never an empty one).
   const [chosen, setChosen] = useState<TicketPick | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1215,15 +1226,6 @@ function ChatList({
     document.addEventListener("mousedown", off);
     return () => document.removeEventListener("mousedown", off);
   }, [pickOpen]);
-
-  if (!tasks)
-    return (
-      <div className="space-y-1.5 p-3">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-10" />
-        ))}
-      </div>
-    );
 
   // One row per ticket (its newest Sarvi task, as the ticket follows that one); chats without a ticket each have a row.
   const newest = new Map<string, CeoTask>();
@@ -1519,7 +1521,13 @@ function ChatList({
           {t("ceo.f.chats")} <span className="tabular-nums">{chatRows.length}</span>
         </button>
       </div>
-      {!tasks.length ? (
+      {loading ? (
+        <div className="space-y-1.5 p-3">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-10" />
+          ))}
+        </div>
+      ) : !tasks.length && !(devTickets ?? []).length ? (
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">

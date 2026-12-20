@@ -536,7 +536,7 @@ class _ChatListState extends State<_ChatList> {
               Positioned.fill(
                 child: all == null
               ? const LoadingState()
-              : all.isEmpty
+              : all.isEmpty && widget.tickets.isEmpty
               ? const EmptyState(icon: Icons.smart_toy_outlined, title: 'No commands yet')
               : tabRows.isEmpty
               // One empty message only (never empty sections), with a button to each other tab that has chats.
