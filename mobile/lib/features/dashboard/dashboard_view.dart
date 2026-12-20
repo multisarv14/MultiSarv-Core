@@ -147,12 +147,20 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
           Rise(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Text('$hello, $first', style: Ty.body.copyWith(color: Wa.muted(context))),
-                  const SizedBox(height: 2),
-                  Text(_company.isNotEmpty ? _company : 'MultiSarv Core', style: Ty.hero.copyWith(color: Wa.text(context))),
+                  const Logo(size: 48, animated: true),
+                  const SizedBox(width: Sp.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('$hello, $first', maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.body.copyWith(color: Wa.muted(context))),
+                        const SizedBox(height: 2),
+                        Text(_company.isNotEmpty ? _company : 'MultiSarv Core', maxLines: 2, overflow: TextOverflow.ellipsis, style: Ty.hero.copyWith(color: Wa.text(context))),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),

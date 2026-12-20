@@ -3,21 +3,22 @@ import { cn } from "@/lib/utils";
 /**
  * The two product logos (DEV-000212), drawn from the company colours. Same drawings as `public/favicon.svg`
  * and the Flutter `Logo` / `SarviLogo` widgets (mobile/lib/app/theme.dart).
- *  - CoreLogo: 4-colour ring, static — MultiSarv Core everywhere (menu, Projects, Home, Tickets).
+ *  - CoreLogo: 4-colour ring — static in menus, lists and Projects. With `animate` (DEV-000222, Login + Home only)
+ *    the ring turns once every 6 s and the centre dot pulses; still under reduced motion (index.css).
  *  - SarviLogo: 4-petal star turning once in 8 s. Static when `animate` is off (small sizes) or the user
  *    prefers reduced motion (`motion-reduce` in index.css).
  */
-export function CoreLogo({ className }: { className?: string }) {
+export function CoreLogo({ className, animate = false }: { className?: string; animate?: boolean }) {
   return (
     <svg viewBox="260 30 90 90" aria-hidden className={cn("shrink-0", className)}>
       <circle cx="305" cy="75" r="45" fill="#FFFFFF" />
-      <g fill="none" strokeWidth="9">
+      <g fill="none" strokeWidth="9" className={animate ? "core-spin" : undefined}>
         <path d="M305 47 A28 28 0 0 1 333 75" stroke="#FA8C04" />
         <path d="M333 75 A28 28 0 0 1 305 103" stroke="#0078F7" />
         <path d="M305 103 A28 28 0 0 1 277 75" stroke="#ECB30F" />
         <path d="M277 75 A28 28 0 0 1 305 47" stroke="#07BFF1" />
       </g>
-      <circle cx="305" cy="75" r="9" fill="#0049F1" />
+      <circle cx="305" cy="75" r="9" fill="#0049F1" className={animate ? "core-pulse" : undefined} />
     </svg>
   );
 }

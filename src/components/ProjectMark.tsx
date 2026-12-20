@@ -18,10 +18,11 @@ const SIZE: Record<MarkSize, string> = {
  * Logo set in Projects (`project.logo`) → shown. MultiSarv Core: the 4-colour ring (CoreLogo, same as the
  * left menu and favicon). No logo → letters on the project accent.
  */
-export function ProjectMark({ project, size = "md" }: { project: ProjectDef; size?: MarkSize }) {
+export function ProjectMark({ project, size = "md", animate = false }: { project: ProjectDef; size?: MarkSize; animate?: boolean }) {
   const round = size === "xl" ? "rounded-2xl" : size === "xs" ? "rounded" : "rounded-lg";
   // DEV-000212: MultiSarv Core is always the 4-colour ring, whatever logo is saved on its project row.
-  if (project.id === MULTISARV_PROJECT.id) return <CoreLogo className={SIZE[size].split(" ")[0]} />;
+  // `animate` (Login only, DEV-000222) turns the ring.
+  if (project.id === MULTISARV_PROJECT.id) return <CoreLogo animate={animate} className={SIZE[size].split(" ")[0]} />;
   const src = project.logo;
 
   if (src) {
