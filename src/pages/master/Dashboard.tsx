@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Lock, Plug } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { CoreLogo } from "@/components/BrandLogos";
 import { cachedQueues, fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { rise } from "@/components/ui/motion";
@@ -251,7 +252,15 @@ export function Dashboard() {
 
   return (
     <>
-      <PageHeader title={t("master.nav.home")} description={`${t("master.dash.role", { role })} · ${company?.name || t("home.title")}`} />
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-2">
+            <CoreLogo animate className="size-6" />
+            {t("master.nav.home")}
+          </span>
+        }
+        description={`${t("master.dash.role", { role })} · ${company?.name || t("home.title")}`}
+      />
 
       {dev && <SummaryCards counts={dev.counts} loading={dev.loading} />}
 

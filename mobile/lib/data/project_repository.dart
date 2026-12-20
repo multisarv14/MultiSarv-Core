@@ -148,3 +148,11 @@ class ProjectRepository {
     return [for (final p in _builtIn) overlay[p.id] == null ? p : Project.fromMap(p.id, overlay[p.id]!, base: p), ...added];
   });
 }
+
+/// DEV-000222: the ONE project list of the Project filter — Tickets and the Sarvi screen both use it, so they list the
+/// same projects. Every project of the shared directory plus any id still used by the screen's own rows, sorted by name.
+List<(String id, String name)> projectFilterOptions(Map<String, Project> directory, Iterable<String> used, {Map<String, String> names = const {}}) {
+  final ids = {...directory.keys, ...used.where((id) => id.isNotEmpty)};
+  String nameOf(String id) => directory[id]?.name ?? names[id] ?? id;
+  return [for (final id in ids) (id, nameOf(id))]..sort((a, b) => a.$2.toLowerCase().compareTo(b.$2.toLowerCase()));
+}

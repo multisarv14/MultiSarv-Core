@@ -470,3 +470,36 @@ body {
     animation: none;
   }
 }
+
+/* Core logo (Login + Home only, DEV-000222): ring turns once every 6 s, centre dot pulses. Still under reduced motion. */
+@keyframes core-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes core-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.3);
+  }
+}
+.core-spin,
+.core-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.core-spin {
+  animation: core-spin 6s linear infinite;
+}
+.core-pulse {
+  animation: core-pulse 3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .core-spin,
+  .core-pulse {
+    animation: none;
+  }
+}

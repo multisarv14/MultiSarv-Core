@@ -17,7 +17,9 @@ class StatusCards extends StatelessWidget {
   /// null = still loading.
   final List<Ticket>? tickets;
 
-  static const _shown = [TicketStatus.open, TicketStatus.inProcess, TicketStatus.uat, TicketStatus.readyForApproval, TicketStatus.hold];
+  /// DEV-000222: the same buttons and the same rule as the Tickets list (`TicketPick`: t.tab in pick.tabs), so a Home
+  /// number always equals the Tickets number for the same button (Dev tickets, all projects).
+  static const _shown = [TicketPick.working, TicketPick.pending, TicketPick.live, TicketPick.hold];
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -33,7 +35,7 @@ class StatusCards extends StatelessWidget {
                 index: i,
                 child: Pressable(
                   onTap: () {
-                    devStatusRequest.value = _shown[i].name;
+                    devStatusRequest.value = _shown[i].tabs.first.name;
                     homeTab.value = tabTickets;
                   },
                   child: Container(
@@ -46,7 +48,7 @@ class StatusCards extends StatelessWidget {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            tickets == null ? '—' : '${tickets!.where((t) => t.status == _shown[i]).length}',
+                            tickets == null ? '—' : '${tickets!.where((t) => _shown[i].tabs.contains(t.tab)).length}',
                             style: Ty.hero.copyWith(fontSize: 26, color: _shown[i].color),
                           ),
                         ),
@@ -91,6 +93,9 @@ class _SarviHomeCardState extends State<SarviHomeCard> {
   late final _usage = _repo.usage();
 
   static const _busy = ['routing', 'working', 'deploying', 'releasing'];
+
+  /// The failed-task list is folded to one line until tapped.
+  bool _showErrors = false;
 
   void _open() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CeoView()));
 
@@ -149,13 +154,26 @@ class _SarviHomeCardState extends State<SarviHomeCard> {
                 stream: _usage,
                 builder: (context, u) => UsagePanel(usage: u.data),
               ),
+              // DEV-000222: one compact line (collapsed by default); tap to see the failed tasks.
               if (errors.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(Sp.md, Sp.xs, Sp.md, Sp.xs),
-                  child: Text('Sarvi errors · ${errors.length}', style: Ty.label.copyWith(color: Theme.of(context).colorScheme.error)),
+                InkWell(
+                  onTap: () => setState(() => _showErrors = !_showErrors),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.sm),
+                    child: Row(
+                      children: [
+                        Icon(Icons.error_outline_rounded, size: 16, color: Theme.of(context).colorScheme.error),
+                        const SizedBox(width: Sp.sm),
+                        Expanded(child: Text('Sarvi errors · ${errors.length}', style: Ty.label.copyWith(color: Theme.of(context).colorScheme.error))),
+                        Icon(_showErrors ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: Wa.muted(context)),
+                      ],
+                    ),
+                  ),
                 ),
-                for (final t in errors.take(3)) _ErrorLine(task: t, repo: _repo, onTap: _open),
-                if (errors.length > 3) Padding(padding: const EdgeInsets.fromLTRB(Sp.md, 0, Sp.md, Sp.sm), child: Text('+${errors.length - 3} more', style: muted)),
+                if (_showErrors) ...[
+                  for (final t in errors.take(3)) _ErrorLine(task: t, repo: _repo, onTap: _open),
+                  if (errors.length > 3) Padding(padding: const EdgeInsets.fromLTRB(Sp.md, 0, Sp.md, Sp.sm), child: Text('+${errors.length - 3} more', style: muted)),
+                ],
               ],
             ],
           ),
@@ -220,6 +238,7 @@ class SyncErrorsCard extends StatefulWidget {
 
 class _SyncErrorsCardState extends State<SyncErrorsCard> {
   late final Future<Map<String, dynamic>> _overview = RegistryRepository().overview();
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
@@ -236,16 +255,25 @@ class _SyncErrorsCardState extends State<SyncErrorsCard> {
       return Container(
         margin: const EdgeInsets.fromLTRB(Sp.side, Sp.md, Sp.side, 0),
         decoration: BoxDecoration(color: err.withValues(alpha: .08), borderRadius: BorderRadius.circular(Rad.md)),
+        // DEV-000222: one compact line (collapsed by default); tap to see which integration and why.
         child: InkWell(
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegistryIntegrationsView())),
+          onTap: () => setState(() => _open = !_open),
           borderRadius: BorderRadius.circular(Rad.md),
           child: Padding(
-            padding: const EdgeInsets.all(Sp.md),
+            padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.sm),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Sync errors · ${broken.length}', style: Ty.label.copyWith(color: err)),
-                const SizedBox(height: Sp.xs),
+                Row(
+                  children: [
+                    Icon(Icons.sync_problem_rounded, size: 16, color: err),
+                    const SizedBox(width: Sp.sm),
+                    Expanded(child: Text('Sync errors · ${broken.length}', style: Ty.label.copyWith(color: err))),
+                    Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: Wa.muted(context)),
+                  ],
+                ),
+                if (_open) const SizedBox(height: Sp.xs),
+                if (_open)
                 for (final i in broken.take(3))
                   Text.rich(
                     TextSpan(
@@ -258,8 +286,14 @@ class _SyncErrorsCardState extends State<SyncErrorsCard> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                const SizedBox(height: Sp.xs),
-                Text('Fix in Integrations', style: Ty.control.copyWith(color: Wa.accent)),
+                if (_open) ...[
+                  const SizedBox(height: Sp.xs),
+                  TextButton(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, Sp.touch), alignment: Alignment.centerLeft),
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegistryIntegrationsView())),
+                    child: const Text('Fix in Integrations'),
+                  ),
+                ],
               ],
             ),
           ),

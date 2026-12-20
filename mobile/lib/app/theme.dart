@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -165,16 +167,64 @@ const _brandYellow = Color(0xFFECB30F);
 const _brandCyan = Color(0xFF07BFF1);
 const _brandDeep = Color(0xFF0049F1);
 
-/// MultiSarv Core logo — 4-colour ring, static. Same drawing as `public/favicon.svg`.
-class Logo extends StatelessWidget {
-  const Logo({super.key, this.size = 36});
+/// MultiSarv Core logo — 4-colour ring. Static by default (lists, Projects, small sizes). With [animated]
+/// (Login and Home only, DEV-000222) the ring turns once every 6 s and the centre dot pulses; it stays still
+/// when the phone asks for no animation. Same drawing as `public/favicon.svg`.
+class Logo extends StatefulWidget {
+  const Logo({super.key, this.size = 36, this.animated = false});
   final double size;
+  final bool animated;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _CoreLogoPainter());
+  State<Logo> createState() => _LogoState();
+}
+
+class _LogoState extends State<Logo> with SingleTickerProviderStateMixin {
+  AnimationController? _c;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(Logo old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    final on = widget.animated && !MediaQuery.of(context).disableAnimations;
+    if (on && _c == null) {
+      _c = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
+    } else if (!on && _c != null) {
+      _c!.dispose();
+      _c = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c;
+    final size = Size.square(widget.size);
+    if (c == null) return CustomPaint(size: size, painter: _CoreLogoPainter(0));
+    return AnimatedBuilder(animation: c, builder: (_, _) => CustomPaint(size: size, painter: _CoreLogoPainter(c.value)));
+  }
 }
 
 class _CoreLogoPainter extends CustomPainter {
+  _CoreLogoPainter(this.turn);
+
+  /// 0..1 over one 6 s loop: the ring makes one full turn, the centre dot pulses twice (every 3 s).
+  final double turn;
+
   @override
   void paint(Canvas canvas, Size size) {
     // 90x90 box, centre (45, 45): white disc r45, ring r28 stroke 9, hub r9.
@@ -187,7 +237,7 @@ class _CoreLogoPainter extends CustomPainter {
     for (var i = 0; i < 4; i++) {
       canvas.drawArc(
         ring,
-        -quarter + i * quarter,
+        -quarter + i * quarter + turn * 2 * math.pi,
         quarter,
         false,
         Paint()
@@ -196,11 +246,12 @@ class _CoreLogoPainter extends CustomPainter {
           ..strokeWidth = 9,
       );
     }
-    canvas.drawCircle(c, 9, Paint()..color = _brandDeep);
+    final pulse = 1 + 0.15 * (1 - math.cos(turn * 4 * math.pi));
+    canvas.drawCircle(c, 9 * pulse, Paint()..color = _brandDeep);
   }
 
   @override
-  bool shouldRepaint(_CoreLogoPainter oldDelegate) => false;
+  bool shouldRepaint(_CoreLogoPainter old) => old.turn != turn;
 }
 
 /// Sarvi logo — 4-petal star turning once in 8 s. Static when [size] is small (< 24) or the phone asks for no animation.

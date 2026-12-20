@@ -103,7 +103,7 @@ function Orbit() {
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
         <span className="animate-pulse-ring absolute inset-0 rounded-2xl bg-accent/30" />
         <span className="relative flex size-16 items-center justify-center rounded-2xl bg-surface shadow-pop">
-          <ProjectMark project={MULTISARV_PROJECT} size="lg" />
+          <ProjectMark project={MULTISARV_PROJECT} size="lg" animate />
         </span>
       </div>
     </div>
@@ -320,7 +320,7 @@ export function Login() {
       <div className="relative mx-auto flex min-h-full max-w-6xl flex-col px-4 py-6 sm:px-6">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <ProjectMark project={MULTISARV_PROJECT} />
+            <ProjectMark project={MULTISARV_PROJECT} size="lg" animate />
             <span className="text-sm font-semibold tracking-tight">MultiSarv Core</span>
           </div>
           <div className="flex items-center gap-2">

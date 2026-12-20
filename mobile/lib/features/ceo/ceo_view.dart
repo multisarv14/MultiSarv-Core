@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:file_picker/file_picker.dart';
 import 'package:mime/mime.dart';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -14,6 +15,7 @@ import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
+import '../../data/project_repository.dart';
 import '../../data/ticket_repository.dart';
 import '../projects/projects_view.dart' show ProjectLogo;
 import '../tickets/pick_bar.dart';
@@ -257,6 +259,24 @@ class _ChatListState extends State<_ChatList> {
     );
   }
 
+  /// Shared project directory — the same list the Tickets screen filters by.
+  late final ValueListenable<Map<String, Project>> _dir = locator<ProjectRepository>().directory;
+  void _dirChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _dir.addListener(_dirChanged);
+  }
+
+  @override
+  void dispose() {
+    _dir.removeListener(_dirChanged);
+    super.dispose();
+  }
+
   List<CeoProject> get projects => widget.projects;
   String? get selected => widget.selected;
   void Function(String? id) get onSelect => widget.onSelect;
@@ -444,13 +464,10 @@ class _ChatListState extends State<_ChatList> {
     // Not chosen yet = the first button that has chats (never an empty one); the owner's own choice stays.
     final tab = _chosen ?? TicketPick.first((p) => tabCount[p] ?? 0);
     final tabRows = _chats ? [for (final t in chatRows) (task: t as CeoTask?, ticket: null as Ticket?)] : rowsFor(tab, _project);
-    final ids = {
-      for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!,
-      for (final k in widget.tickets.values) if (k.projectId.isNotEmpty) k.projectId,
-    };
+    // Same project list as the Tickets screen (shared directory + any project a chat or ticket still uses).
     final projectChips = [
       ('', 'All projects'),
-      for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
+      for (final o in projectFilterOptions(_dir.value, [for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!, for (final k in widget.tickets.values) if (k.projectId.isNotEmpty) k.projectId], names: {for (final p in projects) p.id: p.name})) o,
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
     final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
@@ -766,15 +783,14 @@ class _ComposerState extends State<_Composer> {
             if (widget.tools != null || widget.leading != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-                // One compact line that scrolls sideways instead of stacking into a tall block.
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      ?widget.leading,
-                      if (widget.leading != null && widget.tools != null) const SizedBox(width: Sp.sm),
-                      ?widget.tools,
-                    ],
+                // DEV-000222: chips wrap to a second line when they do not fit (never cut off at the right edge).
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: Sp.sm,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [?widget.leading, ?widget.tools],
                   ),
                 ),
               ),
