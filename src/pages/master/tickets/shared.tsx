@@ -72,7 +72,10 @@ export function StatusBadge({
   holdReason,
   queue,
   apkLater,
+  apkBuild,
 }: {
+  /** DEV-000225: APK build state; a queued / running / failed build replaces the APK chip. */
+  apkBuild?: Ticket["apkBuild"];
   status: StatusName;
   /** APK choice "Later" and not built yet: a small "APK later" label (Live tickets). */
   apkLater?: boolean;
@@ -99,6 +102,7 @@ export function StatusBadge({
       : status === "approved" && release
         ? (([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s).map(([k, s]) => [k, s as string, ""] as const))
         : [];
+  const building = settled && apkBuild && apkBuild.state !== "ready" && release?.apk === "pending" ? apkBuild : null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {deploying ? (
@@ -118,11 +122,24 @@ export function StatusBadge({
           <Badge tone="accent">{t("tickets.queue.pos", { n: queue.pos })}</Badge>
         </span>
       )}
-      {chips.map(([kind, s, why]) => (
-        <span key={kind} title={why || undefined}>
-          <Badge tone={s === "live" ? "green" : s === "pending" ? "amber" : "neutral"}>{t(`tickets.release.${kind}.${s}` as MsgKey)}</Badge>
+      {chips
+        .filter(([kind]) => !(building && kind === "apk"))
+        .map(([kind, s, why]) => (
+          <span key={kind} title={why || undefined}>
+            <Badge tone={s === "live" ? "green" : s === "pending" ? "amber" : "neutral"}>{t(`tickets.release.${kind}.${s}` as MsgKey)}</Badge>
+          </span>
+        ))}
+      {building && (
+        <span title={building.reason || undefined}>
+          <Badge tone={building.state === "failed" ? "red" : "amber"}>
+            {building.state === "queued"
+              ? t("tickets.apk.build.queued")
+              : building.state === "building"
+                ? `${t("tickets.apk.build.building")}${building.at ? ` · ${limitTime(building.at)}` : ""}`
+                : `${t("tickets.apk.build.failed")}${building.reason ? `: ${building.reason.slice(0, 60)}` : ""}`}
+          </Badge>
         </span>
-      ))}
+      )}
     </span>
   );
 }

@@ -719,6 +719,8 @@ export async function taskAction(
       needsRunner: !startAt,
       runner: "cloud",
       ...(pid && { projectId: pid }),
+      // DEV-000225: the APK build is visible from the moment it is asked for (the runner moves it on: building → ready / failed).
+      ...(action === "apk" && { apkBuild: { state: "queued", at: now(), reason: null } }),
       // "Start after reset": wait as "waitingLimit"; `ceoResumeWaiting` starts the saved action after the reset.
       ...(startAt && { status: "waitingLimit", limitResetAt: startAt, resumeAfterLimit: true, deferredStart: true }),
       updatedAt: now(),

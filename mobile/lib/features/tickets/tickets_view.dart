@@ -374,7 +374,7 @@ class TicketTile extends StatelessWidget {
       footer: MakeLiveBar(ticket: t),
       trailingBottom: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 150),
-        child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
+        child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, apkBuildState: t.apkBuildState, apkBuildAt: t.apkBuildAt, apkBuildReason: t.apkBuildReason, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
       ),
       onTap: onTap,
     );
@@ -382,7 +382,7 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {this.cancelled = false, this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, super.key});
+  const StatusPill(this.status, {this.cancelled = false, this.releaseWeb, this.releaseApk, this.apkBuildState, this.apkBuildAt, this.apkBuildReason, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, super.key});
   final TicketStatus status;
 
   /// A Closed ticket the owner cancelled reads "Discarded" (same as web).
@@ -401,6 +401,11 @@ class StatusPill extends StatelessWidget {
   /// Release stage (`pending` / `live`) shown as extra chips once the ticket is Closed.
   final String? releaseWeb;
   final String? releaseApk;
+
+  /// DEV-000225: APK build state (queued / building / failed) replaces the pending chip.
+  final String? apkBuildState;
+  final DateTime? apkBuildAt;
+  final String? apkBuildReason;
 
   @override
   Widget build(BuildContext context) {
@@ -421,7 +426,17 @@ class StatusPill extends StatelessWidget {
           Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
         if (status == TicketStatus.approved && !queueRunning && queuePos != null) Tag('Deploy #$queuePos', Colors.blue),
         if (closed && releaseWeb != null) Tag(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
-        if (closed && releaseApk != null) Tag(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
+        if (closed && releaseApk == 'pending' && apkBuildState != null && apkBuildState != 'ready')
+          Tag(
+            switch (apkBuildState) {
+              'queued' => 'APK queued',
+              'building' => 'APK building${apkBuildAt != null ? ' · ${limitTime(apkBuildAt)}' : ''}',
+              _ => 'APK failed${apkBuildReason != null ? ': ${apkBuildReason!.length > 60 ? apkBuildReason!.substring(0, 60) : apkBuildReason}' : ''}',
+            },
+            apkBuildState == 'failed' ? Colors.red : Colors.amber.shade800,
+          )
+        else if (closed && releaseApk != null)
+          Tag(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
       ],
     );
   }

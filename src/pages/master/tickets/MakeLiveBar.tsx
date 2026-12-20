@@ -53,14 +53,24 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
     });
 
   if (tk.status === "live") {
-    return tk.release.apk === "pending" && tk.ceoTaskId ? (
+    if (tk.release.apk !== "pending" || !tk.ceoTaskId) return null;
+    // DEV-000225: while a build is queued or running there is no Build APK button, only "APK building...".
+    const inBuild = tk.apkBuild?.state === "queued" || tk.apkBuild?.state === "building";
+    return inBuild ? (
+      <div className={cn("flex flex-wrap items-center gap-1.5", className)} onClick={(e) => e.stopPropagation()}>
+        <span className="inline-flex h-7 items-center gap-1 text-[11px] font-semibold text-[#F59E0B]">
+          <Smartphone className="size-3.5" />
+          {t("tickets.apk.building")}
+        </span>
+      </div>
+    ) : (
       <div className={cn("flex flex-wrap items-center gap-1.5", className)} onClick={(e) => e.stopPropagation()}>
         <button type="button" disabled={busy} className={cn(small, "border-[#16A34A] text-[#16A34A] hover:bg-[#16A34A]/10")} onClick={() => run(() => buildTicketApk(tk.ceoTaskId!))}>
           <Smartphone className="size-3.5" />
           {t("tickets.buildApk")}
         </button>
       </div>
-    ) : null;
+    );
   }
   if (!isPendingTicket(tk)) return null;
   const running = tk.makeLiveRunning && tk.status === "approved";

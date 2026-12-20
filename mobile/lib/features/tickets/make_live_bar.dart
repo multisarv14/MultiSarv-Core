@@ -141,7 +141,8 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                 ),
               ],
             ),
-          if (admin && buildApk)
+          if (admin && buildApk && t.apkInBuild) Text('APK building...', style: small.copyWith(color: Colors.amber.shade800)),
+          if (admin && buildApk && !t.apkInBuild)
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton(

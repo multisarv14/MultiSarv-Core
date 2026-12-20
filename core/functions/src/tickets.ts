@@ -906,12 +906,29 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   const web = releaseStage(after.webPending, after.liveAt);
   const apk = releaseStage(after.apkPending, after.apkAt);
   const apkUrl = typeof after.apkUrl === "string" && after.apkUrl ? after.apkUrl : null;
-  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt) && apkUrl === (before.apkUrl || null)) return;
+  // DEV-000225: APK build state (queued / building / ready / failed) shown on the ticket; a comment on each change.
+  const build = after.apkBuild as { state?: string; at?: { toMillis?: () => number }; reason?: string | null } | undefined;
+  const buildBefore = (before.apkBuild as { state?: string } | undefined)?.state ?? null;
+  const buildChanged = (build?.state ?? null) !== buildBefore;
+  if (!buildChanged && web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt) && apkUrl === (before.apkUrl || null)) return;
   const ref = db.collection("tickets").doc(String(after.ticketId));
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
   // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
-  await ref.update({ release: { web, apk }, apkUrl: apkUrl ?? FieldValue.delete() });
+  await ref.update({
+    release: { web, apk },
+    apkUrl: apkUrl ?? FieldValue.delete(),
+    apkBuild: build?.state ? { state: build.state, at: build.at ?? null, reason: build.reason ?? null } : FieldValue.delete(),
+  });
+  if (buildChanged && build?.state && build.state !== "queued") {
+    const time = new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+    const line: Record<string, string> = {
+      building: `📦 APK build started (${time} IST).`,
+      ready: `✔ APK build finished — APK ready (${time} IST).`,
+      failed: `✘ APK build failed: ${String(build.reason ?? "no reason recorded")}`,
+    };
+    if (line[build.state]) await ceoSay(ref, line[build.state]);
+  }
 });
 
 /**

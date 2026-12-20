@@ -193,6 +193,9 @@ class Ticket {
     this.makeLiveError,
     this.apkUrl,
     this.sarviAsk,
+    this.apkBuildState,
+    this.apkBuildAt,
+    this.apkBuildReason,
   });
 
   /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
@@ -228,7 +231,18 @@ class Ticket {
     makeLiveError: d['makeLiveError'] is String && (d['makeLiveError'] as String).isNotEmpty ? d['makeLiveError'] as String : null,
     apkUrl: d['apkUrl'] is String && (d['apkUrl'] as String).startsWith('https://') ? d['apkUrl'] as String : null,
     sarviAsk: d['sarviAsk'] is String && (d['sarviAsk'] as String).isNotEmpty ? d['sarviAsk'] as String : null,
+    apkBuildState: d['apkBuild'] is Map && const {'queued', 'building', 'ready', 'failed'}.contains((d['apkBuild'] as Map)['state']) ? (d['apkBuild'] as Map)['state'] as String : null,
+    apkBuildAt: d['apkBuild'] is Map ? _when((d['apkBuild'] as Map)['at']) : null,
+    apkBuildReason: d['apkBuild'] is Map && (d['apkBuild'] as Map)['reason'] is String && ((d['apkBuild'] as Map)['reason'] as String).isNotEmpty ? (d['apkBuild'] as Map)['reason'] as String : null,
   );
+
+  /// DEV-000225: APK build state (`queued` / `building` / `ready` / `failed`), when it last changed, and the failure reason.
+  final String? apkBuildState;
+  final DateTime? apkBuildAt;
+  final String? apkBuildReason;
+
+  /// A build is queued or running: Build APK is hidden and "APK building..." shows instead.
+  bool get apkInBuild => apkBuildState == 'queued' || apkBuildState == 'building';
 
   /// DEV-000220: APK link of the ticket's Sarvi task (Download APK on any status) and what Sarvi waits on (question / blocked command).
   final String? apkUrl;

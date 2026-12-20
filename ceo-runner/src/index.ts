@@ -1028,12 +1028,19 @@ async function apk(ctx: Ctx) {
   const p = ctx.project();
   if (!p.mobile) throw new Error(`${p.name} mobile app nahi`);
   const startedAt = Date.now();
-  await ctx.set({ status: "releasing", pending: null, progress: null });
-  const dir = await releaseWorktree(p, ctx.log);
-  const url = await buildApk(p, dir, ctx.id, "release", ctx.log);
+  await ctx.set({ status: "releasing", pending: null, progress: null, apkBuild: { state: "building", at: now(), reason: null } });
+  let url: string;
+  try {
+    const dir = await releaseWorktree(p, ctx.log);
+    url = await buildApk(p, dir, ctx.id, "release", ctx.log);
+  } catch (err) {
+    // DEV-000225: the ticket shows "APK failed" with the reason (the normal failure handling still runs).
+    await ctx.set({ apkBuild: { state: "failed", at: now(), reason: (err instanceof Error ? err.message : String(err)).slice(0, 400) } });
+    throw err;
+  }
   ctx.stopLog();
   await clearPending(p.id, "apkPending", startedAt);
-  await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false });
+  await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false, apkBuild: { state: "ready", at: now(), reason: null } });
   await ctx.say("ceo", `📦 Production APK tayar (${p.branch}).`, { link: url });
 }
 
