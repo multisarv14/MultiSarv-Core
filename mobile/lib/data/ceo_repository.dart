@@ -50,9 +50,9 @@ TicketTab ceoTaskTab(CeoTask t, Ticket? ticket) {
 
 const _ticketStatusText = {
   'open': 'Open',
-  'inProcess': 'In Process',
-  'uat': 'UAT - Testing',
-  'readyForApproval': 'Ready for Approval',
+  'inProcess': 'Working',
+  'uat': 'Testing',
+  'readyForApproval': 'Review',
   'approved': 'Approved',
   'live': 'Live',
   'closed': 'Closed',

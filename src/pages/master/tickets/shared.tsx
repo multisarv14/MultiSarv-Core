@@ -1,4 +1,4 @@
-import { ArrowRight, Check, ChevronDown, Loader2, UserMinus, UserPlus } from "lucide-react";
+import { Check, ChevronDown, Loader2, UserMinus, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
@@ -86,7 +86,19 @@ export function StatusBadge({
 }) {
   const deploying = status === "approved" && !!queue?.running;
   const discarded = status === "closed" && !!cancelled;
-  const chips = !discarded && (status === "approved" || status === "live" || status === "closed") && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
+  // DEV-000220: a Live / Closed ticket always shows BOTH chips — Web (live / pending / not needed) and APK (ready / pending /
+  // later / not needed) — with the reason as a tooltip, never a blank. Approved shows only what is recorded.
+  const settled = !discarded && (status === "live" || status === "closed");
+  const chips: (readonly ["web" | "apk", string, string])[] = discarded
+    ? []
+    : settled
+      ? [
+          ["web", release?.web ?? "none", release?.web ? "" : t("tickets.release.why.web.none")],
+          ["apk", release?.apk ?? (apkLater ? "later" : "none"), release?.apk ? "" : t(apkLater ? "tickets.release.why.apk.later" : "tickets.release.why.apk.none")],
+        ]
+      : status === "approved" && release
+        ? (([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s).map(([k, s]) => [k, s as string, ""] as const))
+        : [];
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {deploying ? (
@@ -106,11 +118,10 @@ export function StatusBadge({
           <Badge tone="accent">{t("tickets.queue.pos", { n: queue.pos })}</Badge>
         </span>
       )}
-      {apkLater && status === "live" && <Badge tone="violet">{t("tickets.apkLater")}</Badge>}
-      {chips.map(([kind, s]) => (
-        <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
-          {t(`tickets.release.${kind}.${s}` as MsgKey)}
-        </Badge>
+      {chips.map(([kind, s, why]) => (
+        <span key={kind} title={why || undefined}>
+          <Badge tone={s === "live" ? "green" : s === "pending" ? "amber" : "neutral"}>{t(`tickets.release.${kind}.${s}` as MsgKey)}</Badge>
+        </span>
       ))}
     </span>
   );
@@ -190,10 +201,13 @@ export function TicketFormModal({
   open,
   onClose,
   onRaised,
+  followUpOf,
 }: {
   kind: TicketKind;
   /** Asel tar Edit, nasel tar Raise. */
   ticket?: Ticket | null;
+  /** DEV-000220: raise a new ticket that starts from this (Live / Closed) one — same project, module and priority; the description names it. */
+  followUpOf?: Ticket | null;
   open: boolean;
   onClose: () => void;
   onRaised?: (id: string) => void;
@@ -222,14 +236,15 @@ export function TicketFormModal({
 
   useEffect(() => {
     if (!open) return;
-    setTitle(ticket?.title ?? "");
-    setDescription(ticket?.description ?? "");
-    setProjectId(ticket?.projectId ?? "");
-    setPriority(ticket?.priority ?? "medium");
-    setModule(ticket?.module ?? "");
+    const f = ticket ? null : followUpOf;
+    setTitle(ticket?.title ?? (f ? t("tickets.followUp.title", { title: f.title }).slice(0, 120) : ""));
+    setDescription(ticket?.description ?? (f ? t("tickets.followUp.desc", { id: f.id }) + "\n" : ""));
+    setProjectId(ticket?.projectId ?? f?.projectId ?? "");
+    setPriority(ticket?.priority ?? f?.priority ?? "medium");
+    setModule(ticket?.module ?? f?.module ?? "");
     setAssignee("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, ticket?.id]);
+  }, [open, ticket?.id, followUpOf?.id]);
 
   const valid = title.trim().length >= 3 && description.trim().length >= 3 && !!projectId;
 
@@ -444,10 +459,10 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const me = useAdmin();
   const canCancel = (me?.role === "master" || me?.role === "superAdmin") && ticket.status !== "closed";
+  // DEV-000220: only the destinations that are allowed next, one word each, each once. Hold is ONE row; its reason
+  // (Fix error / Live failed / Waiting for you) is picked inside it.
   const items: MenuItem[] = [
-    ...NEXT_STATUS[ticket.status].flatMap((s): MenuItem[] =>
-      s === "hold" ? HOLD_REASONS.map((r) => ({ key: `hold-${r}`, to: "hold", reason: r })) : [{ key: s, to: s }],
-    ),
+    ...NEXT_STATUS[ticket.status].map((s): MenuItem => ({ key: s, to: s })),
     // Closed without Live — the owner's own choice, kept apart from the normal flow.
     ...(canCancel && ticket.status !== "live" ? [{ key: "cancel", to: "closed", cancel: true } satisfies MenuItem] : []),
   ];
@@ -468,8 +483,10 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
 
   const [closing, setClosing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [noChanges, setNoChanges] = useState(false);
+  const [holdOpen, setHoldOpen] = useState(false);
 
-  const change = async (s: TicketStatus, note = "", opts: { holdReason?: HoldReason; cancel?: boolean } = {}) => {
+  const change = async (s: TicketStatus, note = "", opts: { holdReason?: HoldReason; cancel?: boolean; confirmNoChanges?: boolean } = {}) => {
     setOpen(false);
     setBusy(true);
     try {
@@ -483,11 +500,23 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
       setBusy(false);
       setClosing(false);
       setCancelling(false);
+      setNoChanges(false);
     }
   };
 
   return (
     <>
+      {/* DEV-000220 (G): Review by hand while Sarvi has made no change / posted no preview. */}
+      <ConfirmDialog
+        open={noChanges}
+        onClose={() => setNoChanges(false)}
+        onConfirm={() => change("readyForApproval", "", { confirmNoChanges: true })}
+        loading={busy}
+        tone="danger"
+        title={t("tickets.noChanges.title")}
+        description={t("tickets.noChanges.body", { id: ticket.id })}
+        confirmLabel={t("tickets.noChanges.confirm")}
+      />
       <ConfirmDialog
         open={cancelling}
         onClose={() => setCancelling(false)}
@@ -530,39 +559,56 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
         createPortal(
           <div className="fixed inset-0 z-50" onClick={() => setOpen(false)}>
             <div
-              className="animate-pop absolute w-52 overflow-hidden rounded-xl border border-border bg-surface p-1 shadow-pop"
-              style={{ top: pos.top, left: Math.min(Math.max(8, pos.left), window.innerWidth - 216) }}
+              className="animate-pop absolute w-60 overflow-hidden rounded-xl border border-border bg-surface p-1 shadow-pop"
+              style={{ top: pos.top, left: Math.min(Math.max(8, pos.left), window.innerWidth - 248) }}
               onClick={(e) => e.stopPropagation()}
             >
               <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
                 {t("tickets.moveTo")}
               </p>
               {next.map((it) => (
-                <button
-                  key={it.key}
-                  type="button"
-                  onClick={() => {
-                    if (it.cancel) {
-                      setOpen(false);
-                      setCancelling(true);
-                    } else if (it.to === "closed") {
-                      setOpen(false);
-                      setClosing(true);
-                    } else void change(it.to, "", { holdReason: it.reason });
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition hover:bg-surface-2"
-                >
-                  {it.cancel ? (
-                    <span className="text-xs font-medium text-red-600 dark:text-red-400">{t("tickets.cancel")}</span>
-                  ) : (
-                    <>
-                      <StatusBadge status={ticket.status} holdReason={ticket.holdReason} />
-                      <ArrowRight className="size-3.5 text-muted" />
-                      <StatusBadge status={it.to} holdReason={it.reason} />
-                    </>
+                <div key={it.key}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (it.cancel) {
+                        setOpen(false);
+                        setCancelling(true);
+                      } else if (it.to === "hold") {
+                        setHoldOpen((o) => !o);
+                      } else if (it.to === "closed") {
+                        setOpen(false);
+                        setClosing(true);
+                      } else if (it.to === "readyForApproval" && isSarviTicket(ticket) && !ticket.uat) {
+                        setOpen(false);
+                        setNoChanges(true);
+                      } else void change(it.to);
+                    }}
+                    className="block w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2"
+                  >
+                    {/* One word per option, the hint under it. The current status is never repeated here. */}
+                    <span className={cn("block text-sm font-medium", it.cancel && "text-red-600 dark:text-red-400")}>
+                      {it.cancel ? t("tickets.status.cancelled") : statusLabel(it.to)}
+                    </span>
+                    <span className="block text-[11px] leading-snug text-muted">{t(`tickets.hint.${it.cancel ? "cancelled" : it.to}` as MsgKey)}</span>
+                  </button>
+                  {it.to === "hold" && holdOpen && (
+                    <div className="flex flex-wrap gap-1 px-2.5 pb-2">
+                      {HOLD_REASONS.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => void change("hold", "", { holdReason: r })}
+                          className="rounded-md border border-border px-2 py-1 text-[11px] font-medium transition hover:bg-surface-2"
+                        >
+                          {t(`tickets.hold.${r}` as MsgKey)}
+                        </button>
+                      ))}
+                    </div>
                   )}
-                </button>
+                </div>
               ))}
+              {next.length === 0 && <p className="px-2.5 py-2 text-xs text-muted">{t("tickets.noMoves")}</p>}
             </div>
           </div>,
           document.body,

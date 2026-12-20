@@ -1197,7 +1197,11 @@ function ChatList({
   const [pickQ, setPickQ] = useState("");
   const me = useAdmin();
   // Dev tickets by id: the ONE status source of every row (DEV-000192) and the short title (the task's own text is the whole prompt).
-  const ticketById = new Map((useTickets("dev", !isMaster(me)).data ?? []).map((tk) => [tk.id, tk]));
+  const devTickets = useTickets("dev", !isMaster(me)).data;
+  const ticketById = new Map((devTickets ?? []).map((tk) => [tk.id, tk]));
+  // DEV-000220: a ticket row = a Sarvi task that follows a Dev ticket. Chat-only and Learn tasks are listed apart ("Chats")
+  // and never counted as tickets, so these numbers equal the Tickets page. While the tickets load, every linked task counts.
+  const [showChats, setShowChats] = useState(false);
   const ticketTitles = new Map([...ticketById].map(([id, tk]) => [id, tk.title]));
   const pickRef = useRef<HTMLDivElement>(null);
 
@@ -1237,9 +1241,10 @@ function ChatList({
   type Row = { task: CeoTask; ticket: Ticket | null; tab: TicketTab };
   // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
   // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Dev Tickets page.
+  const isTicketRow = (x: CeoTask) => !!x.ticketId && (!devTickets || ticketById.has(x.ticketId));
   const rowsFor = (v: TicketPick, id: string): Row[] =>
     tasks
-      .filter((x) => (!x.ticketId || newest.get(x.ticketId) === x) && matchesSearch(x) && inProject(x, id))
+      .filter((x) => isTicketRow(x) && newest.get(x.ticketId!) === x && matchesSearch(x) && inProject(x, id))
       .map((x) => {
         const ticket = (x.ticketId && ticketById.get(x.ticketId)) || null;
         return { task: x, ticket, tab: taskTab(x, ticket) };
@@ -1256,7 +1261,11 @@ function ChatList({
   const tabCount = Object.fromEntries(TICKET_PICKS.map((v) => [v, countIn(v, filters.project)])) as Record<TicketPick, number>;
   const view = chosen ?? firstPick((p) => tabCount[p]);
   const setView = setChosen;
-  const tabRows = rowsFor(view, filters.project);
+  const chatRows: Row[] = tasks
+    .filter((x) => !isTicketRow(x) && matchesSearch(x) && inProject(x, filters.project))
+    .map((x) => ({ task: x, ticket: null, tab: taskTab(x, null) }))
+    .sort((a, b) => (b.task.updatedAt?.getTime() ?? 0) - (a.task.updatedAt?.getTime() ?? 0));
+  const tabRows = showChats ? chatRows : rowsFor(view, filters.project);
 
   // Deploy queue: number of every approved / deploying task in its project's queue (1..N), in the order they deploy.
   const queue = queuePositions(tasks);
@@ -1447,7 +1456,23 @@ function ChatList({
       )}
       {/* Same tabs, names, order and counts as the Dev Tickets page; small chips that wrap so nothing is cut off. */}
       <div className="mx-3">
-        <PickTabs value={view} counts={tabCount} onChange={setView} />
+        <PickTabs
+          value={view}
+          counts={tabCount}
+          onChange={(p) => {
+            setShowChats(false);
+            setView(p);
+          }}
+        />
+        {/* Chats = Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above. */}
+        <button
+          type="button"
+          aria-pressed={showChats}
+          onClick={() => setShowChats((s) => !s)}
+          className={cn("mb-2 inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs font-semibold", showChats ? "border-[#475569] bg-[#475569] text-white" : "border-[#475569] bg-surface-2 text-text hover:bg-border")}
+        >
+          {t("ceo.f.chats")} <span className="tabular-nums">{chatRows.length}</span>
+        </button>
       </div>
       {!tasks.length ? (
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
@@ -1940,12 +1965,14 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 {t("ceo.openPreview")}
               </LinkButton>
             )}
-            {showLinks && task.apkUrl && (
-              <LinkButton href={task.apkUrl} icon={<Download className="size-4" />}>
+            {/* DEV-000220: Download APK whenever the task or its ticket has an APK, in any status. */}
+            {(task.apkUrl || headTicket?.apkUrl) && (showLinks || !!headTicket?.apkUrl) && (
+              <LinkButton href={(showLinks && task.apkUrl) || headTicket?.apkUrl || task.apkUrl!} icon={<Download className="size-4" />}>
                 {t("ceo.downloadApk")}
               </LinkButton>
             )}
-            {task.status === "preview" && (
+            {/* Live / Closed tickets are read-only: no Approve / Discard, whatever state the Sarvi task is in. */}
+            {task.status === "preview" && !(headTicket && ["live", "closed"].includes(headTicket.status)) && (
               <>
                 <Button variant="success" icon={<Rocket className="size-4" />} onClick={() => setConfirm("approve")}>
                   {t("ceo.approve")}

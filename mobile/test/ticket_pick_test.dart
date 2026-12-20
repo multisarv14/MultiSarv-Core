@@ -10,7 +10,7 @@ void main() {
   });
 
   test('the four buttons and their groups', () {
-    expect(TicketPick.main.map((p) => p.label), ['Working', 'Pending', 'Live']);
+    expect(TicketPick.main.map((p) => p.label), ['Working', 'Review', 'Live']);
     expect(TicketPick.more.map((p) => p.label), ['Closed', 'Discarded', 'Hold']);
     expect(TicketPick.working.tabs, [TicketTab.open, TicketTab.inProcess, TicketTab.uat]);
     expect(TicketPick.pending.tabs, [TicketTab.readyForApproval, TicketTab.approved]);

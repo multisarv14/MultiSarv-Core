@@ -13,6 +13,7 @@ import '../../services/push_service.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
 import 'make_live_bar.dart';
+import 'raise_ticket_view.dart';
 import 'tickets_view.dart';
 
 /// Ek ticket (web TicketDetail) — mahiti, status badal, assign, comments / updates.
@@ -29,6 +30,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
   final _push = locator<PushService>();
   final Me _me = locator<SessionService>().me;
   final _comment = TextEditingController();
+  final _commentFocus = FocusNode();
   final _scroll = ScrollController();
 
   late final StreamSubscription<Ticket?> _tSub;
@@ -76,6 +78,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     _tSub.cancel();
     _cSub.cancel();
     _comment.dispose();
+    _commentFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -93,6 +96,28 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     }
   }
 
+  /// One-line hint under each status option (same words as the web menu).
+  static String _hint(TicketStatus s) => switch (s) {
+    TicketStatus.open => 'Not started yet.',
+    TicketStatus.inProcess => 'Being worked on. Sarvi starts by itself.',
+    TicketStatus.uat => 'A preview exists and is being tested.',
+    TicketStatus.readyForApproval => 'Waiting for the owner to look and approve.',
+    TicketStatus.approved => 'Approved, waiting for Make Live.',
+    TicketStatus.live => 'Released. Status is now read-only.',
+    TicketStatus.closed => 'Finished. No more changes.',
+    TicketStatus.hold => 'Paused. Work is kept. Pick a reason.',
+  };
+
+  Future<void> _followUp() async {
+    final t = _t!;
+    final id = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => RaiseTicketView(kind: t.kind, followUpOf: t)));
+    if (id != null && mounted) {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: id)));
+    }
+  }
+
+  Future<void> _startSarvi() => _run(() => _repo.startSarvi(_t!.id), 'Sarvi started');
+
   Future<void> _changeStatus() async {
     final t = _t!;
     // Hold is offered once per reason ("Hold - Fix Error"); super admins can also Cancel (close without Live).
@@ -106,12 +131,31 @@ class _TicketDetailViewState extends State<TicketDetailView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SheetHeader('Move to'),
+              // DEV-000220: only the allowed next statuses, one word each, each once, with a one-line hint. Hold is one
+              // row; its reason is picked next.
               for (final s in t.status.next)
-                if (s == TicketStatus.hold)
-                  for (final r in HoldReason.values)
-                    SheetOption(icon: Icons.circle, label: ticketStatusText('hold', r), onTap: () => Navigator.pop(ctx, (to: s, reason: r, cancel: false)))
-                else
-                  SheetOption(icon: Icons.circle, label: s.label, onTap: () => Navigator.pop(ctx, (to: s, reason: null, cancel: false))),
+                SheetOption(
+                  icon: Icons.circle,
+                  label: s.label,
+                  subtitle: _hint(s),
+                  onTap: () async {
+                    if (s != TicketStatus.hold) return Navigator.pop(ctx, (to: s, reason: null, cancel: false));
+                    final r = await showModalBottomSheet<HoldReason>(
+                      context: ctx,
+                      builder: (c2) => SafeArea(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SheetHeader('Hold: reason'),
+                            for (final r in HoldReason.values) SheetOption(icon: Icons.circle, label: r.label, onTap: () => Navigator.pop(c2, r)),
+                            const SizedBox(height: Sp.sm),
+                          ],
+                        ),
+                      ),
+                    );
+                    if (r != null && ctx.mounted) Navigator.pop(ctx, (to: s, reason: r, cancel: false));
+                  },
+                ),
               if (canCancel)
                 SheetOption(
                   icon: Icons.cancel_outlined,
@@ -129,8 +173,26 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     if (pick == null) return;
     final to = pick.to;
     final sarviHold = to == TicketStatus.hold && t.assignedTo?.uid == 'ceo-agent';
+    // DEV-000220: Review by hand while Sarvi has made no change / posted no preview needs a confirm.
+    var confirmNoChanges = false;
+    if (to == TicketStatus.readyForApproval && t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null) {
+      if (!mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('No code changes yet'),
+          content: Text('Sarvi has not made a change or posted a preview for ${t.id}. Move it to Review anyway?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Move to Review')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      confirmNoChanges = true;
+    }
     await _run(
-      () => _repo.setStatus(t.id, to, holdReason: pick.reason, cancel: pick.cancel),
+      () => _repo.setStatus(t.id, to, holdReason: pick.reason, cancel: pick.cancel, confirmNoChanges: confirmNoChanges),
       sarviHold ? "On Hold. Sarvi's work is kept (branch and preview stay)." : 'Moved to ${ticketStatusText(to.name, pick.reason)}',
     );
   }
@@ -265,6 +327,37 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                         ],
                       ),
                       MakeLiveBar(ticket: t),
+                      // DEV-000220: Download APK on every ticket that has an APK, whatever its status.
+                      if (t.apkUrl != null) ...[
+                        const SizedBox(height: Sp.sm),
+                        OutlinedButton.icon(
+                          onPressed: () => launchUrl(Uri.parse(t.apkUrl!), mode: LaunchMode.externalApplication),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Download APK'),
+                        ),
+                      ],
+                      // Live / Closed: read-only. A comment gets a reply but starts no work; new work = a follow-up ticket.
+                      if (t.readOnly) ...[
+                        const SizedBox(height: Sp.sm),
+                        Text('This ticket is ${t.status.label}: status is read-only. A comment gets a reply but starts no work. Use Follow-up ticket for new work.', style: Ty.small.copyWith(color: Wa.muted(context))),
+                        if (_me.can(t.kind.module, 'raise'))
+                          TextButton.icon(onPressed: _busy ? null : _followUp, icon: const Icon(Icons.add_circle_outline_rounded, size: 18), label: const Text('Follow-up ticket')),
+                      ],
+                      if (t.sarviNotStarted && _me.can(t.kind.module, 'status')) ...[
+                        const SizedBox(height: Sp.sm),
+                        Row(
+                          children: [
+                            const Expanded(child: Text('Sarvi has not started', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))),
+                            FilledButton(onPressed: _busy ? null : _startSarvi, child: const Text('Start')),
+                          ],
+                        ),
+                      ],
+                      if (t.status == TicketStatus.hold && t.holdReason == HoldReason.waitingYou && t.sarviAsk != null) ...[
+                        const SizedBox(height: Sp.sm),
+                        Text('Sarvi asks', style: Ty.small.copyWith(fontWeight: FontWeight.w700)),
+                        Text(t.sarviAsk!, style: Ty.small.copyWith(color: Wa.text(context))),
+                        TextButton(onPressed: () => FocusScope.of(context).requestFocus(_commentFocus), child: const Text('Answer')),
+                      ],
                       const SizedBox(height: Sp.md),
                       Text(t.title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
                       const SizedBox(height: Sp.md),
@@ -361,7 +454,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                     ],
                   ),
                 ),
-                _CommentBar(controller: _comment, sending: _sending, onSend: _send),
+                _CommentBar(controller: _comment, focusNode: _commentFocus, sending: _sending, onSend: _send),
               ],
             ),
     );
@@ -518,8 +611,9 @@ class _CommentTile extends StatelessWidget {
 }
 
 class _CommentBar extends StatelessWidget {
-  const _CommentBar({required this.controller, required this.sending, required this.onSend});
+  const _CommentBar({required this.controller, required this.focusNode, required this.sending, required this.onSend});
   final TextEditingController controller;
+  final FocusNode focusNode;
   final bool sending;
   final VoidCallback onSend;
 
@@ -538,6 +632,7 @@ class _CommentBar extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              focusNode: focusNode,
               minLines: 1,
               maxLines: 5,
               maxLength: 2000,

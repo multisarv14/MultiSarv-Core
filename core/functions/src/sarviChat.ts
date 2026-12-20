@@ -28,17 +28,17 @@ const PENDING_MS = 15 * 60_000;
 
 const STATUS_LABEL: Record<string, string> = {
   open: "Open",
-  inProcess: "In Process",
-  uat: "UAT - Testing",
-  readyForApproval: "Ready for Approval",
+  inProcess: "Working",
+  uat: "Testing",
+  readyForApproval: "Review",
   approved: "Approved",
   live: "Live",
   closed: "Closed",
   hold: "Hold",
 };
-const HOLD_LABEL: Record<string, string> = { fixError: "Fix Error", liveFailed: "Live Failed", waitingYou: "Waiting for You" };
+const HOLD_LABEL: Record<string, string> = { fixError: "Fix error", liveFailed: "Live failed", waitingYou: "Waiting for you" };
 const statusText = (t: { status?: unknown; holdReason?: unknown }) =>
-  t.status === "hold" ? `Hold - ${HOLD_LABEL[String(t.holdReason)] ?? "Waiting for You"}` : (STATUS_LABEL[String(t.status)] ?? String(t.status ?? ""));
+  t.status === "hold" ? `Hold - ${HOLD_LABEL[String(t.holdReason)] ?? "Waiting for you"}` : (STATUS_LABEL[String(t.status)] ?? String(t.status ?? ""));
 const ist = (ms: number | null | undefined) =>
   ms ? new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" }) : null;
 const ms = (v: unknown) => (v && typeof (v as { toMillis?: () => number }).toMillis === "function" ? (v as { toMillis: () => number }).toMillis() : null);

@@ -59,7 +59,7 @@ export const NEXT_STATUS: Record<TicketStatus, TicketStatus[]> = {
   uat: ["readyForApproval", "approved", "inProcess", "hold"],
   readyForApproval: ["approved", "inProcess", "hold"],
   approved: ["live", "inProcess", "hold"],
-  live: ["closed", "hold"],
+  live: ["closed"],
   closed: [],
   hold: ["inProcess"],
 };
@@ -116,6 +116,10 @@ export interface Ticket {
   makeLiveRunning: boolean;
   /** Why the last Make Live stopped; the ticket stayed Pending. `null` = no error. */
   makeLiveError: string | null;
+  /** Production / preview APK link of the ticket's Sarvi task (copied by the server). `null` = no APK. */
+  apkUrl: string | null;
+  /** What Sarvi is waiting on (its question / blocked command / answer), shown on the ticket. `null` = nothing. */
+  sarviAsk: string | null;
   /** Sarvi's preview + automatic test result (set when the ticket reaches UAT). `null` = none. */
   uat: { previewUrl: string; tested: boolean; passed: number; failed: number } | null;
   raisedBy: Person;
@@ -189,6 +193,8 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   makeLiveError: typeof d.makeLiveError === "string" && d.makeLiveError ? d.makeLiveError : null,
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
   uat: toUat(d.uat),
+  apkUrl: typeof d.apkUrl === "string" && /^https:\/\//.test(d.apkUrl) ? d.apkUrl : null,
+  sarviAsk: typeof d.sarviAsk === "string" && d.sarviAsk ? d.sarviAsk : null,
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),
@@ -320,8 +326,18 @@ export const raiseTicket = (kind: TicketKind, input: TicketInput & { assignee?: 
   andBump(callCore<{ id: string }>("raiseTicket", { kind, ...input }));
 export const updateTicket = (id: string, input: TicketInput) => andBump(callCore("updateTicket", { id, ...input }));
 export const assignTicket = (id: string, assignee: string | null) => andBump(callCore("assignTicket", { id, assignee }));
-export const setTicketStatus = (id: string, status: TicketStatus, opts: { holdReason?: HoldReason; cancel?: boolean } = {}) =>
+export const setTicketStatus = (id: string, status: TicketStatus, opts: { holdReason?: HoldReason; cancel?: boolean; confirmNoChanges?: boolean } = {}) =>
   andBump(callCore("setTicketStatus", { id, status, ...opts }));
+/** "Sarvi has not started" → Start: creates the missing Sarvi task for a Sarvi ticket (Open / Working / Hold). */
+export const startSarviTicket = (id: string) => andBump(callCore<{ ok: boolean }>("startSarviTicket", { id }));
+
+/** DEV-000220 (H): grace time before a Sarvi ticket without a Sarvi task is shown as "Sarvi has not started". */
+export const NOT_STARTED_MS = 2 * 60_000;
+/** A ticket assigned to Sarvi that should be worked on (Open / Working) but has no Sarvi task for 2+ minutes. */
+export const sarviNotStarted = (t: Pick<Ticket, "status" | "assignedTo" | "ceoTaskId" | "updatedAt">, now = Date.now()) =>
+  t.assignedTo?.uid === "ceo-agent" && (t.status === "open" || t.status === "inProcess") && !t.ceoTaskId && !!t.updatedAt && now - t.updatedAt.getTime() > NOT_STARTED_MS;
+/** Live and Closed: status is read-only; a comment never starts a Sarvi run (the server enforces the same). */
+export const isReadOnlyTicket = (t: Pick<Ticket, "status">) => t.status === "live" || t.status === "closed";
 /**
  * Make Live: merge, checks, backend deploy, website and live check in queue order (the existing release steps).
  * `steps` comes back (nothing started) when Sarvi listed manual steps — show them, then call again with `confirmSteps`.

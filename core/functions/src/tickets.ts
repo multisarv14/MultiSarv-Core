@@ -25,7 +25,7 @@ export type Status = "open" | "inProcess" | "uat" | "readyForApproval" | "approv
 /** Why a ticket is on Hold (DEV-000182). Stored in `holdReason` while the status is `hold`. */
 type HoldReason = "fixError" | "liveFailed" | "waitingYou";
 const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou"];
-const HOLD_LABEL: Record<HoldReason, string> = { fixError: "Fix Error", liveFailed: "Live Failed", waitingYou: "Waiting for You" };
+const HOLD_LABEL: Record<HoldReason, string> = { fixError: "Fix error", liveFailed: "Live failed", waitingYou: "Waiting for you" };
 
 /**
  * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
@@ -179,9 +179,9 @@ export const log = (
 
 const STATUS_LABEL: Record<Status | "changesRequested", string> = {
   open: "Open",
-  inProcess: "In Process",
-  uat: "UAT - Testing",
-  readyForApproval: "Ready for Approval",
+  inProcess: "Working",
+  uat: "Testing",
+  readyForApproval: "Review",
   changesRequested: "Changes Requested",
   approved: "Approved",
   live: "Live",
@@ -328,7 +328,7 @@ export const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (a
 // Hold = radd; Hold → In Process = punha suru. CEO → ticket (`onCeoTaskTicket`): preview = UAT +
 // link; deploy = Closed; fail = comment (deploy fail tar ticket parat In Process).
 
-type CeoTicket = FullTicket & { description?: string; ceoTaskId?: string | null };
+type CeoTicket = FullTicket & { description?: string; ceoTaskId?: string | null; sarviAsk?: string };
 interface CeoTask {
   id: string;
   status?: string;
@@ -600,11 +600,18 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   // Any comment on a ticket assigned to Sarvi is an instruction — no `@Sarvi` needed.
   if (ask.length < 3 || !canRunCeo(me)) return false;
   const t = (await readTicket(ref)) as CeoTicket;
-  if (t.assignedTo?.uid !== CEO_UID || t.status === "closed") return false;
+  if (t.assignedTo?.uid !== CEO_UID) return false;
+  // DEV-000220: Live and Closed are read-only. A comment gets a short reply but never starts a run, never changes the
+  // status and never brings back Approve / Discard. New work = a follow-up ticket (or an explicit reopen).
+  if (t.status === "live" || t.status === "closed") {
+    if (!isAck(ask)) await ceoSay(ref, `This ticket is ${t.status === "live" ? "Live" : "Closed"}, so I did not start any work and its status is unchanged. For new work, raise a Follow-up ticket from this page.`);
+    return false;
+  }
   const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
   // Hold is silent, except a Hold that Sarvi's own failed run put there: a comment there retries it.
-  if (t.status === "hold" && task?.status !== "failed") return false;
+  // A Hold from "Sarvi replied / asked" (task done) is the owner's turn to answer, so a comment there continues the work.
+  if (t.status === "hold" && task?.status !== "failed" && task?.status !== "done") return false;
   // A plain "ok / done / theek ahe" answers Sarvi — it is not a new instruction and must never start a task.
   if (isAck(ask)) {
     await ceoSay(ref, "👍 Noted.");
@@ -786,7 +793,10 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     case "done":
       // Sarvi replied without changing code (an answer, a check or a plan) — not a failure. The CEO reads it in UAT.
       if (before.status !== "working") return;
-      to = t.status === "inProcess" || t.status === "hold" ? "uat" : null;
+      // DEV-000220: no code changed, so the ticket never goes to Testing / Review. Sarvi's answer / question waits for the
+      // owner: Hold - Waiting for you, with the text kept on the ticket (`sarviAsk`).
+      to = t.status === "inProcess" ? "hold" : null;
+      reason = "waitingYou";
       headline = "Sarvi Replied";
       text = [
         "🤖 Sarvi replied (no code change).",
@@ -810,6 +820,13 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     await ref.update({ uat: { previewUrl: after.previewUrl, tested: r?.tested === true, passed: r?.passed ?? 0, failed: r?.failed ?? 0 } });
   } else if (after.status === "working" || after.status === "failed") {
     await ref.update({ uat: FieldValue.delete() });
+  }
+  // DEV-000220: what Sarvi is waiting on (a question, a blocked command, an answer) is shown on the ticket.
+  if (after.status === "done" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
+    const ask = last("ceo") || last("system");
+    if (ask) await ref.update({ sarviAsk: ask.slice(0, 1500) });
+  } else if (after.status === "working" || after.status === "preview" || after.status === "deployed") {
+    if (t.sarviAsk) await ref.update({ sarviAsk: FieldValue.delete() });
   }
   if (to) {
     await ref.update({ ...statusPatch(to, reason), updatedBy: CEO_PERSON, updatedAt: now() });
@@ -888,11 +905,13 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   if (!before || !after?.ticketId) return;
   const web = releaseStage(after.webPending, after.liveAt);
   const apk = releaseStage(after.apkPending, after.apkAt);
-  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt)) return;
+  const apkUrl = typeof after.apkUrl === "string" && after.apkUrl ? after.apkUrl : null;
+  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt) && apkUrl === (before.apkUrl || null)) return;
   const ref = db.collection("tickets").doc(String(after.ticketId));
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
-  await ref.update({ release: { web, apk } });
+  // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
+  await ref.update({ release: { web, apk }, apkUrl: apkUrl ?? FieldValue.delete() });
 });
 
 /**
@@ -1068,7 +1087,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
  * `holdReason` is required for Hold (Fix Error / Live Failed / Waiting for You, default Waiting for You).
  * `cancel: true` (super admin only) closes a ticket that never went Live — the only way to Closed without Live.
  */
-export const setTicketStatus = callable<{ id?: string; status?: string; holdReason?: string; cancel?: boolean }>(async (req) => {
+export const setTicketStatus = callable<{ id?: string; status?: string; holdReason?: string; cancel?: boolean; confirmNoChanges?: boolean }>(async (req) => {
   const { ref, by, me, data } = await ticketFor(req, req.data.id, "status");
   const to = req.data.status as Status;
   const cancel = req.data.cancel === true;
@@ -1077,12 +1096,16 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   const allowed = (cur: Status) => NEXT[cur]?.includes(to) || (cancel && cur !== "closed");
   // CEO cha ticket: Approved = mark the Sarvi task approved, Hold = pause (work kept), Hold → In Process = same branch var punha suru.
   let restart = false;
+  // DEV-000220 (G): Review by hand on a Sarvi ticket with no preview / report = nothing changed yet. The owner must confirm.
+  if (to === "readyForApproval" && (data.assignedTo as Person | null)?.uid === CEO_UID && !data.uat && req.data.confirmNoChanges !== true) fail("failed-precondition", "noChangesYet");
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && allowed(data.status as Status)) {
     if (to === "approved") {
       await approveCeo(data, me);
       await ceoSay(ref, `✔ Approved by ${me.name}. It is deployed when "Deploy approved" merges it, and goes Live after the release.`);
     } else if (to === "hold" || cancel) await stopCeo(data, me);
     else if (data.status === "hold") restart = await resumeCeo(data, me, by);
+    // DEV-000220 (H): Open -> Working starts Sarvi by itself (startCeo does nothing if a Sarvi task is already running).
+    else if (to === "inProcess" && data.status === "open") restart = await newCeoAllowed(me);
   }
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
@@ -1107,6 +1130,20 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
     line: `${by.name} changed the status from ${statusName(from)} → ${statusName(to, reason)}`,
   });
   if (restart) await startCeo(ref, by);
+  return { ok: true };
+}, [GITHUB_TOKEN]);
+
+/**
+ * DEV-000220 (H): the "Start" button of "Sarvi has not started" — a Sarvi ticket that is Open / Working / Hold but has no
+ * live Sarvi task. Starts one (same as assigning) and moves Open / Hold to Working. Nothing else is touched.
+ */
+export const startSarviTicket = callable<{ id?: string }>(async (req) => {
+  const { ref, by, me, data } = await ticketFor(req, req.data.id, "status");
+  if ((data.assignedTo as Person | null)?.uid !== CEO_UID) fail("failed-precondition", "badStatusMove");
+  if (!["open", "inProcess", "hold"].includes(String(data.status))) fail("failed-precondition", "badStatusMove");
+  if (!ceoEnded(await ceoTaskOf(data))) fail("failed-precondition", "ceoBusy");
+  await newCeoAllowed(me);
+  await startCeo(ref, by);
   return { ok: true };
 }, [GITHUB_TOKEN]);
 

@@ -419,6 +419,7 @@ export const ceoMsgs = defineMessages({
   "ceo.f.deployed": { en: "Deployed", hi: "Deployed", mr: "Deployed", gu: "Deployed" },
   "ceo.f.rejected": { en: "Discarded", hi: "Discarded", mr: "Discarded", gu: "Discarded" },
   "ceo.f.waiting": { en: "Waiting for limit", hi: "Waiting for limit", mr: "Waiting for limit", gu: "Waiting for limit" },
+  "ceo.f.chats": { en: "Chats", hi: "Chats", mr: "Chats", gu: "Chats" },
   "ceo.f.search": { en: "Search chats", hi: "Search chats", mr: "Search chats", gu: "Search chats" },
   "ceo.next.waitLimit": { en: "Restarts after limit reset", hi: "Restarts after limit reset", mr: "Restarts after limit reset", gu: "Restarts after limit reset" },
   "ceo.status.waitingLimit": { en: "Waiting for limit reset", hi: "Waiting for limit reset", mr: "Waiting for limit reset", gu: "Waiting for limit reset" },

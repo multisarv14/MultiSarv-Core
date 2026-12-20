@@ -20,13 +20,14 @@ enum TicketKind {
   static TicketKind of(Object? v) => v == 'client' ? client : dev;
 }
 
-/// Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold from any step but Closed
-/// (server checks the same table). Stored `uat` keeps its name, shown as "UAT - Testing". Same labels as web.
+/// Open → Working → Testing → Review → Approved → Live → Closed; Hold from any step but Closed (server checks the same
+/// table). DEV-000220: single-word labels, display only — the stored values (inProcess, uat, readyForApproval) are
+/// unchanged. Same labels as web.
 enum TicketStatus {
   open('Open', Color(0xFF0EA5E9)),
-  inProcess('In Process', Color(0xFF6366F1)),
-  uat('UAT - Testing', Color(0xFF06B6D4)),
-  readyForApproval('Ready for Approval', Color(0xFF8B5CF6)),
+  inProcess('Working', Color(0xFF6366F1)),
+  uat('Testing', Color(0xFF06B6D4)),
+  readyForApproval('Review', Color(0xFF8B5CF6)),
   approved('Approved', Color(0xFF3B82F6)),
   live('Live', Color(0xFF10B981)),
   closed('Closed', Color(0xFF64748B)),
@@ -44,7 +45,7 @@ enum TicketStatus {
     uat => const [readyForApproval, approved, inProcess, hold],
     readyForApproval => const [approved, inProcess, hold],
     approved => const [live, inProcess, hold],
-    live => const [closed, hold],
+    live => const [closed],
     closed => const [],
     hold => const [inProcess],
   };
@@ -54,9 +55,9 @@ enum TicketStatus {
 /// src/api/tickets.ts). "Discarded" = a ticket the owner cancelled (closed without going Live). Display only.
 enum TicketTab {
   open('Open', Color(0xFF0EA5E9)),
-  inProcess('In Process', Color(0xFF6366F1)),
-  uat('UAT - Testing', Color(0xFF06B6D4)),
-  readyForApproval('Ready for Approval', Color(0xFF8B5CF6)),
+  inProcess('Working', Color(0xFF6366F1)),
+  uat('Testing', Color(0xFF06B6D4)),
+  readyForApproval('Review', Color(0xFF8B5CF6)),
   approved('Approved', Color(0xFF3B82F6)),
   live('Live', Color(0xFF10B981)),
   closed('Closed', Color(0xFF64748B)),
@@ -76,7 +77,7 @@ enum TicketTab {
 /// src/api/tickets.ts.
 enum TicketPick {
   working('Working', [TicketTab.open, TicketTab.inProcess, TicketTab.uat]),
-  pending('Pending', [TicketTab.readyForApproval, TicketTab.approved]),
+  pending('Review', [TicketTab.readyForApproval, TicketTab.approved]),
   live('Live', [TicketTab.live]),
   closed('Closed', [TicketTab.closed]),
   discarded('Discarded', [TicketTab.discarded]),
@@ -109,9 +110,9 @@ enum TicketPick {
 
 /// Why a ticket is on Hold — shown as "Hold - Fix Error".
 enum HoldReason {
-  fixError('Fix Error'),
-  liveFailed('Live Failed'),
-  waitingYou('Waiting for You');
+  fixError('Fix error'),
+  liveFailed('Live failed'),
+  waitingYou('Waiting for you');
 
   const HoldReason(this.label);
   final String label;
@@ -190,6 +191,8 @@ class Ticket {
     this.apkLater = false,
     this.makeLiveRunning = false,
     this.makeLiveError,
+    this.apkUrl,
+    this.sarviAsk,
   });
 
   /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
@@ -223,7 +226,24 @@ class Ticket {
     apkLater: d['apkLater'] == true,
     makeLiveRunning: d['makeLiveRunning'] == true,
     makeLiveError: d['makeLiveError'] is String && (d['makeLiveError'] as String).isNotEmpty ? d['makeLiveError'] as String : null,
+    apkUrl: d['apkUrl'] is String && (d['apkUrl'] as String).startsWith('https://') ? d['apkUrl'] as String : null,
+    sarviAsk: d['sarviAsk'] is String && (d['sarviAsk'] as String).isNotEmpty ? d['sarviAsk'] as String : null,
   );
+
+  /// DEV-000220: APK link of the ticket's Sarvi task (Download APK on any status) and what Sarvi waits on (question / blocked command).
+  final String? apkUrl;
+  final String? sarviAsk;
+
+  /// Live and Closed: status is read-only; a comment starts no Sarvi run (the server enforces the same).
+  bool get readOnly => status == TicketStatus.live || status == TicketStatus.closed;
+
+  /// A Sarvi ticket that should be worked on (Open / Working) but has no Sarvi task for 2+ minutes ("Sarvi has not started").
+  bool get sarviNotStarted =>
+      assignedTo?.uid == 'ceo-agent' &&
+      (status == TicketStatus.open || status == TicketStatus.inProcess) &&
+      ceoTaskId == null &&
+      updatedAt != null &&
+      DateTime.now().difference(updatedAt!) > const Duration(minutes: 2);
 
   /// Preview link of Sarvi's UAT build (DEV-000179); only https links are used.
   static String? _previewUrl(Object? uat) {
@@ -451,8 +471,17 @@ class TicketRepository {
   Future<void> assign(String id, String? uid) => callCore<Object?>('assignTicket', {'id': id, 'assignee': uid}).then((_) => refresh());
 
   /// [holdReason] applies to Hold; [cancel] (super admin) closes a ticket that never went Live.
-  Future<void> setStatus(String id, TicketStatus s, {HoldReason? holdReason, bool cancel = false}) =>
-      callCore<Object?>('setTicketStatus', {'id': id, 'status': s.name, if (holdReason != null) 'holdReason': holdReason.name, if (cancel) 'cancel': true}).then((_) => refresh());
+  Future<void> setStatus(String id, TicketStatus s, {HoldReason? holdReason, bool cancel = false, bool confirmNoChanges = false}) =>
+      callCore<Object?>('setTicketStatus', {
+        'id': id,
+        'status': s.name,
+        if (holdReason != null) 'holdReason': holdReason.name,
+        if (cancel) 'cancel': true,
+        if (confirmNoChanges) 'confirmNoChanges': true,
+      }).then((_) => refresh());
+
+  /// "Sarvi has not started" → Start: creates the missing Sarvi task of a Sarvi ticket.
+  Future<void> startSarvi(String id) => callCore<Object?>('startSarviTicket', {'id': id}).then((_) => refresh());
 
   /// Discard = delete Sarvi's branch (cannot be undone). Hold and reassign never do this; the server needs `confirm: true`.
   Future<void> discardWork(String id) => callCore<Object?>('discardTicketWork', {'id': id, 'confirm': true}).then((_) => refresh());
