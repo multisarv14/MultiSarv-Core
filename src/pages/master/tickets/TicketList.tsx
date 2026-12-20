@@ -102,7 +102,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
     { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} /> },
+      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} apkBuild={tk.apkBuild} hasTask={!!tk.ceoTaskId} apkChoice={tk.apkChoice} /> },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -243,7 +243,7 @@ function TicketList({ kind }: { kind: TicketKind }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">{tk.id}</span>
-                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} apkBuild={tk.apkBuild} hasTask={!!tk.ceoTaskId} apkChoice={tk.apkChoice} />
               </div>
               <p className="line-clamp-2 text-sm font-medium">{tk.title}</p>
               <MakeLiveBar ticket={tk} />

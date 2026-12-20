@@ -711,7 +711,9 @@ export async function taskAction(
     const t = snap.data()!;
     // Runner adhichi action karat asel tar navin nako — double deploy talto.
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
-    if (!ALLOWED[action].includes(t.status)) fail("failed-precondition", "ceoBadAction");
+    // DEV-000225: a failed APK build leaves the task "failed"; only that case may build the APK again.
+    const retryApk = action === "apk" && t.status === "failed" && t.apkBuild?.state === "failed";
+    if (!ALLOWED[action].includes(t.status) && !retryApk) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, {
       pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
@@ -719,6 +721,8 @@ export async function taskAction(
       needsRunner: !startAt,
       runner: "cloud",
       ...(pid && { projectId: pid }),
+      // DEV-000225: the APK build is visible from the moment it is asked for (the runner moves it on: building → ready / failed).
+      ...(action === "apk" && { apkBuild: { state: "queued", at: now(), reason: null } }),
       // "Start after reset": wait as "waitingLimit"; `ceoResumeWaiting` starts the saved action after the reset.
       ...(startAt && { status: "waitingLimit", limitResetAt: startAt, resumeAfterLimit: true, deferredStart: true }),
       updatedAt: now(),

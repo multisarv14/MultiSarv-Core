@@ -102,6 +102,8 @@ export interface Ticket {
   cancelled: boolean;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
   release: { web: ReleaseStage; apk: ReleaseStage };
+  /** DEV-000225: state of the APK build (set by the server). `null` = no build asked yet. */
+  apkBuild: { state: "queued" | "building" | "ready" | "failed"; at: Date | null; reason: string | null } | null;
   /** Deploy queue (Sarvi tickets, Approved and waiting to deploy): position 1..N, Sarvi's one-line reason, `running` = deploying now. */
   deployQueue: { pos: number; reason: string; running: boolean } | null;
   /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
@@ -131,9 +133,9 @@ export interface Ticket {
 export type ApkChoice = "none" | "now" | "later";
 export const APK_CHOICES: ApkChoice[] = ["none", "now", "later"];
 
-/** `pending` = merged, not released yet · `live` = released. */
-export type ReleaseStage = "pending" | "live" | null;
-const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" ? v : null);
+/** `pending` = merged, not released yet · `live` = released · `none` = merged, nothing to release · null = not recorded. */
+export type ReleaseStage = "pending" | "live" | "none" | null;
+const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" || v === "none" ? v : null);
 
 export interface TicketFile {
   path: string;
@@ -172,6 +174,12 @@ function toQueue(v: unknown): Ticket["deployQueue"] {
   return q && typeof q.pos === "number" && q.pos > 0 ? { pos: q.pos, reason: typeof q.reason === "string" ? q.reason : "", running: q.running === true } : null;
 }
 
+function toApkBuild(v: unknown): Ticket["apkBuild"] {
+  const b = v as Record<string, unknown> | null | undefined;
+  const state = (["queued", "building", "ready", "failed"] as const).find((s) => s === b?.state);
+  return state ? { state, at: when(b?.at), reason: typeof b?.reason === "string" && b.reason ? b.reason : null } : null;
+}
+
 const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   id,
   kind: d.kind as TicketKind,
@@ -185,6 +193,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   holdReason: HOLD_REASONS.find((r) => r === d.holdReason) ?? null,
   cancelled: d.cancelled === true,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
+  apkBuild: toApkBuild(d.apkBuild),
   deployQueue: toQueue(d.deployQueue),
   ceoTaskId: typeof d.ceoTaskId === "string" && d.ceoTaskId ? d.ceoTaskId : null,
   apkChoice: APK_CHOICES.find((c) => c === d.apkChoice) ?? null,

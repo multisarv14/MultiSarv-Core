@@ -2,7 +2,7 @@ import { Check, Rocket, RotateCcw, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { APK_CHOICES, buildTicketApk, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
+import { APK_CHOICES, buildTicketApk, isSarviTicket, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -25,6 +25,7 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
   const [confirm, setConfirm] = useState(false);
   const [steps, setSteps] = useState<string[] | null>(null);
   const [back, setBack] = useState(false);
+  const [noPreview, setNoPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!isSuper(me)) return null;
 
@@ -53,14 +54,24 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
     });
 
   if (tk.status === "live") {
-    return tk.release.apk === "pending" && tk.ceoTaskId ? (
+    if (tk.release.apk !== "pending" || !tk.ceoTaskId) return null;
+    // DEV-000225: while a build is queued or running there is no Build APK button, only "APK building...".
+    const inBuild = tk.apkBuild?.state === "queued" || tk.apkBuild?.state === "building";
+    return inBuild ? (
+      <div className={cn("flex flex-wrap items-center gap-1.5", className)} onClick={(e) => e.stopPropagation()}>
+        <span className="inline-flex h-7 items-center gap-1 text-[11px] font-semibold text-[#F59E0B]">
+          <Smartphone className="size-3.5" />
+          {t("tickets.apk.building")}
+        </span>
+      </div>
+    ) : (
       <div className={cn("flex flex-wrap items-center gap-1.5", className)} onClick={(e) => e.stopPropagation()}>
         <button type="button" disabled={busy} className={cn(small, "border-[#16A34A] text-[#16A34A] hover:bg-[#16A34A]/10")} onClick={() => run(() => buildTicketApk(tk.ceoTaskId!))}>
           <Smartphone className="size-3.5" />
           {t("tickets.buildApk")}
         </button>
       </div>
-    ) : null;
+    );
   }
   if (!isPendingTicket(tk)) return null;
   const running = tk.makeLiveRunning && tk.status === "approved";
@@ -70,7 +81,7 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
     <div className={cn("space-y-1", className)} onClick={(e) => e.stopPropagation()}>
       <div className="flex flex-wrap items-center gap-1.5">
         {tk.status === "readyForApproval" && (
-          <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => run(() => setTicketStatus(tk.id, "approved"))}>
+          <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => (isSarviTicket(tk) && !tk.uat ? setNoPreview(true) : run(() => setTicketStatus(tk.id, "approved")))}>
             <Check className="size-3.5" />
             {t("tickets.approve")}
           </button>
@@ -112,6 +123,17 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
       </div>
       {tk.makeLiveError && !running && <p className="line-clamp-3 text-[11px] leading-snug whitespace-pre-line text-rose-600">{t("tickets.makeLive.failed", { why: tk.makeLiveError })}</p>}
 
+      {/* DEV-000221: Approve with no preview / no code change yet asks first (same warning as moving to Review). */}
+      <ConfirmDialog
+        open={noPreview}
+        onClose={() => setNoPreview(false)}
+        onConfirm={() => run(() => setTicketStatus(tk.id, "approved", { confirmNoChanges: true }), () => setNoPreview(false))}
+        loading={busy}
+        tone="danger"
+        title={t("tickets.noChanges.title")}
+        description={t("tickets.noChanges.approveBody", { id: tk.id })}
+        confirmLabel={t("tickets.noChanges.approveConfirm")}
+      />
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}

@@ -500,7 +500,13 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   if (!stat) {
     // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
     // Pahile he "failed" hota, mhanun pratyek uttar ticket var "Hold / Fix error" dakhavat hota.
-    await ctx.set({ status: "done", progress: null });
+    // DEV-000221: a command that needed approval was blocked — say so with the exact command (the ticket goes to Hold - Waiting for you).
+    if (res.blocked?.length) {
+      await ctx.set({ status: "done", progress: null, blockedCommand: res.blocked.join("\n") });
+      await ctx.say("ceo", `⛔ Blocked: this command needs your approval, so I could not run it:\n\n${res.blocked.map((c) => `\`${c}\``).join("\n")}\n\nAnswer here (for example "approved, run it", or the exact command to use) and I will continue.\n\n${res.text}`);
+      return;
+    }
+    await ctx.set({ status: "done", progress: null, blockedCommand: null });
     await ctx.say("ceo", `${res.text}\n\n(Code madhe kahich badal nahit.)`);
     return;
   }
@@ -1028,12 +1034,19 @@ async function apk(ctx: Ctx) {
   const p = ctx.project();
   if (!p.mobile) throw new Error(`${p.name} mobile app nahi`);
   const startedAt = Date.now();
-  await ctx.set({ status: "releasing", pending: null, progress: null });
-  const dir = await releaseWorktree(p, ctx.log);
-  const url = await buildApk(p, dir, ctx.id, "release", ctx.log);
+  await ctx.set({ status: "releasing", pending: null, progress: null, apkBuild: { state: "building", at: now(), reason: null } });
+  let url: string;
+  try {
+    const dir = await releaseWorktree(p, ctx.log);
+    url = await buildApk(p, dir, ctx.id, "release", ctx.log);
+  } catch (err) {
+    // DEV-000225: the ticket shows "APK failed" with the reason (the normal failure handling still runs).
+    await ctx.set({ apkBuild: { state: "failed", at: now(), reason: (err instanceof Error ? err.message : String(err)).slice(0, 400) } });
+    throw err;
+  }
   ctx.stopLog();
   await clearPending(p.id, "apkPending", startedAt);
-  await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false });
+  await ctx.set({ status: "deployed", progress: null, apkUrl: url, apkAt: now(), apkPending: false, apkBuild: { state: "ready", at: now(), reason: null } });
   await ctx.say("ceo", `📦 Production APK tayar (${p.branch}).`, { link: url });
 }
 

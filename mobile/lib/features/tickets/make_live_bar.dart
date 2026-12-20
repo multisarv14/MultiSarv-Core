@@ -66,7 +66,13 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
   }
 
   /// The existing approval (ticket status Ready for Approval → Approved), same call as the ticket page.
-  Future<void> _approve() => _run(() => _repo.setStatus(widget.ticket.id, TicketStatus.approved));
+  /// DEV-000221: a Sarvi ticket with no preview / code change yet shows the "No code changes yet" warning first.
+  Future<void> _approve() async {
+    final t = widget.ticket;
+    final noPreview = t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null;
+    if (noPreview && !await _confirm('No code changes yet', 'Sarvi has not made a change or posted a preview for ${t.id}. Approve anyway?', 'Approve anyway')) return;
+    await _run(() => _repo.setStatus(t.id, TicketStatus.approved, confirmNoChanges: noPreview));
+  }
 
   Future<void> _sendBack() async {
     final c = TextEditingController();
@@ -141,7 +147,8 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                 ),
               ],
             ),
-          if (admin && buildApk)
+          if (admin && buildApk && t.apkInBuild) Text('APK building...', style: small.copyWith(color: Colors.amber.shade800)),
+          if (admin && buildApk && !t.apkInBuild)
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton(

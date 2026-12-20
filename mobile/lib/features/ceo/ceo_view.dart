@@ -24,6 +24,7 @@ import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
 import '../tickets/make_live_bar.dart';
+import '../tickets/ticket_detail_view.dart' show TicketDetailView;
 import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -204,6 +205,59 @@ class _ChatListState extends State<_ChatList> {
   /// The owner's button; null = not chosen yet (the first button that has chats is shown).
   TicketPick? _chosen;
   String _q = '';
+
+  /// Showing "Chats" (Sarvi tasks with no ticket) instead of a ticket button.
+  bool _chats = false;
+
+  bool _ticketInProject(Ticket k, String p) => p.isEmpty || (p == _noProject ? k.projectId.isEmpty : k.projectId == p);
+  bool _ticketInSearch(Ticket k) {
+    final q = _q.trim().toLowerCase();
+    return q.isEmpty || k.id.toLowerCase().contains(q) || k.title.toLowerCase().contains(q) || _projectName(projects, k.projectId).toLowerCase().contains(q);
+  }
+
+  /// A ticket with no Sarvi task: same look as a task row, no queue; a tap opens its Sarvi chat if it has one, else the ticket.
+  Widget _ticketRow(Ticket k) {
+    final muted = Wa.muted(context);
+    final label = k.tab == TicketTab.hold ? ticketStatusText('hold', k.holdReason) : k.tab.label;
+    final title = k.title.length > 70 ? '${k.title.substring(0, 67)}…' : k.title;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => k.ceoTaskId != null ? onSelect(k.ceoTaskId) : Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: k.id))),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Sp.touch),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(children: [TextSpan(text: '${k.id}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)), TextSpan(text: title)]),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Ty.title.copyWith(color: Wa.text(context)),
+                ),
+                const SizedBox(height: 2),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: label, style: TextStyle(color: k.tab.color, fontWeight: FontWeight.w600)),
+                      const TextSpan(text: ' · '),
+                      TextSpan(text: '${_projectName(projects, k.projectId)} · ${k.assignedTo?.label ?? 'Unassigned'}'),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Ty.caption.copyWith(color: muted),
+                ),
+                if (k.tab == TicketTab.readyForApproval || k.tab == TicketTab.approved || k.tab == TicketTab.live) MakeLiveBar(ticket: k),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   /// Shared project directory — the same list the Tickets screen filters by.
   late final ValueListenable<Map<String, Project>> _dir = locator<ProjectRepository>().directory;
@@ -386,23 +440,34 @@ class _ChatListState extends State<_ChatList> {
     }
     // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
     // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Tickets screen.
-    List<CeoTask> rowsFor(TicketPick pick, String project) {
-      final mine = [
+    // DEV-000221: EVERY Dev ticket is a row, exactly like the Tickets screen. A ticket with no Sarvi task (a developer's, an
+    // Open one, one Sarvi has not started) is a ticket-only row; chat-only and Learn tasks (no ticket) live under "Chats"
+    // and are never counted as tickets. While the tickets load, every linked task counts.
+    final haveTickets = widget.tickets.isNotEmpty;
+    bool isTicketRow(CeoTask t) => t.ticketId != null && (!haveTickets || widget.tickets.containsKey(t.ticketId));
+    DateTime timeOf(CeoTask? t, Ticket? k) => (t != null ? (t.updatedAt ?? t.createdAt) : (k?.updatedAt ?? k?.createdAt)) ?? DateTime(0);
+    List<({CeoTask? task, Ticket? ticket})> rowsFor(TicketPick pick, String project) {
+      final mine = <({CeoTask? task, Ticket? ticket})>[
         for (final t in all ?? const <CeoTask>[])
-          if ((t.ticketId == null || newest[t.ticketId] == t) && _inSearch(t) && _inProject(t, project))
-            if (ceoTaskTab(t, t.ticketId == null ? null : widget.tickets[t.ticketId]) case final tab when pick.tabs.contains(tab))
-              t,
-      ]..sort((a, b) => (b.updatedAt ?? b.createdAt ?? DateTime(0)).compareTo(a.updatedAt ?? a.createdAt ?? DateTime(0)));
+          if (isTicketRow(t) && newest[t.ticketId] == t && _inSearch(t) && _inProject(t, project))
+            if (ceoTaskTab(t, widget.tickets[t.ticketId]) case final tab when pick.tabs.contains(tab)) (task: t, ticket: widget.tickets[t.ticketId]),
+        for (final k in widget.tickets.values)
+          if (!newest.containsKey(k.id) && _ticketInSearch(k) && _ticketInProject(k, project) && pick.tabs.contains(k.tab)) (task: null, ticket: k),
+      ]..sort((a, b) => timeOf(b.task, b.ticket).compareTo(timeOf(a.task, a.ticket)));
       return mine;
     }
+    final chatRows = [
+      for (final t in all ?? const <CeoTask>[])
+        if (!isTicketRow(t) && _inSearch(t) && _inProject(t, _project)) t,
+    ]..sort((a, b) => (b.updatedAt ?? b.createdAt ?? DateTime(0)).compareTo(a.updatedAt ?? a.createdAt ?? DateTime(0)));
     final tabCount = {for (final p in TicketPick.values) p: rowsFor(p, _project).length};
     // Not chosen yet = the first button that has chats (never an empty one); the owner's own choice stays.
     final tab = _chosen ?? TicketPick.first((p) => tabCount[p] ?? 0);
-    final tabRows = rowsFor(tab, _project);
-    // Same project list as the Tickets screen (shared directory + any project a chat still uses).
+    final tabRows = _chats ? [for (final t in chatRows) (task: t as CeoTask?, ticket: null as Ticket?)] : rowsFor(tab, _project);
+    // Same project list as the Tickets screen (shared directory + any project a chat or ticket still uses).
     final projectChips = [
       ('', 'All projects'),
-      for (final o in projectFilterOptions(_dir.value, [for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!], names: {for (final p in projects) p.id: p.name})) o,
+      for (final o in projectFilterOptions(_dir.value, [for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!, for (final k in widget.tickets.values) if (k.projectId.isNotEmpty) k.projectId], names: {for (final p in projects) p.id: p.name})) o,
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
     final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
@@ -464,7 +529,23 @@ class _ChatListState extends State<_ChatList> {
           ),
         ),
         // Same tabs, names, order and counts as the Tickets screen and web; small pills, the chosen project stays when switching tabs.
-        TicketPickBar(selected: tab, counts: tabCount, onChanged: (p) => setState(() => _chosen = p)),
+        TicketPickBar(selected: tab, counts: tabCount, onChanged: (p) => setState(() {
+          _chats = false;
+          _chosen = p;
+        })),
+        // Chats = Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.xs),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: Text('Chats ${chatRows.length}'),
+              selected: _chats,
+              onSelected: (v) => setState(() => _chats = v),
+            ),
+          ),
+        ),
         Divider(height: 1, color: Wa.border(context)),
         Expanded(
           child: Stack(
@@ -472,7 +553,7 @@ class _ChatListState extends State<_ChatList> {
               Positioned.fill(
                 child: all == null
               ? const LoadingState()
-              : all.isEmpty
+              : all.isEmpty && widget.tickets.isEmpty
               ? const EmptyState(icon: Icons.smart_toy_outlined, title: 'No commands yet')
               : tabRows.isEmpty
               // One empty message only (never empty sections), with a button to each other tab that has chats.
@@ -495,7 +576,7 @@ class _ChatListState extends State<_ChatList> {
               : ListView(
                   padding: const EdgeInsets.only(bottom: fabClearance),
                   children: [
-                    for (final r in tabRows) _row(r),
+                    for (final r in tabRows) r.task != null ? _row(r.task!) : _ticketRow(r.ticket!),
                   ],
                 ),
               ),
