@@ -22,7 +22,8 @@ import { db, TEST } from "./shared.js";
 export const ACTIVITY_TO = "ceomultisarv@gmail.com";
 export const ACTIVITY_CC = ["r@multisarv.com", "m@multisarv.com"];
 /** Only a sender override with a default — no new required setting (deploy must not block). */
-const FROM = "Multisarv Core <noreply@multisarv.com>";
+// DEV-000222: sender display name is just "MultiSarv"; the address is unchanged.
+const FROM = "MultiSarv <noreply@multisarv.com>";
 const CORE_URL = "https://core.multisarv.com";
 
 /**

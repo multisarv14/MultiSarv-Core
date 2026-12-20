@@ -510,8 +510,9 @@ class _Row extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // DEV-000222: the label column grows with the phone's font size (up to 150 dp) so large fonts do not squeeze it.
         SizedBox(
-          width: 100,
+          width: MediaQuery.textScalerOf(context).scale(100).clamp(100, 150).toDouble(),
           child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context))),
         ),
         Expanded(
