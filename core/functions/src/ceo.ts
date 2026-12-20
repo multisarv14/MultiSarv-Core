@@ -711,7 +711,9 @@ export async function taskAction(
     const t = snap.data()!;
     // Runner adhichi action karat asel tar navin nako — double deploy talto.
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
-    if (!ALLOWED[action].includes(t.status)) fail("failed-precondition", "ceoBadAction");
+    // DEV-000225: a failed APK build leaves the task "failed"; only that case may build the APK again.
+    const retryApk = action === "apk" && t.status === "failed" && t.apkBuild?.state === "failed";
+    if (!ALLOWED[action].includes(t.status) && !retryApk) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, {
       pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
