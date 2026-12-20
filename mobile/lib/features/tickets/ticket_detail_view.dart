@@ -317,12 +317,14 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                     controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.lg),
                     children: [
-                      Row(
+                      // Wrap, not Row: at 320 dp / large font the pill, priority and kind drop to a second line instead of overflowing.
+                      Wrap(
+                        spacing: Sp.md,
+                        runSpacing: Sp.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning)),
-                          const SizedBox(width: Sp.md),
+                          StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
                           PriorityTag(t.priority),
-                          const Spacer(),
                           Text(t.kind.label, style: Ty.small.copyWith(color: Wa.muted(context))),
                         ],
                       ),
