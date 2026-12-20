@@ -268,7 +268,8 @@ class _Info extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Row(
       children: [
-        SizedBox(width: 90, child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context)))),
+        // Label column grows with the font size so "Manager" never wraps at large text.
+        SizedBox(width: MediaQuery.textScalerOf(context).scale(90).clamp(90, 150).toDouble(), child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context)))),
         Expanded(child: Text(value, style: Ty.caption.copyWith(fontWeight: FontWeight.w600, color: Wa.text(context)))),
       ],
     ),

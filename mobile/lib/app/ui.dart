@@ -178,12 +178,16 @@ class AppRow extends StatelessWidget {
             ),
             if (trailing != null || trailingBottom != null) ...[
               const SizedBox(width: Sp.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (trailing != null) DefaultTextStyle.merge(style: Ty.small.copyWith(color: Wa.muted(context)), child: trailing!),
-                  if (trailingBottom != null) Padding(padding: const EdgeInsets.only(top: 6), child: trailingBottom),
-                ],
+              // At 320 dp / large font a wide pill must not squeeze the title to nothing: cap the right side at 45% of the width.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .45),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (trailing != null) DefaultTextStyle.merge(style: Ty.small.copyWith(color: Wa.muted(context)), child: trailing!),
+                    if (trailingBottom != null) Padding(padding: const EdgeInsets.only(top: 6), child: trailingBottom),
+                  ],
+                ),
               ),
             ],
           ],
