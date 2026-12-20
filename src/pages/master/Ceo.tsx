@@ -89,7 +89,8 @@ import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { PICK_TABS, TICKET_PICKS, firstPick, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, firstPick, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
@@ -1196,6 +1197,7 @@ function ChatList({
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
   const me = useAdmin();
+  const navigate = useNavigate();
   // Dev tickets by id: the ONE status source of every row (DEV-000192) and the short title (the task's own text is the whole prompt).
   const devTickets = useTickets("dev", !isMaster(me)).data;
   const ticketById = new Map((devTickets ?? []).map((tk) => [tk.id, tk]));
@@ -1238,22 +1240,33 @@ function ChatList({
     (task.ticketId ?? "").toLowerCase().includes(q) ||
     (ticketTitles.get(task.ticketId ?? "") ?? "").toLowerCase().includes(q) ||
     (projectName(projects, task.projectId) ?? "").toLowerCase().includes(q);
-  type Row = { task: CeoTask; ticket: Ticket | null; tab: TicketTab };
+  // DEV-000221: EVERY Dev ticket is a row, exactly like the Tickets page. A ticket with no Sarvi task (a developer's, an Open
+  // one, or one Sarvi has not started) has `task: null`; its tab is still the ticket's own, so the numbers match.
+  type Row = { task: CeoTask | null; ticket: Ticket | null; tab: TicketTab };
+  const ticketMatches = (tk: Ticket) =>
+    !q || tk.id.toLowerCase().includes(q) || tk.title.toLowerCase().includes(q) || (findTicketProject(tk.projectId)?.name ?? "").toLowerCase().includes(q);
+  const ticketInProject = (tk: Ticket, id: string) => !id || (id === NO_PROJECT ? !tk.projectId : tk.projectId === id);
+  const rowTime = (r: Row) => (r.task ? (r.task.updatedAt ?? r.task.createdAt) : (r.ticket?.updatedAt ?? r.ticket?.createdAt))?.getTime() ?? 0;
   // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
   // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Dev Tickets page.
   const isTicketRow = (x: CeoTask) => !!x.ticketId && (!devTickets || ticketById.has(x.ticketId));
   const rowsFor = (v: TicketPick, id: string): Row[] =>
-    tasks
-      .filter((x) => isTicketRow(x) && newest.get(x.ticketId!) === x && matchesSearch(x) && inProject(x, id))
-      .map((x) => {
-        const ticket = (x.ticketId && ticketById.get(x.ticketId)) || null;
-        return { task: x, ticket, tab: taskTab(x, ticket) };
-      })
+    [
+      ...tasks
+        .filter((x) => isTicketRow(x) && newest.get(x.ticketId!) === x && matchesSearch(x) && inProject(x, id))
+        .map((x): Row => {
+          const ticket = (x.ticketId && ticketById.get(x.ticketId)) || null;
+          return { task: x, ticket, tab: taskTab(x, ticket) };
+        }),
+      ...(devTickets ?? [])
+        .filter((tk) => !newest.has(tk.id) && ticketMatches(tk) && ticketInProject(tk, id))
+        .map((tk): Row => ({ task: null, ticket: tk, tab: tabOfTicket(tk) })),
+    ]
       .filter((r) => PICK_TABS[v].includes(r.tab))
-      .sort((a, b) => (b.task.updatedAt?.getTime() ?? 0) - (a.task.updatedAt?.getTime() ?? 0));
+      .sort((a, b) => rowTime(b) - rowTime(a));
   const countIn = (v: TicketPick, id: string) => rowsFor(v, id).length;
-  const projectIds = [...new Set(tasks.map((x) => x.projectId).filter((x): x is string => !!x))];
-  const options = projectIds.map((id) => ({ id, name: projectName(projects, id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
+  const projectIds = [...new Set([...tasks.map((x) => x.projectId), ...(devTickets ?? []).map((x) => x.projectId)].filter((x): x is string => !!x))];
+  const options = projectIds.map((id) => ({ id, name: projects.find((p) => p.id === id)?.name ?? findTicketProject(id)?.name ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   if (tasks.some((x) => !x.projectId)) options.push({ id: NO_PROJECT, name: t("ceo.f.noProject") });
   const allOptions = [{ id: "", name: t("ceo.f.allProjects") }, ...options];
   const current = allOptions.find((o) => o.id === filters.project) ?? allOptions[0];
@@ -1263,8 +1276,8 @@ function ChatList({
   const setView = setChosen;
   const chatRows: Row[] = tasks
     .filter((x) => !isTicketRow(x) && matchesSearch(x) && inProject(x, filters.project))
-    .map((x) => ({ task: x, ticket: null, tab: taskTab(x, null) }))
-    .sort((a, b) => (b.task.updatedAt?.getTime() ?? 0) - (a.task.updatedAt?.getTime() ?? 0));
+    .map((x): Row => ({ task: x, ticket: null, tab: taskTab(x, null) }))
+    .sort((a, b) => rowTime(b) - rowTime(a));
   const tabRows = showChats ? chatRows : rowsFor(view, filters.project);
 
   // Deploy queue: number of every approved / deploying task in its project's queue (1..N), in the order they deploy.
@@ -1280,7 +1293,39 @@ function ChatList({
     }
   };
 
-  const renderRow = ({ task, ticket, tab }: Row) => {
+  // A ticket with no Sarvi task: same look, no queue actions. A tap opens its Sarvi chat if it has one, else the ticket page.
+  const renderTicketOnly = ({ ticket, tab }: Row) => {
+    if (!ticket) return null;
+    const proj = findTicketProject(ticket.projectId);
+    return (
+      <li key={ticket.id} className="group relative">
+        <button
+          className="w-full min-w-0 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface"
+          onClick={() => (ticket.ceoTaskId ? onSelect(ticket.ceoTaskId) : navigate(`${KIND_META.dev.path}/${ticket.id}`))}
+          title={ticket.title}
+        >
+          <p className="line-clamp-2 text-[13px] leading-snug break-words">
+            <span className="font-medium text-accent">{ticket.id} · </span>
+            {ticket.title.length > 70 ? `${ticket.title.slice(0, 67)}…` : ticket.title}
+          </p>
+          <p className="flex items-center gap-1 truncate text-[11px] leading-snug font-medium text-muted">
+            {proj && <ProjectLogo projectId={proj.id} name={proj.name} size="xs" />}
+            <span className="truncate">{proj?.name ?? ticket.projectId ?? t("ceo.f.noProject")}</span>
+          </p>
+          <p className="flex items-center gap-1 text-[11px] leading-snug">
+            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[ticketStatusTone(tab)])} />
+            <span className={cn("truncate font-medium", TEXT[ticketStatusTone(tab)])}>{ticketStatusLabel(tab, ticket.holdReason)}</span>
+            <span className="shrink-0 text-muted">· {ticket.assignedTo ? ticket.assignedTo.name : t("ceo.row.noAssignee")}</span>
+          </p>
+        </button>
+        {(tab === "readyForApproval" || tab === "approved" || tab === "live") && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
+      </li>
+    );
+  };
+
+  const renderRow = (row: Row) => {
+    if (!row.task) return renderTicketOnly(row);
+    const { task, ticket, tab } = row;
     // The status is the ticket's own — "Hold - Fix Error" included — so this page and the Tickets page always agree; only
     // the two Sarvi-only waiting states keep their wording. Pending tickets get Make Live / Send back under the row.
     const own = task.status === "waitingLimit" || task.status === "deploying";
@@ -1861,7 +1906,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </Badge>
             )}
             {headTicket && task.status !== "waitingLimit" && task.status !== "deploying" ? (
-              <TicketStatusBadge status={headTicket.status} cancelled={headTicket.cancelled} holdReason={headTicket.holdReason} release={headTicket.release} />
+              <TicketStatusBadge status={headTicket.status} cancelled={headTicket.cancelled} holdReason={headTicket.holdReason} release={headTicket.release} apkLater={headTicket.apkLater} hasTask={!!headTicket.ceoTaskId} apkChoice={headTicket.apkChoice} />
             ) : (
               <StatusBadge status={task.status} resetAt={task.limitResetAt} deployCurrent={task.deployCurrent} />
             )}

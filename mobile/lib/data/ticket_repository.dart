@@ -196,7 +196,7 @@ class Ticket {
   });
 
   /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
-  static String? _stage(Object? v) => v == 'pending' || v == 'live' ? v as String : null;
+  static String? _stage(Object? v) => v == 'pending' || v == 'live' || v == 'none' ? v as String : null;
 
   factory Ticket.fromMap(String id, Map<Object?, Object?> d) => Ticket(
     id: id,

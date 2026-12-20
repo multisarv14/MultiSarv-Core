@@ -131,9 +131,9 @@ export interface Ticket {
 export type ApkChoice = "none" | "now" | "later";
 export const APK_CHOICES: ApkChoice[] = ["none", "now", "later"];
 
-/** `pending` = merged, not released yet · `live` = released. */
-export type ReleaseStage = "pending" | "live" | null;
-const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" ? v : null);
+/** `pending` = merged, not released yet · `live` = released · `none` = merged, nothing to release · null = not recorded. */
+export type ReleaseStage = "pending" | "live" | "none" | null;
+const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" || v === "none" ? v : null);
 
 export interface TicketFile {
   path: string;

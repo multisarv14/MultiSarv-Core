@@ -500,7 +500,13 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   if (!stat) {
     // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
     // Pahile he "failed" hota, mhanun pratyek uttar ticket var "Hold / Fix error" dakhavat hota.
-    await ctx.set({ status: "done", progress: null });
+    // DEV-000221: a command that needed approval was blocked — say so with the exact command (the ticket goes to Hold - Waiting for you).
+    if (res.blocked?.length) {
+      await ctx.set({ status: "done", progress: null, blockedCommand: res.blocked.join("\n") });
+      await ctx.say("ceo", `⛔ Blocked: this command needs your approval, so I could not run it:\n\n${res.blocked.map((c) => `\`${c}\``).join("\n")}\n\nAnswer here (for example "approved, run it", or the exact command to use) and I will continue.\n\n${res.text}`);
+      return;
+    }
+    await ctx.set({ status: "done", progress: null, blockedCommand: null });
     await ctx.say("ceo", `${res.text}\n\n(Code madhe kahich badal nahit.)`);
     return;
   }

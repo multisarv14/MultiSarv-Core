@@ -175,16 +175,16 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     final sarviHold = to == TicketStatus.hold && t.assignedTo?.uid == 'ceo-agent';
     // DEV-000220: Review by hand while Sarvi has made no change / posted no preview needs a confirm.
     var confirmNoChanges = false;
-    if (to == TicketStatus.readyForApproval && t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null) {
+    if ((to == TicketStatus.readyForApproval || to == TicketStatus.approved) && t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null) {
       if (!mounted) return;
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('No code changes yet'),
-          content: Text('Sarvi has not made a change or posted a preview for ${t.id}. Move it to Review anyway?'),
+          content: Text('Sarvi has not made a change or posted a preview for ${t.id}. ${to == TicketStatus.approved ? 'Approve' : 'Move it to Review'} anyway?'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Move to Review')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(to == TicketStatus.approved ? 'Approve anyway' : 'Move to Review')),
           ],
         ),
       );
@@ -200,24 +200,28 @@ class _TicketDetailViewState extends State<TicketDetailView> {
   /// Ready for Approval / UAT - Testing → Approved (the owner's approval) or back to In Process (changes requested).
   Future<void> _review(bool approve) async {
     final t = _t!;
+    // DEV-000221: Approve with no preview / code change yet shows the same "No code changes yet" warning as Review.
+    final noPreview = approve && t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(approve ? 'Approve ${t.id}?' : 'Request changes on ${t.id}?'),
+        title: Text(noPreview ? 'No code changes yet' : (approve ? 'Approve ${t.id}?' : 'Request changes on ${t.id}?')),
         content: Text(
-          approve
+          noPreview
+              ? 'Sarvi has not made a change or posted a preview for ${t.id}. Approve anyway?'
+              : approve
               ? "Approved tickets are deployed by the project's Deploy approved button. The ticket becomes Live after the release and can then be closed."
               : 'The ticket goes back to In Process with your comment. Add the comment first so Sarvi or the developer knows what to change.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(approve ? 'Approve' : 'Request changes')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(noPreview ? 'Approve anyway' : (approve ? 'Approve' : 'Request changes'))),
         ],
       ),
     );
     if (ok != true) return;
     final to = approve ? TicketStatus.approved : TicketStatus.inProcess;
-    await _run(() => _repo.setStatus(t.id, to), approve ? 'Approved' : 'Changes requested');
+    await _run(() => _repo.setStatus(t.id, to, confirmNoChanges: noPreview), approve ? 'Approved' : 'Changes requested');
   }
 
   /// Discard deletes Sarvi's branch — separate from Hold, with its own confirmation.
@@ -319,7 +323,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                     children: [
                       Row(
                         children: [
-                          Flexible(child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning)),
+                          Flexible(child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning, hasTask: t.ceoTaskId != null, apkChoice: t.apkChoice, apkLater: t.apkLater)),
                           const SizedBox(width: Sp.md),
                           PriorityTag(t.priority),
                           const Spacer(),

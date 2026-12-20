@@ -7,12 +7,14 @@
  */
 import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
+import { releaseOf } from "./releaseStage.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
@@ -797,11 +799,15 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       // owner: Hold - Waiting for you, with the text kept on the ticket (`sarviAsk`).
       to = t.status === "inProcess" ? "hold" : null;
       reason = "waitingYou";
-      headline = "Sarvi Replied";
+      // DEV-000221: a blocked command is a question to the owner — Hold - Waiting for you with the exact command, not a plain reply.
+      if (typeof after.blockedCommand === "string" && after.blockedCommand && (t.status === "open" || t.status === "uat")) to = "hold";
+      headline = after.blockedCommand ? "Sarvi Needs Your Approval" : "Sarvi Replied";
       text = [
-        "🤖 Sarvi replied (no code change).",
+        after.blockedCommand ? `⛔ Waiting for you — a command needs your approval:\n${String(after.blockedCommand).slice(0, 600)}` : "🤖 Sarvi replied (no code change).",
         last("ceo").slice(0, 3000),
-        "Read it, then: cancel the ticket if this answers it (nothing goes Live) · or comment what to do next (Sarvi continues here).",
+        after.blockedCommand
+          ? "Press Answer and reply (for example “approved, run it”), and Sarvi continues here."
+          : "Read it, then: cancel the ticket if this answers it (nothing goes Live) · or comment what to do next (Sarvi continues here).",
         link,
       ]
         .filter(Boolean)
@@ -891,10 +897,6 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
   return { dryRun: dry, changed: out };
 });
 
-/** Release stage of a ticket's Sarvi task: `pending` = merged, not released yet · `live` = released · null = not applicable / unknown. */
-type ReleaseStage = "pending" | "live" | null;
-const releaseStage = (pending: unknown, at: unknown): ReleaseStage => (pending === true ? "pending" : at ? "live" : null);
-
 /**
  * Copies the release stage (Web live / APK) of a ticket's Sarvi task onto the ticket (`release`), so the ticket
  * list and detail can show it to everyone who sees the ticket (ceoTasks are readable by super admins only).
@@ -903,15 +905,40 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   const after = event.data?.after.data();
   const before = event.data?.before.data();
   if (!before || !after?.ticketId) return;
-  const web = releaseStage(after.webPending, after.liveAt);
-  const apk = releaseStage(after.apkPending, after.apkAt);
-  const apkUrl = typeof after.apkUrl === "string" && after.apkUrl ? after.apkUrl : null;
-  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt) && apkUrl === (before.apkUrl || null)) return;
+  const a = releaseOf(after);
+  const b = releaseOf(before);
+  if (a.web === b.web && a.apk === b.apk && a.apkUrl === b.apkUrl) return;
   const ref = db.collection("tickets").doc(String(after.ticketId));
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
   // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
-  await ref.update({ release: { web, apk }, apkUrl: apkUrl ?? FieldValue.delete() });
+  await ref.update({ release: { web: a.web, apk: a.apk }, apkUrl: a.apkUrl ?? FieldValue.delete() });
+});
+
+/**
+ * DEV-000221 (6): one-time backfill of the release chips and the APK link of tickets that went Live before DEV-000220,
+ * from their existing Sarvi tasks. Writes ONLY `release` and `apkUrl` (and only where the ticket differs); no status or
+ * other ticket data changes. `dryRun` (default true) just lists what would change; a ticket with no Sarvi task is skipped
+ * (the ticket then shows the reason "no Sarvi release recorded" instead of an invented chip).
+ */
+export const backfillTicketRelease = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  const dry = req.data.dryRun !== false;
+  const snap = await db.collection("tickets").where("kind", "==", "dev").get();
+  const out: { id: string; status: string; from: unknown; to: unknown; apkUrl: string | null }[] = [];
+  for (const d of snap.docs) {
+    if (!["approved", "live", "closed"].includes(String(d.get("status")))) continue;
+    const task = await ceoTaskOf(d.data());
+    if (!task) continue;
+    const r = releaseOf((await db.collection("ceoTasks").doc(task.id).get()).data() ?? {});
+    const have = (d.get("release") ?? {}) as { web?: unknown; apk?: unknown };
+    const needUrl = !!r.apkUrl && !d.get("apkUrl");
+    if ((have.web ?? null) === r.web && (have.apk ?? null) === r.apk && !needUrl) continue;
+    out.push({ id: d.id, status: String(d.get("status")), from: { web: have.web ?? null, apk: have.apk ?? null }, to: { web: r.web, apk: r.apk }, apkUrl: r.apkUrl });
+    if (dry) continue;
+    await d.ref.update({ release: { web: r.web, apk: r.apk }, ...(needUrl && { apkUrl: r.apkUrl }) });
+  }
+  return { dryRun: dry, changed: out };
 });
 
 /**
@@ -1097,7 +1124,9 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   // CEO cha ticket: Approved = mark the Sarvi task approved, Hold = pause (work kept), Hold → In Process = same branch var punha suru.
   let restart = false;
   // DEV-000220 (G): Review by hand on a Sarvi ticket with no preview / report = nothing changed yet. The owner must confirm.
-  if (to === "readyForApproval" && (data.assignedTo as Person | null)?.uid === CEO_UID && !data.uat && req.data.confirmNoChanges !== true) fail("failed-precondition", "noChangesYet");
+  // DEV-000221: the same warning on Approve (UAT - Testing / Ready for Approval → Approved) when there is no preview.
+  const needsPreview = to === "readyForApproval" || (to === "approved" && (data.status === "uat" || data.status === "readyForApproval"));
+  if (needsPreview && (data.assignedTo as Person | null)?.uid === CEO_UID && !data.uat && req.data.confirmNoChanges !== true) fail("failed-precondition", "noChangesYet");
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && allowed(data.status as Status)) {
     if (to === "approved") {
       await approveCeo(data, me);
@@ -1146,6 +1175,59 @@ export const startSarviTicket = callable<{ id?: string }>(async (req) => {
   await startCeo(ref, by);
   return { ok: true };
 }, [GITHUB_TOKEN]);
+
+/**
+ * DEV-000221 (1): a ticket assigned to Sarvi with status Working (In Process) but no Sarvi task never gets worked on (the
+ * start failed, or it was moved by hand). This starts one — same as the Start button / assigning. Only Working tickets
+ * assigned to Sarvi are touched; Open tickets (and tickets of other people) are never started here. A ticket changed in the
+ * last 2 minutes is left alone so it cannot race with the call that is starting it. If the start cannot happen the reason
+ * is written on the ticket once (it then shows "Sarvi has not started" with the Start button).
+ */
+export async function startStuckSarviTickets(dryRun = false): Promise<{ id: string; started: boolean; error?: string }[]> {
+  const snap = await db.collection("tickets").where("assignedTo.uid", "==", CEO_UID).where("status", "==", "inProcess").get();
+  const out: { id: string; started: boolean; error?: string }[] = [];
+  for (const d of snap.docs) {
+    const t = d.data() as CeoTicket;
+    if (t.kind !== "dev" || (await ceoTaskOf(t))) continue;
+    if (Date.now() - ((t as { updatedAt?: FirebaseFirestore.Timestamp }).updatedAt?.toMillis() ?? 0) < 120_000) continue;
+    if (dryRun) {
+      out.push({ id: d.id, started: false });
+      continue;
+    }
+    try {
+      await requireKey();
+      const raiser = (t as { raisedBy?: Person }).raisedBy ?? CEO_PERSON;
+      await startCeo(d.ref, raiser);
+      const started = !!(await ceoTaskOf((await d.ref.get()).data()));
+      if (started) await d.ref.update({ sarviStartError: FieldValue.delete() });
+      out.push({ id: d.id, started });
+    } catch (err) {
+      const error = String((err as { message?: string })?.message ?? err).slice(0, 300);
+      if ((t as { sarviStartError?: string }).sarviStartError !== error) {
+        await d.ref.update({ sarviStartError: error });
+        await ceoSay(d.ref, `⚠ I could not start work on this ticket automatically: ${error}. Use Start to try again.`);
+      }
+      out.push({ id: d.id, started: false, error });
+    }
+  }
+  return out;
+}
+
+/** Owner / super admin: run the check now (dryRun lists the tickets without starting them). */
+export const startStuckTickets = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  return { dryRun: req.data.dryRun === true, tickets: await startStuckSarviTickets(req.data.dryRun === true) };
+}, [GITHUB_TOKEN]);
+
+/** Every 10 minutes: Working tickets of Sarvi that have no Sarvi task get one (see `startStuckSarviTickets`). */
+export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300, secrets: [GITHUB_TOKEN] }, async () => {
+  try {
+    const r = await startStuckSarviTickets();
+    if (r.length) logger.info("stuck Sarvi tickets", { r });
+  } catch (err) {
+    logger.warn("stuck Sarvi ticket sweep failed", { err });
+  }
+});
 
 /** Comment attachments — Storage `tickets/{ticketId}/{uid}/{batch}/{file}`, max 5 (storage.rules sobat same). */
 function commentFiles(v: unknown, ticketId: string, uid: string) {

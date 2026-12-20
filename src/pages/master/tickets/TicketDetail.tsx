@@ -339,12 +339,14 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     setFiles((cur) => [...cur, ...ok].slice(0, TICKET_MAX_FILES));
   };
 
-  const move = async (status: TicketStatus, note = "") => {
+  // DEV-000221: a Sarvi ticket with no preview / code change yet shows the "No code changes yet" warning on Approve too.
+  const noPreview = !!tk && isSarviTicket(tk) && !tk.uat;
+  const move = async (status: TicketStatus, note = "", confirmNoChanges = false) => {
     if (!tk) return;
     setMoving(true);
     try {
       if (note) await addTicketComment(tk.id, `Test note: ${note}`);
-      await setTicketStatus(tk.id, status);
+      await setTicketStatus(tk.id, status, confirmNoChanges ? { confirmNoChanges: true } : {});
       toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(status) }));
       if (status === "hold" && isSarviTicket(tk)) toast.info(t("tickets.holdKept"));
       setConfirm(null);
@@ -519,7 +521,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} hasTask={!!tk.ceoTaskId} apkChoice={tk.apkChoice} />
                 <PriorityBadge priority={tk.priority} />
                 <span className="inline-flex items-center gap-1.5 text-muted">
                   {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />
@@ -778,12 +780,12 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       <ConfirmDialog
         open={confirm === "approve"}
         onClose={() => setConfirm(null)}
-        onConfirm={() => move("approved")}
+        onConfirm={() => move("approved", "", noPreview)}
         loading={moving}
-        tone="success"
-        title={t("tickets.d.approveTitle", { id: tk.id })}
-        description={t("tickets.d.approveBody")}
-        confirmLabel={t("tickets.d.approve")}
+        tone={noPreview ? "danger" : "success"}
+        title={noPreview ? t("tickets.noChanges.title") : t("tickets.d.approveTitle", { id: tk.id })}
+        description={noPreview ? t("tickets.noChanges.approveBody", { id: tk.id }) : t("tickets.d.approveBody")}
+        confirmLabel={noPreview ? t("tickets.noChanges.approveConfirm") : t("tickets.d.approve")}
       />
       <ConfirmDialog
         open={confirm === "discard"}

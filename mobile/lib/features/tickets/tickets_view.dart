@@ -372,7 +372,7 @@ class TicketTile extends StatelessWidget {
       footer: MakeLiveBar(ticket: t),
       trailingBottom: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 150),
-        child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning),
+        child: StatusPill(t.status, cancelled: t.cancelled, releaseWeb: t.releaseWeb, releaseApk: t.releaseApk, limitWait: t.limitWait, holdReason: t.holdReason, queuePos: t.queuePos, queueRunning: t.queueRunning, hasTask: t.ceoTaskId != null, apkChoice: t.apkChoice, apkLater: t.apkLater),
       ),
       onTap: onTap,
     );
@@ -380,8 +380,13 @@ class TicketTile extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {this.cancelled = false, this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, super.key});
+  const StatusPill(this.status, {this.cancelled = false, this.releaseWeb, this.releaseApk, this.limitWait, this.holdReason, this.queuePos, this.queueRunning = false, this.hasTask = false, this.apkChoice, this.apkLater = false, super.key});
   final TicketStatus status;
+
+  /// DEV-000221: the ticket has a Sarvi task — a missing release record then reads "not recorded", never "not needed".
+  final bool hasTask;
+  final String? apkChoice;
+  final bool apkLater;
 
   /// A Closed ticket the owner cancelled reads "Discarded" (same as web).
   final bool cancelled;
@@ -404,6 +409,14 @@ class StatusPill extends StatelessWidget {
   Widget build(BuildContext context) {
     // Release chips (Web live / APK) show from Approved on.
     final closed = status == TicketStatus.approved || status == TicketStatus.live || status == TicketStatus.closed;
+    final settled = !(status == TicketStatus.closed && cancelled) && (status == TicketStatus.live || status == TicketStatus.closed);
+    Widget releaseChip(String s, {required bool web}) {
+      final label = web
+          ? switch (s) { 'live' => 'Web live ✓', 'pending' => 'Web live pending', 'unknown' => 'Web: not recorded', _ => 'Web: not needed' }
+          : switch (s) { 'live' => 'APK ready ✓', 'pending' => 'APK pending', 'later' => 'APK: later', 'unknown' => 'APK: not recorded', _ => 'APK: not needed' };
+      return Tag(label, s == 'live' ? Colors.green : (s == 'pending' ? Colors.amber.shade800 : Colors.grey));
+    }
+
     return Wrap(
       spacing: 4,
       runSpacing: 4,
@@ -418,8 +431,14 @@ class StatusPill extends StatelessWidget {
         else
           Tag(status == TicketStatus.inProcess && limitWait != null ? 'Waiting for limit reset · ${limitTime(limitWait)}' : ticketStatusText(status.name, holdReason), status.color),
         if (status == TicketStatus.approved && !queueRunning && queuePos != null) Tag('Deploy #$queuePos', Colors.blue),
-        if (closed && releaseWeb != null) Tag(releaseWeb == 'live' ? 'Web live ✓' : 'Web live pending', releaseWeb == 'live' ? Colors.green : Colors.amber.shade800),
-        if (closed && releaseApk != null) Tag(releaseApk == 'live' ? 'APK ready ✓' : 'APK pending', releaseApk == 'live' ? Colors.green : Colors.amber.shade800),
+        // Live / Closed always show BOTH chips (same words as web); Approved shows only what is recorded.
+        if (closed && settled) ...[
+          releaseChip(releaseWeb ?? (hasTask ? 'unknown' : 'none'), web: true),
+          releaseChip(releaseApk == 'pending' || releaseApk == 'live' ? releaseApk! : (apkLater ? 'later' : (releaseApk ?? (apkChoice == 'none' || !hasTask ? 'none' : 'unknown'))), web: false),
+        ] else ...[
+          if (closed && releaseWeb != null) releaseChip(releaseWeb!, web: true),
+          if (closed && releaseApk != null) releaseChip(releaseApk!, web: false),
+        ],
       ],
     );
   }
