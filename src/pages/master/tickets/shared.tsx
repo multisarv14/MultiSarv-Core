@@ -73,10 +73,16 @@ export function StatusBadge({
   queue,
   apkLater,
   apkBuild,
+  hasTask,
+  apkChoice,
 }: {
   /** DEV-000225: APK build state; a queued / running / failed build replaces the APK chip. */
   apkBuild?: Ticket["apkBuild"];
   status: StatusName;
+  /** The ticket has a Sarvi task: a missing release record then reads "not recorded", never "not needed" (DEV-000221). */
+  hasTask?: boolean;
+  /** The owner's APK choice at Make Live (only "none" is a real "not needed"). */
+  apkChoice?: Ticket["apkChoice"];
   /** APK choice "Later" and not built yet: a small "APK later" label (Live tickets). */
   apkLater?: boolean;
   /** A Closed ticket the owner cancelled reads "Discarded". */
@@ -92,12 +98,19 @@ export function StatusBadge({
   // DEV-000220: a Live / Closed ticket always shows BOTH chips — Web (live / pending / not needed) and APK (ready / pending /
   // later / not needed) — with the reason as a tooltip, never a blank. Approved shows only what is recorded.
   const settled = !discarded && (status === "live" || status === "closed");
+  // DEV-000221: the chips come from the ticket's `release` record only. A missing record on a ticket that has a Sarvi task
+  // reads "not recorded" (with the reason), never "not needed"; "not needed" shows only when the record says so, no Sarvi
+  // task exists, or the owner chose APK "not needed".
+  const web = release?.web ?? (hasTask ? "unknown" : "none");
+  const apk = release?.apk === "pending" || release?.apk === "live" ? release.apk : apkLater ? "later" : (release?.apk ?? (apkChoice === "none" || !hasTask ? "none" : "unknown"));
+  const whyWeb = release?.web ? "" : t(hasTask ? "tickets.release.why.web.unknown" : "tickets.release.why.web.none");
+  const whyApk = release?.apk === "pending" || release?.apk === "live" ? "" : t(apkLater ? "tickets.release.why.apk.later" : apk === "unknown" ? "tickets.release.why.apk.unknown" : "tickets.release.why.apk.none");
   const chips: (readonly ["web" | "apk", string, string])[] = discarded
     ? []
     : settled
       ? [
-          ["web", release?.web ?? "none", release?.web ? "" : t("tickets.release.why.web.none")],
-          ["apk", release?.apk ?? (apkLater ? "later" : "none"), release?.apk ? "" : t(apkLater ? "tickets.release.why.apk.later" : "tickets.release.why.apk.none")],
+          ["web", web, whyWeb],
+          ["apk", apk, whyApk],
         ]
       : status === "approved" && release
         ? (([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s).map(([k, s]) => [k, s as string, ""] as const))
@@ -500,7 +513,10 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
 
   const [closing, setClosing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [noChanges, setNoChanges] = useState(false);
+  // The target of the "No code changes yet" warning: Review (DEV-000220) or Approve (DEV-000221). null = closed.
+  const [noChangesTo, setNoChangesTo] = useState<"readyForApproval" | "approved" | null>(null);
+  const noChanges = noChangesTo !== null;
+  const setNoChanges = (v: boolean) => !v && setNoChangesTo(null);
   const [holdOpen, setHoldOpen] = useState(false);
 
   const change = async (s: TicketStatus, note = "", opts: { holdReason?: HoldReason; cancel?: boolean; confirmNoChanges?: boolean } = {}) => {
@@ -527,12 +543,12 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
       <ConfirmDialog
         open={noChanges}
         onClose={() => setNoChanges(false)}
-        onConfirm={() => change("readyForApproval", "", { confirmNoChanges: true })}
+        onConfirm={() => change(noChangesTo ?? "readyForApproval", "", { confirmNoChanges: true })}
         loading={busy}
         tone="danger"
         title={t("tickets.noChanges.title")}
-        description={t("tickets.noChanges.body", { id: ticket.id })}
-        confirmLabel={t("tickets.noChanges.confirm")}
+        description={t(noChangesTo === "approved" ? "tickets.noChanges.approveBody" : "tickets.noChanges.body", { id: ticket.id })}
+        confirmLabel={t(noChangesTo === "approved" ? "tickets.noChanges.approveConfirm" : "tickets.noChanges.confirm")}
       />
       <ConfirmDialog
         open={cancelling}
@@ -596,9 +612,9 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
                       } else if (it.to === "closed") {
                         setOpen(false);
                         setClosing(true);
-                      } else if (it.to === "readyForApproval" && isSarviTicket(ticket) && !ticket.uat) {
+                      } else if ((it.to === "readyForApproval" || it.to === "approved") && isSarviTicket(ticket) && !ticket.uat) {
                         setOpen(false);
-                        setNoChanges(true);
+                        setNoChangesTo(it.to);
                       } else void change(it.to);
                     }}
                     className="block w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2"

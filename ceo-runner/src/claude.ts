@@ -125,6 +125,8 @@ export interface AgentResult {
   costUsd?: number;
   /** DEV-000172: wall-clock time of this run in ms (measured by the runner). */
   ms: number;
+  /** DEV-000221: commands Claude wanted to run but that were blocked because they need the owner's approval (`permission_denials` of the `result` event; the field name is unverified against a real run). */
+  blocked?: string[];
 }
 
 /**
@@ -225,7 +227,7 @@ export async function runAgent(opts: {
   let rejected: RateLimitInfo | null = null;
   let seenModel: string | null = null;
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
-    let ev: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown[] }; result?: string; is_error?: boolean; total_cost_usd?: unknown; rate_limit_info?: RateLimitInfo };
+    let ev: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown[] }; result?: string; is_error?: boolean; total_cost_usd?: unknown; rate_limit_info?: RateLimitInfo; permission_denials?: { tool_name?: string; tool_input?: { command?: unknown } }[] };
     try {
       ev = JSON.parse(line);
     } catch {
@@ -240,6 +242,8 @@ export async function runAgent(opts: {
       }
     } else if (ev.type === "result") {
       result = { text: ev.result ?? "", ok: !ev.is_error, ms: 0 };
+      const blocked = (ev.permission_denials ?? []).filter((x) => x.tool_name === "Bash" && typeof x.tool_input?.command === "string").map((x) => String(x.tool_input!.command).slice(0, 300));
+      if (blocked.length) result.blocked = [...new Set(blocked)];
       if (typeof ev.total_cost_usd === "number") costUsd = ev.total_cost_usd;
     } else if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
       void saveUsage(ev.rate_limit_info);
