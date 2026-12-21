@@ -1155,6 +1155,15 @@ class _TaskChatState extends State<_TaskChat> {
     _act('changes', text: q, afterReset: _queuedAfter);
   }
 
+  /// Waiting for the Claude limit: the server saves the message (or answers "Check limit"); the box is never locked.
+  void _sendWhileWaiting() {
+    if (_drafts.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Files can be added after Sarvi resumes. Send the text only, or press Try now first.')));
+      return;
+    }
+    _act('changes', text: _text.text.trim(), afterReset: false);
+  }
+
   Future<void> _queueMessage() async {
     // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
     final after = await askLimit(context, widget.usage);
@@ -1290,6 +1299,7 @@ class _TaskChatState extends State<_TaskChat> {
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
+    final waiting = task.status == 'waitingLimit';
     final project = _project;
     final events = _events;
     final actions = <Widget>[
@@ -1409,27 +1419,38 @@ class _TaskChatState extends State<_TaskChat> {
               borderRadius: BorderRadius.circular(Rad.lg),
               border: Border.all(color: Colors.orange.withValues(alpha: .4)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
-                      const SizedBox(height: 2),
-                      Text(
-                        task.limitResetAt != null
-                            ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
-                            : 'Claude did not report the reset time.',
-                        style: Ty.caption.copyWith(color: Wa.muted(context)),
-                      ),
-                    ],
-                  ),
+                Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
+                const SizedBox(height: 2),
+                Text(
+                  task.limitResetAt != null
+                      ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
+                      : 'Claude did not report the reset time.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
-                TextButton.icon(
-                  onPressed: _acting != null ? null : () => _act('cancel'),
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Cancel wait'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _acting != null ? null : () => _act('retryNow'),
+                      icon: _acting == 'retryNow' ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 16),
+                      label: const Text('Try now'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _acting != null ? null : () => _act('cancel'),
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('Stop waiting'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Try now: Sarvi checks the limit at once and continues if it is free. Stop waiting: Sarvi will not restart by itself; your work so far stays on the branch, send a message to continue.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
               ],
             ),
@@ -1475,21 +1496,21 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: (_canChange || task.busy) && _queued == null,
-          queueMode: !_canChange,
+          enabled: (_canChange || task.busy || waiting) && _queued == null,
+          queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
-          onSend: _canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage,
-          hint: _canChange
+          onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
+          hint: waiting
+              ? 'Type a message — it is saved and handled when Sarvi resumes. Type "Check limit" for the status.'
+              : _canChange
               ? 'What else should change?'
               : task.busy
               ? 'Sarvi is working… type your next message'
               : task.status == 'needsProject'
               ? 'Choose a project above'
-              : task.status == 'waitingLimit'
-              ? 'Waiting for the Claude limit to reset — cancel the wait to send a change'
               : 'This chat is finished — start a new chat',
         ),
       ],

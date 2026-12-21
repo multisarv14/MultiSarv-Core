@@ -32,7 +32,7 @@ export type CeoStatus =
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+export type Action = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "retryNow" | "discardFile" | "stop";
 
 /** Model aliases and effort levels the panel may pick (same lists as `ceo-runner/src/claude.ts`; `claude --help` shows the aliases). */
 export const CEO_MODELS = ["sonnet", "opus", "fable"] as const;
@@ -55,6 +55,8 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   apk: ["deployed"],
   live: ["deployed"],
   cancel: ["waitingLimit"],
+  /** "Try now": do not wait for the reset time — re-check the limit by resuming at once. */
+  retryNow: ["waitingLimit"],
   /** Stop button — only while the agent is working on a normal command. */
   stop: ["routing", "working"],
   /** Review: put one changed file back to production's version. */
@@ -522,6 +524,14 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     await cancelWait(taskId, by.me.name);
     return { ok: true };
   }
+  if (action === "retryNow") {
+    await resumeNow(taskId, by.me.name);
+    return { ok: true };
+  }
+  // During a limit wait the message box stays usable: "Check limit" gets a status answer, anything else is queued.
+  if (action === "changes" && text && !files.length && (await isWaitingLimit(taskId))) {
+    return handleWaitMessage(taskId, text, { uid: by.uid, name: by.me.name });
+  }
   if (action === "retryDeploy") {
     await retryDeployTask(taskId, by.me.name);
     return { ok: true };
@@ -602,14 +612,11 @@ async function cancelWait(taskId: string, byName: string) {
  * Tasks stopped by the Claude usage limit restart by themselves once the reset time Claude reported has passed.
  * The runner only continues the coding step up to the preview — approve / deploy always need the CEO.
  */
-export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+export const ceoResumeWaiting = onSchedule({ schedule: "every minute", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
   // Single-field query (no composite index); the reset time is checked here.
   const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
+  if (!waiting.size || (await anotherResumeRunning())) return;
   const nowMs = Date.now();
-  // One after another: while a task resumed from a limit wait is still running, the others keep waiting, so the
-  // limit is not used up again at once. A resume marker older than 90 min is stale (job timeout) and ignored.
-  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
-  if (running.docs.some((r) => r.get("limitResuming") === true && nowMs - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000)) return;
   // Oldest reset time first; at most ONE task is started per tick.
   const due = waiting.docs
     .filter((d) => {
@@ -617,47 +624,122 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
       return d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true && !!at && at.getTime() <= nowMs;
     })
     .sort((a, b) => a.get("limitResetAt").toMillis() - b.get("limitResetAt").toMillis());
-  for (const d of due.slice(0, 1)) {
-    // Claim first, so a second scheduler tick cannot start the same task twice.
-    const claimed = await db.runTransaction(async (tx) => {
-      const s = await tx.get(d.ref);
-      if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true) return false;
-      // "Start after reset" tasks never ran yet: start them normally (not as a resume), so routing / ticket tidy / study still run.
-      const fresh = s.get("deferredStart") === true;
-      tx.update(d.ref, {
-        status: fresh && !s.get("pending") ? "routing" : "working",
-        resumeAfterLimit: false,
-              resumeFromLimit: !fresh, limitResuming: !fresh, limitResumedAt: now(),
-        deferredStart: false,
-        limitResetAt: null,
-        needsRunner: true,
-        runner: "cloud",
-        updatedAt: now(),
-      });
-      return true;
-    });
-    if (!claimed) continue;
-    const fresh = d.get("deferredStart") === true;
-    await d.ref.collection("events").add({ role: "system", text: fresh ? "Claude limit has reset — Sarvi is starting this task now." : "Claude limit has reset — Sarvi is continuing from where it stopped.", at: now() });
-    try {
-      await dispatchCloud(d.id, false);
-    } catch (err) {
-      // Job did not start — wait 10 more minutes and try again (dispatchCloud already logged why).
-      console.error("ceoResumeWaiting", d.id, err);
-      await d.ref.update({
-        status: "waitingLimit",
-        resumeAfterLimit: true,
-        resumeFromLimit: false,
-        ...(fresh && { deferredStart: true }),
-        limitResuming: false,
-        needsRunner: false,
-        pending: d.get("pending") ?? null, // dispatchCloud clears it on failure
-        limitResetAt: new Date(Date.now() + 10 * 60_000),
-        updatedAt: now(),
-      });
-    }
-  }
+  for (const d of due.slice(0, 1)) await resumeWaitingTask(d.ref, "Claude limit has reset");
 });
+
+/** One after another: while a task resumed from a limit wait is still running, the others keep waiting. A marker older than 90 min is stale. */
+async function anotherResumeRunning(): Promise<boolean> {
+  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
+  return running.docs.some((r) => r.get("limitResuming") === true && Date.now() - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000);
+}
+
+/**
+ * Start a task that waits for the limit. Used by the scheduler (reset time passed) and by "Try now" / "Check limit".
+ * Messages queued during the wait go to Claude with the continuation. If the limit is still on, the runner moves the
+ * task back to "waitingLimit" with the NEW reset time Claude reports.
+ */
+async function resumeWaitingTask(ref: FirebaseFirestore.DocumentReference, why: string, manual = false): Promise<boolean> {
+  // Claim first, so a second scheduler tick cannot start the same task twice.
+  const claimed = await db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true || s.get("needsRunner") === true) return null;
+    // "Start after reset" tasks never ran yet: start them normally (not as a resume), so routing / ticket tidy / study still run.
+    const fresh = s.get("deferredStart") === true;
+    const queued = ((s.get("queuedMessages") as unknown[] | undefined) ?? []).filter((m): m is string => typeof m === "string" && !!m);
+    const note = queued.length ? `\n\nMessages the owner sent while Sarvi was waiting for the limit reset:\n${queued.map((m) => `- ${m}`).join("\n")}` : "";
+    const pending = (s.get("pending") as { action?: string; text?: string | null } | null) ?? null;
+    // Resumed task: the queued messages are added to its prompt. A task that never started gets them added to its command.
+    const withNote = note && !fresh ? { files: [], projectId: s.get("projectId") ?? null, ...pending, action: pending?.action ?? "changes", text: `${pending?.text ?? s.get("command") ?? ""}${note}` } : null;
+    tx.update(ref, {
+      status: fresh && !pending ? "routing" : "working",
+      resumeAfterLimit: false,
+      resumeFromLimit: !fresh,
+      limitResuming: !fresh,
+      limitResumedAt: now(),
+      deferredStart: false,
+      limitResetAt: null,
+      queuedMessages: [],
+      ...(withNote && { pending: withNote }),
+      ...(note && fresh && { command: `${s.get("command") ?? ""}${note}` }),
+      // A manual "Try now" that finds the limit still on must not use up one of the 3 automatic retries.
+      ...(manual && { limitWaits: Math.max(0, ((s.get("limitWaits") as number | undefined) ?? 1) - 1) }),
+      needsRunner: true,
+      runner: "cloud",
+      updatedAt: now(),
+    });
+    return { fresh, pending, queued };
+  });
+  if (!claimed) return false;
+  await ref.collection("events").add({ role: "system", text: `${why} — ${claimed.fresh ? "Sarvi is starting this task now." : "Sarvi is continuing from where it stopped."}${claimed.queued.length ? ` Your ${claimed.queued.length} saved message(s) go with it.` : ""}`, at: now() });
+  try {
+    await dispatchCloud(ref.id, false);
+  } catch (err) {
+    // Job did not start — wait 10 more minutes and try again (dispatchCloud already logged why).
+    console.error("ceoResumeWaiting", ref.id, err);
+    await ref.update({
+      status: "waitingLimit",
+      resumeAfterLimit: true,
+      resumeFromLimit: false,
+      ...(claimed.fresh && { deferredStart: true }),
+      limitResuming: false,
+      needsRunner: false,
+      pending: claimed.pending, // dispatchCloud clears it on failure
+      queuedMessages: claimed.queued,
+      limitResetAt: new Date(Date.now() + 10 * 60_000),
+      updatedAt: now(),
+    });
+    return false;
+  }
+  return true;
+}
+
+async function isWaitingLimit(taskId: string): Promise<boolean> {
+  return (await db.collection("ceoTasks").doc(taskId).get()).get("status") === "waitingLimit";
+}
+
+/** "Try now": resume at once instead of waiting for the reset time. */
+async function resumeNow(taskId: string, byName: string) {
+  await requireKey();
+  if (!(await isWaitingLimit(taskId))) fail("failed-precondition", "ceoBadAction");
+  if (await anotherResumeRunning()) fail("failed-precondition", "ceoBusy");
+  if (!(await resumeWaitingTask(db.collection("ceoTasks").doc(taskId), `${byName} pressed Try now`, true))) fail("failed-precondition", "ceoBusy");
+}
+
+const CHECK_LIMIT = /^\s*(please\s+)?(check|status|recheck)\s*(the\s*)?(claude\s*)?(usage\s*)?limit\s*[.!?]*\s*$/i;
+
+/** A message sent while the task waits for the limit: "Check limit" is answered with the status, anything else is queued. */
+async function handleWaitMessage(taskId: string, text: string, by: { uid: string; name: string }) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  const ev = ref.collection("events");
+  await ev.add({ role: "you", text, byName: by.name, at: now() });
+  const mirror = import("./tickets.js").then((m) => m.mirrorToTicket(taskId, { uid: by.uid, name: by.name, email: "" }, text)).catch((err) => logger.warn("ticket mirror failed", { taskId, err }));
+  const at = ((await ref.get()).get("limitResetAt") as { toDate?: () => Date } | null | undefined)?.toDate?.() ?? null;
+  const fmt = (d: Date) => `${d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST`;
+  const check = CHECK_LIMIT.test(text);
+  if (check) {
+    const u = (await db.collection("ceoSettings").doc("usage").get()).data() ?? {};
+    // Same reading as the panel (utilization is a 0–1 fraction). A window whose reset time passed is an old reading.
+    const pct = (k: string) => {
+      if (typeof u[k]?.utilization !== "number") return "not reported";
+      const reset = (u[k].resetsAt?.toMillis?.() as number | undefined) ?? 0;
+      return reset && reset < Date.now() ? `${Math.round(u[k].utilization * 100)}% (old reading, window already reset)` : `${Math.round(u[k].utilization * 100)}%`;
+    };
+    const lines = [`Limit check: Claude 5-hour ${pct("fiveHour")}, weekly ${pct("sevenDay")}.`, at ? `Saved reset time: ${fmt(at)}.` : "Claude did not report a reset time."];
+    if (at && at.getTime() <= Date.now()) {
+      if (await anotherResumeRunning()) lines.push("The reset time has passed; another task is resuming first, so Sarvi continues right after it.");
+      else if (await resumeWaitingTask(ref, "Limit check: the reset time has passed", true)) lines.push("Sarvi is resuming now.");
+      else lines.push("Sarvi could not resume yet; it retries within a minute.");
+    } else {
+      lines.push("Sarvi has not resumed yet. It continues by itself at the reset time, or press Try now.");
+    }
+    await ev.add({ role: "system", text: lines.join(" "), at: new Date(Date.now() + 1) });
+  } else {
+    await ref.update({ queuedMessages: FieldValue.arrayUnion(text), updatedAt: now() });
+    await ev.add({ role: "system", text: `Message saved. Sarvi is waiting for the Claude limit${at ? ` (reset ${fmt(at)})` : ""} and will handle it when it resumes.`, at: new Date(Date.now() + 1) });
+  }
+  await mirror;
+  return { ok: true, queued: !check };
+}
 
 /**
  * A learn step that failed (Claude limit / no answer) is retried here. The runner saved `learnRetry: { outcome, at, tries }`

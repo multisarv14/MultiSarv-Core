@@ -1789,7 +1789,16 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const stoppable = task.kind === "command" && ["routing", "working"].includes(task.status);
   // A finished / discarded chat whose ticket is still open (not Closed, Live or Discarded) can be answered: the reply starts new work on the ticket.
   const reopenable = !busy && !!headTicket && !["closed", "live"].includes(headTicket.status) && ["rejected", "done"].includes(task.status);
-  const typing = stoppable || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable;
+  // Waiting for the Claude limit: the box stays usable; the server saves the message (or answers "Check limit").
+  const waiting = task.status === "waitingLimit";
+  const typing = stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable;
+  const sendWhileWaiting = () => {
+    if (drafts.drafts.length) {
+      toast.error(t("ceo.waitLimit.noFiles"));
+      return;
+    }
+    void act("changes", { text: changes.trim(), startAfterReset: false });
+  };
   // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
   const queue = () =>
     limit.gate((afterReset) => {
@@ -2007,9 +2016,17 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   {task.limitResetAt ? t("ceo.waitLimit.at", { time: dateTime(task.limitResetAt) }) : t("ceo.waitLimit.unknown")}
                 </p>
               </div>
-              <Button variant="ghost" icon={<X className="size-4" />} loading={acting === "cancel"} onClick={() => act("cancel")}>
-                {t("ceo.waitLimit.cancel")}
-              </Button>
+              <div className="flex shrink-0 gap-2">
+                <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={acting === "retryNow"} disabled={!!acting} title={t("ceo.waitLimit.tryNowHelp")} onClick={() => act("retryNow")}>
+                  {t("ceo.waitLimit.tryNow")}
+                </Button>
+                <Button variant="ghost" icon={<X className="size-4" />} loading={acting === "cancel"} disabled={!!acting} title={t("ceo.waitLimit.stopHelp")} onClick={() => act("cancel")}>
+                  {t("ceo.waitLimit.cancel")}
+                </Button>
+              </div>
+              <p className="w-full text-xs text-muted">
+                {t("ceo.waitLimit.tryNowHelp")} {t("ceo.waitLimit.stopHelp")}
+              </p>
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
@@ -2094,18 +2111,20 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       <ChatInput
         value={changes}
         onChange={setChanges}
-        onSend={() => (canChange ? act("changes", { text: changes.trim() }) : queue())}
+        onSend={() => (waiting ? sendWhileWaiting() : canChange ? act("changes", { text: changes.trim() }) : queue())}
         sending={acting === "changes"}
         drafts={drafts}
         autoFocus
         voice={<VoiceControl voice={voice} />}
         disabled={!typing}
-        queueMode={!canChange}
+        queueMode={!canChange && !waiting}
         tools={<PickChips pick={pick} onChange={setPick} usedModel={task.modelUsed} />}
         onStop={stoppable ? () => act("stop") : undefined}
         stopping={acting === "stop" || task.stopRequested}
         placeholder={
-          canChange
+          waiting
+            ? t("ceo.waitLimit.hint")
+            : canChange
             ? t("ceo.changesPlaceholder")
             : stoppable
               ? t("ceo.busyQueueHint")
