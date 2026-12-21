@@ -25,7 +25,8 @@ import {
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { Modal } from "@/components/ui/overlay";
 import { Badge, Button, EmptyState, Input, Segmented, Select, Textarea } from "@/components/ui/primitives";
-import { useProjects } from "@/context/projects";
+import { useRegProjects } from "@/api/registry";
+import { MULTISARV_PROJECT, useProjects } from "@/context/projects";
 
 import { ClientModal, ClientSelect, Field, ProjectLabel, ProjectSelect, useProjectName } from "./shared";
 
@@ -83,7 +84,14 @@ function Overview() {
   const projects = useProjects();
   const navigate = useNavigate();
   const data = s.data?.projects ?? {};
-  const rows = [...projects.map((p) => ({ id: p.id, name: p.name })), ...(data[""] ? [{ id: "", name: "General (no project)" }] : [])];
+  // One list: panel projects + MultiSarv Core + registry projects (Maha Passport, TheAutoMesh …) + any id that already has billing.
+  // The registry call needs registry access; if it is refused the list still shows the other sources.
+  const reg = useRegProjects();
+  const merged = new Map<string, string>();
+  for (const p of [MULTISARV_PROJECT, ...projects]) merged.set(p.id, p.name);
+  for (const p of reg.data?.projects ?? []) if (!merged.has(p.id)) merged.set(p.id, p.name);
+  for (const id of Object.keys(data)) if (id && !merged.has(id)) merged.set(id, id);
+  const rows = [...[...merged].map(([id, name]) => ({ id, name })), ...(data[""] ? [{ id: "", name: "General (no project)" }] : [])];
   const totals = Object.values(data).reduce(
     (a, p) => ({ outstanding: a.outstanding + p.outstanding, overdue: a.overdue + p.overdue, invoiced: a.invoiced + p.invoiced, due: a.due + p.due }),
     { outstanding: 0, overdue: 0, invoiced: 0, due: 0 },
