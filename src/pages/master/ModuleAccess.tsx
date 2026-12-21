@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { useRoles } from "@/api/core";
 import { PageHeader } from "@/components/ui/data";
 import { Avatar, Badge, Button, Card, EmptyState, Label, Select, Skeleton } from "@/components/ui/primitives";
 import { t } from "@/i18n";
@@ -24,6 +25,7 @@ const key = (a: Record<string, string[] | undefined>) =>
  */
 export function ModuleAccess() {
   const { admins } = useAdmins();
+  const { roles } = useRoles();
   const [params, setParams] = useSearchParams();
   const [modules, setModules] = useState<Modules>({});
   const [saving, setSaving] = useState(false);
@@ -104,7 +106,7 @@ export function ModuleAccess() {
                         <Crown className="size-3" /> {t(selected.role === "master" ? "access.role.master" : "access.role.superAdmin")}
                       </Badge>
                     ) : (
-                      <Badge tone="blue">{t("access.role.admin")}</Badge>
+                      <Badge tone="blue">{roles?.find((r) => r.id === selected.roleId)?.name ?? t("access.role.admin")}</Badge>
                     )}
                     {!selected.active && <Badge tone="red">{t("access.filter.disabled")}</Badge>}
                   </div>

@@ -46,6 +46,18 @@ export const coreAdmin = defineMessages({
     gu: "રોલનું નામ 2–40 અક્ષરનું હોવું જોઈએ.",
   },
   "core.err.roleExists": { en: "A role with this name already exists.", hi: "इस नाम का रोल पहले से है।", mr: "या नावाचा रोल आधीच आहे.", gu: "આ નામનો રોલ પહેલેથી છે." },
+  "core.err.sarviNoSuper": {
+    en: "Sarvi is an AI agent: it can't be a super admin or Master, and can't manage admins.",
+    hi: "Sarvi एक AI एजेंट है: वह सुपर एडमिन या Master नहीं हो सकता और एडमिन मैनेज नहीं कर सकता।",
+    mr: "Sarvi हा AI एजंट आहे: तो सुपर ॲडमिन किंवा Master होऊ शकत नाही आणि ॲडमिन मॅनेज करू शकत नाही.",
+    gu: "Sarvi એક AI એજન્ટ છે: તે સુપર એડમિન કે Master ન બની શકે અને એડમિન મેનેજ ન કરી શકે.",
+  },
+  "core.err.roleLocked": {
+    en: "The Master role can't be deleted.",
+    hi: "Master रोल हटाया नहीं जा सकता।",
+    mr: "Master रोल काढता येत नाही.",
+    gu: "Master રોલ કાઢી શકાતો નથી.",
+  },
   "core.err.roleInUse": {
     en: "This role is assigned to users — change their role first.",
     hi: "यह रोल यूज़र्स को दिया गया है — पहले उनका रोल बदलें।",

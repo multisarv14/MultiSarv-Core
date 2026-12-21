@@ -1,4 +1,4 @@
-import { PICK_TABS, TICKET_PICKS, firstPick, pickOfTab, tabOfTicket, type Ticket, type TicketKind, type TicketPick, type TicketPriority } from "@/api/tickets";
+import { PICK_TABS, TICKET_PICKS, firstPick, isSarviPerson, pickOfTab, tabOfTicket, type Ticket, type TicketKind, type TicketPick, type TicketPriority } from "@/api/tickets";
 
 import { sortTickets, type SortKey } from "./sort";
 
@@ -58,7 +58,7 @@ export function applyView(data: Ticket[], v: TicketView, uid: string, q = ""): T
       PICK_TABS[pick].includes(tabOfTicket(tk)) &&
       (!v.project || tk.projectId === v.project) &&
       (v.priority === "all" || tk.priority === v.priority) &&
-      (!v.assignee || tk.assignedTo?.uid === v.assignee) &&
+      (!v.assignee || (v.assignee === "ceo-agent" ? isSarviPerson(tk.assignedTo) : tk.assignedTo?.uid === v.assignee)) &&
       (v.who === "all" ||
         (v.who === "mine" && tk.assignedTo?.uid === uid) ||
         (v.who === "raisedByMe" && tk.raisedBy?.uid === uid) ||

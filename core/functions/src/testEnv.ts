@@ -53,6 +53,7 @@ export const LIVE_ONLY = new Set([
   "ceoRemoveClaudeKey",
   "ceoRepos",
   "ceoSetClaudeKey",
+  "githubTokenSet",
   // Registry secrets (Secret Manager) live sobat share.
   "regConnect",
   "regDisconnect",

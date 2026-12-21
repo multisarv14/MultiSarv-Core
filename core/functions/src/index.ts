@@ -29,6 +29,7 @@ import {
   projectAllowed,
   allowedProjectIds,
   FIRST_MASTER_EMAIL,
+  SARVI_UID,
   type Access,
   type AdminDoc,
   type Role,
@@ -49,6 +50,7 @@ export * from "./ceo.js";
 export * from "./deployQueue.js";
 export * from "./ticketRelease.js";
 export * from "./ceoKey.js";
+export * from "./githubToken.js";
 export * from "./corporate.js";
 export * from "./drive.js";
 
@@ -94,6 +96,10 @@ async function parseAccess(v: unknown): Promise<Access> {
   }
   return out;
 }
+
+/** Keep the per-project menus only for the ticked projects (unticking a project removes its menus). */
+const pruneMenus = (menus: Access, ticked: string[]): Access =>
+  Object.fromEntries(Object.entries(menus).filter(([id]) => ticked.includes(id)));
 
 const menusOf = (a: AdminDoc | null, projectId: string): string[] | null => {
   if (!a?.active) return null;
@@ -244,12 +250,18 @@ export const updateAdmin = callable<{
     if (!before) fail("not-found", "adminNotFound");
 
     guardMaster(by, before, req.data.role !== undefined ? role(req.data.role) : undefined);
+    // Sarvi is an AI agent: never super admin / Master.
+    if (uid === SARVI_UID && req.data.role !== undefined && role(req.data.role) !== "admin") fail("failed-precondition", "sarviNoSuper");
     const patch: Partial<AdminDoc> = {};
     if (req.data.name !== undefined) patch.name = str(req.data.name, "badName", 2, 60);
     if (req.data.role !== undefined) patch.role = role(req.data.role);
     if (req.data.roleId !== undefined) patch.roleId = await parseRoleId(req.data.roleId);
     if (typeof req.data.active === "boolean") patch.active = req.data.active;
-    if (req.data.projects !== undefined) patch.projects = await parseAccess(req.data.projects);
+    if (req.data.projects !== undefined) {
+      patch.projects = await parseAccess(req.data.projects);
+      // One source of truth: menus only exist for projects that are ticked in Project Access (when it is set).
+      if (Array.isArray(before!.projectAccess)) patch.projects = pruneMenus(patch.projects, before!.projectAccess);
+    }
     if (req.data.modules !== undefined) patch.modules = parseModules(req.data.modules);
 
     // Swatahla chukun lock-out hou naye.
@@ -359,8 +371,10 @@ export const setProjectAccess = callable<{ uid?: string; projects?: unknown }>(a
   if (next.some((p) => !known.has(p))) fail("invalid-argument", "badProjects");
 
   const prev = await effectiveProjectIds(before!);
-  const after: AdminDoc = { ...before!, projectAccess: next };
-  await db.collection("admins").doc(uid).set({ projectAccess: next, updatedAt: now() }, { merge: true });
+  // Unticked projects lose their menus too, so the menu table can never disagree with the ticks.
+  const projects = pruneMenus(before!.projects ?? {}, next);
+  const after: AdminDoc = { ...before!, projectAccess: next, projects };
+  await db.collection("admins").doc(uid).set({ projectAccess: next, projects, updatedAt: now() }, { merge: true });
   // Project sessions of the projects that were added / removed are refreshed (same as a Module Access change).
   await syncAll(uid, before, after);
   await audit(by, "projectAccessUpdate", { uid, email: before!.email }, {
@@ -370,6 +384,93 @@ export const setProjectAccess = callable<{ uid?: string; projects?: unknown }>(a
     removed: prev.filter((p) => !next.includes(p)),
   });
   return { ok: true };
+});
+
+/**
+ * Master-only data fix (dry run by default — nothing is written until `dryRun: false`):
+ *  1. Sarvi (`admins/ceo-agent`) becomes a plain admin (no super-admin rights, cannot manage admins). Its Project Access
+ *     list is kept; if it has none yet it gets what it could reach before (so no ticket flow stops), Master then trims it.
+ *  2. Every user's per-project menus are cut down to the ticked projects (the menu table then matches the ticks).
+ * Returns exactly which records would change.
+ */
+export const alignAccess = callable<{ dryRun?: boolean }>(async (req) => {
+  const by = await requireMaster(req);
+  const dryRun = req.data?.dryRun !== false;
+  const known = [...(await knownProjectIds())];
+  const changes: { uid: string; email: string; what: string[] }[] = [];
+  for (const d of (await db.collection("admins").get()).docs) {
+    const a = d.data() as AdminDoc;
+    if (a.role === "master") continue;
+    const patch: Partial<AdminDoc> = {};
+    const what: string[] = [];
+    if (d.id === SARVI_UID && a.role !== "admin") {
+      patch.role = "admin";
+      what.push(`role ${a.role} → admin`);
+    }
+    const ticked = Array.isArray(a.projectAccess) ? a.projectAccess : (allowedProjectIds(a) ?? known);
+    if (!Array.isArray(a.projectAccess) && d.id === SARVI_UID) {
+      patch.projectAccess = ticked;
+      what.push(`projectAccess set to ${ticked.length} project(s)`);
+    }
+    const pruned = pruneMenus(a.projects ?? {}, ticked);
+    const dropped = Object.keys(a.projects ?? {}).filter((id) => !(id in pruned));
+    if (dropped.length) {
+      patch.projects = pruned;
+      what.push(`menus removed for unticked: ${dropped.join(", ")}`);
+    }
+    if (!what.length) continue;
+    changes.push({ uid: d.id, email: a.email, what });
+    if (dryRun) continue;
+    await db.collection("admins").doc(d.id).set({ ...patch, updatedAt: now() }, { merge: true });
+    if (patch.role) {
+      await auth.setCustomUserClaims(d.id, claimsFor(patch.role)).catch(() => {}); // Sarvi has no Auth user
+      await audit(by, "roleChange", { uid: d.id, email: a.email }, { from: a.role, to: patch.role, reason: "alignAccess" });
+    }
+    await audit(by, "update", { uid: d.id, email: a.email }, { changes: patch, reason: "alignAccess" });
+    await syncAll(d.id, a, { ...a, ...patch });
+  }
+  return { dryRun, changes };
+});
+
+/**
+ * "View as user" (read-only, Master only): what this user would see — projects, menus and ticket counts per project —
+ * worked out by the same rules the server uses (`projectAllowed`, `menusOf`). Nothing is changed and no session is opened.
+ */
+export const previewAccess = callable<{ uid?: string }>(async (req) => {
+  await requireMaster(req);
+  const uid = str(req.data.uid, "badUid", 1, 128);
+  const a = await loadAdmin(uid);
+  if (!a) fail("not-found", "adminNotFound");
+  const options = new Map<string, string>([[MULTISARV_ID, "MultiSarv Core"]]);
+  for (const p of await listProjects()) options.set(p.id, p.name);
+  for (const d of (await db.collection("ceoProjects").get()).docs) {
+    const key = String(d.get("ticketProjectId") || d.id);
+    if (!options.has(key)) options.set(key, String(d.get("name") ?? key));
+  }
+  const allowed = allowedProjectIds(a!);
+  const ids = allowed === null ? [...options.keys()] : allowed.filter((id) => options.has(id));
+  const count = async (kind: string, projectId: string) =>
+    (await db.collection("tickets").where("kind", "==", kind).where("projectId", "==", projectId).count().get()).data().count;
+  const projects = await Promise.all(
+    ids.map(async (id) => ({
+      id,
+      name: options.get(id) ?? id,
+      menus: menusOf(a!, id) ?? [],
+      clientTickets: await count("client", id),
+      devTickets: await count("dev", id),
+    })),
+  );
+  return {
+    uid,
+    name: a!.name,
+    email: a!.email,
+    role: a!.role,
+    active: a!.active,
+    modules: a!.modules ?? {},
+    allProjects: allowed === null,
+    projects,
+    hiddenProjects: [...options].filter(([id]) => !ids.includes(id)).map(([id, name]) => ({ id, name })),
+  };
 });
 
 /**
