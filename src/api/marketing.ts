@@ -10,7 +10,7 @@ import { core } from "@/lib/firebase";
  * so even with every switch ON nothing can be published. Real connect + posting arrive in phase 2.
  */
 
-export const PLATFORMS = ["facebook", "instagram", "linkedin", "youtube"] as const;
+export const PLATFORMS = ["facebook", "instagram", "linkedin", "youtube", "x"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
@@ -18,6 +18,7 @@ export const PLATFORM_LABEL: Record<Platform, string> = {
   instagram: "Instagram",
   linkedin: "LinkedIn Page",
   youtube: "YouTube",
+  x: "X (Twitter)",
 };
 
 export interface MarketingSettings {
@@ -33,7 +34,7 @@ export interface MarketingSettings {
 
 export const DEFAULT_MARKETING: MarketingSettings = {
   autoPost: false,
-  platforms: { facebook: false, instagram: false, linkedin: false, youtube: false },
+  platforms: { facebook: false, instagram: false, linkedin: false, youtube: false, x: false },
   intervalHours: 3,
   requireApproval: true,
 };
@@ -73,12 +74,16 @@ export const saveMarketingSettings = (s: MarketingSettings, uid: string) =>
 export type PostStatus = "draft" | "approved" | "posted" | "failed";
 export type PostTopic = "company" | "technology" | "tips" | "internships";
 
+/** Brand a post belongs to: "multisarv" (the company) or a project id. */
+export const DEFAULT_BRAND = "multisarv";
+
 export const TOPICS: PostTopic[] = ["company", "technology", "tips", "internships"];
 
 export interface MarketingPost {
   id: string;
   platforms: Platform[];
   topic: PostTopic;
+  brand: string;
   headline: string;
   text: string;
   status: PostStatus;
@@ -105,6 +110,7 @@ export function useMarketingPosts(): { posts: MarketingPost[] | null; error: unk
                 id: d.id,
                 platforms: (x.platforms ?? []) as Platform[],
                 topic: (x.topic ?? "company") as PostTopic,
+                brand: String(x.brand ?? DEFAULT_BRAND),
                 headline: String(x.headline ?? ""),
                 text: String(x.text ?? ""),
                 status: (x.status ?? "draft") as PostStatus,
@@ -128,6 +134,7 @@ export function useMarketingPosts(): { posts: MarketingPost[] | null; error: unk
 export interface PostInput {
   platforms: Platform[];
   topic: PostTopic;
+  brand: string;
   headline: string;
   text: string;
 }

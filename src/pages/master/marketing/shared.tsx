@@ -1,4 +1,4 @@
-import { Briefcase, Camera, PlayCircle, Users, type LucideIcon } from "lucide-react";
+import { AtSign, Briefcase, Camera, PlayCircle, Users, type LucideIcon } from "lucide-react";
 
 import { PLATFORM_LABEL, type Platform } from "@/api/marketing";
 import { useCoreLogo } from "@/context/company";
@@ -9,6 +9,7 @@ export const PLATFORM_ICON: Record<Platform, LucideIcon> = {
   instagram: Camera,
   linkedin: Briefcase,
   youtube: PlayCircle,
+  x: AtSign,
 };
 
 export { PLATFORM_LABEL };

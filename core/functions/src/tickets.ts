@@ -10,7 +10,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { approveBlock, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
+import { approveBlock, ceoProjectFor, createTask, dispatchCloud, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
@@ -59,13 +59,32 @@ const priorityOf = (v: unknown): Priority => {
   return v as Priority;
 };
 
+/** DEV-000199: MultiSarv Core's own modules (key → name). */
+const CORE_MODULES: Record<string, string> = {
+  "core-home": "Home",
+  "core-sarvi": "Sarvi",
+  "core-registry": "Projects / Registry",
+  "core-tickets": "Tickets",
+  "core-finance": "Finance",
+  "core-drive": "SarvDrive",
+  "core-marketing": "Marketing",
+  "core-company": "Company",
+  "core-settings": "Settings",
+  "core-access": "Users & Access",
+};
+
 /**
  * Module = tya project che app menus (core `projects` → `menus`, NOAI che
  * MARKETPLACE_MENUS). Multisarv (core) la app modules nahit → nehmi null.
  */
 async function moduleOf(projectId: string, v: unknown): Promise<string | null> {
   if (v === undefined || v === null || v === "") return null;
-  const p = projectId === MULTISARV_ID ? null : await getProject(projectId);
+  // DEV-000199: MultiSarv Core has its own module list (same keys as `CORE_MODULES` in src/pages/master/tickets/shared.tsx).
+  if (projectId === MULTISARV_ID) {
+    if (typeof v !== "string" || !CORE_MODULES[v]) fail("invalid-argument", "badModule");
+    return v as string;
+  }
+  const p = await getProject(projectId);
   if (!p || typeof v !== "string" || !p.menus.includes(v)) fail("invalid-argument", "badModule");
   return v as string;
 }
@@ -214,7 +233,7 @@ const MENU_LABEL: Record<string, string> = {
 const statusName = (s: unknown, reason?: unknown) =>
   s === "hold" && HOLD_LABEL[reason as HoldReason] ? `Hold - ${HOLD_LABEL[reason as HoldReason]}` : (STATUS_LABEL[s as Status] ?? String(s ?? ""));
 const priorityName = (p: unknown) => PRIORITY_LABEL[p as Priority] ?? "Medium";
-const moduleName = (m: unknown) => (typeof m === "string" && m ? (MENU_LABEL[m] ?? m) : "—");
+const moduleName = (m: unknown) => (typeof m === "string" && m ? (CORE_MODULES[m] ?? MENU_LABEL[m] ?? m) : "—");
 
 async function projectName(id: unknown) {
   if (id === MULTISARV_ID) return "MultiSarv Core";
@@ -595,7 +614,7 @@ export const discardTicketWork = callable<{ id?: string; confirm?: boolean }>(as
   await taskAction(task!.id, "reject", null, null, `${me.name} (discard)`);
   await log(ref, by, { type: "comment", text: "Discarded Sarvi's work (its branch was deleted)." });
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
@@ -1052,7 +1071,7 @@ export const raiseTicket = callable<{
   });
   if (assigned?.uid === CEO_UID) await startCeo(ref, by);
   return { id };
-}, [GITHUB_TOKEN]);
+});
 
 export const updateTicket = callable<{
   id?: string;
@@ -1137,7 +1156,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   });
   if (next?.uid === CEO_UID) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * `holdReason` is required for Hold (Fix Error / Live Failed / Waiting for You, default Waiting for You).
@@ -1189,7 +1208,7 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   });
   if (restart) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * DEV-000220 (H): the "Start" button of "Sarvi has not started" — a Sarvi ticket that is Open / Working / Hold but has no
@@ -1203,7 +1222,7 @@ export const startSarviTicket = callable<{ id?: string }>(async (req) => {
   await newCeoAllowed(me);
   await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * DEV-000221 (1): a ticket assigned to Sarvi with status Working (In Process) but no Sarvi task never gets worked on (the
@@ -1246,10 +1265,10 @@ export async function startStuckSarviTickets(dryRun = false): Promise<{ id: stri
 export const startStuckTickets = callable<{ dryRun?: boolean }>(async (req) => {
   await requireSuper(req);
   return { dryRun: req.data.dryRun === true, tickets: await startStuckSarviTickets(req.data.dryRun === true) };
-}, [GITHUB_TOKEN]);
+});
 
 /** Every 10 minutes: Working tickets of Sarvi that have no Sarvi task get one (see `startStuckSarviTickets`). */
-export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300, secrets: [GITHUB_TOKEN] }, async () => {
+export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300 }, async () => {
   try {
     const r = await startStuckSarviTickets();
     if (r.length) logger.info("stuck Sarvi tickets", { r });
@@ -1314,7 +1333,7 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
     return false;
   });
   return { ok: true, status: ceo || started ? "inProcess" : null, ceo };
-}, [GITHUB_TOKEN]);
+});
 
 /** Comment madhe `@mention` sathi — fakt ha ticket pahu shaknare active users (mi sodun). */
 export const listTicketPeople = callable<{ id?: string }>(async (req) => {
@@ -1340,6 +1359,8 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
   const people = snap.docs
     .filter((d) => {
       const a = d.data() as AdminDoc;
+      // DEV-000199: an old admin doc called "CEO Agent" / "Sarvi" would list Sarvi twice (the entry above is the real one).
+      if (d.id === CEO_UID || /^(ceo[\s-]?agent|sarvi)$/i.test(String(a.name ?? "").trim())) return false;
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
       return !projectId || projectOk(a, projectId);
     })
