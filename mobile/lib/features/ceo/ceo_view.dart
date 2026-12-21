@@ -1280,7 +1280,7 @@ class _TaskChatState extends State<_TaskChat> {
     null || 'changes' => e.text ?? '',
     'pick' => 'Project: ${_projectName(widget.projects, e.projectId)}',
     'approve' => 'Approved',
-    'deployApproved' => 'Deploy approved',
+    'deployApproved' => (e.text?.isNotEmpty ?? false) ? e.text! : 'Deploy approved',
     'reject' => 'Discarded',
     'apk' => 'Asked for production APK',
     'live' => 'Asked to make web live',

@@ -24,7 +24,7 @@ export type CeoStatus =
   | "waitingLimit"
   | "done";
 
-export type CeoAction = "pick" | "changes" | "approve" | "retryDeploy" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+export type CeoAction = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
 
 /** Models / effort levels Sarvi accepts (server + runner use the same lists). `null` = Claude Code's own default. */
 export const CEO_MODELS = [

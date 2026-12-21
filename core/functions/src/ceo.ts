@@ -820,6 +820,9 @@ export async function startDeployBatch(pid: string, byName: string, confirmSteps
   if (steps.length && !confirmSteps) fail("failed-precondition", "ceoConfirmSteps");
   const ids = mine.map((d) => d.id);
   const lead = mine[0].ref;
+  // DEV-000159: readable text for the chat bubble, e.g. "Deploy approved (2 tickets: DEV-000112, DEV-000158)".
+  const ticketNos = mine.map((d) => d.get("ticketId")).filter((x): x is string => typeof x === "string" && !!x);
+  const deployLabel = `Deploy approved (${ids.length} ticket${ids.length === 1 ? "" : "s"}${ticketNos.length ? `: ${ticketNos.join(", ")}` : ""})`;
   const claimed = await db.runTransaction(async (tx) => {
     const fresh = await Promise.all(mine.map((d) => tx.get(d.ref)));
     // Someone pressed it a moment ago — those tasks are no longer "approved".
@@ -839,7 +842,7 @@ export async function startDeployBatch(pid: string, byName: string, confirmSteps
       tx.set(d.ref.collection("events").doc(), {
         role: "you",
         action: "deployApproved",
-        text: own.length ? `Deploy approved (${ids.length}) — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : `Deploy approved (${ids.length})`,
+        text: `${deployLabel}${own.length ? ` — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : ""}`,
         projectId: pid,
         byName,
         at: now(),

@@ -85,7 +85,7 @@ import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
 import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
-import { t, type MsgKey } from "@/i18n";
+import { t, tMaybe, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
@@ -1615,7 +1615,10 @@ function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]
         ? e.text
         : e.action === "pick"
           ? t("ceo.act.pick", { name: projectName(projects, e.projectId) ?? "" })
-          : t(`ceo.act.${e.action}` as MsgKey);
+          : e.action === "deployApproved"
+            ? e.text || t("ceo.act.deployApproved")
+            : // Never show a raw key: an action without a label falls back to the stored text.
+              tMaybe(`ceo.act.${e.action}`, e.text ?? e.action);
     return (
       <li className="animate-rise flex flex-col items-end gap-2">
         {e.files.length > 0 && <FileChips files={e.files} onOpen={(i) => openFile(e.files[i].path)} />}

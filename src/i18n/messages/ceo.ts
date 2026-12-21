@@ -115,6 +115,8 @@ export const ceoMsgs = defineMessages({
 
   "ceo.act.pick": { en: "Project: {name}", hi: "प्रोजेक्ट: {name}", mr: "प्रोजेक्ट: {name}", gu: "પ્રોજેક્ટ: {name}" },
   "ceo.act.approve": { en: "Approved — deploy", hi: "मंज़ूर — डिप्लॉय", mr: "होकार — डिप्लॉय", gu: "મંજૂર — ડિપ્લૉય" },
+  "ceo.act.deployApproved": { en: "Deploy approved", hi: "Deploy approved", mr: "Deploy approved", gu: "Deploy approved" },
+  "ceo.act.retryDeploy": { en: "Retry deploy", hi: "Retry deploy", mr: "Retry deploy", gu: "Retry deploy" },
   "ceo.act.reject": { en: "Discarded", hi: "रद्द किया", mr: "रद्द केला", gu: "રદ કર્યું" },
   "ceo.act.apk": { en: "Asked for production APK", hi: "प्रोडक्शन APK माँगा", mr: "प्रोडक्शन APK मागितला", gu: "પ્રોડક્શન APK માંગ્યો" },
   "ceo.act.live": { en: "Asked to make web live", hi: "वेब लाइव करने को कहा", mr: "वेब लाइव्ह करायला सांगितले", gu: "વેબ લાઇવ કરવા કહ્યું" },
