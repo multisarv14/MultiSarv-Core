@@ -33,7 +33,7 @@ export const master = defineMessages({
   "master.nav.projects": { en: "Projects", hi: "प्रोजेक्ट्स", mr: "प्रोजेक्ट्स", gu: "પ્રોજેક્ટ્સ" },
   "master.nav.billing": { en: "Billing", hi: "बिलिंग", mr: "बिलिंग", gu: "બિલિંગ" },
   "master.nav.invoicing": { en: "Invoicing", hi: "इनवॉइसिंग", mr: "इनव्हॉइसिंग", gu: "ઇન્વૉઇસિંગ" },
-  "master.nav.receipts": { en: "Receipt", hi: "रसीद", mr: "पावती", gu: "રસીદ" },
+  "master.nav.receipts": { en: "Receipts", hi: "रसीदें", mr: "पावत्या", gu: "રસીદો" },
   "master.nav.accounts": { en: "Accounts", hi: "अकाउंट्स", mr: "अकाउंट्स", gu: "એકાઉન્ટ્સ" },
   "master.nav.settings": { en: "Settings", hi: "सेटिंग्स", mr: "सेटिंग्ज", gu: "સેટિંગ્સ" },
   "master.nav.company": { en: "Company Profile", hi: "कंपनी प्रोफ़ाइल", mr: "कंपनी प्रोफाइल", gu: "કંપની પ્રોફાઇલ" },
