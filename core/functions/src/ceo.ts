@@ -46,7 +46,7 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   /** `done` — Sarvi replied without code changes; a follow-up continues the same task (same branch / session). */
   changes: ["preview", "approved", "failed", "deployed", "done"],
   /** Approve only marks the task "approved". The merge happens in the project batch (`deployApproved`). */
-  approve: ["preview"],
+  approve: ["preview", "failed"],
   /** Hold after a failed "Deploy approved" → back to approved. No Claude, no merge (see `retryDeployTask`). */
   retryDeploy: ["failed"],
   /** Project batch: merge every approved task, check once, push once. Started by `ceoDeployApproved` only. */
@@ -163,6 +163,21 @@ export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "
     return r > 0 && r < Date.now(); // a finished window is still shown — read again
   });
   if (Date.now() - updated > USAGE_STALE_MS || passed) await startUsageProbe();
+});
+
+/**
+ * DEV-000206 (6): a task stays "Deploying now" when its cloud job died without cleaning up (timeout, machine loss). The
+ * runner writes to every task of the queue before each ticket, so one that has not been touched for 90 min belongs to
+ * no running deploy: it returns to "approved" (keeps its place, press Deploy approved again) and the label goes away.
+ */
+export const ceoStaleDeploying = onSchedule({ schedule: "every 30 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
+  const snap = await db.collection("ceoTasks").where("status", "==", "deploying").limit(100).get();
+  for (const d of snap.docs) {
+    const touched = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
+    if (Date.now() - touched < 90 * 60_000) continue;
+    await d.ref.update({ status: "approved", pending: null, needsRunner: false, progress: null, deployCurrent: FieldValue.delete(), updatedAt: now() });
+    await d.ref.collection("events").add({ role: "system", text: "The deploy job stopped without finishing (no sign of life for 90 minutes), so this ticket is back in the deploy queue. Check the merge on production before pressing \"Deploy approved\" again: the job may have stopped after the push.", error: true, at: now() });
+  }
 });
 
 const projectId = (v: unknown) =>
@@ -732,6 +747,9 @@ export async function taskAction(
   if (!startAt) await dispatchCloud(taskId, false);
 }
 
+/** The real reason an Approve is refused (DEV-000206 7): the screen shows it instead of "This status change isn't allowed". */
+export const approveBlock = (status: string) => (status === "failed" ? "ceoApproveFailed" : status === "deployed" || status === "rejected" ? "ceoApproveEnded" : "ceoApproveNotReady");
+
 /**
  * Approve = the CEO is happy after UAT. Only marks the task "approved" (no runner, no merge, no deploy).
  * The merge, checks, push and backend deploy run once per project when the CEO presses "Deploy approved".
@@ -743,8 +761,10 @@ export async function approveTask(taskId: string, byName?: string) {
     if (!snap.exists) fail("not-found", "ceoBadTask");
     const t = snap.data()!;
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
-    if (!ALLOWED.approve.includes(t.status)) fail("failed-precondition", "ceoBadAction");
-    tx.update(ref, { status: "approved", approvedAt: now(), progress: null, updatedAt: now() });
+    if (!ALLOWED.approve.includes(t.status)) fail("failed-precondition", approveBlock(t.status));
+    // DEV-000206 (7): a failed task may be approved only after an automatic rollback — its branch and preview are intact then.
+    if (t.status === "failed" && t.rolledBack !== true) fail("failed-precondition", "ceoApproveFailed");
+    tx.update(ref, { status: "approved", approvedAt: now(), progress: null, rolledBack: null, updatedAt: now() });
     tx.set(ref.collection("events").doc(), { role: "you", action: "approve", text: null, projectId: null, ...(byName && { byName }), at: now() });
   });
 }

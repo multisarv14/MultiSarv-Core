@@ -48,6 +48,9 @@ class AppError implements Exception {
 const _errors = {
   'signIn': 'Please sign in again.',
   'ceoConfirmSteps': 'This deploy has manual steps. Open Deploy approved on the web, read them and confirm.',
+  'ceoApproveFailed': "Sarvi's task failed, so there is no finished work to approve. Comment on the ticket so Sarvi retries.",
+  'ceoApproveEnded': "Sarvi's task for this ticket has already been deployed or discarded, so there is nothing to approve.",
+  'ceoApproveNotReady': 'Sarvi has not finished a preview for this ticket yet, so it cannot be approved. Wait for Ready for Approval.',
   'ceoDeployBusy': 'A deploy is already running for this project. The next ticket waits until it is finished or on Hold.',
   'disabled': 'Your account is disabled. Contact the super admin.',
   'chatBadUser': 'Select an active Core user.',

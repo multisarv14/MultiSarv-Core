@@ -24,7 +24,7 @@ import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, d
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isRulesFile, liveCheck, matchingDeploys, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -655,6 +655,8 @@ async function approve(ctx: Ctx) {
   const plan = await rulesPlan(ctx, p, dir, files, `${p.remotes[0]}/${p.branch}`);
   // DEV-000174: a missing env / config file stops the deploy BEFORE the push, so nothing half-ships.
   if (matchingDeploys(p, files).length) await requireEnvFiles(p, dir, ctx.log);
+  // DEV-000206 (3): the live address must answer BEFORE anything is pushed.
+  await preflightLive(p, ctx.log);
   const before = (await run(`git rev-parse ${p.remotes[0]}/${p.branch}`, dir)).trim();
   ctx.log(`⬆ push ${p.remotes.join(", ")} → ${p.branch}`);
   await pushAll(p, dir, ctx.id, ctx.log);
@@ -783,6 +785,8 @@ async function deployApproved(ctx: Ctx) {
   try {
     ctx.log(`⤵ ${p.remotes[0]}/${p.branch} pull · ${total} in the deploy queue`);
     const dir = await releaseWorktree(p, ctx.log);
+    // DEV-000206 (3): a wrong live URL stops the whole queue here, before any push (the tickets stay approved).
+    await preflightLive(p, ctx.log);
     let n = 0;
     while ((waiting = await reorder(waiting.filter((i) => !settled.has(i)))).length) {
       current = waiting.shift()!;
@@ -835,10 +839,23 @@ async function deployApproved(ctx: Ctx) {
       let ran: string[] = [];
       let held: string[] = [];
       try {
-        ({ ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold, start));
+        // DEV-000206 (8): a quota / network failure is not the ticket's fault — the same deploy is tried once more after 5 minutes.
+        for (let tries = 0; ; tries++) {
+          try {
+            ({ ran, held } = await deployBackend(p, dir, files, ctx.log, plan.hold, start));
+            break;
+          } catch (err) {
+            if (tries >= 1 || !isInfraError(err instanceof Error ? err.message : String(err))) throw err;
+            ctx.log("🔁 infrastructure error (quota / network) — waiting 5 minutes, then the same backend deploy again");
+            await new Promise((r) => setTimeout(r, 300_000));
+          }
+        }
         bad = await liveCheck(p, ctx.log);
       } catch (err) {
-        bad = `Backend deploy failed: ${err instanceof Error ? err.message : String(err)}`;
+        const msg = err instanceof Error ? err.message : String(err);
+        // Infrastructure, not code: the ticket's code stays on production (no rollback). The queue stops; this ticket goes to Hold with the reason.
+        if (isInfraError(msg)) throw new Error(`Infrastructure error (quota / network) — NOT caused by this ticket's code, so the code was NOT rolled back and stays on ${p.branch}. Deploy the backend again later.\n${msg}`);
+        bad = `Backend deploy failed: ${msg}`;
       }
       if (bad) {
         ctx.log(`✘ ${id}: ${bad.split("\n")[0]} → rolling back`);

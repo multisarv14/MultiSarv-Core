@@ -10,7 +10,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
+import { approveBlock, ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
@@ -574,7 +574,8 @@ async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Prom
   if (!task) return;
   if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
   if (task.status === "approved") return;
-  if (task.status !== "preview") fail("failed-precondition", "badStatusMove");
+  // DEV-000206 (7): a failed task that was rolled back keeps its work and can be approved again; every other state says why not.
+  if (task.status !== "preview" && !(task.status === "failed" && (task as { rolledBack?: boolean }).rolledBack === true)) fail("failed-precondition", approveBlock(String(task.status)));
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   await taskAction(task.id, "approve", null, null, me.name);
 }
@@ -689,6 +690,17 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   // Ticket dusryala gela / navin task — juna task ticket la haat lavat nahi.
   if (!t || t.assignedTo?.uid !== CEO_UID || t.ceoTaskId !== event.params.id) return;
 
+  // DEV-000206 (5): Approve on the Sarvi page moves the task only. The ticket follows (it showed Ready for Approval while the
+  // queue showed Approved). When the approve came from the ticket, setTicketStatus is moving it right now: wait, then re-read.
+  if (after.status === "approved" && (before.status === "preview" || before.status === "failed")) {
+    await new Promise((r) => setTimeout(r, 4000));
+    const fresh = (await readTicket(ref)) as CeoTicket | undefined;
+    if (fresh && (fresh.status === "uat" || fresh.status === "readyForApproval")) {
+      await ref.update({ ...statusPatch("approved"), updatedBy: CEO_PERSON, updatedAt: now() });
+      await logMove(ref, CEO_PERSON, String(fresh.status), "approved");
+    }
+    return;
+  }
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;

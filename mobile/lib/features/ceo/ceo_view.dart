@@ -126,7 +126,7 @@ class _CeoViewState extends State<CeoView> {
         top: false,
         child: task == null
             ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
-            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage),
+            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
       ),
     );
   }
@@ -1088,7 +1088,10 @@ class _NewChatState extends State<_NewChat> {
 }
 
 class _TaskChat extends StatefulWidget {
-  const _TaskChat({super.key, required this.repo, required this.task, required this.ticket, required this.projects, required this.usage});
+  const _TaskChat({super.key, required this.repo, required this.task, required this.ticket, required this.projects, required this.usage, this.queueTotal});
+
+  /// Number of tickets in this task's deploy queue (null = not queued).
+  final int? queueTotal;
   final CeoUsage? usage;
   final CeoRepository repo;
   final CeoTask task;
@@ -1226,6 +1229,18 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
+  Future<void> _holdTicket() async {
+    setState(() => _acting = 'hold');
+    try {
+      await locator<TicketRepository>().setStatus(widget.task.ticketId!, TicketStatus.hold, holdReason: HoldReason.waitingYou);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('On Hold — taken out of the deploy queue. The work is kept.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _acting = null);
+    }
+  }
+
   /// Review: put one file back to the live version (the runner only acts on files the task really changed).
   Future<void> _discardFile(String path) async {
     final ok = await showDialog<bool>(
@@ -1325,18 +1340,21 @@ class _TaskChatState extends State<_TaskChat> {
           label: Text(task.queuePos == null ? 'Approved — waiting for Deploy approved' : 'Approved — Deploy #${task.queuePos}${(task.queueReason ?? '').isEmpty ? '' : ' · ${task.queueReason}'}'),
         ),
       // The owner can change the order: one step earlier / later in the project's deploy queue.
-      if (!task.busy && task.status == 'approved' && task.queuePos != null) ...[
-        OutlinedButton.icon(
-          onPressed: _acting != null || task.queuePos! <= 1 ? null : () => _moveInQueue(task.queuePos! - 1),
-          icon: const Icon(Icons.arrow_upward, size: 16),
-          label: const Text('Deploy earlier'),
+      // DEV-000206 (9): one position picker (the owner chooses the exact place) instead of two easy-to-mis-tap buttons.
+      if (!task.busy && task.status == 'approved' && task.queuePos != null && (widget.queueTotal ?? 0) > 1)
+        DropdownButton<int>(
+          value: task.queuePos,
+          hint: const Text('Deploy position'),
+          items: [for (var n = 1; n <= widget.queueTotal!; n++) DropdownMenuItem(value: n, child: Text('Deploy #$n'))],
+          onChanged: _acting != null ? null : (n) => n == null || n == task.queuePos ? null : _moveInQueue(n),
         ),
+      // DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — out of the deploy queue, work kept.
+      if (!task.busy && task.status == 'approved' && task.ticketId != null)
         OutlinedButton.icon(
-          onPressed: _acting != null ? null : () => _moveInQueue(task.queuePos! + 1),
-          icon: const Icon(Icons.arrow_downward, size: 16),
-          label: const Text('Deploy later'),
+          onPressed: _acting != null ? null : _holdTicket,
+          icon: const Icon(Icons.pause_circle_outline, size: 16),
+          label: const Text('Hold'),
         ),
-      ],
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
       if (!task.busy && task.status == 'failed' && _deployHold)
