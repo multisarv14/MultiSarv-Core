@@ -7,6 +7,8 @@ import {
   FolderPlus,
   HardDrive,
   Info,
+  LayoutGrid,
+  List,
   MoreVertical,
   Pencil,
   Search,
@@ -51,6 +53,7 @@ import { zipBlobs } from "@/lib/zip";
 
 import { DetailsDrawer } from "./Details";
 import { FileBadge, groupOf, type Kind } from "./fileKind";
+import { PreviewDialog, Thumb } from "./Preview";
 
 const fmtSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 const when = (ms: number) => (ms ? date(new Date(ms)) : "—");
@@ -79,6 +82,7 @@ const TYPE_CHIPS: { key: TypeFilter; label: MsgKey }[] = [
   { key: "doc", label: "drive.type.doc" },
   { key: "sheet", label: "drive.type.sheet" },
   { key: "image", label: "drive.type.image" },
+  { key: "video", label: "drive.type.video" },
   { key: "other", label: "drive.type.other" },
 ];
 
@@ -155,6 +159,12 @@ export function Drive() {
   const [quotaMb, setQuotaMb] = useState("");
   const usage = useDriveUsage();
   const [details, setDetails] = useState<DriveItem | null>(null);
+  const [preview, setPreview] = useState<DriveItem | null>(null);
+  const [layout, setLayout] = useState<"list" | "grid">(() => (localStorage.getItem("drive.layout") === "grid" ? "grid" : "list"));
+  const pickLayout = (v: "list" | "grid") => {
+    setLayout(v);
+    localStorage.setItem("drive.layout", v);
+  };
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
@@ -275,11 +285,14 @@ export function Drive() {
       setFolderId(item.id);
       return;
     }
+    if (!download) return void setPreview(item);
+    const id = toast.loading(t("drive.opening"));
     try {
-      const previewed = await openDriveFile(item, download);
-      if (!download && !previewed) toast.info(t("drive.noPreview"));
+      await openDriveFile(item, true);
     } catch (e) {
       toast.error(errorMessage(e));
+    } finally {
+      toast.dismiss(id);
     }
   };
 
@@ -536,6 +549,22 @@ export function Drive() {
               </button>
             ))}
           </div>
+          <div className="flex items-center gap-3">
+          <div className="flex overflow-hidden rounded-lg border border-border" role="group">
+            {(["list", "grid"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                title={t(v === "list" ? "drive.view.list" : "drive.view.grid")}
+                aria-label={t(v === "list" ? "drive.view.list" : "drive.view.grid")}
+                aria-pressed={layout === v}
+                onClick={() => pickLayout(v)}
+                className={cn("flex size-8 items-center justify-center transition", layout === v ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2")}
+              >
+                {v === "list" ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
+              </button>
+            ))}
+          </div>
           <label className="flex items-center gap-2 text-xs text-muted">
             {t("drive.sort")}
             <select
@@ -548,6 +577,7 @@ export function Drive() {
               <option value="size">{t("drive.sort.size")}</option>
             </select>
           </label>
+          </div>
         </div>
       )}
 
@@ -589,6 +619,35 @@ export function Drive() {
 
       {list.isError && !list.data ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      ) : layout === "grid" && (list.isLoading || rows.length > 0) ? (
+        list.isLoading ? (
+          <div className="flex justify-center py-16"><Spinner className="size-6" /></div>
+        ) : (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {rows.map((r) => (
+              <li key={r.id} className={cn("group relative overflow-hidden rounded-lg border bg-surface transition hover:shadow-pop", sel.has(r.id) ? "border-accent" : "border-border")}>
+                <button type="button" className="block w-full text-left" onClick={() => void openItem(r)} aria-label={r.name}>
+                  {r.type === "folder" ? (
+                    <div className="flex aspect-[4/3] w-full items-center justify-center rounded-t-lg bg-surface-2"><FileBadge item={r} large /></div>
+                  ) : (
+                    <Thumb item={r} />
+                  )}
+                  <div className="flex items-center gap-2 px-3 py-2">
+                    <FileBadge item={r} small />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{r.name}</span>
+                      <span className="block truncate text-xs text-muted">{r.type === "file" ? fmtSize(r.size) : t("drive.folder")} · {when(inTrash ? r.trashedAt : r.updatedAt)}</span>
+                    </span>
+                  </div>
+                </button>
+                <span className="absolute left-2 top-2 rounded bg-surface/90 p-1" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" className="size-4 accent-[var(--accent)]" aria-label={`${t("drive.selectRow")} ${r.name}`} checked={sel.has(r.id)} onChange={() => toggleSel(r.id)} />
+                </span>
+                <span className="absolute right-1 top-1 rounded bg-surface/90">{actions(r)}</span>
+              </li>
+            ))}
+          </ul>
+        )
       ) : (
         <DataTable
           columns={columns}
@@ -691,6 +750,8 @@ export function Drive() {
         loading={busy}
         onConfirm={() => dialog?.kind === "purge" && void run(() => purgeDriveItem(dialog.item.id))}
       />
+
+      {preview && <PreviewDialog item={preview} onClose={() => setPreview(null)} />}
 
       {details && (
         <DetailsDrawer
