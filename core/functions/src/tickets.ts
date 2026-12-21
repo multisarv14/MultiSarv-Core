@@ -10,7 +10,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
+import { ceoProjectFor, createTask, dispatchCloud, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
@@ -594,7 +594,7 @@ export const discardTicketWork = callable<{ id?: string; confirm?: boolean }>(as
   await taskAction(task!.id, "reject", null, null, `${me.name} (discard)`);
   await log(ref, by, { type: "comment", text: "Discarded Sarvi's work (its branch was deleted)." });
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
@@ -1040,7 +1040,7 @@ export const raiseTicket = callable<{
   });
   if (assigned?.uid === CEO_UID) await startCeo(ref, by);
   return { id };
-}, [GITHUB_TOKEN]);
+});
 
 export const updateTicket = callable<{
   id?: string;
@@ -1125,7 +1125,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   });
   if (next?.uid === CEO_UID) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * `holdReason` is required for Hold (Fix Error / Live Failed / Waiting for You, default Waiting for You).
@@ -1177,7 +1177,7 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   });
   if (restart) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * DEV-000220 (H): the "Start" button of "Sarvi has not started" — a Sarvi ticket that is Open / Working / Hold but has no
@@ -1191,7 +1191,7 @@ export const startSarviTicket = callable<{ id?: string }>(async (req) => {
   await newCeoAllowed(me);
   await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * DEV-000221 (1): a ticket assigned to Sarvi with status Working (In Process) but no Sarvi task never gets worked on (the
@@ -1234,10 +1234,10 @@ export async function startStuckSarviTickets(dryRun = false): Promise<{ id: stri
 export const startStuckTickets = callable<{ dryRun?: boolean }>(async (req) => {
   await requireSuper(req);
   return { dryRun: req.data.dryRun === true, tickets: await startStuckSarviTickets(req.data.dryRun === true) };
-}, [GITHUB_TOKEN]);
+});
 
 /** Every 10 minutes: Working tickets of Sarvi that have no Sarvi task get one (see `startStuckSarviTickets`). */
-export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300, secrets: [GITHUB_TOKEN] }, async () => {
+export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300 }, async () => {
   try {
     const r = await startStuckSarviTickets();
     if (r.length) logger.info("stuck Sarvi tickets", { r });
@@ -1302,7 +1302,7 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
     return false;
   });
   return { ok: true, status: ceo || started ? "inProcess" : null, ceo };
-}, [GITHUB_TOKEN]);
+});
 
 /** Comment madhe `@mention` sathi — fakt ha ticket pahu shaknare active users (mi sodun). */
 export const listTicketPeople = callable<{ id?: string }>(async (req) => {

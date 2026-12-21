@@ -7,11 +7,11 @@
  * `ceoProjects/{id}/lessons` ani `ceoLessons` = agent ne feedback madhun shiklele niyam.
  */
 import { logger } from "firebase-functions";
-import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { moveInQueue } from "./deployQueue.js";
+import { githubHeaders } from "./githubToken.js";
 import { pushTo } from "./push.js";
 import { callable, db, fail, FieldValue, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
 
@@ -61,8 +61,10 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   discardFile: ["preview"],
 };
 
-/** multisarv14 cha fine-grained token — job suru karne (Actions) ani repos chi yadi. */
-export const GITHUB_TOKEN = defineSecret("CEO_GITHUB_TOKEN");
+/**
+ * DEV-000223: the GitHub token is NOT a Firebase secret binding (that pins a version at deploy time). It is read at
+ * runtime from Secret Manager `versions/latest` (`githubToken.ts`), saved in Settings > Integrations > GitHub.
+ */
 const WORKFLOW_REPO = process.env.CEO_WORKFLOW_REPO ?? "multisarv14/MultiSarv-Core";
 const WORKFLOW_REF = process.env.CEO_WORKFLOW_REF ?? "main";
 
@@ -71,22 +73,15 @@ export async function requireKey() {
   if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) fail("failed-precondition", "ceoKeyMissing");
 }
 
-const github = (path: string) =>
-  fetch(`https://api.github.com${path}`, {
-    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
-    signal: AbortSignal.timeout(15_000),
-  });
+const github = async (path: string) =>
+  fetch(`https://api.github.com${path}`, { headers: await githubHeaders(), signal: AbortSignal.timeout(15_000) });
 
 /** GitHub Actions job suru. Jamla nahi tar task "failed" + karan — command ranget atkun rahat nahi. */
 export async function dispatchCloud(taskId: string, fresh: boolean) {
   const ref = db.collection("ceoTasks").doc(taskId);
   const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-task.yml/dispatches`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${GITHUB_TOKEN.value()}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
+    headers: await githubHeaders(),
     body: JSON.stringify({ ref: WORKFLOW_REF, inputs: { task_id: taskId } }),
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
@@ -117,7 +112,7 @@ const USAGE_PROBE_GRACE_MS = 5 * 60_000;
 async function dispatchUsageProbe(): Promise<boolean> {
   const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-usage.yml/dispatches`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+    headers: await githubHeaders(),
     body: JSON.stringify({ ref: WORKFLOW_REF }),
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
@@ -149,10 +144,10 @@ export const ceoUsageRefresh = callable(async (req) => {
   await requireKey();
   if (!(await startUsageProbe())) fail("unavailable", "ceoCloudDispatch");
   return { started: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** Regular refresh: every 15 minutes, only when the reading is older than 25 min or a window reset after it was read. */
-export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60, secrets: [GITHUB_TOKEN] }, async () => {
+export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60 }, async () => {
   if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) return;
   const d = await db.collection("ceoSettings").doc("usage").get();
   const updated = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
@@ -240,7 +235,7 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   }
   if (!startAt) await dispatchCloud(id, true);
   return { id };
-}, [GITHUB_TOKEN]);
+});
 
 /** Task kona sathi (push) — super admin kinva ticket CEO la denara. */
 export interface TaskBy {
@@ -309,7 +304,7 @@ export const ceoAddProject = callable<{ github?: string; branch?: string }>(asyn
   const branch = req.data.branch ? str(req.data.branch, "ceoBadRepo", 1, 100) : null;
   await requireKey();
   return { id: await newTask(who(by), `Project joda: ${repo}${branch ? ` (${branch})` : ""}`, { kind: "addProject", spec: { github: repo, branch } }) };
-}, [GITHUB_TOKEN]);
+});
 
 const KINDS = ["website", "webapp", "mobile", "webMobile"] as const;
 
@@ -323,7 +318,7 @@ export const ceoNewProject = callable<{ name?: string; kind?: string; idea?: str
   const idea = str(req.data.idea, "ceoBadCommand", 10, 4000);
   await requireKey();
   return { id: await newTask(who(by), `Navin project: ${name} (${kind})\n\n${idea}`, { kind: "newProject", spec: { name, kind, idea } }) };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * Sarvi projects this super admin may see (Project Access). Master reads the collection directly; everyone else
@@ -358,7 +353,7 @@ export const ceoRepos = callable(async (req) => {
       .filter((r) => !have.has(r.full_name.toLowerCase()))
       .map((r) => ({ github: r.full_name, branch: r.default_branch, empty: r.size === 0, private: r.private, pushedAt: r.pushed_at, description: r.description })),
   };
-}, [GITHUB_TOKEN]);
+});
 
 /** Checklist topics per project (same ids as `src/api/ceoLearned.ts`). */
 export const TOPICS = ["purpose", "users", "features", "code", "database", "deploy", "rules", "pending"] as const;
@@ -397,7 +392,7 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
   await requireKey();
   const name = String(proj.get("name") ?? pid);
   return { id: await newTask(who(by), `Learn: ${name} — ${topics.join(", ")}`, { kind: "learn", projectId: pid, spec: { topics } }) };
-}, [GITHUB_TOKEN]);
+});
 
 /** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
 /**
@@ -562,7 +557,7 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     }
   }
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * Stop button: ask the runner to kill the running Claude process. The runner watches `stopRequested`, keeps the work
@@ -602,7 +597,7 @@ async function cancelWait(taskId: string, byName: string) {
  * Tasks stopped by the Claude usage limit restart by themselves once the reset time Claude reported has passed.
  * The runner only continues the coding step up to the preview — approve / deploy always need the CEO.
  */
-export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
   // Single-field query (no composite index); the reset time is checked here.
   const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
   const nowMs = Date.now();
@@ -664,7 +659,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
  * on the task and told the task chat. This starts a runner job for it (action `learnRetry`) once `at` has passed.
  * It never changes the task's status and waits while the task is busy with something else.
  */
-export const ceoRetryLearn = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+export const ceoRetryLearn = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
   const due = await db.collection("ceoTasks").where("learnRetry.at", "<=", new Date()).limit(20).get();
   // One per tick, so retries do not use up the limit again at once.
   for (const d of due.docs) {
@@ -781,7 +776,7 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
   return startDeployBatch(pid, by.me.name, req.data.confirmSteps === true);
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * The deploy batch itself (the body of "Deploy approved"), unchanged. Make Live (`makeLive.ts`) calls it too — the

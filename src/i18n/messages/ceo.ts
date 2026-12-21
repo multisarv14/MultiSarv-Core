@@ -328,6 +328,13 @@ export const ceoMsgs = defineMessages({
   "ceo.usage.resets": { en: "resets {when}", hi: "रीसेट {when}", mr: "रीसेट {when}", gu: "રીસેટ {when}" },
   "ceo.usage.resetUnknown": { en: "reset time not reported", hi: "रीसेट समय रिपोर्ट नहीं", mr: "रीसेट वेळ कळवली नाही", gu: "રીસેટ સમય જણાવ્યો નથી" },
 
+  "master.nav.integrations": { en: "Integrations", hi: "इंटीग्रेशन", mr: "इंटिग्रेशन", gu: "ઇન્ટિગ્રેશન" },
+  "core.err.githubTokenFormat": {
+    en: "That doesn't look like a GitHub token. Paste it exactly as GitHub shows it (github_pat_… or ghp_…), with no spaces.",
+    hi: "यह GitHub token नहीं लगता। GitHub जैसा दिखाता है वैसा ही (github_pat_… या ghp_…) बिना स्पेस के पेस्ट करें।",
+    mr: "हा GitHub token वाटत नाही. GitHub दाखवतो तसाच (github_pat_… किंवा ghp_…) स्पेस न देता पेस्ट करा.",
+    gu: "આ GitHub token લાગતું નથી. GitHub બતાવે તેમ જ (github_pat_… અથવા ghp_…) સ્પેસ વગર પેસ્ટ કરો.",
+  },
   "core.err.ceoKeyFormat": {
     en: "That doesn't look like a Claude API key or subscription token (both start with sk-ant-).",
     hi: "यह Claude API key या subscription token नहीं लगता (दोनों sk-ant- से शुरू होते हैं)।",

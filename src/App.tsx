@@ -85,6 +85,7 @@ const Chat = page(() => import("./pages/master/Chat"), "Chat");
 const Roles = page(() => import("./pages/master/Roles"), "Roles");
 const CoreNotifications = page(() => import("./pages/master/Notifications"), "Notifications");
 const Ceo = page(() => import("./pages/master/Ceo"), "Ceo");
+const SettingsIntegrations = page(() => import("./pages/master/SettingsIntegrations"), "SettingsIntegrations");
 const SarviSettings = page(() => import("./pages/master/Ceo"), "SarviSettings");
 const GeneralSettings = page(() => import("./pages/master/GeneralSettings"), "GeneralSettings");
 const CeoLearned = page(() => import("./pages/master/CeoLearned"), "CeoLearned");
@@ -168,6 +169,7 @@ const router = createBrowserRouter([
               { path: "/settings/general", element: <GeneralSettings /> },
               { path: "/settings/sarvi", element: <SarviSettings /> },
               { path: "/settings/marketing", element: <MarketingSettings /> },
+              { path: "/settings/integrations", element: <SettingsIntegrations /> },
               { path: "/settings/company", element: <CompanyProfile /> },
               { path: "/settings/users", element: <AdminUsers /> },
               { path: "/settings/access", element: <ModuleAccess /> },
