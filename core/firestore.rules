@@ -240,7 +240,7 @@ service cloud.firestore {
         && request.resource.data.status == 'draft'
         && request.resource.data.headline is string && request.resource.data.headline.size() <= 90
         && request.resource.data.text is string && request.resource.data.text.size() <= 1500
-        && request.resource.data.platforms is list && request.resource.data.platforms.size() <= 4;
+        && request.resource.data.platforms is list && request.resource.data.platforms.size() <= 5;
       allow update: if isSuper()
         && resource.data.status in ['draft', 'approved']
         && request.resource.data.status in ['draft', 'approved']
