@@ -79,6 +79,7 @@ const _errors = {
   'badPriority': 'Select a valid priority.',
   'badModule': 'Select a module of the selected project.',
   'badAssignee': "This user can't be assigned — they need View access to this module.",
+  'sarviProjectDenied': 'Sarvi has no Project Access to this project. Master can tick it in Project Access.',
   'badStatusMove': "This status change isn't allowed.",
   'makeLiveNeedsApproval': 'Approve this ticket first — Make Live only works on an Approved ticket.',
   'ticketNotFound': 'Ticket not found.',

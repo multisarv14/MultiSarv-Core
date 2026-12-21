@@ -100,18 +100,18 @@ export const master = defineMessages({
 
   // ── Settings → Users ──
   "master.users.subtitle": {
-    en: "Admins who can sign in to the panel. Give project and menu access from Module Access.",
-    hi: "पैनल में साइन इन करने वाले एडमिन। प्रोजेक्ट और मेनू एक्सेस Module Access से दें।",
-    mr: "पॅनलमध्ये साइन इन करणारे ॲडमिन. प्रोजेक्ट आणि मेनू ॲक्सेस Module Access मधून द्या.",
-    gu: "પૅનલમાં સાઇન ઇન કરતા એડમિન. પ્રોજેક્ટ અને મેનૂ ઍક્સેસ Module Access માંથી આપો.",
+    en: "Admins who can sign in to the panel. Projects and menus are given on the Project Access tab; module rights on Module Access.",
+    hi: "पैनल में साइन इन करने वाले एडमिन। प्रोजेक्ट और मेनू Project Access टैब से, मॉड्यूल अधिकार Module Access से दें।",
+    mr: "पॅनलमध्ये साइन इन करणारे ॲडमिन. प्रोजेक्ट आणि मेनू Project Access टॅबमधून, मॉड्यूल अधिकार Module Access मधून द्या.",
+    gu: "પૅનલમાં સાઇન ઇન કરતા એડમિન. પ્રોજેક્ટ અને મેનૂ Project Access ટૅબથી, મૉડ્યુલ અધિકાર Module Access થી આપો.",
   },
   "master.users.edit": { en: "Edit", hi: "बदलें", mr: "बदला", gu: "બદલો" },
   "master.users.editTitle": { en: "Edit · {name}", hi: "बदलें · {name}", mr: "बदला · {name}", gu: "બદલો · {name}" },
   "master.users.accessHint": {
-    en: "After saving, choose this admin's projects and menus in Module Access.",
-    hi: "सेव करने के बाद Module Access में इस एडमिन के प्रोजेक्ट और मेनू चुनें।",
-    mr: "सेव्ह केल्यावर Module Access मध्ये या ॲडमिनचे प्रोजेक्ट आणि मेनू निवडा.",
-    gu: "સેવ કર્યા પછી Module Access માં આ એડમિનના પ્રોજેક્ટ અને મેનૂ પસંદ કરો.",
+    en: "After saving, Master picks this admin's projects and menus on the Project Access tab.",
+    hi: "सेव करने के बाद Master, Project Access टैब में इस एडमिन के प्रोजेक्ट और मेनू चुनता है।",
+    mr: "सेव्ह केल्यावर Master, Project Access टॅबमध्ये या ॲडमिनचे प्रोजेक्ट आणि मेनू निवडतो.",
+    gu: "સેવ કર્યા પછી Master, Project Access ટૅબમાં આ એડમિનના પ્રોજેક્ટ અને મેનૂ પસંદ કરે છે.",
   },
   "master.users.giveAccess": { en: "Give module access", hi: "मॉड्यूल एक्सेस दें", mr: "मॉड्यूल ॲक्सेस द्या", gu: "મૉડ્યુલ ઍક્સેસ આપો" },
 
@@ -157,6 +157,15 @@ export const master = defineMessages({
   },
   "master.projectAccess.saved": { en: "Project access saved for {name}", hi: "Project access saved for {name}", mr: "Project access saved for {name}", gu: "Project access saved for {name}" },
   "master.projectAccess.empty": { en: "No projects found", hi: "No projects found", mr: "No projects found", gu: "No projects found" },
+  "master.projectAccess.view": { en: "View as this user (read-only)", hi: "View as this user (read-only)", mr: "View as this user (read-only)", gu: "View as this user (read-only)" },
+  "master.projectAccess.viewHint": {
+    en: "Shows what this user sees: projects, menus and ticket counts, worked out with the same rules the server enforces. Nothing is changed.",
+    hi: "Shows what this user sees: projects, menus and ticket counts, worked out with the same rules the server enforces. Nothing is changed.",
+    mr: "Shows what this user sees: projects, menus and ticket counts, worked out with the same rules the server enforces. Nothing is changed.",
+    gu: "Shows what this user sees: projects, menus and ticket counts, worked out with the same rules the server enforces. Nothing is changed.",
+  },
+  "master.projectAccess.viewVisible": { en: "Sees {n} project(s)", hi: "Sees {n} project(s)", mr: "Sees {n} project(s)", gu: "Sees {n} project(s)" },
+  "master.projectAccess.viewHidden": { en: "Cannot see: {names}", hi: "Cannot see: {names}", mr: "Cannot see: {names}", gu: "Cannot see: {names}" },
 
   // ── Settings → Company Profile ──
   "master.company.subtitle": {

@@ -1,18 +1,64 @@
-import { Check, Crown, KeyRound, Layers, RotateCcw } from "lucide-react";
+import { Check, Crown, Eye, KeyRound, Layers, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { useRoles } from "@/api/core";
 import { PageHeader } from "@/components/ui/data";
 import { Avatar, Badge, Button, Card, EmptyState, Label, Select, Skeleton } from "@/components/ui/primitives";
 import { type AdminProfile } from "@/context/session";
 import { t } from "@/i18n";
 import { callCore, errorMessage } from "@/lib/firebase";
 
-import { AccessMatrix, shownName, useAdmins, type Access } from "./admins";
+import { AccessMatrix, shownName, useAdmins, useProjectOptions, type Access, type ProjectOption as Option } from "./admins";
 
-interface Option {
-  id: string;
+interface Preview {
   name: string;
+  allProjects: boolean;
+  projects: { id: string; name: string; menus: string[]; clientTickets: number; devTickets: number }[];
+  hiddenProjects: { id: string; name: string }[];
+}
+
+/** "View as this user", read-only: the server works out what the user sees (same rules as the real checks). */
+function ViewAsUser({ uid }: { uid: string }) {
+  const [data, setData] = useState<Preview | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setData(null), [uid]);
+  const load = async () => {
+    setBusy(true);
+    try {
+      setData(await callCore<Preview>("previewAccess", { uid }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="mt-4 p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-0 flex-1 text-xs text-muted">{t("master.projectAccess.viewHint")}</p>
+        <Button icon={<Eye className="size-4" />} loading={busy} onClick={load}>
+          {t("master.projectAccess.view")}
+        </Button>
+      </div>
+      {data && (
+        <div className="mt-4 space-y-3">
+          <p className="text-sm font-medium">{t("master.projectAccess.viewVisible", { n: data.projects.length })}</p>
+          <ul className="divide-y divide-border rounded-xl border border-border text-sm">
+            {data.projects.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+                <span className="text-xs text-muted tabular">
+                  {p.menus.includes("*") ? "all menus" : `${p.menus.length} menus`} · Client {p.clientTickets} · Dev {p.devTickets}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {data.hiddenProjects.length > 0 && <p className="text-xs text-muted">{t("master.projectAccess.viewHidden", { names: data.hiddenProjects.map((p) => p.name).join(", ") })}</p>}
+        </div>
+      )}
+    </Card>
+  );
 }
 
 const key = (ids: string[]) => [...ids].sort().join("|");
@@ -38,20 +84,12 @@ function currentIds(a: AdminProfile, options: Option[]): string[] {
  */
 export function ProjectAccess() {
   const { admins } = useAdmins();
-  const [options, setOptions] = useState<Option[] | null>(null);
+  const options = useProjectOptions();
+  const { roles } = useRoles();
   const [uid, setUid] = useState("");
   const [draft, setDraft] = useState<string[]>([]);
   const [menus, setMenus] = useState<Access>({});
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    callCore<Option[]>("projectAccessOptions", {})
-      .then(setOptions)
-      .catch((err) => {
-        toast.error(errorMessage(err));
-        setOptions([]);
-      });
-  }, []);
 
   // Master has every project, so only the other users are listed.
   const users = useMemo(() => (admins ?? []).filter((a) => a.role !== "master"), [admins]);
@@ -77,7 +115,13 @@ export function ProjectAccess() {
   const menusDirty = !!selected && menusEditable && menuKey(menus) !== savedMenusKey;
   const dirty = projectsDirty || menusDirty;
 
-  const toggle = (id: string) => setDraft((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
+  // Unticking a project also drops its menus, so the two lists can never disagree.
+  const toggle = (id: string) => {
+    if (draft.includes(id)) {
+      setDraft((d) => d.filter((x) => x !== id));
+      setMenus((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== id)));
+    } else setDraft((d) => [...d, id]);
+  };
 
   const save = async () => {
     if (!selected) return;
@@ -125,7 +169,7 @@ export function ProjectAccess() {
                         <Crown className="size-3" /> {t("access.role.superAdmin")}
                       </Badge>
                     ) : (
-                      <Badge tone="blue">{t("access.role.admin")}</Badge>
+                      <Badge tone="blue">{roles?.find((r) => r.id === selected.roleId)?.name ?? t("access.role.admin")}</Badge>
                     )}
                   </div>
                   <p className="truncate text-xs text-muted">{selected.email}</p>
@@ -167,7 +211,7 @@ export function ProjectAccess() {
                     </span>
                     <span className="text-[11px] text-muted">{t("access.editor.accessHint")}</span>
                   </div>
-                  <AccessMatrix value={menus} onChange={setMenus} />
+                  <AccessMatrix value={menus} onChange={setMenus} options={options.filter((o) => draft.includes(o.id))} />
                 </>
               )}
 
@@ -185,6 +229,7 @@ export function ProjectAccess() {
               </div>
             </Card>
           )}
+          {selected && <ViewAsUser uid={selected.uid} />}
         </div>
       )}
     </>

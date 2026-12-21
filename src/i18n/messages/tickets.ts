@@ -379,6 +379,12 @@ export const ticketsMsgs = defineMessages({
     mr: "तिकिटावर Sarvi फक्त सुपर ॲडमिन किंवा Dev तिकिटं असाइन करणारा चालवू शकतो.",
     gu: "ટિકિટ પર Sarvi ફક્ત સુપર એડમિન અથવા Dev ટિકિટ અસાઇન કરનાર ચલાવી શકે.",
   },
+  "core.err.sarviProjectDenied": {
+    en: "Sarvi has no Project Access to this project. Master can tick it on the Project Access tab.",
+    hi: "इस प्रोजेक्ट पर Sarvi का Project Access नहीं है। Master इसे Project Access टैब में चुन सकता है।",
+    mr: "या प्रोजेक्टवर Sarvi ला Project Access नाही. Master तो Project Access टॅबमध्ये निवडू शकतो.",
+    gu: "આ પ્રોજેક્ટ પર Sarvi ને Project Access નથી. Master તેને Project Access ટૅબમાં પસંદ કરી શકે.",
+  },
   "core.err.ceoTicketNoProject": {
     en: "This ticket's project isn't set up in Sarvi yet.",
     hi: "इस टिकट का प्रोजेक्ट अभी Sarvi में नहीं जुड़ा है।",

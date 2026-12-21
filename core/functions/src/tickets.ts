@@ -111,6 +111,25 @@ async function requirePerm(req: CallableRequest<unknown>, kind: Kind, perm: stri
  */
 const projectOk = projectAllowed;
 
+/**
+ * Sarvi (`ceo-agent`) works only in the projects ticked for it in Project Access. Sarvi has no login, but it has an
+ * `admins/ceo-agent` doc; when that doc has a `projectAccess` list, Sarvi may start work only inside it. No doc / no list =
+ * not migrated yet (today's behaviour). Every start / refusal is written to `auditLogs` (`sarviAccess`) so Master can see
+ * which project Sarvi worked in.
+ */
+export async function sarviMayWork(projectId: string): Promise<boolean> {
+  const a = await loadAdmin(CEO_UID);
+  if (!a || !Array.isArray(a.projectAccess)) return true;
+  return a.projectAccess.includes(projectId);
+}
+
+async function logSarviAccess(projectId: string, ticketId: string | null, result: "started" | "denied") {
+  await db
+    .collection("auditLogs")
+    .add({ action: "sarviAccess", by: CEO_UID, byEmail: "Sarvi", targetEmail: null, projectId, ticketId, result, at: now() })
+    .catch(() => {});
+}
+
 type TicketData = { kind?: string; projectId?: string; assignedTo?: Person | null; raisedBy?: Person | null };
 
 export function devVisible(uid: string, me: AdminDoc, t: TicketData): boolean {
@@ -131,6 +150,10 @@ async function assignee(kind: Kind, uid: unknown, projectId: string, me?: AdminD
     if (kind !== "dev") fail("failed-precondition", "badAssignee");
     if (!me || !canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
     if (!(await ceoProjectFor(projectId))) fail("failed-precondition", "ceoTicketNoProject");
+    if (!(await sarviMayWork(projectId))) {
+      await logSarviAccess(projectId, null, "denied");
+      fail("permission-denied", "sarviProjectDenied");
+    }
     return CEO_PERSON;
   }
   const a = await loadAdmin(id);
@@ -385,6 +408,11 @@ async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person, co
   if (!ceoEnded(await ceoTaskOf(t))) return;
   const pid = await ceoProjectFor(String(t.projectId ?? ""));
   if (!pid) return fail("failed-precondition", "ceoTicketNoProject");
+  if (!(await sarviMayWork(String(t.projectId ?? "")))) {
+    await logSarviAccess(String(t.projectId ?? ""), ref.id, "denied");
+    return fail("permission-denied", "sarviProjectDenied");
+  }
+  await logSarviAccess(String(t.projectId ?? ""), ref.id, "started");
   const command = [
     `Dev ticket ${ref.id}: ${t.title ?? ""}`,
     `Priority: ${priorityName(t.priority)} · Module: ${moduleName(t.module)}`,
@@ -1311,7 +1339,7 @@ export const listTicketPeople = callable<{ id?: string }>(async (req) => {
   // CEO Agent la mention = badal sanga (`@CEO …`).
   const ceo = (data.assignedTo as Person | null)?.uid === CEO_UID && canRunCeo(me) ? [CEO_PERSON] : [];
   const people = snap.docs
-    .filter((d) => d.id !== uid && canSee(d.id, d.data() as AdminDoc, kind, data))
+    .filter((d) => d.id !== uid && d.id !== CEO_UID && canSee(d.id, d.data() as AdminDoc, kind, data))
     .map((d) => person(d.id, d.data() as AdminDoc))
     .sort((a, b) => a.name.localeCompare(b.name));
   return [...ceo, ...people];
@@ -1328,6 +1356,7 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
   const people = snap.docs
     .filter((d) => {
       const a = d.data() as AdminDoc;
+      if (d.id === CEO_UID) return false; // Sarvi is listed once, above — never a second row
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
       return !projectId || projectOk(a, projectId);
     })
