@@ -10,7 +10,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
+import { approveBlock, ceoProjectFor, createTask, dispatchCloud, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
@@ -59,13 +59,32 @@ const priorityOf = (v: unknown): Priority => {
   return v as Priority;
 };
 
+/** DEV-000199: MultiSarv Core's own modules (key → name). */
+const CORE_MODULES: Record<string, string> = {
+  "core-home": "Home",
+  "core-sarvi": "Sarvi",
+  "core-registry": "Projects / Registry",
+  "core-tickets": "Tickets",
+  "core-finance": "Finance",
+  "core-drive": "SarvDrive",
+  "core-marketing": "Marketing",
+  "core-company": "Company",
+  "core-settings": "Settings",
+  "core-access": "Users & Access",
+};
+
 /**
  * Module = tya project che app menus (core `projects` → `menus`, NOAI che
  * MARKETPLACE_MENUS). Multisarv (core) la app modules nahit → nehmi null.
  */
 async function moduleOf(projectId: string, v: unknown): Promise<string | null> {
   if (v === undefined || v === null || v === "") return null;
-  const p = projectId === MULTISARV_ID ? null : await getProject(projectId);
+  // DEV-000199: MultiSarv Core has its own module list (same keys as `CORE_MODULES` in src/pages/master/tickets/shared.tsx).
+  if (projectId === MULTISARV_ID) {
+    if (typeof v !== "string" || !CORE_MODULES[v]) fail("invalid-argument", "badModule");
+    return v as string;
+  }
+  const p = await getProject(projectId);
   if (!p || typeof v !== "string" || !p.menus.includes(v)) fail("invalid-argument", "badModule");
   return v as string;
 }
@@ -237,7 +256,7 @@ const MENU_LABEL: Record<string, string> = {
 const statusName = (s: unknown, reason?: unknown) =>
   s === "hold" && HOLD_LABEL[reason as HoldReason] ? `Hold - ${HOLD_LABEL[reason as HoldReason]}` : (STATUS_LABEL[s as Status] ?? String(s ?? ""));
 const priorityName = (p: unknown) => PRIORITY_LABEL[p as Priority] ?? "Medium";
-const moduleName = (m: unknown) => (typeof m === "string" && m ? (MENU_LABEL[m] ?? m) : "—");
+const moduleName = (m: unknown) => (typeof m === "string" && m ? (CORE_MODULES[m] ?? MENU_LABEL[m] ?? m) : "—");
 
 async function projectName(id: unknown) {
   if (id === MULTISARV_ID) return "MultiSarv Core";
@@ -602,7 +621,8 @@ async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Prom
   if (!task) return;
   if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
   if (task.status === "approved") return;
-  if (task.status !== "preview") fail("failed-precondition", "badStatusMove");
+  // DEV-000206 (7): a failed task that was rolled back keeps its work and can be approved again; every other state says why not.
+  if (task.status !== "preview" && !(task.status === "failed" && (task as { rolledBack?: boolean }).rolledBack === true)) fail("failed-precondition", approveBlock(String(task.status)));
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   await taskAction(task.id, "approve", null, null, me.name);
 }
@@ -622,7 +642,7 @@ export const discardTicketWork = callable<{ id?: string; confirm?: boolean }>(as
   await taskAction(task!.id, "reject", null, null, `${me.name} (discard)`);
   await log(ref, by, { type: "comment", text: "Discarded Sarvi's work (its branch was deleted)." });
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
@@ -717,6 +737,17 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   // Ticket dusryala gela / navin task — juna task ticket la haat lavat nahi.
   if (!t || t.assignedTo?.uid !== CEO_UID || t.ceoTaskId !== event.params.id) return;
 
+  // DEV-000206 (5): Approve on the Sarvi page moves the task only. The ticket follows (it showed Ready for Approval while the
+  // queue showed Approved). When the approve came from the ticket, setTicketStatus is moving it right now: wait, then re-read.
+  if (after.status === "approved" && (before.status === "preview" || before.status === "failed")) {
+    await new Promise((r) => setTimeout(r, 4000));
+    const fresh = (await readTicket(ref)) as CeoTicket | undefined;
+    if (fresh && (fresh.status === "uat" || fresh.status === "readyForApproval")) {
+      await ref.update({ ...statusPatch("approved"), updatedBy: CEO_PERSON, updatedAt: now() });
+      await logMove(ref, CEO_PERSON, String(fresh.status), "approved");
+    }
+    return;
+  }
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
@@ -1068,7 +1099,7 @@ export const raiseTicket = callable<{
   });
   if (assigned?.uid === CEO_UID) await startCeo(ref, by);
   return { id };
-}, [GITHUB_TOKEN]);
+});
 
 export const updateTicket = callable<{
   id?: string;
@@ -1153,7 +1184,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   });
   if (next?.uid === CEO_UID) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * `holdReason` is required for Hold (Fix Error / Live Failed / Waiting for You, default Waiting for You).
@@ -1205,7 +1236,7 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   });
   if (restart) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * DEV-000220 (H): the "Start" button of "Sarvi has not started" — a Sarvi ticket that is Open / Working / Hold but has no
@@ -1219,7 +1250,7 @@ export const startSarviTicket = callable<{ id?: string }>(async (req) => {
   await newCeoAllowed(me);
   await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * DEV-000221 (1): a ticket assigned to Sarvi with status Working (In Process) but no Sarvi task never gets worked on (the
@@ -1262,10 +1293,10 @@ export async function startStuckSarviTickets(dryRun = false): Promise<{ id: stri
 export const startStuckTickets = callable<{ dryRun?: boolean }>(async (req) => {
   await requireSuper(req);
   return { dryRun: req.data.dryRun === true, tickets: await startStuckSarviTickets(req.data.dryRun === true) };
-}, [GITHUB_TOKEN]);
+});
 
 /** Every 10 minutes: Working tickets of Sarvi that have no Sarvi task get one (see `startStuckSarviTickets`). */
-export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300, secrets: [GITHUB_TOKEN] }, async () => {
+export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300 }, async () => {
   try {
     const r = await startStuckSarviTickets();
     if (r.length) logger.info("stuck Sarvi tickets", { r });
@@ -1330,7 +1361,7 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
     return false;
   });
   return { ok: true, status: ceo || started ? "inProcess" : null, ceo };
-}, [GITHUB_TOKEN]);
+});
 
 /** Comment madhe `@mention` sathi — fakt ha ticket pahu shaknare active users (mi sodun). */
 export const listTicketPeople = callable<{ id?: string }>(async (req) => {
@@ -1356,7 +1387,8 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
   const people = snap.docs
     .filter((d) => {
       const a = d.data() as AdminDoc;
-      if (d.id === CEO_UID) return false; // Sarvi is listed once, above — never a second row
+      // Sarvi is listed once, above — never a second row. DEV-000199: also skip an old admin doc called "CEO Agent" / "Sarvi".
+      if (d.id === CEO_UID || /^(ceo[\s-]?agent|sarvi)$/i.test(String(a.name ?? "").trim())) return false;
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
       return !projectId || projectOk(a, projectId);
     })

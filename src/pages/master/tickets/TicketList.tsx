@@ -2,7 +2,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, isSarviPerson, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
@@ -62,7 +62,12 @@ function TicketList({ kind }: { kind: TicketKind }) {
   const projects = useMemo(() => [...new Set((data ?? []).map((tk) => tk.projectId))], [data]);
   const assignees = useMemo(() => {
     const m = new Map<string, string>();
-    (data ?? []).forEach((tk) => tk.assignedTo && m.set(tk.assignedTo.uid, tk.assignedTo.name));
+    // "CEO Agent" (old name) and "Sarvi" are one entry (display only; stored tickets are unchanged).
+    (data ?? []).forEach((tk) => {
+      if (!tk.assignedTo) return;
+      if (isSarviPerson(tk.assignedTo)) m.set("ceo-agent", "Sarvi");
+      else m.set(tk.assignedTo.uid, tk.assignedTo.name);
+    });
     return [...m].sort((x, y) => x[1].localeCompare(y[1]));
   }, [data]);
 

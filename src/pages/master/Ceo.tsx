@@ -3,7 +3,6 @@ import {
   ArrowUp,
   Brain,
   ChevronDown,
-  ChevronUp,
   Download,
   ExternalLink,
   FileText,
@@ -89,7 +88,7 @@ import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { KIND_META, PICK_TABS, TICKET_PICKS, firstPick, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, firstPick, setTicketStatus, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
@@ -1379,28 +1378,21 @@ function ChatListBody({
           </p>
         </button>
         {movable && q && (
-          <span className="ml-0.5 flex shrink-0 flex-col">
-            <button
-              type="button"
-              disabled={moving === task.id || q.pos <= runningN + 1}
-              onClick={() => move(task, q.pos - 1)}
-              title={t("ceo.queue.up")}
-              aria-label={t("ceo.queue.up")}
-              className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg disabled:opacity-30"
-            >
-              <ChevronUp className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={moving === task.id || q.pos >= q.total}
-              onClick={() => move(task, q.pos + 1)}
-              title={t("ceo.queue.down")}
-              aria-label={t("ceo.queue.down")}
-              className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg disabled:opacity-30"
-            >
-              <ChevronDown className="size-3.5" />
-            </button>
-          </span>
+          // DEV-000206 (9): one position picker instead of two tiny arrows (easy to mis-click) — the owner picks the exact place.
+          <select
+            value={q.pos}
+            disabled={moving === task.id}
+            onChange={(e) => move(task, Number(e.target.value))}
+            title={t("ceo.queue.moveTo")}
+            aria-label={t("ceo.queue.moveTo")}
+            className="ml-0.5 h-7 shrink-0 rounded border border-border bg-bg px-1 text-[11px] font-semibold tabular-nums text-fg"
+          >
+            {Array.from({ length: q.total - runningN }, (_, i) => runningN + 1 + i).map((n) => (
+              <option key={n} value={n}>
+                #{n}
+              </option>
+            ))}
+          </select>
         )}
        </div>
         {ticket && (tab === "readyForApproval" || tab === "approved" || tab === "live") && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
@@ -1744,6 +1736,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const headTicket = useTicket(task.ticketId ?? undefined).data;
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
+  const [holding, setHolding] = useState(false);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
@@ -2050,6 +2043,26 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 <Badge tone="green">
                   <Rocket className="mr-1 size-3.5" /> {t("ceo.approvedNote")}
                 </Badge>
+                {/* DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — it leaves the deploy queue, the work is kept. */}
+                {headTicket && !["live", "closed", "hold"].includes(headTicket.status) && (
+                  <Button
+                    variant="ghost"
+                    loading={holding}
+                    onClick={async () => {
+                      setHolding(true);
+                      try {
+                        await setTicketStatus(headTicket.id, "hold");
+                        toast.success(t("ceo.holdKept"));
+                      } catch (err) {
+                        toast.error(errorMessage(err));
+                      } finally {
+                        setHolding(false);
+                      }
+                    }}
+                  >
+                    {t("ceo.hold")}
+                  </Button>
+                )}
                 <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
                   {t("ceo.reject")}
                 </Button>

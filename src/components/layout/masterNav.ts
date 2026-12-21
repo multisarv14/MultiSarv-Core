@@ -19,6 +19,7 @@ import {
   Megaphone,
   Network,
   Newspaper,
+  PlugZap,
   ReceiptText,
   Settings,
   Share2,
@@ -185,6 +186,7 @@ export const MASTER_NAV: MasterNavItem[] = [
       },
       { to: "/settings/sarvi", label: "master.nav.ceo", icon: SarviNavIcon },
       { to: "/settings/marketing", label: "master.nav.marketing", icon: Megaphone },
+      { to: "/settings/integrations", label: "master.nav.integrations", icon: PlugZap },
     ],
   },
 ];

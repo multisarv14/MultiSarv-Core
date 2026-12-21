@@ -130,8 +130,19 @@ export async function headAuthor(p: Project, taskId: string): Promise<string | n
 }
 
 /** Push; if GitHub still says GH007, throw the exact error plus HEAD's author email (the task goes to Hold with it). */
+const PUSH_NETWORK = /Failed to connect|Could not resolve host|Connection (timed out|reset|refused)|unable to access|early EOF|RPC failed|remote end hung up|The requested URL returned error: 5\d\d|Operation timed out/i;
+/** Waits before push retries 2, 3, 4 (DEV-000206 10: a network error must not put the ticket on Hold). */
+const PUSH_RETRY_MS = [5_000, 20_000, 60_000];
+
 async function push(dir: string, cmd: string) {
-  const r = await sh(cmd, dir);
+  let r = await sh(cmd, dir);
+  for (const wait of PUSH_RETRY_MS) {
+    // Only a network failure is retried; GH007 and every other rejection stops at once.
+    if (r.code === 0 || /GH007/.test(r.out) || !PUSH_NETWORK.test(r.out)) break;
+    console.log(`🔁 push network error — retrying in ${wait / 1000} s: ${tail(r.out, 200).replace(/\s+/g, " ")}`);
+    await new Promise((res) => setTimeout(res, wait));
+    r = await sh(cmd, dir);
+  }
   if (r.code === 0) return;
   if (!/GH007/.test(r.out)) throw new Error(`\`${cmd}\` fail (${r.code}):\n${tail(r.out, 1500)}`);
   const head = (await sh("git log -1 --format='%h author=%ae committer=%ce'", dir)).out.trim();

@@ -179,13 +179,36 @@ export function PriorityBadge({ priority }: { priority: TicketPriority }) {
 }
 
 /**
- * Ticket sathi app modules — project che menus (`navFor`, core `menusFor` sobat same).
- * Multisarv (core) la app modules nahit → rikama.
+ * DEV-000199: MultiSarv Core's own modules (a ticket on Core can be tagged by the part of the panel it is about).
+ * Same keys as `CORE_MODULES` in core/functions/src/tickets.ts. Names are product names, shown as is.
  */
-export const ticketModules = (projectId: string) =>
-  !projectId || projectId === MULTISARV_PROJECT.id ? [] : navFor(findTicketProject(projectId));
+export const CORE_MODULES: { menu: string; name: string }[] = [
+  { menu: "core-home", name: "Home" },
+  { menu: "core-sarvi", name: "Sarvi" },
+  { menu: "core-registry", name: "Projects / Registry" },
+  { menu: "core-tickets", name: "Tickets" },
+  { menu: "core-finance", name: "Finance" },
+  { menu: "core-drive", name: "SarvDrive" },
+  { menu: "core-marketing", name: "Marketing" },
+  { menu: "core-company", name: "Company" },
+  { menu: "core-settings", name: "Settings" },
+  { menu: "core-access", name: "Users & Access" },
+];
+
+/**
+ * Ticket sathi app modules — project che menus (`navFor`, core `menusFor` sobat same).
+ * Multisarv (core): the Core modules above.
+ */
+export const ticketModules = (projectId: string): { menu: string; name: string }[] =>
+  !projectId
+    ? []
+    : projectId === MULTISARV_PROJECT.id
+      ? CORE_MODULES
+      : navFor(findTicketProject(projectId)).map((m) => ({ menu: m.menu, name: t(m.label) }));
 
 export const moduleLabel = (m: string | null) => {
+  const core = m ? CORE_MODULES.find((x) => x.menu === m) : undefined;
+  if (core) return core.name;
   const n = m ? (NAV.find((x) => x.menu === m) ?? SOCIETY_NAV.find((x) => x.menu === m)) : undefined;
   return n ? t(n.label) : (m ?? "");
 };
@@ -362,7 +385,7 @@ export function TicketFormModal({
               <option value="">{projectId && ticketModules(projectId).length === 0 ? t("tickets.module.none") : t("tickets.module.pick")}</option>
               {ticketModules(projectId).map((m) => (
                 <option key={m.menu} value={m.menu}>
-                  {t(m.label)}
+                  {m.name}
                 </option>
               ))}
             </Select>
