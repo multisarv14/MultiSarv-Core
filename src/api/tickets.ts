@@ -79,6 +79,10 @@ export const KIND_META: Record<TicketKind, { module: ModuleKey; path: string }> 
 const sarviLabel = <T extends { uid?: string; name?: string } | null>(p: T): T =>
   p && p.uid === "ceo-agent" && p.name !== "Sarvi" ? { ...p, name: "Sarvi" } : p;
 
+/** DEV-000199: Sarvi under either name — the real agent uid, or an old person named "CEO Agent" / "Sarvi". Filters list it once. */
+export const isSarviPerson = (p: { uid?: string; name?: string } | null | undefined): boolean =>
+  !!p && (p.uid === "ceo-agent" || /^(ceo[\s-]?agent|sarvi)$/i.test((p.name ?? "").trim()));
+
 export interface Person {
   uid: string;
   name: string;

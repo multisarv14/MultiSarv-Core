@@ -59,13 +59,32 @@ const priorityOf = (v: unknown): Priority => {
   return v as Priority;
 };
 
+/** DEV-000199: MultiSarv Core's own modules (key → name). */
+const CORE_MODULES: Record<string, string> = {
+  "core-home": "Home",
+  "core-sarvi": "Sarvi",
+  "core-registry": "Projects / Registry",
+  "core-tickets": "Tickets",
+  "core-finance": "Finance",
+  "core-drive": "SarvDrive",
+  "core-marketing": "Marketing",
+  "core-company": "Company",
+  "core-settings": "Settings",
+  "core-access": "Users & Access",
+};
+
 /**
  * Module = tya project che app menus (core `projects` → `menus`, NOAI che
  * MARKETPLACE_MENUS). Multisarv (core) la app modules nahit → nehmi null.
  */
 async function moduleOf(projectId: string, v: unknown): Promise<string | null> {
   if (v === undefined || v === null || v === "") return null;
-  const p = projectId === MULTISARV_ID ? null : await getProject(projectId);
+  // DEV-000199: MultiSarv Core has its own module list (same keys as `CORE_MODULES` in src/pages/master/tickets/shared.tsx).
+  if (projectId === MULTISARV_ID) {
+    if (typeof v !== "string" || !CORE_MODULES[v]) fail("invalid-argument", "badModule");
+    return v as string;
+  }
+  const p = await getProject(projectId);
   if (!p || typeof v !== "string" || !p.menus.includes(v)) fail("invalid-argument", "badModule");
   return v as string;
 }
@@ -214,7 +233,7 @@ const MENU_LABEL: Record<string, string> = {
 const statusName = (s: unknown, reason?: unknown) =>
   s === "hold" && HOLD_LABEL[reason as HoldReason] ? `Hold - ${HOLD_LABEL[reason as HoldReason]}` : (STATUS_LABEL[s as Status] ?? String(s ?? ""));
 const priorityName = (p: unknown) => PRIORITY_LABEL[p as Priority] ?? "Medium";
-const moduleName = (m: unknown) => (typeof m === "string" && m ? (MENU_LABEL[m] ?? m) : "—");
+const moduleName = (m: unknown) => (typeof m === "string" && m ? (CORE_MODULES[m] ?? MENU_LABEL[m] ?? m) : "—");
 
 async function projectName(id: unknown) {
   if (id === MULTISARV_ID) return "MultiSarv Core";
@@ -1328,6 +1347,8 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
   const people = snap.docs
     .filter((d) => {
       const a = d.data() as AdminDoc;
+      // DEV-000199: an old admin doc called "CEO Agent" / "Sarvi" would list Sarvi twice (the entry above is the real one).
+      if (d.id === CEO_UID || /^(ceo[\s-]?agent|sarvi)$/i.test(String(a.name ?? "").trim())) return false;
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
       return !projectId || projectOk(a, projectId);
     })
