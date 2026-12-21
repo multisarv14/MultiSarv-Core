@@ -228,6 +228,15 @@ const bump = () => changed.forEach((f) => f());
  * Dev Tickets (non-super): `listDevTickets` — server fakt allowed tickets deto
  * (project + assigned / raised / assign permission); badal / focus / 20s la taje.
  */
+/** Lowest deploy number among Approved Dev tickets in the queue (null = none). Make Live is enabled only for that ticket, so tickets go live in queue order. */
+let nextDeployPos: number | null = null;
+export const nextDeployNumber = () => nextDeployPos;
+function noteQueue(kind: TicketKind, list: Ticket[]) {
+  if (kind !== "dev") return;
+  const ps = list.filter((x) => x.status === "approved" && x.deployQueue).map((x) => x.deployQueue!.pos);
+  nextDeployPos = ps.length ? Math.min(...ps) : null;
+}
+
 export function useTickets(kind: TicketKind, scoped = false, enabled = true): Live<Ticket[]> {
   const [state, setState] = useState<Live<Ticket[]>>({ data: null, error: null });
   useEffect(() => {
@@ -237,7 +246,12 @@ export function useTickets(kind: TicketKind, scoped = false, enabled = true): Li
       let alive = true;
       const load = () =>
         callCore<Record<string, unknown>[]>("listDevTickets", { kind })
-          .then((rows) => alive && setState({ data: rows.map((r) => toTicket(String(r.id), r)), error: null }))
+          .then((rows) => {
+            if (!alive) return;
+            const list = rows.map((r) => toTicket(String(r.id), r));
+            noteQueue(kind, list);
+            setState({ data: list, error: null });
+          })
           .catch((err) => alive && setState({ data: null, error: errorMessage(err) }));
       load();
       const timer = setInterval(load, 20_000);
@@ -252,7 +266,11 @@ export function useTickets(kind: TicketKind, scoped = false, enabled = true): Li
     }
     return onSnapshot(
       query(collection(core().db, "tickets"), where("kind", "==", kind), orderBy("createdAt", "desc"), limit(1000)),
-      (snap) => setState({ data: snap.docs.map((d) => toTicket(d.id, d.data())), error: null }),
+      (snap) => {
+        const list = snap.docs.map((d) => toTicket(d.id, d.data()));
+        noteQueue(kind, list);
+        setState({ data: list, error: null });
+      },
       (err) => setState({ data: null, error: errorMessage(err) }),
     );
   }, [kind, scoped, enabled]);
