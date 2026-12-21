@@ -359,7 +359,25 @@ class TicketRepository {
 
   /// Master: live query. Everyone else (Client and Dev, super admins too): `listDevTickets` — the server applies
   /// Project Access and the Dev rules (Firestore rules deny a direct list query), [refresh] / every 20s reloads.
-  Stream<List<Ticket>> tickets(TicketKind kind, {required bool master}) {
+  Stream<List<Ticket>> tickets(TicketKind kind, {required bool master}) =>
+      _ticketsRaw(kind, master: master).map((list) {
+        if (kind == TicketKind.dev) nextDeployPos = _lowestDeployPos(list);
+        return list;
+      });
+
+  /// Lowest deploy number among Approved tickets waiting in the queue (null = none). Make Live is enabled only for
+  /// the ticket holding this number, so tickets go live in queue order.
+  static int? nextDeployPos;
+  static int? _lowestDeployPos(List<Ticket> list) {
+    int? low;
+    for (final t in list) {
+      final p = t.queuePos;
+      if (t.status == TicketStatus.approved && p != null && (low == null || p < low)) low = p;
+    }
+    return low;
+  }
+
+  Stream<List<Ticket>> _ticketsRaw(TicketKind kind, {required bool master}) {
     if (!master) {
       late StreamController<List<Ticket>> c;
       Timer? timer;

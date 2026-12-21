@@ -102,6 +102,9 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
     final buildApk = t.status == TicketStatus.live && t.releaseApk == 'pending' && t.ceoTaskId != null;
     if (!t.apkLater && !(pending && (t.makeLiveRunning || t.makeLiveError != null || admin)) && !(admin && buildApk)) return const SizedBox.shrink();
     final small = Ty.caption.copyWith(fontWeight: FontWeight.w600);
+    // Queue order: only the lowest deploy number may go live now (no number known = no gate).
+    final low = TicketRepository.nextDeployPos;
+    final turn = t.queuePos == null || low == null || t.queuePos! <= low;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Column(
@@ -112,10 +115,8 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
           if (pending && t.makeLiveError != null)
             Text(t.makeLiveError!, maxLines: 3, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(color: Colors.red.shade600)),
           if (admin && pending && !t.makeLiveRunning)
-            Wrap(
-              spacing: Sp.sm,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 if (t.status == TicketStatus.readyForApproval)
                   FilledButton(
@@ -124,13 +125,14 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                     child: const Text('Approve'),
                   ),
                 Tooltip(
-                  message: t.status == TicketStatus.approved ? 'Make Live' : 'Approve first',
+                  message: t.status != TicketStatus.approved ? 'Approve first' : !turn ? 'Deploy #${TicketRepository.nextDeployPos} goes first' : 'Make Live',
                   child: FilledButton(
                     style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: TicketPick.live.color),
-                    onPressed: _busy || t.status != TicketStatus.approved ? null : _makeLive,
+                    onPressed: _busy || t.status != TicketStatus.approved || !turn ? null : _makeLive,
                     child: const Text('Make Live'),
                   ),
                 ),
+                const SizedBox(width: Sp.sm),
                 DropdownButton<String>(
                   value: _apk,
                   isDense: true,
