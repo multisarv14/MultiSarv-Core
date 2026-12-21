@@ -286,11 +286,24 @@ export const ROLLBACK_PAUSE_MS = 90_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const QUOTA_RE = /quota|429|RESOURCE_EXHAUSTED/i;
 
+/** The first 12 distinct error lines of a deploy output (all lines if none looks like an error). */
+function firstErrors(out: string): string {
+  const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+  const bad = [...new Set(lines.filter((l) => /error|failed|quota|RESOURCE_EXHAUSTED|\b429\b/i.test(l)))];
+  return (bad.length ? bad : lines).slice(0, 12).join("\n").slice(0, 2000);
+}
+
+/**
+ * DEV-000206 (8): a failure that has nothing to do with the ticket's code — the Cloud Run / API quota or a network
+ * problem. The code is NOT rolled back for it (the deploy is retried instead).
+ */
+export const isInfraError = (msg: string) => QUOTA_RE.test(msg) || /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|\b50[234]\b|Service Unavailable|Failed to connect|Could not resolve host/i.test(msg);
+
 /** The failure keeps the first error lines (the real reason) and a few last lines, not only the tail. */
 function deployError(cmd: string, code: number, out: string): Error {
   const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
   const bad = [...new Set(lines.filter((l) => /error|failed|quota|RESOURCE_EXHAUSTED|\b429\b/i.test(l)))];
-  const first = (bad.length ? bad : lines).slice(0, 12).join("\n").slice(0, 2000);
+  const first = firstErrors(out);
   const last = lines.slice(-6).join("\n").slice(-700);
   return new Error(`\`${cmd}\` fail (${code}): ${(bad[0] ?? lines[0] ?? "").slice(0, 200)}\nFirst errors:\n${first}\nLast lines:\n${last}`);
 }
@@ -300,6 +313,8 @@ async function runDeploy(cmd: string, dir: string, log: Log): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     const r = await sh(cmd, dir);
     if (r.code === 0) return;
+    // DEV-000206 (2): GitHub Actions keeps only the tail of a long output, so the FIRST error lines are written to the log here.
+    log(`✘ deploy failed (exit ${r.code}) — first error lines:\n${firstErrors(r.out)}`);
     if (attempt >= QUOTA_RETRIES || !QUOTA_RE.test(r.out)) throw deployError(cmd, r.code, r.out);
     log(`🔁 deploy quota error — waiting ${QUOTA_RETRY_MS / 1000} s, then the same deploy again (${attempt + 2}/${QUOTA_RETRIES + 1})`);
     await sleep(QUOTA_RETRY_MS);
@@ -361,6 +376,52 @@ async function changedFunctions(dir: string, sub: string, from: string): Promise
   return [...names];
 }
 
+/**
+ * DEV-000206 (1): every function the source exports, for the "deploy all" fallback (index.ts, package.json, a shared
+ * file or a removed function changed). Deploying them all in ONE command hits the Cloud Run write quota, so the fallback is
+ * batched like a normal deploy. null = some export cannot be named (the caller then keeps the single command).
+ */
+function allFunctionNames(dir: string, sub: string): string[] | null {
+  const srcDir = path.join(dir, sub, "functions", "src");
+  const names = new Set<string>();
+  const walk = (d: string): boolean => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (!walk(f)) return false;
+      } else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts") && !e.name.endsWith(".d.ts")) {
+        const found = functionNames(fs.readFileSync(f, "utf8"));
+        if (!found) return false;
+        found.forEach((n) => names.add(n));
+      }
+    }
+    return true;
+  };
+  try {
+    return walk(srcDir) && names.size ? [...names] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Live functions of a project that the source no longer has (they would abort a non-interactive deploy without --force). */
+export async function missingFromSource(dir: string, cmd: string, log: Log): Promise<string[]> {
+  const project = cmdProject(cmd);
+  const sub = cmdDir(cmd);
+  const source = allFunctionNames(dir, sub);
+  if (!project || !source) return [];
+  const r = await sh(`cd ${q(sub)} && firebase functions:list --project ${q(project)} --json`, dir);
+  if (r.code !== 0) return [];
+  try {
+    const live = (JSON.parse(r.out.slice(r.out.indexOf("{"))).result as { id?: string }[] | undefined) ?? [];
+    const missing = live.map((f) => String(f.id ?? "")).filter((id) => id && !source.includes(id));
+    if (missing.length) log(`⚠ ${missing.length} live function(s) are not in the source: ${missing.join(", ")} — the deploy goes on (--force); delete them by hand if they are not needed.`);
+    return missing;
+  } catch {
+    return [];
+  }
+}
+
 /** `core:` when the functions in `<sub>/firebase.json` live in a named codebase, else "". */
 export function functionsCodebase(dir: string, sub: string): string {
   try {
@@ -388,8 +449,14 @@ async function planFunctions(dir: string, cmd: string, from: string | undefined,
     log(`⚠ could not work out the changed functions (${(e as Error).message.slice(0, 200)}) — deploying all`);
   }
   if (!names) {
-    log("ℹ deploying all functions (shared files, package.json or index changed, or a function was removed)");
-    return [cmd];
+    // Deploy-all fallback (shared file, index.ts, package.json, a removed function): still in groups of 15 with a pause.
+    names = allFunctionNames(dir, cmdDir(cmd));
+    if (!names) {
+      log("⚠ deploying all functions in ONE command (shared files / index changed and the function list could not be read) — this may hit the Cloud Run write quota");
+      return [cmd];
+    }
+    log(`ℹ all ${names.length} functions are deployed (shared files, package.json or index changed, or a function was removed), in groups of ${DEPLOY_GROUP}`);
+    await missingFromSource(dir, cmd, log).catch(() => []);
   }
   const rest = only.filter((o) => o !== "functions");
   if (!names.length && !rest.length) {
@@ -622,4 +689,14 @@ export async function liveCheck(p: Project, log: Log, wait = 10_000): Promise<st
     if (why) return why;
   }
   return null;
+}
+
+/**
+ * DEV-000206 (3): before anything is pushed or deployed, the live address must answer. A wrong `liveCheck` URL (Core once
+ * pointed at noai-17bdc.web.app, which returns 404) failed every deploy only AFTER the push and rolled good code back.
+ * Throws with the exact address and what to fix; the queue then stops before it touches production.
+ */
+export async function preflightLive(p: Project, log: Log): Promise<void> {
+  const bad = await liveCheck(p, log, 3_000);
+  if (bad) throw new Error(`Live URL check failed before deploying — nothing was pushed or deployed. ${bad}. Fix liveCheck of this project (ceo-runner/projects.json and Firestore ceoProjects/${p.id}) and deploy again.`);
 }

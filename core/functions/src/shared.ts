@@ -69,6 +69,9 @@ export const FIRST_MASTER_EMAIL = "r@multisarv.com";
 /** The master panel's own project (Dev tickets about Multisarv Core itself). */
 export const CORE_PROJECT_ID = "multisarv";
 
+/** Sarvi's admin doc / uid (same as `CEO_UID` in tickets.ts; kept here so shared.ts has no import cycle). */
+export const SARVI_UID = "ceo-agent";
+
 export const isMaster = (a: AdminDoc | null | undefined) => !!a?.active && a.role === "master";
 /** Super admin level or above (Master counts as super admin everywhere a super admin is allowed). */
 export const isSuperRole = (a: AdminDoc | null | undefined) => a?.role === "superAdmin" || a?.role === "master";
@@ -148,6 +151,8 @@ export async function requireSuper(req: CallableRequest<unknown>) {
   if (!uid) fail("unauthenticated", "signIn");
   const me = await loadAdmin(uid!);
   if (req.auth?.token.superAdmin !== true || !isSuperRole(me) || !me!.active) fail("permission-denied", "superOnly");
+  // Sarvi is an AI agent, never an admin manager (even if its doc was left as super admin).
+  if (uid === SARVI_UID) fail("permission-denied", "sarviNoSuper");
   return { uid: uid!, me: me! };
 }
 

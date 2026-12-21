@@ -13,7 +13,7 @@
 import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 
-import { approveTask, GITHUB_TOKEN, startDeployBatch, taskAction } from "./ceo.js";
+import { approveTask, startDeployBatch, taskAction } from "./ceo.js";
 import { callable, db, FieldValue, isSuperRole, fail, now, str } from "./shared.js";
 import { CEO_PERSON, ceoSay, ceoTaskOf, log, logMove, statusPatch, ticketFor } from "./tickets.js";
 
@@ -79,7 +79,7 @@ export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps
     throw err;
   }
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * Send back: the ticket goes back to Working (In Process) and Sarvi gets the owner's text as the change request.
@@ -109,7 +109,7 @@ export const ticketSendBack = callable<{ id?: string; text?: string }>(async (re
   await move();
   await ceoSay(ref, "🤖 Sent back — working on these changes. A new preview will be posted here.");
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** What the release needs next in a project — one step at a time, never two runner jobs at once. */
 async function continueMakeLive(pid: string, byName: string, confirmSteps: boolean) {
@@ -174,7 +174,7 @@ async function closeAfterApk(pid: string) {
 }
 
 /** Keeps a Make Live moving (next step), records a failure on the ticket, and closes tickets after an APK build. */
-export const onCeoTaskMakeLive = onDocumentUpdated({ document: "ceoTasks/{id}", secrets: [GITHUB_TOKEN] }, async (event) => {
+export const onCeoTaskMakeLive = onDocumentUpdated({ document: "ceoTasks/{id}" }, async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
   if (!before || !after) return;

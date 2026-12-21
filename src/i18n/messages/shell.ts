@@ -14,6 +14,10 @@ export const shell = defineMessages({
   "home.noAdmin": { en: "No admin access", hi: "एडमिन एक्सेस नहीं", mr: "ॲडमिन ॲक्सेस नाही", gu: "એડમિન ઍક્સેસ નથી" },
   "home.connected": { en: "Connected", hi: "कनेक्टेड", mr: "कनेक्टेड", gu: "કનેક્ટેડ" },
   "home.pendingQueue": { en: "Pending {label}", hi: "लंबित {label}", mr: "प्रलंबित {label}", gu: "બાકી {label}" },
+  "home.card.working": { en: "Open + In Process + UAT - Testing", hi: "Open + In Process + UAT - Testing", mr: "Open + In Process + UAT - Testing", gu: "Open + In Process + UAT - Testing" },
+  "home.card.pending": { en: "Ready for Approval + Approved", hi: "Ready for Approval + Approved", mr: "Ready for Approval + Approved", gu: "Ready for Approval + Approved" },
+  "home.card.live": { en: "Live, not closed yet", hi: "Live, अभी Closed नहीं", mr: "Live, अजून Closed नाही", gu: "Live, હજી Closed નથી" },
+  "home.card.hold": { en: "Dev tickets on Hold", hi: "Hold पर Dev tickets", mr: "Hold वरील Dev tickets", gu: "Hold પરના Dev tickets" },
   "home.openPanel": { en: "Open admin panel", hi: "एडमिन पैनल खोलें", mr: "ॲडमिन पॅनल उघडा", gu: "એડમિન પૅનલ ખોલો" },
   "home.newProject": { en: "New project", hi: "नया प्रोजेक्ट", mr: "नवीन प्रोजेक्ट", gu: "નવો પ્રોજેક્ટ" },
   "home.newProjectHint": {

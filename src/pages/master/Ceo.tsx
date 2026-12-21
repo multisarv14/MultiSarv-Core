@@ -3,7 +3,6 @@ import {
   ArrowUp,
   Brain,
   ChevronDown,
-  ChevronUp,
   Download,
   ExternalLink,
   FileText,
@@ -89,7 +88,7 @@ import { t, tMaybe, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { KIND_META, PICK_TABS, TICKET_PICKS, firstPick, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, firstPick, setTicketStatus, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
@@ -1379,28 +1378,21 @@ function ChatListBody({
           </p>
         </button>
         {movable && q && (
-          <span className="ml-0.5 flex shrink-0 flex-col">
-            <button
-              type="button"
-              disabled={moving === task.id || q.pos <= runningN + 1}
-              onClick={() => move(task, q.pos - 1)}
-              title={t("ceo.queue.up")}
-              aria-label={t("ceo.queue.up")}
-              className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg disabled:opacity-30"
-            >
-              <ChevronUp className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={moving === task.id || q.pos >= q.total}
-              onClick={() => move(task, q.pos + 1)}
-              title={t("ceo.queue.down")}
-              aria-label={t("ceo.queue.down")}
-              className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg disabled:opacity-30"
-            >
-              <ChevronDown className="size-3.5" />
-            </button>
-          </span>
+          // DEV-000206 (9): one position picker instead of two tiny arrows (easy to mis-click) — the owner picks the exact place.
+          <select
+            value={q.pos}
+            disabled={moving === task.id}
+            onChange={(e) => move(task, Number(e.target.value))}
+            title={t("ceo.queue.moveTo")}
+            aria-label={t("ceo.queue.moveTo")}
+            className="ml-0.5 h-7 shrink-0 rounded border border-border bg-bg px-1 text-[11px] font-semibold tabular-nums text-fg"
+          >
+            {Array.from({ length: q.total - runningN }, (_, i) => runningN + 1 + i).map((n) => (
+              <option key={n} value={n}>
+                #{n}
+              </option>
+            ))}
+          </select>
         )}
        </div>
         {ticket && (tab === "readyForApproval" || tab === "approved" || tab === "live") && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
@@ -1747,6 +1739,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const headTicket = useTicket(task.ticketId ?? undefined).data;
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
+  const [holding, setHolding] = useState(false);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
@@ -1792,7 +1785,16 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const stoppable = task.kind === "command" && ["routing", "working"].includes(task.status);
   // A finished / discarded chat whose ticket is still open (not Closed, Live or Discarded) can be answered: the reply starts new work on the ticket.
   const reopenable = !busy && !!headTicket && !["closed", "live"].includes(headTicket.status) && ["rejected", "done"].includes(task.status);
-  const typing = stoppable || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable;
+  // Waiting for the Claude limit: the box stays usable; the server saves the message (or answers "Check limit").
+  const waiting = task.status === "waitingLimit";
+  const typing = stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable;
+  const sendWhileWaiting = () => {
+    if (drafts.drafts.length) {
+      toast.error(t("ceo.waitLimit.noFiles"));
+      return;
+    }
+    void act("changes", { text: changes.trim(), startAfterReset: false });
+  };
   // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
   const queue = () =>
     limit.gate((afterReset) => {
@@ -2010,9 +2012,17 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   {task.limitResetAt ? t("ceo.waitLimit.at", { time: dateTime(task.limitResetAt) }) : t("ceo.waitLimit.unknown")}
                 </p>
               </div>
-              <Button variant="ghost" icon={<X className="size-4" />} loading={acting === "cancel"} onClick={() => act("cancel")}>
-                {t("ceo.waitLimit.cancel")}
-              </Button>
+              <div className="flex shrink-0 gap-2">
+                <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={acting === "retryNow"} disabled={!!acting} title={t("ceo.waitLimit.tryNowHelp")} onClick={() => act("retryNow")}>
+                  {t("ceo.waitLimit.tryNow")}
+                </Button>
+                <Button variant="ghost" icon={<X className="size-4" />} loading={acting === "cancel"} disabled={!!acting} title={t("ceo.waitLimit.stopHelp")} onClick={() => act("cancel")}>
+                  {t("ceo.waitLimit.cancel")}
+                </Button>
+              </div>
+              <p className="w-full text-xs text-muted">
+                {t("ceo.waitLimit.tryNowHelp")} {t("ceo.waitLimit.stopHelp")}
+              </p>
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
@@ -2053,6 +2063,26 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 <Badge tone="green">
                   <Rocket className="mr-1 size-3.5" /> {t("ceo.approvedNote")}
                 </Badge>
+                {/* DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — it leaves the deploy queue, the work is kept. */}
+                {headTicket && !["live", "closed", "hold"].includes(headTicket.status) && (
+                  <Button
+                    variant="ghost"
+                    loading={holding}
+                    onClick={async () => {
+                      setHolding(true);
+                      try {
+                        await setTicketStatus(headTicket.id, "hold");
+                        toast.success(t("ceo.holdKept"));
+                      } catch (err) {
+                        toast.error(errorMessage(err));
+                      } finally {
+                        setHolding(false);
+                      }
+                    }}
+                  >
+                    {t("ceo.hold")}
+                  </Button>
+                )}
                 <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
                   {t("ceo.reject")}
                 </Button>
@@ -2097,18 +2127,20 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       <ChatInput
         value={changes}
         onChange={setChanges}
-        onSend={() => (canChange ? act("changes", { text: changes.trim() }) : queue())}
+        onSend={() => (waiting ? sendWhileWaiting() : canChange ? act("changes", { text: changes.trim() }) : queue())}
         sending={acting === "changes"}
         drafts={drafts}
         autoFocus
         voice={<VoiceControl voice={voice} />}
         disabled={!typing}
-        queueMode={!canChange}
+        queueMode={!canChange && !waiting}
         tools={<PickChips pick={pick} onChange={setPick} usedModel={task.modelUsed} />}
         onStop={stoppable ? () => act("stop") : undefined}
         stopping={acting === "stop" || task.stopRequested}
         placeholder={
-          canChange
+          waiting
+            ? t("ceo.waitLimit.hint")
+            : canChange
             ? t("ceo.changesPlaceholder")
             : stoppable
               ? t("ceo.busyQueueHint")

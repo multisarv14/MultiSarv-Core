@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
@@ -12,6 +11,7 @@ import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/drive_repository.dart';
 import '../../services/session_service.dart';
+import 'drive_viewer.dart';
 
 /// SarvDrive (web `/drive`) — browse folders, search, upload, star, rename, Trash / restore.
 /// Sharing, labels and versions are managed on the web for now; server checks every call anyway.
@@ -167,12 +167,13 @@ class _DriveViewState extends State<DriveView> {
     await _load();
   }
 
-  /// Download (audit hoto) → phone cha share / "Open with" sheet.
+  /// Download → open inside the app (DEV-000197). Share is a separate button in the viewer.
   Future<void> _openFile(DriveItem item) async {
     setState(() => _busy = true);
     try {
       final file = await _repo.download(item);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: item.mime.isEmpty ? null : item.mime)]));
+      if (!mounted) return;
+      await DriveViewer.open(context, item, file);
     } catch (e) {
       _toast(errorText(e));
     } finally {

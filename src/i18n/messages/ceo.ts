@@ -51,8 +51,9 @@ export const ceoMsgs = defineMessages({
   "ceo.queue.waiting": { en: "Waiting in the deploy queue (#{n})", hi: "डिप्लॉय queue में इंतज़ार (#{n})", mr: "डिप्लॉय queue मध्ये वाट पाहतेय (#{n})", gu: "ડિપ્લૉય queue માં રાહ (#{n})" },
   "ceo.queue.of": { en: "Deploy #{n} of {total}", hi: "डिप्लॉय #{n} / {total}", mr: "डिप्लॉय #{n} / {total}", gu: "ડિપ્લૉય #{n} / {total}" },
   "ceo.queue.waitingShort": { en: "Waiting in the deploy queue", hi: "डिप्लॉय queue में इंतज़ार", mr: "डिप्लॉय queue मध्ये वाट पाहतेय", gu: "ડિપ્લૉય queue માં રાહ" },
-  "ceo.queue.up": { en: "Deploy earlier", hi: "पहले डिप्लॉय करें", mr: "आधी डिप्लॉय करा", gu: "વહેલા ડિપ્લૉય કરો" },
-  "ceo.queue.down": { en: "Deploy later", hi: "बाद में डिप्लॉय करें", mr: "नंतर डिप्लॉय करा", gu: "પછી ડિપ્લૉય કરો" },
+  "ceo.queue.moveTo": { en: "Move to deploy position", hi: "डिप्लॉय क्रम में जगह चुनें", mr: "डिप्लॉय क्रमात जागा निवडा", gu: "ડિપ્લૉય ક્રમમાં જગ્યા પસંદ કરો" },
+  "ceo.hold": { en: "Hold", hi: "Hold", mr: "Hold", gu: "Hold" },
+  "ceo.holdKept": { en: "On Hold — taken out of the deploy queue. The work is kept.", hi: "Hold पर — डिप्लॉय कतार से हटाया गया। काम सुरक्षित है।", mr: "Hold वर — डिप्लॉय रांगेतून काढले. काम जपून ठेवले आहे.", gu: "Hold પર — ડિપ્લૉય કતારમાંથી હટાવ્યું. કામ સુરક્ષિત છે." },
   "ceo.queue.busy": { en: "A deploy is running for this project — the next ticket waits for it.", hi: "इस प्रोजेक्ट का डिप्लॉय चल रहा है — अगला टिकट उसका इंतज़ार करेगा।", mr: "या प्रोजेक्टचे डिप्लॉय चालू आहे — पुढचे तिकीट त्याची वाट पाहील.", gu: "આ પ્રોજેક્ટનું ડિપ્લૉય ચાલુ છે — આગલી ટિકિટ તેની રાહ જોશે." },
   "core.err.ceoDeployBusy": {
     en: "A deploy is already running for this project. The next ticket waits until it is finished or on Hold.",
@@ -330,6 +331,13 @@ export const ceoMsgs = defineMessages({
   "ceo.usage.resets": { en: "resets {when}", hi: "रीसेट {when}", mr: "रीसेट {when}", gu: "રીસેટ {when}" },
   "ceo.usage.resetUnknown": { en: "reset time not reported", hi: "रीसेट समय रिपोर्ट नहीं", mr: "रीसेट वेळ कळवली नाही", gu: "રીસેટ સમય જણાવ્યો નથી" },
 
+  "master.nav.integrations": { en: "Integrations", hi: "इंटीग्रेशन", mr: "इंटिग्रेशन", gu: "ઇન્ટિગ્રેશન" },
+  "core.err.githubTokenFormat": {
+    en: "That doesn't look like a GitHub token. Paste it exactly as GitHub shows it (github_pat_… or ghp_…), with no spaces.",
+    hi: "यह GitHub token नहीं लगता। GitHub जैसा दिखाता है वैसा ही (github_pat_… या ghp_…) बिना स्पेस के पेस्ट करें।",
+    mr: "हा GitHub token वाटत नाही. GitHub दाखवतो तसाच (github_pat_… किंवा ghp_…) स्पेस न देता पेस्ट करा.",
+    gu: "આ GitHub token લાગતું નથી. GitHub બતાવે તેમ જ (github_pat_… અથવા ghp_…) સ્પેસ વગર પેસ્ટ કરો.",
+  },
   "core.err.ceoKeyFormat": {
     en: "That doesn't look like a Claude API key or subscription token (both start with sk-ant-).",
     hi: "यह Claude API key या subscription token नहीं लगता (दोनों sk-ant- से शुरू होते हैं)।",
@@ -395,6 +403,25 @@ export const ceoMsgs = defineMessages({
     mr: "Sarvi अजून यावर काम करतेय — पूर्ण होऊ द्या.",
     gu: "Sarvi હજી આના પર કામ કરે છે — પૂરું થવા દો.",
   },
+  // DEV-000206 (7): the real reason an Approve is refused.
+  "core.err.ceoApproveFailed": {
+    en: "Sarvi's task failed, so there is no finished work to approve. Comment on the ticket so Sarvi retries.",
+    hi: "Sarvi का टास्क फेल हुआ, इसलिए अप्रूव करने लायक पूरा काम नहीं है। Sarvi के दोबारा कोशिश करने के लिए टिकट पर कमेंट करें।",
+    mr: "Sarvi चा टास्क फेल झाला, म्हणून अप्रूव्ह करायला पूर्ण काम नाही. Sarvi ने पुन्हा प्रयत्न करावा म्हणून तिकिटावर कमेंट करा.",
+    gu: "Sarvi નું ટાસ્ક ફેલ થયું, તેથી અપ્રૂવ કરવા લાયક પૂરું કામ નથી. Sarvi ફરી પ્રયત્ન કરે તે માટે ટિકિટ પર કમેન્ટ કરો.",
+  },
+  "core.err.ceoApproveEnded": {
+    en: "Sarvi's task for this ticket has already been deployed or discarded, so there is nothing to approve.",
+    hi: "इस टिकट का Sarvi टास्क पहले ही डिप्लॉय या discard हो चुका है, अप्रूव करने को कुछ नहीं।",
+    mr: "या तिकिटाचा Sarvi टास्क आधीच डिप्लॉय किंवा discard झाला आहे, अप्रूव्ह करायला काही नाही.",
+    gu: "આ ટિકિટનું Sarvi ટાસ્ક પહેલેથી ડિપ્લૉય અથવા discard થઈ ગયું છે, અપ્રૂવ કરવા કંઈ નથી.",
+  },
+  "core.err.ceoApproveNotReady": {
+    en: "Sarvi has not finished a preview for this ticket yet, so it cannot be approved. Wait for Ready for Approval.",
+    hi: "Sarvi ने इस टिकट का प्रीव्यू अभी पूरा नहीं किया, इसलिए अप्रूव नहीं हो सकता। Ready for Approval का इंतज़ार करें।",
+    mr: "Sarvi ने या तिकिटाचा प्रीव्ह्यू अजून पूर्ण केला नाही, म्हणून अप्रूव्ह होत नाही. Ready for Approval ची वाट पहा.",
+    gu: "Sarvi એ આ ટિકિટનું પ્રીવ્યૂ હજી પૂરું કર્યું નથી, તેથી અપ્રૂવ થઈ શકતું નથી. Ready for Approval ની રાહ જુઓ.",
+  },
   // ── Chat layout ──
   "ceo.selectProject": { en: "Select project", hi: "प्रोजेक्ट चुनें", mr: "प्रोजेक्ट निवडा", gu: "પ્રોજેક્ટ પસંદ કરો" },
   "ceo.attach": { en: "Attach files", hi: "फ़ाइलें जोड़ें", mr: "फाइल्स जोडा", gu: "ફાઇલો જોડો" },
@@ -433,8 +460,12 @@ export const ceoMsgs = defineMessages({
     gu: "The Claude limit resets at {time}. Sarvi then continues from where it stopped. Nothing is deployed automatically.",
   },
   "ceo.waitLimit.unknown": { en: "Claude did not report the reset time.", hi: "Claude did not report the reset time.", mr: "Claude did not report the reset time.", gu: "Claude did not report the reset time." },
-  "ceo.waitLimit.cancel": { en: "Cancel wait", hi: "Cancel wait", mr: "Cancel wait", gu: "Cancel wait" },
-  "ceo.waitLimit.hint": { en: "Waiting for the Claude limit to reset — cancel the wait to send a change.", hi: "Waiting for the Claude limit to reset — cancel the wait to send a change.", mr: "Waiting for the Claude limit to reset — cancel the wait to send a change.", gu: "Waiting for the Claude limit to reset — cancel the wait to send a change." },
+  "ceo.waitLimit.cancel": { en: "Stop waiting", hi: "Stop waiting", mr: "Stop waiting", gu: "Stop waiting" },
+  "ceo.waitLimit.tryNow": { en: "Try now", hi: "Try now", mr: "Try now", gu: "Try now" },
+  "ceo.waitLimit.tryNowHelp": { en: "Try now: Sarvi checks the limit at once and continues if it is free.", hi: "Try now: Sarvi checks the limit at once and continues if it is free.", mr: "Try now: Sarvi checks the limit at once and continues if it is free.", gu: "Try now: Sarvi checks the limit at once and continues if it is free." },
+  "ceo.waitLimit.stopHelp": { en: "Stop waiting: Sarvi will not restart by itself. Your work so far stays on the branch; send a message to continue.", hi: "Stop waiting: Sarvi will not restart by itself. Your work so far stays on the branch; send a message to continue.", mr: "Stop waiting: Sarvi will not restart by itself. Your work so far stays on the branch; send a message to continue.", gu: "Stop waiting: Sarvi will not restart by itself. Your work so far stays on the branch; send a message to continue." },
+  "ceo.waitLimit.hint": { en: "Type a message — it is saved and handled when Sarvi resumes. Type \"Check limit\" for the status.", hi: "Type a message — it is saved and handled when Sarvi resumes. Type \"Check limit\" for the status.", mr: "Type a message — it is saved and handled when Sarvi resumes. Type \"Check limit\" for the status.", gu: "Type a message — it is saved and handled when Sarvi resumes. Type \"Check limit\" for the status." },
+  "ceo.waitLimit.noFiles": { en: "Files can be added after Sarvi resumes. Send the text only, or press Try now first.", hi: "Files can be added after Sarvi resumes. Send the text only, or press Try now first.", mr: "Files can be added after Sarvi resumes. Send the text only, or press Try now first.", gu: "Files can be added after Sarvi resumes. Send the text only, or press Try now first." },
   "ceo.f.noMatch": { en: "No chats match these filters", hi: "No chats match these filters", mr: "No chats match these filters", gu: "No chats match these filters" },
   "ceo.f.none": { en: "No {tab} chats", hi: "No {tab} chats", mr: "No {tab} chats", gu: "No {tab} chats" },
   "ceo.f.noneFor": { en: "No {tab} chats for {name}", hi: "No {tab} chats for {name}", mr: "No {tab} chats for {name}", gu: "No {tab} chats for {name}" },

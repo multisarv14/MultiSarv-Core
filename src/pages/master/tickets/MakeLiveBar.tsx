@@ -2,7 +2,7 @@ import { Check, Rocket, RotateCcw, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { APK_CHOICES, buildTicketApk, isSarviTicket, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
+import { APK_CHOICES, buildTicketApk, isSarviTicket, nextDeployNumber, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -76,10 +76,13 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
   if (!isPendingTicket(tk)) return null;
   const running = tk.makeLiveRunning && tk.status === "approved";
   const approved = tk.status === "approved";
+  // Queue order: only the lowest deploy number may go live now (no number known = no gate).
+  const low = nextDeployNumber();
+  const turn = !tk.deployQueue || low === null || tk.deployQueue.pos <= low;
 
   return (
     <div className={cn("space-y-1", className)} onClick={(e) => e.stopPropagation()}>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex items-center gap-1.5">
         {tk.status === "readyForApproval" && (
           <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => (isSarviTicket(tk) && !tk.uat ? setNoPreview(true) : run(() => setTicketStatus(tk.id, "approved")))}>
             <Check className="size-3.5" />
@@ -88,9 +91,9 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
         )}
         <button
           type="button"
-          disabled={busy || running || !approved}
-          title={approved ? undefined : t("tickets.approve.first")}
-          className={cn(small, approved ? "border-[#16A34A] bg-[#16A34A] text-white hover:opacity-90" : "border-border bg-surface-2 text-muted")}
+          disabled={busy || running || !approved || !turn}
+          title={!approved ? t("tickets.approve.first") : !turn ? `Deploy #${low} goes first` : undefined}
+          className={cn(small, approved && turn ?"border-[#16A34A] bg-[#16A34A] text-white hover:opacity-90" : "border-border bg-surface-2 text-muted")}
           onClick={() => setConfirm(true)}
         >
           <Rocket className="size-3.5" />

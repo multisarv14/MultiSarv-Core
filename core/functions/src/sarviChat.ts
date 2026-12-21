@@ -13,7 +13,6 @@ import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { sarviReply, chatIdOf } from "./chat.js";
-import { GITHUB_TOKEN } from "./ceo.js";
 import { readClaudeKey } from "./ceoKey.js";
 import { listProjects, MULTISARV_ID } from "./projects.js";
 import { addTicketComment, assignTicket, CEO_UID, devVisible, listDevTickets, raiseTicket, setTicketStatus, updateTicket } from "./tickets.js";
@@ -460,7 +459,7 @@ async function historyOf(chatId: string, current: FirebaseFirestore.QueryDocumen
 }
 
 export const onSarviChatMessage = onDocumentCreated(
-  { document: "chats/{chatId}/messages/{id}", region: "asia-south1", timeoutSeconds: 300, memory: "512MiB", secrets: [GITHUB_TOKEN] },
+  { document: "chats/{chatId}/messages/{id}", region: "asia-south1", timeoutSeconds: 300, memory: "512MiB" },
   async (event) => {
     const { chatId, id } = event.params;
     const snap = event.data;

@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://core.multisarv.com", "https://noai-17bdc.web.app", "https://noai-17bdc.firebaseapp.com", "http://localhost:5173"],
+    "method": ["GET", "HEAD"],
+    "responseHeader": ["Content-Type", "Content-Disposition", "Content-Length", "Content-Range", "Authorization", "x-goog-resumable"],
+    "maxAgeSeconds": 3600
+  }
+]

@@ -126,7 +126,7 @@ class _CeoViewState extends State<CeoView> {
         top: false,
         child: task == null
             ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
-            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage),
+            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
       ),
     );
   }
@@ -1088,7 +1088,10 @@ class _NewChatState extends State<_NewChat> {
 }
 
 class _TaskChat extends StatefulWidget {
-  const _TaskChat({super.key, required this.repo, required this.task, required this.ticket, required this.projects, required this.usage});
+  const _TaskChat({super.key, required this.repo, required this.task, required this.ticket, required this.projects, required this.usage, this.queueTotal});
+
+  /// Number of tickets in this task's deploy queue (null = not queued).
+  final int? queueTotal;
   final CeoUsage? usage;
   final CeoRepository repo;
   final CeoTask task;
@@ -1153,6 +1156,15 @@ class _TaskChatState extends State<_TaskChat> {
     _drafts = _queuedDrafts;
     _queuedDrafts = const [];
     _act('changes', text: q, afterReset: _queuedAfter);
+  }
+
+  /// Waiting for the Claude limit: the server saves the message (or answers "Check limit"); the box is never locked.
+  void _sendWhileWaiting() {
+    if (_drafts.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Files can be added after Sarvi resumes. Send the text only, or press Try now first.')));
+      return;
+    }
+    _act('changes', text: _text.text.trim(), afterReset: false);
   }
 
   Future<void> _queueMessage() async {
@@ -1226,6 +1238,18 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
+  Future<void> _holdTicket() async {
+    setState(() => _acting = 'hold');
+    try {
+      await locator<TicketRepository>().setStatus(widget.task.ticketId!, TicketStatus.hold, holdReason: HoldReason.waitingYou);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('On Hold — taken out of the deploy queue. The work is kept.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _acting = null);
+    }
+  }
+
   /// Review: put one file back to the live version (the runner only acts on files the task really changed).
   Future<void> _discardFile(String path) async {
     final ok = await showDialog<bool>(
@@ -1290,6 +1314,7 @@ class _TaskChatState extends State<_TaskChat> {
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
+    final waiting = task.status == 'waitingLimit';
     final project = _project;
     final events = _events;
     final actions = <Widget>[
@@ -1325,18 +1350,21 @@ class _TaskChatState extends State<_TaskChat> {
           label: Text(task.queuePos == null ? 'Approved — waiting for Deploy approved' : 'Approved — Deploy #${task.queuePos}${(task.queueReason ?? '').isEmpty ? '' : ' · ${task.queueReason}'}'),
         ),
       // The owner can change the order: one step earlier / later in the project's deploy queue.
-      if (!task.busy && task.status == 'approved' && task.queuePos != null) ...[
-        OutlinedButton.icon(
-          onPressed: _acting != null || task.queuePos! <= 1 ? null : () => _moveInQueue(task.queuePos! - 1),
-          icon: const Icon(Icons.arrow_upward, size: 16),
-          label: const Text('Deploy earlier'),
+      // DEV-000206 (9): one position picker (the owner chooses the exact place) instead of two easy-to-mis-tap buttons.
+      if (!task.busy && task.status == 'approved' && task.queuePos != null && (widget.queueTotal ?? 0) > 1)
+        DropdownButton<int>(
+          value: task.queuePos,
+          hint: const Text('Deploy position'),
+          items: [for (var n = 1; n <= widget.queueTotal!; n++) DropdownMenuItem(value: n, child: Text('Deploy #$n'))],
+          onChanged: _acting != null ? null : (n) => n == null || n == task.queuePos ? null : _moveInQueue(n),
         ),
+      // DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — out of the deploy queue, work kept.
+      if (!task.busy && task.status == 'approved' && task.ticketId != null)
         OutlinedButton.icon(
-          onPressed: _acting != null ? null : () => _moveInQueue(task.queuePos! + 1),
-          icon: const Icon(Icons.arrow_downward, size: 16),
-          label: const Text('Deploy later'),
+          onPressed: _acting != null ? null : _holdTicket,
+          icon: const Icon(Icons.pause_circle_outline, size: 16),
+          label: const Text('Hold'),
         ),
-      ],
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
       if (!task.busy && task.status == 'failed' && _deployHold)
@@ -1409,27 +1437,38 @@ class _TaskChatState extends State<_TaskChat> {
               borderRadius: BorderRadius.circular(Rad.lg),
               border: Border.all(color: Colors.orange.withValues(alpha: .4)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
-                      const SizedBox(height: 2),
-                      Text(
-                        task.limitResetAt != null
-                            ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
-                            : 'Claude did not report the reset time.',
-                        style: Ty.caption.copyWith(color: Wa.muted(context)),
-                      ),
-                    ],
-                  ),
+                Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
+                const SizedBox(height: 2),
+                Text(
+                  task.limitResetAt != null
+                      ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
+                      : 'Claude did not report the reset time.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
-                TextButton.icon(
-                  onPressed: _acting != null ? null : () => _act('cancel'),
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Cancel wait'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _acting != null ? null : () => _act('retryNow'),
+                      icon: _acting == 'retryNow' ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 16),
+                      label: const Text('Try now'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _acting != null ? null : () => _act('cancel'),
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('Stop waiting'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Try now: Sarvi checks the limit at once and continues if it is free. Stop waiting: Sarvi will not restart by itself; your work so far stays on the branch, send a message to continue.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
               ],
             ),
@@ -1475,21 +1514,21 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: (_canChange || task.busy) && _queued == null,
-          queueMode: !_canChange,
+          enabled: (_canChange || task.busy || waiting) && _queued == null,
+          queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
-          onSend: _canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage,
-          hint: _canChange
+          onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
+          hint: waiting
+              ? 'Type a message — it is saved and handled when Sarvi resumes. Type "Check limit" for the status.'
+              : _canChange
               ? 'What else should change?'
               : task.busy
               ? 'Sarvi is working… type your next message'
               : task.status == 'needsProject'
               ? 'Choose a project above'
-              : task.status == 'waitingLimit'
-              ? 'Waiting for the Claude limit to reset — cancel the wait to send a change'
               : 'This chat is finished — start a new chat',
         ),
       ],
