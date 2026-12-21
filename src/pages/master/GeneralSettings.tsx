@@ -1,9 +1,10 @@
 import { Moon, Sun } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { ALERT_EVENTS, useSetTicketAlert, useTicketAlerts } from "@/api/ticketAlerts";
 import { PageHeader } from "@/components/ui/data";
-import { Button, Card } from "@/components/ui/primitives";
+import { Card } from "@/components/ui/primitives";
 import { useAdmin } from "@/context/session";
 import { useTheme } from "@/context/theme";
 import { LANGUAGES, t, useLang } from "@/i18n";
@@ -47,7 +48,7 @@ function TicketAlerts() {
 /** Settings → General: the two personal display choices (language, theme). Same switches as the profile menu. */
 export function GeneralSettings() {
   const [lang, setLang] = useLang();
-  const { theme, toggle } = useTheme();
+  const { theme, setTheme } = useTheme();
   const me = useAdmin();
   return (
     <>
@@ -74,9 +75,40 @@ export function GeneralSettings() {
         </div>
         <div>
           <p className="mb-2 text-sm font-semibold">{t("shell.theme")}</p>
-          <Button variant="secondary" icon={theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />} onClick={toggle}>
-            {theme === "dark" ? "Light" : "Dark"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {(["light", "dark"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={theme === v}
+                onClick={() => setTheme(v)}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition",
+                  theme === v ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:bg-surface-2 hover:text-text",
+                )}
+              >
+                {v === "dark" ? <Moon className="size-4" /> : <Sun className="size-4" />}
+                {t(v === "dark" ? "settings.theme.dark" : "settings.theme.light")}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted">{t("settings.theme.hint")}</p>
+        </div>
+      </Card>
+      <Card className="mt-4 max-w-xl space-y-2 p-5">
+        <p className="text-sm font-semibold">{t("settings.related")}</p>
+        <p className="text-xs text-muted">{t("settings.related.hint")}</p>
+        <div className="flex flex-wrap gap-2 pt-1">
+          {[
+            { to: "/registry/projects", label: t("reg.nav.projects") },
+            { to: "/registry/integrations", label: t("reg.nav.integrations") },
+            { to: "/settings/company", label: t("master.nav.companyGroup") },
+            { to: "/settings/marketing", label: t("master.nav.marketing") },
+          ].map((l) => (
+            <Link key={l.to} to={l.to} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-accent hover:bg-surface-2">
+              {l.label}
+            </Link>
+          ))}
         </div>
       </Card>
       {me.role === "master" && (
