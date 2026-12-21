@@ -485,9 +485,41 @@ interface CoreProject {
   firebaseProjectId: string | null;
 }
 
+/**
+ * DEV-000196: Core's own projects that may not have a `projects/{id}` doc (Core itself, Maha Passport,
+ * TheAutoMesh). Always part of the registry so their resources auto-map instead of waiting in Pending.
+ */
+const BUILT_IN_REGISTRY: CoreProject[] = [
+  { id: "multisarv", name: "MultiSarv Core", firebaseProjectId: "multisarv-core" },
+  { id: "mahapassport", name: "Maha Passport", firebaseProjectId: "mahapassport" },
+  { id: "theautomesh", name: "TheAutoMesh", firebaseProjectId: "automesh" },
+];
+
+/** Other names a project is known by (typos, old names). Compared with `norm`. */
+export const ALIASES: Record<string, string[]> = {
+  "pause-ask": ["pasuse-ask", "pauseask", "waitask"],
+  societysarv: ["society-sarv"],
+  multisarv: ["multisarv-core"],
+  mahapassport: ["maha-passport", "MahaProject-Passport"],
+  theautomesh: ["the-auto-mesh", "automesh"],
+};
+
+/**
+ * Resources that belong to a Core project other than the one their Firebase project maps to
+ * (Core's live site sits inside NOAI's Firebase project). Exact name / domain match only,
+ * so NOAI's own resources are not touched.
+ */
+export const OWNER_OVERRIDES: Record<string, string> = {
+  "core.multisarv.com": "multisarv",
+  "multisarv-admin": "multisarv",
+  "multisarv admin": "multisarv",
+};
+
 async function coreProjects(): Promise<CoreProject[]> {
   const snap = await db.collection("projects").get();
-  return snap.docs.map((d) => ({ id: d.id, name: String(d.get("name") ?? d.id), firebaseProjectId: (d.get("firebase.projectId") as string | undefined) ?? null }));
+  const out: CoreProject[] = snap.docs.map((d) => ({ id: d.id, name: String(d.get("name") ?? d.id), firebaseProjectId: (d.get("firebase.projectId") as string | undefined) ?? null }));
+  for (const b of BUILT_IN_REGISTRY) if (!out.some((p) => p.id === b.id)) out.push({ ...b });
+  return out;
 }
 
 /**
@@ -511,6 +543,15 @@ export function decide(
     const pid = String(r.metadata.projectId ?? "");
     const hit = projects.find((p) => p.firebaseProjectId === pid) ?? (byKey.get(norm(pid)) ? projects.find((p) => p.id === byKey.get(norm(pid))) : undefined);
     if (hit) return { status: "mapped", projectId: hit.id, reason: `Firebase project ${pid} is connected to ${hit.name}` };
+  }
+  const host = String(r.metadata.defaultUrl ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const override = OWNER_OVERRIDES[r.name.toLowerCase()] ?? OWNER_OVERRIDES[host];
+  if (override && projects.some((p) => p.id === override)) return { status: "mapped", projectId: override, reason: `${r.name} belongs to ${override}, although it sits in another Firebase project` };
+  const n0 = norm(r.name);
+  const gcpId = r.type === "gcpProject" ? norm(String(r.metadata.projectId ?? "")) : "";
+  for (const [pid, names] of Object.entries(ALIASES)) {
+    if (!projects.some((p) => p.id === pid)) continue;
+    if (names.some((a) => norm(a) === n0 || (gcpId && norm(a) === gcpId))) return { status: "mapped", projectId: pid, reason: `Name is a known alias of ${pid}` };
   }
   if (r.parent && gcpOwner.has(r.parent)) return { status: "mapped", projectId: gcpOwner.get(r.parent)!, reason: `Belongs to Firebase project ${r.parent}` };
   if (r.type === "repo") {
@@ -670,7 +711,8 @@ function summarize(p: CoreProject, resources: Res[]) {
     id: p.id,
     name: p.name,
     firebaseProjectId: p.firebaseProjectId,
-    platforms: { web: apps.some((a) => a.metadata.platform === "web"), android: apps.some((a) => a.metadata.platform === "android"), ios: apps.some((a) => a.metadata.platform === "ios") },
+    // Hosting sites count as Web too (DEV-000196).
+    platforms: { web: apps.some((a) => a.metadata.platform === "web") || of("hostingSite").length > 0, android: apps.some((a) => a.metadata.platform === "android"), ios: apps.some((a) => a.metadata.platform === "ios") },
     appsStatus: worst(apps),
     play: play.length ? { status: worst(play), live: play.some((x) => x.metadata.live), version: (play.find((x) => x.metadata.live)?.metadata.liveVersion as string | null) ?? null } : null,
     appStore: ios.length ? { status: worst(ios), stage: (ios[0].metadata.stage as string) ?? null } : null,
