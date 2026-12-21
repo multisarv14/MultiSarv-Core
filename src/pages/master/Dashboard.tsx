@@ -104,6 +104,7 @@ function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index
                 className="flex min-w-16 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs transition hover:border-accent/40"
               >
                 {open ? <q.icon className="size-3.5 text-muted" /> : <Lock className="size-3.5 text-muted/60" />}
+                <span className="text-muted">{q.label}</span>
                 {open && isLoading ? <Skeleton className="h-4 w-5" /> : <span className="font-semibold tabular">{open ? (q.value ?? 0) : "—"}</span>}
               </Link>
             );
@@ -175,6 +176,9 @@ function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean })
           className="animate-rise rounded-xl border border-border bg-surface/60 px-4 py-3 text-left transition hover:border-accent/40 hover:bg-surface-2/60"
         >
           <span className="block text-xs font-medium text-muted">{pickLabel(c.status)}</span>
+          <span className="block truncate text-[11px] text-muted/80" title={t(`home.card.${c.status}` as MsgKey)}>
+            {t(`home.card.${c.status}` as MsgKey)}
+          </span>
           {loading ? <Skeleton className="mt-1 h-8 w-12" /> : <span className={`mt-0.5 block text-3xl font-semibold tabular ${c.tone}`}>{counts[c.status]}</span>}
         </button>
       ))}
