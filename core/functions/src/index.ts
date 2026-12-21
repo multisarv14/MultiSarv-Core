@@ -49,6 +49,7 @@ export * from "./ceo.js";
 export * from "./deployQueue.js";
 export * from "./ticketRelease.js";
 export * from "./ceoKey.js";
+export * from "./githubToken.js";
 export * from "./corporate.js";
 export * from "./drive.js";
 

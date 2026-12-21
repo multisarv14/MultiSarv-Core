@@ -58,9 +58,20 @@ jobs:
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
+      # DEV-000223: the token saved in Settings > Integrations (Secret Manager, latest version) wins over the repo
+      # secret, so a rotation needs no change here. The repo secret is only the fallback if Secret Manager can't be read.
+      - name: GitHub token (latest from Secret Manager)
+        env:
+          FALLBACK_TOKEN: ${{ secrets.CEO_GITHUB_TOKEN }}
+        run: |
+          TOKEN="$(gcloud secrets versions access latest --secret=CEO_GITHUB_TOKEN --project=multisarv-core 2>/dev/null || true)"
+          if [ -z "$TOKEN" ]; then echo "::warning::Could not read CEO_GITHUB_TOKEN from Secret Manager — using the repo secret"; TOKEN="$FALLBACK_TOKEN"; fi
+          echo "::add-mask::$TOKEN"
+          echo "CEO_GH_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
       - name: GitHub access (project repos)
         env:
-          GH_TOKEN: ${{ secrets.CEO_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ env.CEO_GH_TOKEN }}
         run: |
           git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
           git config --global user.name "Sarvi"
@@ -72,7 +83,7 @@ jobs:
       - name: Runner
         working-directory: ceo-runner
         env:
-          CEO_GITHUB_TOKEN: ${{ secrets.CEO_GITHUB_TOKEN }}
+          CEO_GITHUB_TOKEN: ${{ env.CEO_GH_TOKEN }}
         run: |
           npm ci --no-audit --no-fund
           npm start
