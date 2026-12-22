@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { mapResource, PROVIDER_LABEL, TYPE_LABEL, useRegRefresh, useRegResources, type Resource, type ResourceType } from "@/api/registry";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { isSuper, useAdmin } from "@/context/session";
@@ -128,23 +129,33 @@ export function RegistryPending() {
       />
       {tab === "pending" ? (
         <>
-          <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+          <div className="mb-3 flex items-center gap-2">
             <Input icon={<Search className="size-4" />} placeholder="Search name or ID" value={q} onChange={(e) => setQ(e.target.value)} className="sm:max-w-72" />
-            <Select value={type} onChange={(e) => set("type", e.target.value)} className="sm:w-48">
-              <option value="">All types</option>
-              {(Object.keys(TYPE_LABEL) as ResourceType[]).map((t) => (
-                <option key={t} value={t}>
-                  {TYPE_LABEL[t]}
-                </option>
-              ))}
-            </Select>
-            <Select value={status} onChange={(e) => set("status", e.target.value === "open" ? "" : e.target.value)} className="sm:w-48">
-              <option value="open">Pending + suggested</option>
-              <option value="suggested">Suggested</option>
-              <option value="mapped">Mapped</option>
-              <option value="ignored">Ignored</option>
-              <option value="all">All</option>
-            </Select>
+            <FilterMenu
+              active={(type ? 1 : 0) + (status !== "open" ? 1 : 0)}
+              onReset={() => {
+                const n = new URLSearchParams(params);
+                n.delete("type");
+                n.delete("status");
+                setParams(n, { replace: true });
+              }}
+            >
+              <Select value={type} onChange={(e) => set("type", e.target.value)} aria-label="Type">
+                <option value="">All types</option>
+                {(Object.keys(TYPE_LABEL) as ResourceType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {TYPE_LABEL[t]}
+                  </option>
+                ))}
+              </Select>
+              <Select value={status} onChange={(e) => set("status", e.target.value === "open" ? "" : e.target.value)} aria-label="Status">
+                <option value="open">Pending + suggested</option>
+                <option value="suggested">Suggested</option>
+                <option value="mapped">Mapped</option>
+                <option value="ignored">Ignored</option>
+                <option value="all">All</option>
+              </Select>
+            </FilterMenu>
           </div>
           <DataTable columns={cols} rows={rows} rowKey={(r) => r.id} loading={isLoading} empty={<EmptyState title="Nothing pending" description="Every resource found is mapped or ignored." />} />
         </>

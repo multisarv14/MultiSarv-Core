@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { getGarage, listGarages, loginLabel, sendReset, setContactEmail, setGarageActive, type Garage, type GgUser } from "@/api/garage";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
 import { Button, Card, EmptyState, Input, KV, Label, Segmented, Select, Spinner } from "@/components/ui/primitives";
 import { allows, useProject } from "@/context/project";
@@ -116,14 +117,16 @@ export function Garages() {
           }))}
         />
         {cities.length > 1 && (
-          <Select className="w-auto" value={city} aria-label={t("gg.col.city")} onChange={(e) => setCity(e.target.value)}>
-            <option value="">{t("gg.filter.allCities")}</option>
-            {cities.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </Select>
+          <FilterMenu active={city ? 1 : 0} onReset={() => setCity("")}>
+            <Select className="w-full" value={city} aria-label={t("gg.col.city")} onChange={(e) => setCity(e.target.value)}>
+              <option value="">{t("gg.filter.allCities")}</option>
+              {cities.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
+          </FilterMenu>
         )}
       </div>
       {list.error ? (

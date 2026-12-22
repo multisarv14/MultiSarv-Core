@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { TASK_STATUSES, type Task, type TaskStatus } from "@/api/types";
 import { DataTable, ErrorState, LoadMore, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, EmptyState, Select } from "@/components/ui/primitives";
 import { TaskBadge, taskLabel } from "@/components/ui/status";
 import { useTasks } from "@/hooks/queries";
@@ -107,18 +108,20 @@ export function Tasks() {
         description={t("tasks.desc")}
         actions={
           <>
-            <Select className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="">{t("tasks.filter.all")}</option>
-              <option value="live">{t("tasks.filter.live")}</option>
-              {TASK_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {taskLabel(s)}
-                </option>
-              ))}
-            </Select>
             <Button icon={<Download className="size-4" />} onClick={exportCsv} disabled={rows.length === 0}>
               {t("tasks.export")}
             </Button>
+            <FilterMenu className="ml-0" active={status ? 1 : 0} onReset={() => setStatus("")}>
+              <Select className="w-full" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="">{t("tasks.filter.all")}</option>
+                <option value="live">{t("tasks.filter.live")}</option>
+                {TASK_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {taskLabel(s)}
+                  </option>
+                ))}
+              </Select>
+            </FilterMenu>
           </>
         }
       />

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
@@ -230,7 +231,15 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
         height: MediaQuery.of(ctx).size.height * 0.6,
         child: Column(
           children: [
-            const SheetHeader('Project'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.xl, 0, Sp.md, Sp.sm),
+              child: Row(
+                children: [
+                  Expanded(child: Text(_project.isEmpty ? 'Filter' : 'Filter · 1', style: Ty.screenTitle.copyWith(color: Wa.text(ctx)))),
+                  TextButton(onPressed: _project.isEmpty ? null : () => Navigator.pop(ctx, ''), child: const Text('Clear')),
+                ],
+              ),
+            ),
             Expanded(
               child: ListView(
                 children: [
@@ -271,15 +280,8 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
                 selected: _tab,
                 counts: {for (final p in TicketPick.values) p: _count(p)},
                 onChanged: (p) => setState(() => _chosen = p),
-                leading: [
-                  FilterPill(
-                    label: _project.isEmpty ? 'Project' : (_projects[_project] ?? _project),
-                    selected: _project.isNotEmpty,
-                    onTap: _pickProject,
-                    icon: Icons.folder_copy_outlined,
-                    compact: true,
-                  ),
-                ],
+                // ONE Filter button at the far right (opens the panel with the project list, count and Clear).
+                leading: [FilterButton(count: _project.isEmpty ? 0 : 1, onTap: _pickProject)],
               ),
             ),
             if (_error != null && _tickets == null)

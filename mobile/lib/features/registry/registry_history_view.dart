@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../../core/backend.dart';
@@ -101,43 +102,41 @@ class _RegistryHistoryViewState extends State<RegistryHistoryView> {
           children: [
             Text('Commits, CI runs, deployments, store releases, mapping and integration changes — newest first. Times are in IST.', style: Ty.caption.copyWith(color: Wa.muted(context))),
             const SizedBox(height: Sp.md),
-            RegFilter(label: 'Project', value: _f['projectId'] ?? '', options: {'': 'All projects', for (final e in names.entries) e.key: e.value}, onChanged: (v) => _set('projectId', v)),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(child: RegFilter(label: 'Type', value: _f['type'] ?? '', options: {'': 'All types', for (final t in _types) t: t}, onChanged: (v) => _set('type', v))),
-                const SizedBox(width: 8),
-                Expanded(child: RegFilter(label: 'Source', value: _f['source'] ?? '', options: const {'': 'Any source', 'provider': 'Provider', 'system': 'System'}, onChanged: (v) => _set('source', v))),
-              ],
-            ),
-            const SizedBox(height: 8),
-            RegFilter(label: 'Provider', value: _f['provider'] ?? '', options: {'': 'All providers', for (final p in ['gcp', 'github', 'play', 'asc']) p: regProviderLabel[p]!}, onChanged: (v) => _set('provider', v)),
-            const SizedBox(height: 8),
-            TextField(
-              decoration: const InputDecoration(labelText: 'Actor'),
-              onChanged: (v) {
-                _debounce?.cancel();
-                _debounce = Timer(const Duration(milliseconds: 500), () => _set('actor', v.trim()));
-              },
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(child: OutlinedButton.icon(onPressed: () => _pickDate('from'), icon: const Icon(Icons.event_rounded, size: 18), label: Text(_f['from'] == null ? 'From date' : 'From ${_f['from']}'))),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton.icon(onPressed: () => _pickDate('to'), icon: const Icon(Icons.event_rounded, size: 18), label: Text(_f['to'] == null ? 'To date' : 'To ${_f['to']}'))),
-                if (_f.containsKey('from') || _f.containsKey('to'))
-                  IconButton(
-                    tooltip: 'Clear dates',
-                    onPressed: () {
-                      _f
-                        ..remove('from')
-                        ..remove('to');
-                      _load(reset: true);
+            // ONE Filter button at the far right; the panel holds project, type, source, provider, actor and dates.
+            FilterButton(
+              count: _f.length,
+              onTap: () => showFilterPanel(
+                context,
+                count: () => _f.length,
+                onClear: () {
+                  _f.clear();
+                  _load(reset: true);
+                },
+                children: (ctx, rebuild) => [
+                  RegFilter(label: 'Project', value: _f['projectId'] ?? '', options: {'': 'All projects', for (final e in names.entries) e.key: e.value}, onChanged: (v) { _set('projectId', v); rebuild(); }),
+                  RegFilter(label: 'Type', value: _f['type'] ?? '', options: {'': 'All types', for (final t in _types) t: t}, onChanged: (v) { _set('type', v); rebuild(); }),
+                  RegFilter(label: 'Source', value: _f['source'] ?? '', options: const {'': 'Any source', 'provider': 'Provider', 'system': 'System'}, onChanged: (v) { _set('source', v); rebuild(); }),
+                  RegFilter(label: 'Provider', value: _f['provider'] ?? '', options: {'': 'All providers', for (final p in ['gcp', 'github', 'play', 'asc']) p: regProviderLabel[p]!}, onChanged: (v) { _set('provider', v); rebuild(); }),
+                  TextFormField(
+                    initialValue: _f['actor'] ?? '',
+                    decoration: const InputDecoration(labelText: 'Actor'),
+                    onChanged: (v) {
+                      _debounce?.cancel();
+                      _debounce = Timer(const Duration(milliseconds: 500), () {
+                        _set('actor', v.trim());
+                        rebuild();
+                      });
                     },
-                    icon: const Icon(Icons.close_rounded),
                   ),
-              ],
+                  Row(
+                    children: [
+                      Expanded(child: OutlinedButton.icon(onPressed: () async { await _pickDate('from'); rebuild(); }, icon: const Icon(Icons.event_rounded, size: 18), label: Text(_f['from'] == null ? 'From date' : 'From ${_f['from']}'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: OutlinedButton.icon(onPressed: () async { await _pickDate('to'); rebuild(); }, icon: const Icon(Icons.event_rounded, size: 18), label: Text(_f['to'] == null ? 'To date' : 'To ${_f['to']}'))),
+                    ],
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             if (_error != null) ErrorCard(title: "Couldn't load history", message: _error, onRetry: () => _load(reset: true)),

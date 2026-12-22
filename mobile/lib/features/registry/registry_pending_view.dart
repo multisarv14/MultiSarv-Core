@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
@@ -30,6 +31,8 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
   late String _status = widget.status;
   String _q = '';
   String? _busy;
+
+  int get _filterCount => (_type.isNotEmpty ? 1 : 0) + (_status != 'open' ? 1 : 0);
 
   Future<void> _act(Map<String, dynamic> r, String action, Future<void> Function() reload, {String? projectId}) async {
     setState(() => _busy = '${r['id']}');
@@ -107,13 +110,26 @@ class _RegistryPendingViewState extends State<RegistryPendingView> {
             ] else ...[
               RegSearch(hint: 'Search name or ID', onChanged: (v) => setState(() => _q = v)),
               const SizedBox(height: 8),
-              RegFilter(label: 'Type', value: _type, options: {'': 'All types', ...regTypeLabel}, onChanged: (v) => setState(() => _type = v)),
-              const SizedBox(height: 8),
-              RegFilter(
-                label: 'Status',
-                value: _status,
-                options: const {'open': 'Pending + suggested', 'suggested': 'Suggested', 'mapped': 'Mapped', 'ignored': 'Ignored', 'all': 'All'},
-                onChanged: (v) => setState(() => _status = v),
+              // ONE Filter button at the far right: type and status.
+              FilterButton(
+                count: _filterCount,
+                onTap: () => showFilterPanel(
+                  context,
+                  count: () => _filterCount,
+                  onClear: () => setState(() {
+                    _type = '';
+                    _status = 'open';
+                  }),
+                  children: (ctx, rebuild) => [
+                    RegFilter(label: 'Type', value: _type, options: {'': 'All types', ...regTypeLabel}, onChanged: (v) { setState(() => _type = v); rebuild(); }),
+                    RegFilter(
+                      label: 'Status',
+                      value: _status,
+                      options: const {'open': 'Pending + suggested', 'suggested': 'Suggested', 'mapped': 'Mapped', 'ignored': 'Ignored', 'all': 'All'},
+                      onChanged: (v) { setState(() => _status = v); rebuild(); },
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
               if (rows.isEmpty) const EmptyState(icon: Icons.check_circle_outline_rounded, title: 'Nothing pending — every resource found is mapped or ignored.'),

@@ -29,6 +29,7 @@ import { navFor } from "@/components/layout/nav";
 import { CountUp, rise } from "@/components/ui/motion";
 import { DataTable, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Label, Segmented, Select, Skeleton, Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
 import { useAdmin, type AdminProfile, type AdminRole } from "@/context/session";
@@ -131,19 +132,17 @@ export function Users() {
           ]}
         />
         {tab === "admins" && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { value: "all", label: t("access.filter.all") },
-                { value: "active", label: t("access.filter.active") },
-                { value: "disabled", label: t("access.filter.disabled") },
-              ]}
-            />
-            <div className="w-full sm:w-56">
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
               <Input icon={<Search className="size-4" />} placeholder={t("access.admins.search")} value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
+            <FilterMenu active={filter !== "all" ? 1 : 0} onReset={() => setFilter("all")}>
+              <Select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label={t("access.filter.all")}>
+                <option value="all">{t("access.filter.all")}</option>
+                <option value="active">{t("access.filter.active")}</option>
+                <option value="disabled">{t("access.filter.disabled")}</option>
+              </Select>
+            </FilterMenu>
           </div>
         )}
       </div>

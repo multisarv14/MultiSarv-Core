@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../conversation/widgets/avatar.dart';
@@ -50,11 +51,22 @@ class _RegistryProjectsViewState extends State<RegistryProjectsView> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, Sp.md),
-              child: RegFilter(
-                label: 'Show',
-                value: _filter,
-                options: const {'all': 'All projects', 'warnings': 'With naming warnings', 'unmapped': 'Nothing mapped', 'live': 'Live in a store'},
-                onChanged: (v) => setState(() => _filter = v),
+              // ONE Filter button at the far right.
+              child: FilterButton(
+                count: _filter != 'all' ? 1 : 0,
+                onTap: () => showFilterPanel(
+                  context,
+                  count: () => _filter != 'all' ? 1 : 0,
+                  onClear: () => setState(() => _filter = 'all'),
+                  children: (ctx, rebuild) => [
+                    RegFilter(
+                      label: 'Show',
+                      value: _filter,
+                      options: const {'all': 'All projects', 'warnings': 'With naming warnings', 'unmapped': 'Nothing mapped', 'live': 'Live in a store'},
+                      onChanged: (v) { setState(() => _filter = v); rebuild(); },
+                    ),
+                  ],
+                ),
               ),
             ),
             if (rows.isEmpty) const EmptyState(icon: Icons.folder_off_outlined, title: 'No projects match'),

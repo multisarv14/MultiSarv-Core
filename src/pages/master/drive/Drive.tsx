@@ -43,7 +43,8 @@ import {
 } from "@/api/drive";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
-import { Badge, Button, Input, Segmented, Spinner } from "@/components/ui/primitives";
+import { FilterMenu } from "@/components/ui/FilterMenu";
+import { Badge, Button, Input, Segmented, Select, Spinner } from "@/components/ui/primitives";
 import { canModule, isSuper, useAdmin } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
@@ -475,8 +476,43 @@ export function Drive() {
             { value: "trash", label: <span className="flex items-center gap-1.5"><Trash2 className="size-3.5" />{t("drive.tab.trash")}</span> },
           ]}
         />
-        <div className="w-full sm:w-72">
-          <Input icon={<Search className="size-4" />} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("drive.search")} />
+        {/* Search stays; ONE Filter button at the far right (file type, label, sort). */}
+        <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1 sm:justify-end">
+          <div className="min-w-0 flex-1 sm:max-w-72">
+            <Input icon={<Search className="size-4" />} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("drive.search")} />
+          </div>
+          {all.length > 0 && (
+            <FilterMenu
+              active={(typeFilter !== "all" ? 1 : 0) + (labelFilter ? 1 : 0)}
+              onReset={() => {
+                setTypeFilter("all");
+                setLabelFilter(null);
+              }}
+            >
+              <Select aria-label={t("drive.filter.type")} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}>
+                {TYPE_CHIPS.filter((c) => c.key === "all" || counts[c.key]).map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {t(c.label)} ({c.key === "all" ? all.length : counts[c.key]})
+                  </option>
+                ))}
+              </Select>
+              {labels.length > 0 && (
+                <Select aria-label={t("drive.filter.label")} value={labelFilter ?? ""} onChange={(e) => setLabelFilter(e.target.value || null)}>
+                  <option value="">{t("drive.filter.allLabels")}</option>
+                  {labels.map((l) => (
+                    <option key={l} value={l}>
+                      # {l}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              <Select aria-label={t("drive.sort")} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                <option value="name">{t("drive.sort")}: {t("drive.sort.name")}</option>
+                <option value="modified">{t("drive.sort")}: {t("drive.sort.modified")}</option>
+                <option value="size">{t("drive.sort")}: {t("drive.sort.size")}</option>
+              </Select>
+            </FilterMenu>
+          )}
         </div>
       </div>
 
@@ -518,37 +554,7 @@ export function Drive() {
       {/* Type chips with counts + sort */}
       {all.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            {TYPE_CHIPS.filter((c) => c.key === "all" || counts[c.key]).map((c) => {
-              const active = typeFilter === c.key;
-              const n = c.key === "all" ? all.length : counts[c.key];
-              return (
-                <button
-                  key={c.key}
-                  onClick={() => setTypeFilter(c.key)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition",
-                    active ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:bg-surface-2 hover:text-text",
-                  )}
-                >
-                  {t(c.label)}
-                  <span className="tabular opacity-70">{n}</span>
-                </button>
-              );
-            })}
-            {labels.map((l) => (
-              <button
-                key={l}
-                onClick={() => setLabelFilter(labelFilter === l ? null : l)}
-                className={cn(
-                  "inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition",
-                  labelFilter === l ? "border-sky-500 bg-sky-500/10 text-sky-600" : "border-dashed border-border text-muted hover:bg-surface-2 hover:text-text",
-                )}
-              >
-                # {l}
-              </button>
-            ))}
-          </div>
+          <p className="text-xs text-muted tabular">{t("drive.shownCount", { n: shown.length })}</p>
           <div className="flex items-center gap-3">
           <div className="flex overflow-hidden rounded-lg border border-border" role="group">
             {(["list", "grid"] as const).map((v) => (
@@ -565,18 +571,6 @@ export function Drive() {
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-xs text-muted">
-            {t("drive.sort")}
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as Sort)}
-              className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-text"
-            >
-              <option value="name">{t("drive.sort.name")}</option>
-              <option value="modified">{t("drive.sort.modified")}</option>
-              <option value="size">{t("drive.sort.size")}</option>
-            </select>
-          </label>
           </div>
         </div>
       )}

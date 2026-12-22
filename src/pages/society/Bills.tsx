@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { listBills, PAYMENT_STATUSES, type Bill, type PaymentStatus } from "@/api/society";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Button, EmptyState, Segmented, Select } from "@/components/ui/primitives";
 import { t } from "@/i18n";
 import { money } from "@/lib/format";
@@ -66,14 +67,16 @@ export function Bills() {
         actions={
           <>
             <SearchBox value={q} onChange={setQ} placeholder={t("soc.bills.search")} />
-            <Select className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={month} onChange={(e) => setMonth(e.target.value)}>
-              <option value="">{t("soc.filter.allMonths")}</option>
-              {months.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
+            <FilterMenu className="ml-0" active={month ? 1 : 0} onReset={() => setMonth("")}>
+              <Select className="w-full" value={month} onChange={(e) => setMonth(e.target.value)}>
+                <option value="">{t("soc.filter.allMonths")}</option>
+                {months.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </Select>
+            </FilterMenu>
             <Button
               icon={<Download className="size-4" />}
               disabled={rows.length === 0}

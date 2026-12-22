@@ -1,4 +1,4 @@
-import { Languages, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { Languages, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun, X } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -39,33 +39,72 @@ const linkCls = (active: boolean) =>
     active ? "bg-accent/10 text-accent" : "text-muted hover:bg-surface-2 hover:text-text",
   );
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+const COLLAPSE_KEY = "core.menu.collapsed";
+
+/** Desktop menu collapsed (icons only) or expanded. The choice is remembered in localStorage. */
+function useMenuCollapsed(): [boolean, () => void] {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () =>
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(COLLAPSE_KEY, c ? "0" : "1");
+      } catch {
+        /* storage blocked: the state still works for this visit */
+      }
+      return !c;
+    });
+  return [collapsed, toggle];
+}
+
+function Sidebar({ onNavigate, collapsed = false, onToggle }: { onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void }) {
   const me = useAdmin();
   const company = useCompany();
   const { pathname } = useLocation();
   const nav = MASTER_NAV.filter((n) => allowed(me, n));
   const brand = company?.name || "MultiSarv Core";
+  const toggleLabel = t(collapsed ? "shell.menu.expand" : "shell.menu.collapse");
 
   return (
-    <div className="flex h-full flex-col gap-4 p-3">
-      <div className="flex items-center gap-2.5 px-2 pt-1">
-        <CoreLogo className="size-9" />
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>
-          <p className="truncate text-[11px] text-muted">{t("master.tagline")}</p>
-        </div>
+    <div className={cn("flex h-full flex-col gap-4 p-3", collapsed && "items-center")}>
+      <div className={cn("flex items-center gap-2.5 pt-1", collapsed ? "flex-col" : "px-2")}>
+        <CoreLogo className="size-9 shrink-0" />
+        {!collapsed && (
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold tracking-tight">{brand}</p>
+            <p className="truncate text-[11px] text-muted">{t("master.tagline")}</p>
+          </div>
+        )}
+        {onToggle && (
+          <Button variant="ghost" size="icon" onClick={onToggle} title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed}>
+            {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+          </Button>
+        )}
       </div>
 
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
+      <nav className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain", collapsed && "w-full")}>
         {nav.map((n) => {
           const active = itemActive(n, pathname);
           // Open the first tab this user is allowed to see.
           const target = n.tabs?.find((tab) => allowed(me, tab))?.to ?? n.to;
           return (
-            <NavLink key={n.to} to={target} onClick={onNavigate} className={linkCls(active)} aria-current={active ? "page" : undefined}>
+            <NavLink
+              key={n.to}
+              to={target}
+              onClick={onNavigate}
+              className={cn(linkCls(active), collapsed && "justify-center px-2")}
+              aria-current={active ? "page" : undefined}
+              title={collapsed ? t(n.label) : undefined}
+              aria-label={collapsed ? t(n.label) : undefined}
+            >
               {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-              <n.icon className="size-4 transition-transform group-hover:scale-110" />
-              <span className="flex-1">{t(n.label)}</span>
+              <n.icon className="size-4 shrink-0 transition-transform group-hover:scale-110" />
+              {!collapsed && <span className="flex-1">{t(n.label)}</span>}
             </NavLink>
           );
         })}
@@ -216,6 +255,7 @@ function ProfileMenu() {
 export function MasterShell() {
   const company = useCompany();
   const [mobileNav, setMobileNav] = useState(false);
+  const [collapsed, toggleCollapsed] = useMenuCollapsed();
   const location = useLocation();
   const pageLabel = matchNav(FLAT_NAV, location.pathname)?.label;
 
@@ -225,8 +265,8 @@ export function MasterShell() {
     <TitleSlotProvider>
       <div className="relative isolate flex min-h-full">
         <Backdrop fixed />
-        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl lg:block">
-          <Sidebar />
+        <aside className={cn("sticky top-0 hidden h-dvh shrink-0 border-r border-border bg-bg/60 backdrop-blur-xl transition-[width] lg:block", collapsed ? "w-16" : "w-64")}>
+          <Sidebar collapsed={collapsed} onToggle={toggleCollapsed} />
         </aside>
 
         {mobileNav && (

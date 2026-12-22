@@ -882,7 +882,7 @@ function ChatInput({
   }, [autoFocus, disabled]);
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-3 pb-3 sm:px-4 sm:pb-4">
+    <div className="mx-auto w-full max-w-3xl px-3 pb-2 sm:px-4 sm:pb-3">
       <div
         onDragOver={(e) => {
           if (disabled || !e.dataTransfer.types.includes("Files")) return;
@@ -897,7 +897,7 @@ function ChatInput({
           drafts.add(e.dataTransfer.files);
         }}
         className={cn(
-          "relative rounded-3xl border bg-surface shadow-card transition-all duration-200",
+          "relative rounded-2xl border bg-surface shadow-card transition-all duration-200",
           "focus-within:border-accent/40 focus-within:shadow-[0_6px_24px_-10px_rgb(0_0_0/0.18)]",
           drag ? "border-accent border-dashed bg-accent/5" : "border-border",
           disabled && "opacity-60",
@@ -911,31 +911,8 @@ function ChatInput({
             />
           </div>
         )}
-        <textarea
-          ref={ref}
-          rows={1}
-          value={value}
-          maxLength={4000}
-          disabled={disabled}
-          placeholder={placeholder}
-          onChange={(e) => onChange(e.target.value)}
-          style={{ outline: "none" }}
-          onPaste={(e) => {
-            if (e.clipboardData.files.length) {
-              e.preventDefault();
-              drafts.add(e.clipboardData.files);
-            }
-          }}
-          onKeyDown={(e) => {
-            // Touch keyboards: Enter is a new line, the send button sends.
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
-              e.preventDefault();
-              if (ok && !sending) onSend();
-            }
-          }}
-          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed outline-none placeholder:text-muted/70 pointer-coarse:text-base"
-        />
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-2.5 pb-2.5">
+        {/* One compact row like the mobile app: attach · message · mic · send. Model / effort chips sit in a thin row under it. */}
+        <div className="flex items-end gap-1 px-1.5 py-1.5">
           <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
           <button
             type="button"
@@ -947,8 +924,30 @@ function ChatInput({
           >
             <Paperclip className="size-4" />
           </button>
-          <div className="min-w-0 flex-1">{left}</div>
-          {tools && <div className="order-last w-full min-w-0 sm:order-none sm:w-auto">{tools}</div>}
+          <textarea
+            ref={ref}
+            rows={1}
+            value={value}
+            maxLength={4000}
+            disabled={disabled}
+            placeholder={placeholder}
+            onChange={(e) => onChange(e.target.value)}
+            style={{ outline: "none" }}
+            onPaste={(e) => {
+              if (e.clipboardData.files.length) {
+                e.preventDefault();
+                drafts.add(e.clipboardData.files);
+              }
+            }}
+            onKeyDown={(e) => {
+              // Touch keyboards: Enter is a new line, the send button sends.
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
+                e.preventDefault();
+                if (ok && !sending) onSend();
+              }
+            }}
+            className="block max-h-[220px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-sm leading-snug outline-none placeholder:text-muted/70 pointer-coarse:text-base"
+          />
           {voice}
           <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
           {onStop && (
@@ -978,8 +977,14 @@ function ChatInput({
             {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
           </button>
         </div>
+        {(left || tools) && (
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-2">
+            <div className="min-w-0 flex-1 empty:hidden">{left}</div>
+            {tools && <div className="min-w-0">{tools}</div>}
+          </div>
+        )}
         {drag && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-3xl text-sm font-medium text-accent">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl text-sm font-medium text-accent">
             <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
           </div>
         )}
@@ -1448,7 +1453,7 @@ function ChatListBody({
           <X className="size-4" />
         </Button>
         {pickOpen && (
-          <div className="absolute top-[3.25rem] right-3 left-3 z-30rounded-xl border border-border bg-surface p-2 shadow-pop">
+          <div className="absolute top-[3.25rem] right-3 left-3 z-30 rounded-xl border border-border bg-surface p-2 shadow-pop">
             <Input
               icon={<Search className="size-4" />}
               value={pickQ}

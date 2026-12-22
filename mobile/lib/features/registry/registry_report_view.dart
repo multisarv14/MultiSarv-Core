@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
 import '../../core/ist.dart';
@@ -104,18 +105,31 @@ class _RegistryReportViewState extends State<RegistryReportView> {
               const SizedBox(height: 12),
               RegSearch(hint: 'Search this report', onChanged: (v) => setState(() => _q = v)),
               const SizedBox(height: 8),
-              RegFilter(
-                label: 'Core project',
-                value: _project,
-                options: {'': 'All Core projects', if (!overview) 'none': 'Not mapped to a project', for (final p in projRows) '${p['id']}': '${p['name']}'},
-                onChanged: (v) => setState(() => _project = v),
-              ),
-              const SizedBox(height: 8),
-              RegFilter(
-                label: overview ? 'Issues' : 'Mapping',
-                value: _filter,
-                options: overview ? const {'': 'All projects', 'issues': 'With issues', 'clean': 'No issues'} : const {'': 'Mapped, pending, ignored', 'mapped': 'Mapped', 'pending': 'Pending', 'ignored': 'Ignored'},
-                onChanged: (v) => setState(() => _filter = v),
+              // ONE Filter button at the far right: Core project and issues / mapping.
+              FilterButton(
+                count: (_project.isNotEmpty ? 1 : 0) + (_filter.isNotEmpty ? 1 : 0),
+                onTap: () => showFilterPanel(
+                  context,
+                  count: () => (_project.isNotEmpty ? 1 : 0) + (_filter.isNotEmpty ? 1 : 0),
+                  onClear: () => setState(() {
+                    _project = '';
+                    _filter = '';
+                  }),
+                  children: (ctx, rebuild) => [
+                    RegFilter(
+                      label: 'Core project',
+                      value: _project,
+                      options: {'': 'All Core projects', if (!overview) 'none': 'Not mapped to a project', for (final p in projRows) '${p['id']}': '${p['name']}'},
+                      onChanged: (v) { setState(() => _project = v); rebuild(); },
+                    ),
+                    RegFilter(
+                      label: overview ? 'Issues' : 'Mapping',
+                      value: _filter,
+                      options: overview ? const {'': 'All projects', 'issues': 'With issues', 'clean': 'No issues'} : const {'': 'Mapped, pending, ignored', 'mapped': 'Mapped', 'pending': 'Pending', 'ignored': 'Ignored'},
+                      onChanged: (v) { setState(() => _filter = v); rebuild(); },
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 6),
               Text('Last synced: ${synced == null ? 'never' : istDateTime(synced)}', style: Ty.small.copyWith(color: Wa.muted(context))),

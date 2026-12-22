@@ -2,7 +2,7 @@ import { Check, ChevronDown, Gauge, Mic, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { CEO_EFFORTS, CEO_MODELS, type CeoPick } from "@/api/ceo";
+import { CEO_EFFORTS, CEO_MODELS, prettyModel, useModelVersions, type CeoPick } from "@/api/ceo";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -33,12 +33,6 @@ export function usePick() {
   }, []);
   return [pick, set] as const;
 }
-
-/** "claude-sonnet-5-5" → "Sonnet 5.5" (display only). */
-const prettyModel = (id: string) => {
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(id);
-  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
-};
 
 /** Small drop-up list (opens above the box, closes on outside click / Esc). */
 function Chip({ icon, label, title, options, value, onPick }: { icon: React.ReactNode; label: string; title: string; options: { id: string | null; label: string }[]; value: string | null; onPick: (id: string | null) => void }) {
@@ -96,7 +90,11 @@ function Chip({ icon, label, title, options, value, onPick }: { icon: React.Reac
 
 /** Model chip + effort chip. `usedModel` = the model name Claude reported for this chat (shown when "Default" is picked). */
 export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChange: (n: Partial<CeoPick>) => void; usedModel?: string | null }) {
-  const modelLabel = CEO_MODELS.find((m) => m.id === pick.model)?.label ?? (usedModel ? prettyModel(usedModel) : t("ceo.pick.default"));
+  // Family + the version Sarvi really ran for that alias (from the tasks' reported model); family only until it has run once.
+  const versions = useModelVersions();
+  const modelName = (m: (typeof CEO_MODELS)[number]) => versions[m.id] ?? m.label;
+  const picked = CEO_MODELS.find((m) => m.id === pick.model);
+  const modelLabel = picked ? modelName(picked) : usedModel ? prettyModel(usedModel) : t("ceo.pick.default");
   const effortLabel = CEO_EFFORTS.find((e) => e.id === pick.effort)?.label ?? t("ceo.pick.default");
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -106,7 +104,7 @@ export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChan
         title={t("ceo.pick.model")}
         value={pick.model}
         onPick={(id) => onChange({ model: id })}
-        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: m.label }))]}
+        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: modelName(m) }))]}
       />
       <Chip
         icon={<Gauge className="size-3.5 shrink-0" />}

@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, isSarviPerson, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
 import { isMaster, isSuper, useAdmin } from "@/context/session";
@@ -167,9 +168,9 @@ function TicketList({ kind }: { kind: TicketKind }) {
         </div>
       </div>
 
-      {/* Filters are always visible; the last choice is saved. */}
-      <div className="mb-4 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
-        <div className="col-span-2 md:w-56">
+      {/* Search on the left, ONE Filter button at the far right. The panel holds project, assignee, priority and sort; the last choice is saved. */}
+      <div className="mb-4 flex items-center gap-2">
+        <div className="min-w-0 flex-1 md:max-w-xs md:flex-none md:basis-64">
           <Input
             icon={<Search className="size-4" />}
             placeholder={t("tickets.search")}
@@ -180,59 +181,54 @@ function TicketList({ kind }: { kind: TicketKind }) {
             }}
           />
         </div>
-        {projects.length > 1 && (
-          <Select className="md:w-44" value={view.project} onChange={(e) => change({ project: e.target.value })}>
-            <option value="">{t("tickets.filter.allProjects")}</option>
-            {projects.map((id) => (
-              <option key={id} value={id}>
-                {findTicketProject(id)?.name ?? id}
+        <FilterMenu
+          active={[view.project, view.assignee, view.priority !== "all", view.who !== "all"].filter(Boolean).length}
+          onReset={() => change({ project: "", assignee: "", priority: "all", who: "all" })}
+        >
+          {projects.length > 1 && (
+            <Select aria-label={t("tickets.filter.allProjects")} value={view.project} onChange={(e) => change({ project: e.target.value })}>
+              <option value="">{t("tickets.filter.allProjects")}</option>
+              {projects.map((id) => (
+                <option key={id} value={id}>
+                  {findTicketProject(id)?.name ?? id}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Select aria-label={t("tickets.filter.allAssignees")} value={view.assignee} onChange={(e) => change({ assignee: e.target.value })}>
+            <option value="">{t("tickets.filter.allAssignees")}</option>
+            {assignees.map(([uid, name]) => (
+              <option key={uid} value={uid}>
+                {name}
               </option>
             ))}
           </Select>
-        )}
-        <Select className="md:w-44" value={view.assignee} onChange={(e) => change({ assignee: e.target.value })}>
-          <option value="">{t("tickets.filter.allAssignees")}</option>
-          {assignees.map(([uid, name]) => (
-            <option key={uid} value={uid}>
-              {name}
-            </option>
-          ))}
-        </Select>
-        <Select className="md:w-40" value={view.priority} onChange={(e) => change({ priority: e.target.value as TicketView["priority"] })}>
-          <option value="all">{t("tickets.filter.allPriorities")}</option>
-          {TICKET_PRIORITIES.map((p) => (
-            <option key={p} value={p}>
-              {p.charAt(0).toUpperCase() + p.slice(1)}
-            </option>
-          ))}
-        </Select>
-        <Select className="md:w-44" aria-label={t("tickets.sort.label")} value={view.sort} onChange={(e) => change({ sort: e.target.value as SortKey })}>
-          {SORT_KEYS.map((k) => (
-            <option key={k} value={k}>
-              {t("tickets.sort.label")}: {t(SORT_LABEL[k])}
-            </option>
-          ))}
-        </Select>
-        <Button
-          size="icon"
-          title={t(view.dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
-          aria-label={t(view.dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
-          onClick={() => change({ dir: view.dir === "asc" ? "desc" : "asc" })}
-        >
-          {view.dir === "asc" ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
-        </Button>
-        {filtered && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setQ("");
-              change({ project: "", assignee: "", priority: "all", who: "all" });
-            }}
-          >
-            {t("tickets.clearFilters")}
-          </Button>
-        )}
+          <Select aria-label={t("tickets.filter.allPriorities")} value={view.priority} onChange={(e) => change({ priority: e.target.value as TicketView["priority"] })}>
+            <option value="all">{t("tickets.filter.allPriorities")}</option>
+            {TICKET_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p.charAt(0).toUpperCase() + p.slice(1)}
+              </option>
+            ))}
+          </Select>
+          <div className="flex items-center gap-2">
+            <Select className="min-w-0 flex-1" aria-label={t("tickets.sort.label")} value={view.sort} onChange={(e) => change({ sort: e.target.value as SortKey })}>
+              {SORT_KEYS.map((k) => (
+                <option key={k} value={k}>
+                  {t("tickets.sort.label")}: {t(SORT_LABEL[k])}
+                </option>
+              ))}
+            </Select>
+            <Button
+              size="icon"
+              title={t(view.dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
+              aria-label={t(view.dir === "asc" ? "tickets.sort.asc" : "tickets.sort.desc")}
+              onClick={() => change({ dir: view.dir === "asc" ? "desc" : "asc" })}
+            >
+              {view.dir === "asc" ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
+            </Button>
+          </div>
+        </FilterMenu>
       </div>
 
       {error ? (

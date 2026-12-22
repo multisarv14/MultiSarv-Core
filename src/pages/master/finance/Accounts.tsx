@@ -21,6 +21,7 @@ import {
 } from "@/api/fin";
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, Card, EmptyState, Input, Segmented, Select, Skeleton, Textarea, Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
 import { downloadCsv } from "@/lib/utils";
@@ -107,9 +108,23 @@ function Overview({ toolbar }: { toolbar: HTMLElement | null }) {
       {toolbar &&
         createPortal(
           <>
-            <Input type="date" className="w-36" value={from || d?.from || ""} onChange={(e) => setFrom(e.target.value)} aria-label="From" title="From (default: start of this financial year)" />
-            <span className="text-xs text-muted">–</span>
-            <Input type="date" className="w-36" value={to || d?.to || ""} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (default: today)" />
+            <FilterMenu
+              className="ml-0"
+              active={(from ? 1 : 0) + (to ? 1 : 0)}
+              onReset={() => {
+                setFrom("");
+                setTo("");
+              }}
+            >
+              <label className="block text-xs text-muted">
+                From
+                <Input type="date" className="mt-1 w-full" value={from || d?.from || ""} onChange={(e) => setFrom(e.target.value)} aria-label="From" title="From (default: start of this financial year)" />
+              </label>
+              <label className="block text-xs text-muted">
+                To
+                <Input type="date" className="mt-1 w-full" value={to || d?.to || ""} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (default: today)" />
+              </label>
+            </FilterMenu>
             {d && (
               <Button
                 size="icon"
@@ -338,25 +353,6 @@ function Ledger({ onEdit }: { onEdit: (e: Entry) => void }) {
         <div className="w-full sm:w-56">
           <Input value={q} placeholder="Search category, details, ref" onChange={(e) => setQ(e.target.value)} />
         </div>
-        <Select className="w-full sm:w-auto" value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="Account">
-          <option value="">All accounts</option>
-          {(accounts.data ?? []).map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </Select>
-        <ProjectSelect className="w-full sm:w-auto" value={project} onChange={setProject} allLabel="All projects" />
-        <Select className="w-full sm:w-auto" value={type} onChange={(e) => setType(e.target.value as typeof type)} aria-label="Type">
-          <option value="">Income & expense</option>
-          <option value="income">Income</option>
-          <option value="expense">Expense</option>
-        </Select>
-        <div className="flex w-full items-center gap-1.5 text-xs text-muted sm:w-auto">
-          <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-          <span>–</span>
-          <Input type="date" className="min-w-0 flex-1 sm:w-38 sm:flex-none" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
-        </div>
         <Button
           size="sm"
           className="ml-auto"
@@ -383,6 +379,38 @@ function Ledger({ onEdit }: { onEdit: (e: Entry) => void }) {
         >
           CSV
         </Button>
+        {/* ONE Filter button at the far right: account, project, type and dates. */}
+        <FilterMenu
+          className="ml-0"
+          active={[accountId, project, type, from || to].filter(Boolean).length}
+          onReset={() => {
+            setAccountId("");
+            setProject("");
+            setType("");
+            setFrom("");
+            setTo("");
+          }}
+        >
+          <Select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="Account">
+            <option value="">All accounts</option>
+            {(accounts.data ?? []).map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </Select>
+          <ProjectSelect className="w-full" value={project} onChange={setProject} allLabel="All projects" />
+          <Select value={type} onChange={(e) => setType(e.target.value as typeof type)} aria-label="Type">
+            <option value="">Income & expense</option>
+            <option value="income">Income</option>
+            <option value="expense">Expense</option>
+          </Select>
+          <div className="flex items-center gap-1.5 text-xs text-muted">
+            <Input type="date" className="min-w-0 flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+            <span>–</span>
+            <Input type="date" className="min-w-0 flex-1" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+          </div>
+        </FilterMenu>
       </div>
       <p className="mb-2 text-xs text-muted">
         In {inr(inSum)} · Out {inr(outSum)} · Net {inr(inSum - outSum)}

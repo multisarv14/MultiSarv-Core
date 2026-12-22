@@ -144,6 +144,7 @@ class CeoTask {
       deployCurrent = d.data()?['deployCurrent'] != false,
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
+      model = _str(d.data()?['model']),
       costUsd = switch (d.data()?['costUsd']) {
         final num n => n.toDouble(),
         _ => null,
@@ -166,6 +167,9 @@ class CeoTask {
 
   /// Model name the runner reported (shown only when Default is picked). null = not reported.
   final String? modelUsed;
+
+  /// The alias picked in the panel (sonnet / opus / fable); null = Default.
+  final String? model;
 
   /// DEV-000172: Claude cost (USD, as reported), Claude time (ms) and run count summed over the task's rounds. null = not recorded.
   final double? costUsd;
