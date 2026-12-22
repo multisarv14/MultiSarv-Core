@@ -7,12 +7,14 @@
  */
 import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
-import { ceoProjectFor, createTask, dispatchCloud, GITHUB_TOKEN, requestStop, requireKey, taskAction } from "./ceo.js";
+import { approveBlock, ceoProjectFor, createTask, dispatchCloud, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
 import { pushTo } from "./push.js";
+import { releaseOf } from "./releaseStage.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
@@ -21,11 +23,11 @@ const KINDS = {
 } as const;
 type Kind = keyof typeof KINDS;
 
-type Status = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
+export type Status = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
 /** Why a ticket is on Hold (DEV-000182). Stored in `holdReason` while the status is `hold`. */
 type HoldReason = "fixError" | "liveFailed" | "waitingYou";
 const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou"];
-const HOLD_LABEL: Record<HoldReason, string> = { fixError: "Fix Error", liveFailed: "Live Failed", waitingYou: "Waiting for You" };
+const HOLD_LABEL: Record<HoldReason, string> = { fixError: "Fix error", liveFailed: "Live failed", waitingYou: "Waiting for you" };
 
 /**
  * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
@@ -57,13 +59,32 @@ const priorityOf = (v: unknown): Priority => {
   return v as Priority;
 };
 
+/** DEV-000199: MultiSarv Core's own modules (key → name). */
+const CORE_MODULES: Record<string, string> = {
+  "core-home": "Home",
+  "core-sarvi": "Sarvi",
+  "core-registry": "Projects / Registry",
+  "core-tickets": "Tickets",
+  "core-finance": "Finance",
+  "core-drive": "SarvDrive",
+  "core-marketing": "Marketing",
+  "core-company": "Company",
+  "core-settings": "Settings",
+  "core-access": "Users & Access",
+};
+
 /**
  * Module = tya project che app menus (core `projects` → `menus`, NOAI che
  * MARKETPLACE_MENUS). Multisarv (core) la app modules nahit → nehmi null.
  */
 async function moduleOf(projectId: string, v: unknown): Promise<string | null> {
   if (v === undefined || v === null || v === "") return null;
-  const p = projectId === MULTISARV_ID ? null : await getProject(projectId);
+  // DEV-000199: MultiSarv Core has its own module list (same keys as `CORE_MODULES` in src/pages/master/tickets/shared.tsx).
+  if (projectId === MULTISARV_ID) {
+    if (typeof v !== "string" || !CORE_MODULES[v]) fail("invalid-argument", "badModule");
+    return v as string;
+  }
+  const p = await getProject(projectId);
   if (!p || typeof v !== "string" || !p.menus.includes(v)) fail("invalid-argument", "badModule");
   return v as string;
 }
@@ -78,10 +99,10 @@ const person = (uid: string, a: AdminDoc): Person => ({ uid, name: a.name, email
 
 /** Dev ticket "CEO Agent" la assign — agent kaam karto, UAT la preview deto, Closed kela ki deploy. */
 export const CEO_UID = "ceo-agent";
-const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
+export const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
 
 /** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Closed (deploy) / Hold (radd) karu shakto. */
-const canRunCeo = (a: AdminDoc) => isSuperRole(a) || hasModule(a, "devTickets", "assign");
+export const canRunCeo = (a: AdminDoc) => isSuperRole(a) || hasModule(a, "devTickets", "assign");
 
 function kindOf(v: unknown): Kind {
   if (v !== "client" && v !== "dev") fail("invalid-argument", "badTicketKind");
@@ -109,6 +130,25 @@ async function requirePerm(req: CallableRequest<unknown>, kind: Kind, perm: stri
  */
 const projectOk = projectAllowed;
 
+/**
+ * Sarvi (`ceo-agent`) works only in the projects ticked for it in Project Access. Sarvi has no login, but it has an
+ * `admins/ceo-agent` doc; when that doc has a `projectAccess` list, Sarvi may start work only inside it. No doc / no list =
+ * not migrated yet (today's behaviour). Every start / refusal is written to `auditLogs` (`sarviAccess`) so Master can see
+ * which project Sarvi worked in.
+ */
+export async function sarviMayWork(projectId: string): Promise<boolean> {
+  const a = await loadAdmin(CEO_UID);
+  if (!a || !Array.isArray(a.projectAccess)) return true;
+  return a.projectAccess.includes(projectId);
+}
+
+async function logSarviAccess(projectId: string, ticketId: string | null, result: "started" | "denied") {
+  await db
+    .collection("auditLogs")
+    .add({ action: "sarviAccess", by: CEO_UID, byEmail: "Sarvi", targetEmail: null, projectId, ticketId, result, at: now() })
+    .catch(() => {});
+}
+
 type TicketData = { kind?: string; projectId?: string; assignedTo?: Person | null; raisedBy?: Person | null };
 
 export function devVisible(uid: string, me: AdminDoc, t: TicketData): boolean {
@@ -129,6 +169,10 @@ async function assignee(kind: Kind, uid: unknown, projectId: string, me?: AdminD
     if (kind !== "dev") fail("failed-precondition", "badAssignee");
     if (!me || !canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
     if (!(await ceoProjectFor(projectId))) fail("failed-precondition", "ceoTicketNoProject");
+    if (!(await sarviMayWork(projectId))) {
+      await logSarviAccess(projectId, null, "denied");
+      fail("permission-denied", "sarviProjectDenied");
+    }
     return CEO_PERSON;
   }
   const a = await loadAdmin(id);
@@ -155,7 +199,7 @@ async function loadTicket(id: unknown, kind?: Kind) {
 }
 
 /** Ticket + permission + Dev scope — ID badalun dusra ticket ughadta yet nahi. */
-async function ticketFor(req: CallableRequest<unknown>, id: unknown, perm: string) {
+export async function ticketFor(req: CallableRequest<unknown>, id: unknown, perm: string) {
   const t = await loadTicket(id);
   const p = await requirePerm(req, t.kind, perm);
   if (!devVisible(p.uid, p.me, t.data)) fail("permission-denied", "ticketDenied");
@@ -163,7 +207,7 @@ async function ticketFor(req: CallableRequest<unknown>, id: unknown, perm: strin
 }
 
 /** Comments / Updates thread — `type` comment kinva system update. */
-const log = (
+export const log = (
   ref: FirebaseFirestore.DocumentReference,
   by: Person,
   entry: { type: "created" | "comment" | "status" | "assign" | "edit"; text?: string; from?: string; to?: string; reason?: string },
@@ -179,9 +223,9 @@ const log = (
 
 const STATUS_LABEL: Record<Status | "changesRequested", string> = {
   open: "Open",
-  inProcess: "In Process",
-  uat: "UAT - Testing",
-  readyForApproval: "Ready for Approval",
+  inProcess: "Working",
+  uat: "Testing",
+  readyForApproval: "Review",
   changesRequested: "Changes Requested",
   approved: "Approved",
   live: "Live",
@@ -212,7 +256,7 @@ const MENU_LABEL: Record<string, string> = {
 const statusName = (s: unknown, reason?: unknown) =>
   s === "hold" && HOLD_LABEL[reason as HoldReason] ? `Hold - ${HOLD_LABEL[reason as HoldReason]}` : (STATUS_LABEL[s as Status] ?? String(s ?? ""));
 const priorityName = (p: unknown) => PRIORITY_LABEL[p as Priority] ?? "Medium";
-const moduleName = (m: unknown) => (typeof m === "string" && m ? (MENU_LABEL[m] ?? m) : "—");
+const moduleName = (m: unknown) => (typeof m === "string" && m ? (CORE_MODULES[m] ?? MENU_LABEL[m] ?? m) : "—");
 
 async function projectName(id: unknown) {
   if (id === MULTISARV_ID) return "MultiSarv Core";
@@ -320,7 +364,7 @@ async function notifyTicket(opts: {
   }
 }
 
-const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (await ref.get()).data() as FullTicket;
+export const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (await ref.get()).data() as FullTicket;
 
 // ── CEO Agent ────────────────────────────────────────────────────────
 //
@@ -328,7 +372,7 @@ const readTicket = async (ref: FirebaseFirestore.DocumentReference) => (await re
 // Hold = radd; Hold → In Process = punha suru. CEO → ticket (`onCeoTaskTicket`): preview = UAT +
 // link; deploy = Closed; fail = comment (deploy fail tar ticket parat In Process).
 
-type CeoTicket = FullTicket & { description?: string; ceoTaskId?: string | null };
+type CeoTicket = FullTicket & { description?: string; ceoTaskId?: string | null; sarviAsk?: string };
 interface CeoTask {
   id: string;
   status?: string;
@@ -336,7 +380,7 @@ interface CeoTask {
   needsRunner?: boolean;
 }
 
-async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise<CeoTask | null> {
+export async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise<CeoTask | null> {
   const id = typeof t?.ceoTaskId === "string" ? t.ceoTaskId : null;
   if (!id) return null;
   const snap = await db.collection("ceoTasks").doc(id).get();
@@ -356,7 +400,7 @@ const ceoBusy = (t: CeoTask) => !!t.pending || !!t.needsRunner || ["routing", "w
 const ceoEnded = (t: CeoTask | null) => !t || ["rejected", "failed", "deployed", "done"].includes(String(t.status));
 
 /** Firestore fields for a status change: the hold reason is stored only while the ticket is on Hold. */
-const statusPatch = (to: Status, reason?: HoldReason) => ({
+export const statusPatch = (to: Status, reason?: HoldReason) => ({
   status: to,
   holdReason: to === "hold" ? (reason ?? "waitingYou") : FieldValue.delete(),
 });
@@ -365,7 +409,7 @@ const statusPatch = (to: Status, reason?: HoldReason) => ({
  * History entries for a status change (who + when come from `log`). Readying → In Process is the owner asking for
  * changes: it is logged as "Changes Requested" first, then "In Process".
  */
-async function logMove(ref: FirebaseFirestore.DocumentReference, by: Person, from: string, to: Status, reason?: HoldReason) {
+export async function logMove(ref: FirebaseFirestore.DocumentReference, by: Person, from: string, to: Status, reason?: HoldReason) {
   if ((from === "readyForApproval" || from === "uat") && to === "inProcess") {
     await log(ref, by, { type: "status", from, to: "changesRequested" });
     await log(ref, by, { type: "status", from: "changesRequested", to });
@@ -374,7 +418,7 @@ async function logMove(ref: FirebaseFirestore.DocumentReference, by: Person, fro
   await log(ref, by, { type: "status", from, to, ...(to === "hold" && { reason: reason ?? "waitingYou" }) });
 }
 
-const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
+export const ceoSay = (ref: FirebaseFirestore.DocumentReference, text: string) =>
   ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by: CEO_PERSON, at: now() });
 
 /** Ticket varun CEO task (title + description = command). Adhicha task chalu / preview asel tar toch. */
@@ -383,6 +427,11 @@ async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person, co
   if (!ceoEnded(await ceoTaskOf(t))) return;
   const pid = await ceoProjectFor(String(t.projectId ?? ""));
   if (!pid) return fail("failed-precondition", "ceoTicketNoProject");
+  if (!(await sarviMayWork(String(t.projectId ?? "")))) {
+    await logSarviAccess(String(t.projectId ?? ""), ref.id, "denied");
+    return fail("permission-denied", "sarviProjectDenied");
+  }
+  await logSarviAccess(String(t.projectId ?? ""), ref.id, "started");
   const command = [
     `Dev ticket ${ref.id}: ${t.title ?? ""}`,
     `Priority: ${priorityName(t.priority)} · Module: ${moduleName(t.module)}`,
@@ -471,6 +520,53 @@ export async function mirrorToTicket(taskId: string, by: Person, text: string) {
   await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
 }
 
+/** Ticket steps where Sarvi's work is not running: a reply from the owner puts the ticket back to In Process. */
+const REPLY_MOVES: Status[] = ["open", "uat", "readyForApproval", "hold"];
+
+/**
+ * The owner replies in the Sarvi chat of a task that is already finished or discarded (`rejected`), while its ticket is
+ * not Closed / Live / Discarded: the reply starts new Sarvi work on that ticket again (same as a ticket comment does)
+ * and the ticket shows In Process. Returns false when the ticket is Closed / Live (nothing to reopen) or has no ticket.
+ */
+export async function reopenFromChat(taskId: string, me: AdminDoc, by: Person, text: string): Promise<boolean> {
+  const ticketId = (await db.collection("ceoTasks").doc(taskId).get()).get("ticketId");
+  if (typeof ticketId !== "string" || !ticketId) return false;
+  const ref = db.collection("tickets").doc(ticketId);
+  if (!(await ref.get()).exists) return false;
+  const t = (await readTicket(ref)) as CeoTicket;
+  if (t.status === "closed" || t.status === "live") return false;
+  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  // The ticket's current Sarvi task must be over (or missing); a running one is answered through its own chat.
+  if (!ceoEnded(await ceoTaskOf(t))) fail("failed-precondition", "ceoBusy");
+  await requireKey();
+  await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
+  await startCeo(ref, by, text.slice(0, 4000));
+  await moveToInProcess(ref, by);
+  // The old chat keeps what was said and where the work went on (the ticket now follows the new task).
+  const events = db.collection("ceoTasks").doc(taskId).collection("events");
+  await events.add({ role: "you", text: text.slice(0, 4000), byName: by.name, at: now() });
+  await events.add({ role: "system", text: `New work started on ${ref.id}; the ticket now follows the new Sarvi chat.`, at: now() });
+  return true;
+}
+
+/** After the owner's reply started Sarvi's work: a ticket waiting at Open / UAT / Ready for Approval / Hold shows In Process. */
+export async function moveToInProcess(ref: FirebaseFirestore.DocumentReference, by: Person) {
+  const st = (await ref.get()).get("status") as Status;
+  if (!REPLY_MOVES.includes(st)) return;
+  await ref.update({ ...statusPatch("inProcess"), updatedAt: now() });
+  await logMove(ref, by, st, "inProcess");
+}
+
+/** The ticket of a task, moved to In Process after the owner's reply in the Sarvi chat (only the ticket that follows this task). */
+export async function replyStartedWork(taskId: string, by: Person) {
+  const ticketId = (await db.collection("ceoTasks").doc(taskId).get()).get("ticketId");
+  if (typeof ticketId !== "string" || !ticketId) return;
+  const ref = db.collection("tickets").doc(ticketId);
+  if (!(await ref.get()).exists) return;
+  if ((await ref.get()).get("ceoTaskId") !== taskId) return;
+  await moveToInProcess(ref, by);
+}
+
 /**
  * Hold / reassign only PAUSE (DEV-000185). The Sarvi task, its branch, preview and APK always stay; a run that is
  * still going is stopped safely (work so far stays on the branch). Deleting the work is `discardTicketWork` only.
@@ -481,6 +577,18 @@ async function stopCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc) {
   if (!task || plan === "none") return;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   if (plan === "busy") fail("failed-precondition", "ceoBusy");
+  if (plan === "unqueue") {
+    // Approved = waiting in the deploy queue. Back to the preview step (branch, preview and tests kept); `onCeoTaskQueue`
+    // then clears its queue number and renumbers the rest, and "Deploy approved" no longer includes it.
+    const ref = db.collection("ceoTasks").doc(task.id);
+    await db.runTransaction(async (tx) => {
+      const cur = await tx.get(ref);
+      if (cur.get("status") !== "approved" || cur.get("pending") || cur.get("needsRunner") === true) fail("failed-precondition", "ceoBusy");
+      tx.update(ref, { status: "preview", approvedAt: FieldValue.delete(), updatedAt: now() });
+      tx.set(ref.collection("events").doc(), { role: "system", text: "Ticket put on Hold — taken out of the deploy queue. The work is kept.", byName: me.name, at: now() });
+    });
+    return;
+  }
   await requestStop(task.id, me.name).catch(() => fail("failed-precondition", "ceoBusy"));
 }
 
@@ -513,7 +621,8 @@ async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Prom
   if (!task) return;
   if (ceoBusy(task)) fail("failed-precondition", "ceoBusy");
   if (task.status === "approved") return;
-  if (task.status !== "preview") fail("failed-precondition", "badStatusMove");
+  // DEV-000206 (7): a failed task that was rolled back keeps its work and can be approved again; every other state says why not.
+  if (task.status !== "preview" && !(task.status === "failed" && (task as { rolledBack?: boolean }).rolledBack === true)) fail("failed-precondition", approveBlock(String(task.status)));
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   await taskAction(task.id, "approve", null, null, me.name);
 }
@@ -533,7 +642,7 @@ export const discardTicketWork = callable<{ id?: string; confirm?: boolean }>(as
   await taskAction(task!.id, "reject", null, null, `${me.name} (discard)`);
   await log(ref, by, { type: "comment", text: "Discarded Sarvi's work (its branch was deleted)." });
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** `@CEO …` comment (kinva CEO Agent la mention) — preview / fail var badal. true = CEO la gela. */
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
@@ -541,11 +650,18 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   // Any comment on a ticket assigned to Sarvi is an instruction — no `@Sarvi` needed.
   if (ask.length < 3 || !canRunCeo(me)) return false;
   const t = (await readTicket(ref)) as CeoTicket;
-  if (t.assignedTo?.uid !== CEO_UID || t.status === "closed") return false;
+  if (t.assignedTo?.uid !== CEO_UID) return false;
+  // DEV-000220: Live and Closed are read-only. A comment gets a short reply but never starts a run, never changes the
+  // status and never brings back Approve / Discard. New work = a follow-up ticket (or an explicit reopen).
+  if (t.status === "live" || t.status === "closed") {
+    if (!isAck(ask)) await ceoSay(ref, `This ticket is ${t.status === "live" ? "Live" : "Closed"}, so I did not start any work and its status is unchanged. For new work, raise a Follow-up ticket from this page.`);
+    return false;
+  }
   const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
   // Hold is silent, except a Hold that Sarvi's own failed run put there: a comment there retries it.
-  if (t.status === "hold" && task?.status !== "failed") return false;
+  // A Hold from "Sarvi replied / asked" (task done) is the owner's turn to answer, so a comment there continues the work.
+  if (t.status === "hold" && task?.status !== "failed" && task?.status !== "done") return false;
   // A plain "ok / done / theek ahe" answers Sarvi — it is not a new instruction and must never start a task.
   if (isAck(ask)) {
     await ceoSay(ref, "👍 Noted.");
@@ -621,6 +737,17 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   // Ticket dusryala gela / navin task — juna task ticket la haat lavat nahi.
   if (!t || t.assignedTo?.uid !== CEO_UID || t.ceoTaskId !== event.params.id) return;
 
+  // DEV-000206 (5): Approve on the Sarvi page moves the task only. The ticket follows (it showed Ready for Approval while the
+  // queue showed Approved). When the approve came from the ticket, setTicketStatus is moving it right now: wait, then re-read.
+  if (after.status === "approved" && (before.status === "preview" || before.status === "failed")) {
+    await new Promise((r) => setTimeout(r, 4000));
+    const fresh = (await readTicket(ref)) as CeoTicket | undefined;
+    if (fresh && (fresh.status === "uat" || fresh.status === "readyForApproval")) {
+      await ref.update({ ...statusPatch("approved"), updatedBy: CEO_PERSON, updatedAt: now() });
+      await logMove(ref, CEO_PERSON, String(fresh.status), "approved");
+    }
+    return;
+  }
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
@@ -658,6 +785,8 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       text = [`🤖 Resumed after limit reset (retry ${after.limitWaits ?? 1} of 3).`, link].join("\n\n");
       break;
     case "preview":
+      // Hold took an Approved task out of the deploy queue (it goes back to the preview step): nothing new to announce.
+      if (before.status === "approved") return;
       // DEV-000182: Sarvi tested the preview itself (report posted) → Ready for Approval. No report yet → UAT - Testing.
       to = t.status === "inProcess" ? (after.uatReport ? "readyForApproval" : "uat") : null;
       headline = "Ticket Ready for Approval";
@@ -678,7 +807,9 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       if (before.status !== "deploying" && before.status !== "releasing") return;
       // Merged and deployed. The ticket is Live only once nothing is left to release (Web live / APK done, DEV-000182);
       // until then it stays Approved. Closed is never set here — the owner closes a Live ticket.
-      const releasePending = after.webPending === true || after.apkPending === true;
+      // Make Live: the ticket is Live once the website is live. The APK is a separate choice (Not needed / Build now /
+      // Later) and never keeps a ticket Pending; the APK chip and "Build APK" show what is still to build.
+      const releasePending = after.webPending === true;
       const goLive = !releasePending;
       to = t.status === "closed" || t.status === "live" ? null : goLive ? "live" : t.status === "approved" ? null : "approved";
       if (before.status === "releasing" && !goLive) return;
@@ -696,11 +827,22 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       const deploy = before.status === "deploying" || before.status === "releasing";
       // One lifecycle: a failed Sarvi run puts the ticket on Hold too, so both show the same status. The CEO's own
       // Stop / Cancel is not a failure. A failed release = Live Failed; any other failure = Fix Error.
-      to = after.stopped === true || after.cancelled === true || t.status === "hold" ? null : "hold";
+      // Auto rollback (deploy queue): the live check failed and Sarvi already restored the previous live version, so the
+      // ticket goes back to In Process (changes needed), not Hold.
+      const rolled = before.status === "deploying" && after.rolledBack === true;
+      // Make Live (`ticketRelease.ts`): any failed step leaves the ticket Pending with the reason on it — never half-live.
+      const makeLive = before.status === "deploying" && !!after.makeLive;
+      to = makeLive || after.stopped === true || after.cancelled === true ? null : rolled ? (t.status === "inProcess" ? null : "inProcess") : t.status === "hold" ? null : "hold";
       reason = before.status === "releasing" ? "liveFailed" : "fixError";
-      headline = deploy ? "Deploy Failed" : "Sarvi Stuck";
+      headline = makeLive ? "Make Live Failed" : rolled ? "Deploy Rolled Back" : deploy ? "Deploy Failed" : "Sarvi Stuck";
       text = [
-        deploy ? "✘ Deploy failed — the ticket is on Hold." : "✘ Sarvi got stuck — the ticket is on Hold.",
+        makeLive
+          ? `✘ Make Live did not finish${rolled ? " — the live check failed and the previous live version is back" : ""}. Nothing is half-live: the ticket stays Pending. Fix the reason below, or use Send back.`
+          : rolled
+          ? "↩ Rolled back — the live check failed after deploying, so the previous live version is back. The ticket is In Process (changes needed)."
+          : deploy
+            ? "✘ Deploy failed — the ticket is on Hold."
+            : "✘ Sarvi got stuck — the ticket is on Hold.",
         last("system").slice(0, 2000),
         'Retry with a comment on this ticket (or move it to In Process), or assign it to a developer.',
         link,
@@ -712,12 +854,19 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     case "done":
       // Sarvi replied without changing code (an answer, a check or a plan) — not a failure. The CEO reads it in UAT.
       if (before.status !== "working") return;
-      to = t.status === "inProcess" || t.status === "hold" ? "uat" : null;
-      headline = "Sarvi Replied";
+      // DEV-000220: no code changed, so the ticket never goes to Testing / Review. Sarvi's answer / question waits for the
+      // owner: Hold - Waiting for you, with the text kept on the ticket (`sarviAsk`).
+      to = t.status === "inProcess" ? "hold" : null;
+      reason = "waitingYou";
+      // DEV-000221: a blocked command is a question to the owner — Hold - Waiting for you with the exact command, not a plain reply.
+      if (typeof after.blockedCommand === "string" && after.blockedCommand && (t.status === "open" || t.status === "uat")) to = "hold";
+      headline = after.blockedCommand ? "Sarvi Needs Your Approval" : "Sarvi Replied";
       text = [
-        "🤖 Sarvi replied (no code change).",
+        after.blockedCommand ? `⛔ Waiting for you — a command needs your approval:\n${String(after.blockedCommand).slice(0, 600)}` : "🤖 Sarvi replied (no code change).",
         last("ceo").slice(0, 3000),
-        "Read it, then: cancel the ticket if this answers it (nothing goes Live) · or comment what to do next (Sarvi continues here).",
+        after.blockedCommand
+          ? "Press Answer and reply (for example “approved, run it”), and Sarvi continues here."
+          : "Read it, then: cancel the ticket if this answers it (nothing goes Live) · or comment what to do next (Sarvi continues here).",
         link,
       ]
         .filter(Boolean)
@@ -736,6 +885,13 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     await ref.update({ uat: { previewUrl: after.previewUrl, tested: r?.tested === true, passed: r?.passed ?? 0, failed: r?.failed ?? 0 } });
   } else if (after.status === "working" || after.status === "failed") {
     await ref.update({ uat: FieldValue.delete() });
+  }
+  // DEV-000220: what Sarvi is waiting on (a question, a blocked command, an answer) is shown on the ticket.
+  if (after.status === "done" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
+    const ask = last("ceo") || last("system");
+    if (ask) await ref.update({ sarviAsk: ask.slice(0, 1500) });
+  } else if (after.status === "working" || after.status === "preview" || after.status === "deployed") {
+    if (t.sarviAsk) await ref.update({ sarviAsk: FieldValue.delete() });
   }
   if (to) {
     await ref.update({ ...statusPatch(to, reason), updatedBy: CEO_PERSON, updatedAt: now() });
@@ -784,7 +940,8 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
     const taskId = d.get("ceoTaskId");
     if (typeof taskId !== "string" || !taskId) continue;
     const task = (await db.collection("ceoTasks").doc(taskId).get()).data();
-    const ok = task && TICKET_FOR_TASK[String(task.status)];
+    // A rolled-back deploy keeps the ticket In Process (changes needed), not Hold.
+    const ok = task && (task.status === "failed" && task.rolledBack === true ? (["inProcess"] as Status[]) : TICKET_FOR_TASK[String(task.status)]);
     const have = d.get("status") as Status;
     // A ticket the owner put on Hold stays there; only a Hold from a failed run is repaired.
     if (!ok || ok.includes(have) || (have === "hold" && task.status !== "failed")) continue;
@@ -799,10 +956,6 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
   return { dryRun: dry, changed: out };
 });
 
-/** Release stage of a ticket's Sarvi task: `pending` = merged, not released yet · `live` = released · null = not applicable / unknown. */
-type ReleaseStage = "pending" | "live" | null;
-const releaseStage = (pending: unknown, at: unknown): ReleaseStage => (pending === true ? "pending" : at ? "live" : null);
-
 /**
  * Copies the release stage (Web live / APK) of a ticket's Sarvi task onto the ticket (`release`), so the ticket
  * list and detail can show it to everyone who sees the ticket (ceoTasks are readable by super admins only).
@@ -811,13 +964,76 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   const after = event.data?.after.data();
   const before = event.data?.before.data();
   if (!before || !after?.ticketId) return;
-  const web = releaseStage(after.webPending, after.liveAt);
-  const apk = releaseStage(after.apkPending, after.apkAt);
-  if (web === releaseStage(before.webPending, before.liveAt) && apk === releaseStage(before.apkPending, before.apkAt)) return;
+  const a = releaseOf(after);
+  const b = releaseOf(before);
+  // DEV-000225: APK build state (queued / building / ready / failed) shown on the ticket; a comment on each change.
+  const build = after.apkBuild as { state?: string; at?: { toMillis?: () => number }; reason?: string | null } | undefined;
+  const buildBefore = (before.apkBuild as { state?: string } | undefined)?.state ?? null;
+  const buildChanged = (build?.state ?? null) !== buildBefore;
+  if (!buildChanged && a.web === b.web && a.apk === b.apk && a.apkUrl === b.apkUrl) return;
   const ref = db.collection("tickets").doc(String(after.ticketId));
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
-  await ref.update({ release: { web, apk } });
+  // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
+  await ref.update({
+    release: { web: a.web, apk: a.apk },
+    apkUrl: a.apkUrl ?? FieldValue.delete(),
+    apkBuild: build?.state ? { state: build.state, at: build.at ?? null, reason: build.reason ?? null } : FieldValue.delete(),
+  });
+  if (buildChanged && build?.state && build.state !== "queued") {
+    const time = new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+    const line: Record<string, string> = {
+      building: `📦 APK build started (${time} IST).`,
+      ready: `✔ APK build finished — APK ready (${time} IST).`,
+      failed: `✘ APK build failed: ${String(build.reason ?? "no reason recorded")}`,
+    };
+    if (line[build.state]) await ceoSay(ref, line[build.state]);
+  }
+});
+
+/**
+ * DEV-000221 (6): one-time backfill of the release chips and the APK link of tickets that went Live before DEV-000220,
+ * from their existing Sarvi tasks. Writes ONLY `release` and `apkUrl` (and only where the ticket differs); no status or
+ * other ticket data changes. `dryRun` (default true) just lists what would change; a ticket with no Sarvi task is skipped
+ * (the ticket then shows the reason "no Sarvi release recorded" instead of an invented chip).
+ */
+export const backfillTicketRelease = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  const dry = req.data.dryRun !== false;
+  const snap = await db.collection("tickets").where("kind", "==", "dev").get();
+  const out: { id: string; status: string; from: unknown; to: unknown; apkUrl: string | null }[] = [];
+  for (const d of snap.docs) {
+    if (!["approved", "live", "closed"].includes(String(d.get("status")))) continue;
+    const task = await ceoTaskOf(d.data());
+    if (!task) continue;
+    const r = releaseOf((await db.collection("ceoTasks").doc(task.id).get()).data() ?? {});
+    const have = (d.get("release") ?? {}) as { web?: unknown; apk?: unknown };
+    const needUrl = !!r.apkUrl && !d.get("apkUrl");
+    if ((have.web ?? null) === r.web && (have.apk ?? null) === r.apk && !needUrl) continue;
+    out.push({ id: d.id, status: String(d.get("status")), from: { web: have.web ?? null, apk: have.apk ?? null }, to: { web: r.web, apk: r.apk }, apkUrl: r.apkUrl });
+    if (dry) continue;
+    await d.ref.update({ release: { web: r.web, apk: r.apk }, ...(needUrl && { apkUrl: r.apkUrl }) });
+  }
+  return { dryRun: dry, changed: out };
+});
+
+/**
+ * Deploy queue number (`ceoTasks.queuePos`, written by `deployQueue.ts`) → the ticket (`deployQueue`), so the ticket list
+ * and detail show "Deploy #3" and why. Cleared when the task leaves the queue.
+ */
+export const onCeoTaskQueueTicket = onDocumentUpdated("ceoTasks/{id}", async (event) => {
+  const after = event.data?.after.data();
+  const before = event.data?.before.data();
+  if (!before || !after?.ticketId) return;
+  const key = (d: typeof after) => `${d.queuePos ?? ""}|${d.queueReason ?? ""}|${d.status === "deploying" && d.deployCurrent !== false ? 1 : 0}`;
+  if (key(before) === key(after)) return;
+  const ref = db.collection("tickets").doc(String(after.ticketId));
+  const t = (await readTicket(ref)) as CeoTicket | undefined;
+  if (!t || t.ceoTaskId !== event.params.id) return;
+  const pos = typeof after.queuePos === "number" ? after.queuePos : null;
+  await ref.update({
+    deployQueue: pos ? { pos, reason: String(after.queueReason ?? ""), running: after.status === "deploying" && after.deployCurrent !== false } : FieldValue.delete(),
+  });
 });
 
 // ── Callables ────────────────────────────────────────────────────────
@@ -883,7 +1099,7 @@ export const raiseTicket = callable<{
   });
   if (assigned?.uid === CEO_UID) await startCeo(ref, by);
   return { id };
-}, [GITHUB_TOKEN]);
+});
 
 export const updateTicket = callable<{
   id?: string;
@@ -968,13 +1184,13 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   });
   if (next?.uid === CEO_UID) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * `holdReason` is required for Hold (Fix Error / Live Failed / Waiting for You, default Waiting for You).
  * `cancel: true` (super admin only) closes a ticket that never went Live — the only way to Closed without Live.
  */
-export const setTicketStatus = callable<{ id?: string; status?: string; holdReason?: string; cancel?: boolean }>(async (req) => {
+export const setTicketStatus = callable<{ id?: string; status?: string; holdReason?: string; cancel?: boolean; confirmNoChanges?: boolean }>(async (req) => {
   const { ref, by, me, data } = await ticketFor(req, req.data.id, "status");
   const to = req.data.status as Status;
   const cancel = req.data.cancel === true;
@@ -983,17 +1199,24 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   const allowed = (cur: Status) => NEXT[cur]?.includes(to) || (cancel && cur !== "closed");
   // CEO cha ticket: Approved = mark the Sarvi task approved, Hold = pause (work kept), Hold → In Process = same branch var punha suru.
   let restart = false;
+  // DEV-000220 (G): Review by hand on a Sarvi ticket with no preview / report = nothing changed yet. The owner must confirm.
+  // DEV-000221: the same warning on Approve (UAT - Testing / Ready for Approval → Approved) when there is no preview.
+  const needsPreview = to === "readyForApproval" || (to === "approved" && (data.status === "uat" || data.status === "readyForApproval"));
+  if (needsPreview && (data.assignedTo as Person | null)?.uid === CEO_UID && !data.uat && req.data.confirmNoChanges !== true) fail("failed-precondition", "noChangesYet");
   if ((data.assignedTo as Person | null)?.uid === CEO_UID && allowed(data.status as Status)) {
     if (to === "approved") {
       await approveCeo(data, me);
       await ceoSay(ref, `✔ Approved by ${me.name}. It is deployed when "Deploy approved" merges it, and goes Live after the release.`);
     } else if (to === "hold" || cancel) await stopCeo(data, me);
     else if (data.status === "hold") restart = await resumeCeo(data, me, by);
+    // DEV-000220 (H): Open -> Working starts Sarvi by itself (startCeo does nothing if a Sarvi task is already running).
+    else if (to === "inProcess" && data.status === "open") restart = await newCeoAllowed(me);
   }
   const from = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref)).get("status") as Status;
     if (!allowed(cur)) fail("failed-precondition", "badStatusMove");
-    tx.update(ref, { ...statusPatch(to, reason), updatedBy: by, updatedAt: now() });
+    // DEV-000192: `cancelled` marks a ticket the owner closed without Live — every list shows it as "Discarded".
+    tx.update(ref, { ...statusPatch(to, reason), ...(cancel && cur !== "live" && { cancelled: true }), updatedBy: by, updatedAt: now() });
     return cur;
   });
   if (cancel && from !== "live") await log(ref, by, { type: "comment", text: "Cancelled by the owner — the ticket is closed without going Live." });
@@ -1013,7 +1236,74 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   });
   if (restart) await startCeo(ref, by);
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
+
+/**
+ * DEV-000220 (H): the "Start" button of "Sarvi has not started" — a Sarvi ticket that is Open / Working / Hold but has no
+ * live Sarvi task. Starts one (same as assigning) and moves Open / Hold to Working. Nothing else is touched.
+ */
+export const startSarviTicket = callable<{ id?: string }>(async (req) => {
+  const { ref, by, me, data } = await ticketFor(req, req.data.id, "status");
+  if ((data.assignedTo as Person | null)?.uid !== CEO_UID) fail("failed-precondition", "badStatusMove");
+  if (!["open", "inProcess", "hold"].includes(String(data.status))) fail("failed-precondition", "badStatusMove");
+  if (!ceoEnded(await ceoTaskOf(data))) fail("failed-precondition", "ceoBusy");
+  await newCeoAllowed(me);
+  await startCeo(ref, by);
+  return { ok: true };
+});
+
+/**
+ * DEV-000221 (1): a ticket assigned to Sarvi with status Working (In Process) but no Sarvi task never gets worked on (the
+ * start failed, or it was moved by hand). This starts one — same as the Start button / assigning. Only Working tickets
+ * assigned to Sarvi are touched; Open tickets (and tickets of other people) are never started here. A ticket changed in the
+ * last 2 minutes is left alone so it cannot race with the call that is starting it. If the start cannot happen the reason
+ * is written on the ticket once (it then shows "Sarvi has not started" with the Start button).
+ */
+export async function startStuckSarviTickets(dryRun = false): Promise<{ id: string; started: boolean; error?: string }[]> {
+  const snap = await db.collection("tickets").where("assignedTo.uid", "==", CEO_UID).where("status", "==", "inProcess").get();
+  const out: { id: string; started: boolean; error?: string }[] = [];
+  for (const d of snap.docs) {
+    const t = d.data() as CeoTicket;
+    if (t.kind !== "dev" || (await ceoTaskOf(t))) continue;
+    if (Date.now() - ((t as { updatedAt?: FirebaseFirestore.Timestamp }).updatedAt?.toMillis() ?? 0) < 120_000) continue;
+    if (dryRun) {
+      out.push({ id: d.id, started: false });
+      continue;
+    }
+    try {
+      await requireKey();
+      const raiser = (t as { raisedBy?: Person }).raisedBy ?? CEO_PERSON;
+      await startCeo(d.ref, raiser);
+      const started = !!(await ceoTaskOf((await d.ref.get()).data()));
+      if (started) await d.ref.update({ sarviStartError: FieldValue.delete() });
+      out.push({ id: d.id, started });
+    } catch (err) {
+      const error = String((err as { message?: string })?.message ?? err).slice(0, 300);
+      if ((t as { sarviStartError?: string }).sarviStartError !== error) {
+        await d.ref.update({ sarviStartError: error });
+        await ceoSay(d.ref, `⚠ I could not start work on this ticket automatically: ${error}. Use Start to try again.`);
+      }
+      out.push({ id: d.id, started: false, error });
+    }
+  }
+  return out;
+}
+
+/** Owner / super admin: run the check now (dryRun lists the tickets without starting them). */
+export const startStuckTickets = callable<{ dryRun?: boolean }>(async (req) => {
+  await requireSuper(req);
+  return { dryRun: req.data.dryRun === true, tickets: await startStuckSarviTickets(req.data.dryRun === true) };
+});
+
+/** Every 10 minutes: Working tickets of Sarvi that have no Sarvi task get one (see `startStuckSarviTickets`). */
+export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 300 }, async () => {
+  try {
+    const r = await startStuckSarviTickets();
+    if (r.length) logger.info("stuck Sarvi tickets", { r });
+  } catch (err) {
+    logger.warn("stuck Sarvi ticket sweep failed", { err });
+  }
+});
 
 /** Comment attachments — Storage `tickets/{ticketId}/{uid}/{batch}/{file}`, max 5 (storage.rules sobat same). */
 function commentFiles(v: unknown, ticketId: string, uid: string) {
@@ -1071,7 +1361,7 @@ export const addTicketComment = callable<{ id?: string; text?: string; mentions?
     return false;
   });
   return { ok: true, status: ceo || started ? "inProcess" : null, ceo };
-}, [GITHUB_TOKEN]);
+});
 
 /** Comment madhe `@mention` sathi — fakt ha ticket pahu shaknare active users (mi sodun). */
 export const listTicketPeople = callable<{ id?: string }>(async (req) => {
@@ -1080,7 +1370,7 @@ export const listTicketPeople = callable<{ id?: string }>(async (req) => {
   // CEO Agent la mention = badal sanga (`@CEO …`).
   const ceo = (data.assignedTo as Person | null)?.uid === CEO_UID && canRunCeo(me) ? [CEO_PERSON] : [];
   const people = snap.docs
-    .filter((d) => d.id !== uid && canSee(d.id, d.data() as AdminDoc, kind, data))
+    .filter((d) => d.id !== uid && d.id !== CEO_UID && canSee(d.id, d.data() as AdminDoc, kind, data))
     .map((d) => person(d.id, d.data() as AdminDoc))
     .sort((a, b) => a.name.localeCompare(b.name));
   return [...ceo, ...people];
@@ -1097,6 +1387,8 @@ export const listTicketAssignees = callable<{ kind?: string; projectId?: string 
   const people = snap.docs
     .filter((d) => {
       const a = d.data() as AdminDoc;
+      // Sarvi is listed once, above — never a second row. DEV-000199: also skip an old admin doc called "CEO Agent" / "Sarvi".
+      if (d.id === CEO_UID || /^(ceo[\s-]?agent|sarvi)$/i.test(String(a.name ?? "").trim())) return false;
       if (!hasModule(a, KINDS[kind].module, "view")) return false;
       return !projectId || projectOk(a, projectId);
     })

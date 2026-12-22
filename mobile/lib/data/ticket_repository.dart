@@ -20,13 +20,14 @@ enum TicketKind {
   static TicketKind of(Object? v) => v == 'client' ? client : dev;
 }
 
-/// Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold from any step but Closed
-/// (server checks the same table). Stored `uat` keeps its name, shown as "UAT - Testing". Same labels as web.
+/// Open → Working → Testing → Review → Approved → Live → Closed; Hold from any step but Closed (server checks the same
+/// table). DEV-000220: single-word labels, display only — the stored values (inProcess, uat, readyForApproval) are
+/// unchanged. Same labels as web.
 enum TicketStatus {
   open('Open', Color(0xFF0EA5E9)),
-  inProcess('In Process', Color(0xFF6366F1)),
-  uat('UAT - Testing', Color(0xFF06B6D4)),
-  readyForApproval('Ready for Approval', Color(0xFF8B5CF6)),
+  inProcess('Working', Color(0xFF6366F1)),
+  uat('Testing', Color(0xFF06B6D4)),
+  readyForApproval('Review', Color(0xFF8B5CF6)),
   approved('Approved', Color(0xFF3B82F6)),
   live('Live', Color(0xFF10B981)),
   closed('Closed', Color(0xFF64748B)),
@@ -44,17 +45,74 @@ enum TicketStatus {
     uat => const [readyForApproval, approved, inProcess, hold],
     readyForApproval => const [approved, inProcess, hold],
     approved => const [live, inProcess, hold],
-    live => const [closed, hold],
+    live => const [closed],
     closed => const [],
     hold => const [inProcess],
   };
 }
 
+/// DEV-000192: the ONE tab set of every ticket list — Tickets, the Sarvi screen, and the same on web (`TICKET_TABS` in
+/// src/api/tickets.ts). "Discarded" = a ticket the owner cancelled (closed without going Live). Display only.
+enum TicketTab {
+  open('Open', Color(0xFF0EA5E9)),
+  inProcess('Working', Color(0xFF6366F1)),
+  uat('Testing', Color(0xFF06B6D4)),
+  readyForApproval('Review', Color(0xFF8B5CF6)),
+  approved('Approved', Color(0xFF3B82F6)),
+  live('Live', Color(0xFF10B981)),
+  closed('Closed', Color(0xFF64748B)),
+  discarded('Discarded', Color(0xFF64748B)),
+  hold('Hold', Color(0xFF94A3B8));
+
+  const TicketTab(this.label, this.color);
+  final String label;
+  final Color color;
+
+  static TicketTab ofStatus(TicketStatus s, {bool cancelled = false}) =>
+      s == TicketStatus.closed && cancelled ? discarded : values.firstWhere((t) => t.name == s.name);
+}
+
+/// The list buttons: Working (Open + In Process + UAT - Testing), Pending (Ready for Approval + Approved — waiting for the
+/// owner), Live, and a small More (Closed, Discarded, Hold — picked in a second row). Rows still show their real status. Same as `TicketPick` in
+/// src/api/tickets.ts.
+enum TicketPick {
+  working('Working', [TicketTab.open, TicketTab.inProcess, TicketTab.uat]),
+  pending('Review', [TicketTab.readyForApproval, TicketTab.approved]),
+  live('Live', [TicketTab.live]),
+  closed('Closed', [TicketTab.closed]),
+  discarded('Discarded', [TicketTab.discarded]),
+  hold('Hold', [TicketTab.hold]);
+
+  const TicketPick(this.label, this.tabs);
+  final String label;
+  final List<TicketTab> tabs;
+
+  /// Own colour of the button — same on web (`COLOR` in PickTabs.tsx): Working blue, Pending orange, Live green, the More ones gray.
+  Color get color => switch (this) {
+    working => const Color(0xFF2563EB),
+    pending => const Color(0xFFEA580C),
+    live => const Color(0xFF16A34A),
+    closed || discarded || hold => moreColor,
+  };
+
+  /// The "More" button itself.
+  static const moreColor = Color(0xFF475569);
+
+  static const main = [working, pending, live];
+  static const more = [closed, discarded, hold];
+
+  static TicketPick ofTab(TicketTab t) => values.firstWhere((p) => p.tabs.contains(t), orElse: () => working);
+
+  /// The first button (left to right) that has tickets, then the More ones; never an empty one if any has tickets.
+  static TicketPick first(int Function(TicketPick) count) =>
+      [...main, ...more].firstWhere((p) => count(p) > 0, orElse: () => working);
+}
+
 /// Why a ticket is on Hold — shown as "Hold - Fix Error".
 enum HoldReason {
-  fixError('Fix Error'),
-  liveFailed('Live Failed'),
-  waitingYou('Waiting for You');
+  fixError('Fix error'),
+  liveFailed('Live failed'),
+  waitingYou('Waiting for you');
 
   const HoldReason(this.label);
   final String label;
@@ -119,15 +177,29 @@ class Ticket {
     required this.createdAt,
     required this.updatedAt,
     this.holdReason,
+    this.cancelled = false,
     this.releaseWeb,
     this.releaseApk,
     this.limitWait,
+    this.queuePos,
+    this.queueRunning = false,
+    this.queueReason,
     this.previewUrl,
     this.testSummary,
+    this.ceoTaskId,
+    this.apkChoice,
+    this.apkLater = false,
+    this.makeLiveRunning = false,
+    this.makeLiveError,
+    this.apkUrl,
+    this.sarviAsk,
+    this.apkBuildState,
+    this.apkBuildAt,
+    this.apkBuildReason,
   });
 
   /// Release stage written by the server for Sarvi tickets: `pending` (merged, not released) · `live` · null.
-  static String? _stage(Object? v) => v == 'pending' || v == 'live' ? v as String : null;
+  static String? _stage(Object? v) => v == 'pending' || v == 'live' || v == 'none' ? v as String : null;
 
   factory Ticket.fromMap(String id, Map<Object?, Object?> d) => Ticket(
     id: id,
@@ -139,6 +211,7 @@ class Ticket {
     module: d['module'] is String && (d['module'] as String).isNotEmpty ? d['module'] as String : null,
     status: TicketStatus.of(d['status']),
     holdReason: HoldReason.of(d['holdReason']),
+    cancelled: d['cancelled'] == true,
     raisedBy: Person.of(d['raisedBy']),
     assignedTo: Person.of(d['assignedTo']),
     createdAt: _when(d['createdAt']),
@@ -146,9 +219,45 @@ class Ticket {
     releaseWeb: _stage(d['release'] is Map ? (d['release'] as Map)['web'] : null),
     releaseApk: _stage(d['release'] is Map ? (d['release'] as Map)['apk'] : null),
     limitWait: d['limitWait'] is Map ? _when((d['limitWait'] as Map)['at']) : null,
+    queuePos: d['deployQueue'] is Map && (d['deployQueue'] as Map)['pos'] is num ? ((d['deployQueue'] as Map)['pos'] as num).toInt() : null,
+    queueRunning: d['deployQueue'] is Map && (d['deployQueue'] as Map)['running'] == true,
+    queueReason: d['deployQueue'] is Map && (d['deployQueue'] as Map)['reason'] is String ? (d['deployQueue'] as Map)['reason'] as String : null,
     previewUrl: _previewUrl(d['uat']),
     testSummary: _testSummary(d['uat']),
+    ceoTaskId: d['ceoTaskId'] is String && (d['ceoTaskId'] as String).isNotEmpty ? d['ceoTaskId'] as String : null,
+    apkChoice: d['apkChoice'] is String ? d['apkChoice'] as String : null,
+    apkLater: d['apkLater'] == true,
+    makeLiveRunning: d['makeLiveRunning'] == true,
+    makeLiveError: d['makeLiveError'] is String && (d['makeLiveError'] as String).isNotEmpty ? d['makeLiveError'] as String : null,
+    apkUrl: d['apkUrl'] is String && (d['apkUrl'] as String).startsWith('https://') ? d['apkUrl'] as String : null,
+    sarviAsk: d['sarviAsk'] is String && (d['sarviAsk'] as String).isNotEmpty ? d['sarviAsk'] as String : null,
+    apkBuildState: d['apkBuild'] is Map && const {'queued', 'building', 'ready', 'failed'}.contains((d['apkBuild'] as Map)['state']) ? (d['apkBuild'] as Map)['state'] as String : null,
+    apkBuildAt: d['apkBuild'] is Map ? _when((d['apkBuild'] as Map)['at']) : null,
+    apkBuildReason: d['apkBuild'] is Map && (d['apkBuild'] as Map)['reason'] is String && ((d['apkBuild'] as Map)['reason'] as String).isNotEmpty ? (d['apkBuild'] as Map)['reason'] as String : null,
   );
+
+  /// DEV-000225: APK build state (`queued` / `building` / `ready` / `failed`), when it last changed, and the failure reason.
+  final String? apkBuildState;
+  final DateTime? apkBuildAt;
+  final String? apkBuildReason;
+
+  /// A build is queued or running: Build APK is hidden and "APK building..." shows instead.
+  bool get apkInBuild => apkBuildState == 'queued' || apkBuildState == 'building';
+
+  /// DEV-000220: APK link of the ticket's Sarvi task (Download APK on any status) and what Sarvi waits on (question / blocked command).
+  final String? apkUrl;
+  final String? sarviAsk;
+
+  /// Live and Closed: status is read-only; a comment starts no Sarvi run (the server enforces the same).
+  bool get readOnly => status == TicketStatus.live || status == TicketStatus.closed;
+
+  /// A Sarvi ticket that should be worked on (Open / Working) but has no Sarvi task for 2+ minutes ("Sarvi has not started").
+  bool get sarviNotStarted =>
+      assignedTo?.uid == 'ceo-agent' &&
+      (status == TicketStatus.open || status == TicketStatus.inProcess) &&
+      ceoTaskId == null &&
+      updatedAt != null &&
+      DateTime.now().difference(updatedAt!) > const Duration(minutes: 2);
 
   /// Preview link of Sarvi's UAT build (DEV-000179); only https links are used.
   static String? _previewUrl(Object? uat) {
@@ -163,6 +272,13 @@ class Ticket {
     return 'Sarvi tested: ${uat['passed'] ?? 0} passed, ${uat['failed'] ?? 0} failed';
   }
 
+  /// Make Live: the Sarvi task, APK choice (none / now / later), "APK later" label, running flag, last error (ticket stayed Pending).
+  final String? ceoTaskId;
+  final String? apkChoice;
+  final bool apkLater;
+  final bool makeLiveRunning;
+  final String? makeLiveError;
+
   /// Set by the server when the ticket reaches UAT with a preview build.
   final String? previewUrl;
   final String? testSummary;
@@ -171,6 +287,11 @@ class Ticket {
   final DateTime? limitWait;
   final String? releaseWeb;
   final String? releaseApk;
+
+  /// Deploy queue (server-written, Approved tickets only): position 1..N, whether it deploys now, Sarvi's one-line reason.
+  final int? queuePos;
+  final bool queueRunning;
+  final String? queueReason;
   final String id;
   final TicketKind kind;
   final String title;
@@ -182,6 +303,12 @@ class Ticket {
 
   /// Reason while the status is Hold (null = none / old Hold tickets).
   final HoldReason? holdReason;
+
+  /// Closed by the owner without going Live (Cancel) — listed and labelled as Discarded.
+  final bool cancelled;
+
+  /// The tab this ticket is counted in (same rule as the web `tabOfTicket`).
+  TicketTab get tab => TicketTab.ofStatus(status, cancelled: cancelled);
   final Person? raisedBy;
   final Person? assignedTo;
   final DateTime? createdAt;
@@ -232,7 +359,25 @@ class TicketRepository {
 
   /// Master: live query. Everyone else (Client and Dev, super admins too): `listDevTickets` — the server applies
   /// Project Access and the Dev rules (Firestore rules deny a direct list query), [refresh] / every 20s reloads.
-  Stream<List<Ticket>> tickets(TicketKind kind, {required bool master}) {
+  Stream<List<Ticket>> tickets(TicketKind kind, {required bool master}) =>
+      _ticketsRaw(kind, master: master).map((list) {
+        if (kind == TicketKind.dev) nextDeployPos = _lowestDeployPos(list);
+        return list;
+      });
+
+  /// Lowest deploy number among Approved tickets waiting in the queue (null = none). Make Live is enabled only for
+  /// the ticket holding this number, so tickets go live in queue order.
+  static int? nextDeployPos;
+  static int? _lowestDeployPos(List<Ticket> list) {
+    int? low;
+    for (final t in list) {
+      final p = t.queuePos;
+      if (t.status == TicketStatus.approved && p != null && (low == null || p < low)) low = p;
+    }
+    return low;
+  }
+
+  Stream<List<Ticket>> _ticketsRaw(TicketKind kind, {required bool master}) {
     if (!master) {
       late StreamController<List<Ticket>> c;
       Timer? timer;
@@ -358,11 +503,33 @@ class TicketRepository {
   Future<void> assign(String id, String? uid) => callCore<Object?>('assignTicket', {'id': id, 'assignee': uid}).then((_) => refresh());
 
   /// [holdReason] applies to Hold; [cancel] (super admin) closes a ticket that never went Live.
-  Future<void> setStatus(String id, TicketStatus s, {HoldReason? holdReason, bool cancel = false}) =>
-      callCore<Object?>('setTicketStatus', {'id': id, 'status': s.name, if (holdReason != null) 'holdReason': holdReason.name, if (cancel) 'cancel': true}).then((_) => refresh());
+  Future<void> setStatus(String id, TicketStatus s, {HoldReason? holdReason, bool cancel = false, bool confirmNoChanges = false}) =>
+      callCore<Object?>('setTicketStatus', {
+        'id': id,
+        'status': s.name,
+        if (holdReason != null) 'holdReason': holdReason.name,
+        if (cancel) 'cancel': true,
+        if (confirmNoChanges) 'confirmNoChanges': true,
+      }).then((_) => refresh());
+
+  /// "Sarvi has not started" → Start: creates the missing Sarvi task of a Sarvi ticket.
+  Future<void> startSarvi(String id) => callCore<Object?>('startSarviTicket', {'id': id}).then((_) => refresh());
 
   /// Discard = delete Sarvi's branch (cannot be undone). Hold and reassign never do this; the server needs `confirm: true`.
   Future<void> discardWork(String id) => callCore<Object?>('discardTicketWork', {'id': id, 'confirm': true}).then((_) => refresh());
+
+  /// Make Live. Returns the manual steps when Sarvi listed some and nothing was started yet (show them, call again with [confirmSteps]).
+  Future<List<String>> makeLive(String id, String apk, {bool confirmSteps = false}) async {
+    final r = await callCore<Map<Object?, Object?>>('ticketMakeLive', {'id': id, 'apk': apk, if (confirmSteps) 'confirmSteps': true});
+    await refresh();
+    return r['ok'] == false && r['steps'] is List ? (r['steps'] as List).map((e) => '$e').toList() : const [];
+  }
+
+  /// Send back: the ticket returns to Working and Sarvi gets [text] as the change request.
+  Future<void> sendBack(String id, String text) => callCore<Object?>('ticketSendBack', {'id': id, 'text': text}).then((_) => refresh());
+
+  /// Build APK on a Live ticket (the production APK build of its Sarvi task).
+  Future<void> buildApk(String ceoTaskId) => callCore<Object?>('ceoAction', {'taskId': ceoTaskId, 'action': 'apk'}).then((_) => refresh());
 
   Future<void> comment(String id, String text) => callCore<Object?>('addTicketComment', {'id': id, 'text': text}).then((_) => refresh());
 

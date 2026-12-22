@@ -15,6 +15,7 @@ import '../corporate/corporate_home_view.dart';
 import '../drive/drive_view.dart';
 import '../registry/registry_home_view.dart';
 import '../test/test_mode_view.dart';
+import 'ticket_alerts_view.dart';
 import '../../core/env.dart';
 
 /// Profile — majhi mahiti, access, theme, test notification, password, log out.
@@ -203,7 +204,7 @@ class _ProfileViewState extends State<ProfileView> {
               children: [
                 _Tile(
                   icon: Icons.business_center_rounded,
-                  title: 'Corporate Affairs',
+                  title: 'Founder Hub',
                   subtitle: 'Company, directors, shareholders, investors, compliance',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CorporateHomeView())),
                 ),
@@ -252,6 +253,13 @@ class _ProfileViewState extends State<ProfileView> {
                 trailing: _testing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
                 onTap: _testing ? null : _test,
               ),
+              if (me.master)
+                _Tile(
+                  icon: Icons.notifications_none_rounded,
+                  title: 'Ticket alerts',
+                  subtitle: 'Choose which ticket events notify you',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TicketAlertsView())),
+                ),
               _Tile(icon: Icons.lock_reset_rounded, title: 'Change password', subtitle: 'Email me a reset link', onTap: _resetPassword),
             ],
           ),

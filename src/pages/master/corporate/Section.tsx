@@ -1,6 +1,6 @@
 import { ArchiveRestore, ArrowDown, ArrowUp, Building2, ChevronLeft, ChevronRight, Download, Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
@@ -396,6 +396,12 @@ function CompanyView({ kind, schema }: { kind: CorpKind; schema: CorpSchema }) {
 
   return (
     <>
+      <p className="mb-4 flex flex-wrap items-center gap-x-2 text-sm text-muted">
+        {t("corp.company.brandNote")}
+        <Link to="/settings/company" className="font-medium text-accent hover:underline">
+          {t("corp.company.brandLink")}
+        </Link>
+      </p>
       {!row ? (
         <Card>
           <EmptyState
@@ -437,7 +443,12 @@ function CompanyView({ kind, schema }: { kind: CorpKind; schema: CorpSchema }) {
 
 /** `/corporate/:section` — ekhada section (Directors, Shareholders …), kinds = tabs. */
 export function CorporateSection() {
-  const { section: key } = useParams();
+  const { section: paramKey } = useParams();
+  // /corporate/company and /corporate/directors are static routes (no :section) — take the key from the path.
+  const { pathname } = useLocation();
+  const segments = pathname.split("/").filter(Boolean);
+  // Deeper paths such as /corporate/directors/x are not pages: no section key, so Page not found.
+  const key = segments.length > 2 ? "" : (paramKey ?? segments[1]);
   const [params, setParams] = useSearchParams();
   const s = useSchema();
   const section = s.section(key);
@@ -457,7 +468,22 @@ export function CorporateSection() {
 
   if (s.isLoading) return <Skeleton className="h-96 rounded-2xl" />;
   if (s.error) return <ErrorState error={s.error} onRetry={() => s.refetch()} />;
-  if (!section || !s.schema) return <Navigate to="/corporate" replace />;
+  // Unknown section (e.g. /corporate/valuations): say so, never fall back to the dashboard silently.
+  if (!section || !s.schema)
+    return (
+      <Card>
+        <EmptyState
+          icon={<Building2 className="size-5" />}
+          title={t("corp.notFound.title")}
+          description={t("corp.notFound.desc")}
+          action={
+            <Link to="/corporate">
+              <Button variant="primary">{t("corp.nav.dashboard")}</Button>
+            </Link>
+          }
+        />
+      </Card>
+    );
 
   const kinds = section.kinds.map((k) => s.kind(k)!).filter(Boolean);
   const tab = kinds.find((k) => k.kind === params.get("tab")) ?? kinds[0];

@@ -268,7 +268,10 @@ class _ChatTile extends StatelessWidget {
     return AppRow(
       onTap: onTap,
       bold: unread,
-      leading: row.isGroup ? GroupAvatar(seed: c!.id, radius: 20, hero: true, photo: c.photo) : Avatar(name: row.title, seed: row.user!.uid, radius: 20, hero: true),
+      // DEV-000222: the "MultiSarv Core" group shows the Core ring (not an old uploaded logo).
+      leading: row.isGroup && row.title.trim().toLowerCase() == 'multisarv core'
+          ? const Logo(size: 40)
+          : row.isGroup ? GroupAvatar(seed: c!.id, radius: 20, hero: true, photo: c.photo) : Avatar(name: row.title, seed: row.user!.uid, radius: 20, hero: true),
       title: Text(row.title),
       lines: [
         Row(

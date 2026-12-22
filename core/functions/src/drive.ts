@@ -494,18 +494,31 @@ export const driveShare = callable<{ id?: string; uid?: string; role?: string | 
   return { ok: true };
 });
 
-/** Audit first (who opened what, when); the browser then reads Storage (rules: Drive View + member of the file). */
-export const driveFileOpen = callable<{ id?: string; download?: boolean; version?: number }>(async (req) => {
+/**
+ * Who may read this file, and where it is (the browser then reads Storage; rules: Drive View + member of the file).
+ * `noLog` = no audit row yet: the browser calls `driveFileLog` only after the file really loaded (DEV-000197),
+ * so Activity never says "opened" for an open that failed.
+ */
+export const driveFileOpen = callable<{ id?: string; download?: boolean; version?: number; noLog?: boolean }>(async (req) => {
   const by = await requireDrive(req, "view");
   const { snap } = await itemFor(req.data.id, by);
   if (snap.get("type") !== "file") fail("invalid-argument", "driveBadFile");
   // `version` = index into the older versions; omitted = the current file.
   const old = typeof req.data.version === "number" ? ((snap.get("versions") as Version[] | undefined) ?? [])[req.data.version] : undefined;
   if (typeof req.data.version === "number" && !old) fail("not-found", "driveBadFile");
-  await log(by, req.data.download ? "fileDownload" : "fileView", snap.id, String(snap.get("name")), old ? { version: req.data.version } : {});
+  if (req.data.noLog !== true) await log(by, req.data.download ? "fileDownload" : "fileView", snap.id, String(snap.get("name")), old ? { version: req.data.version } : {});
   return old
     ? { path: old.path, name: snap.get("name"), type: old.mime, size: old.size }
     : { path: snap.get("path"), name: snap.get("name"), type: snap.get("mime"), size: snap.get("size") };
+});
+
+/** Audit row for a file the browser really opened / downloaded (pairs with `driveFileOpen` + `noLog`). */
+export const driveFileLog = callable<{ id?: string; download?: boolean; version?: number }>(async (req) => {
+  const by = await requireDrive(req, "view");
+  const { snap } = await itemFor(req.data.id, by);
+  if (snap.get("type") !== "file") fail("invalid-argument", "driveBadFile");
+  await log(by, req.data.download ? "fileDownload" : "fileView", snap.id, String(snap.get("name")), typeof req.data.version === "number" ? { version: req.data.version } : {});
+  return { ok: true };
 });
 
 // ── Phase 3: star, labels, versions, quota, save-to-drive ────────────

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import {
+  DEFAULT_BRAND,
   PLATFORMS,
   TOPICS,
   approvePost,
@@ -21,6 +22,7 @@ import { EmptyState, Badge, Button, Card, Input, Label, Segmented, Select, Skele
 import { ErrorState, PageHeader } from "@/components/ui/data";
 import { rise } from "@/components/ui/motion";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
+import { MULTISARV_PROJECT, useProjects } from "@/context/projects";
 import { useAdmin } from "@/context/session";
 import { errorMessage } from "@/lib/firebase";
 import { dateTime } from "@/lib/format";
@@ -55,9 +57,11 @@ function PostPreview({ post }: { post: Pick<PostInput, "headline" | "text" | "to
 
 function Editor({ post, onClose }: { post: MarketingPost | null; onClose: () => void }) {
   const me = useAdmin();
+  const projects = useProjects();
   const [form, setForm] = useState<PostInput>({
     platforms: post?.platforms ?? ["facebook", "instagram", "linkedin"],
     topic: post?.topic ?? "company",
+    brand: post?.brand ?? DEFAULT_BRAND,
     headline: post?.headline ?? "",
     text: post?.text ?? "",
   });
@@ -101,6 +105,19 @@ function Editor({ post, onClose }: { post: MarketingPost | null; onClose: () => 
     >
       <div className="grid gap-5 md:grid-cols-2">
         <div className="space-y-4">
+          <div>
+            <Label>Brand / project</Label>
+            <Select value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })}>
+              <option value={DEFAULT_BRAND}>MultiSarv (company)</option>
+              {projects
+                .filter((p) => p.id !== MULTISARV_PROJECT.id && p.id !== DEFAULT_BRAND)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </Select>
+          </div>
           <div>
             <Label>Topic</Label>
             <Select value={form.topic} onChange={(e) => setForm({ ...form, topic: e.target.value as PostTopic })}>

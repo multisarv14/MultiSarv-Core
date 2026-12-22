@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { mapResource, PROVIDER_LABEL, TYPE_LABEL, useRegRefresh, useRegResources, type Resource, type ResourceType } from "@/api/registry";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
@@ -153,7 +154,10 @@ export function RegistryPending() {
             <ul className="divide-y divide-border">
               {data.mismatches.map((m) => (
                 <li key={m.projectId} className="px-5 py-3">
-                  <p className="font-medium">{m.name}</p>
+                  <p className="flex items-center gap-1.5 font-medium">
+                    <ProjectLogo projectId={m.projectId} name={m.name} size="xs" />
+                    {m.name}
+                  </p>
                   {m.issues.map((i) => (
                     <p key={i} className="mt-1 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
                       <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {i}

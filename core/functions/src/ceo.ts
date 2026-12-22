@@ -7,12 +7,13 @@
  * `ceoProjects/{id}/lessons` ani `ceoLessons` = agent ne feedback madhun shiklele niyam.
  */
 import { logger } from "firebase-functions";
-import { defineSecret } from "firebase-functions/params";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
+import { moveInQueue } from "./deployQueue.js";
+import { githubHeaders } from "./githubToken.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
+import { callable, db, fail, FieldValue, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
 
 export type CeoStatus =
   | "routing"
@@ -31,7 +32,7 @@ export type CeoStatus =
   /** Project jodla (kaam nahi). */
   | "done";
 
-export type Action = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+export type Action = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "retryNow" | "discardFile" | "stop";
 
 /** Model aliases and effort levels the panel may pick (same lists as `ceo-runner/src/claude.ts`; `claude --help` shows the aliases). */
 export const CEO_MODELS = ["sonnet", "opus", "fable"] as const;
@@ -45,7 +46,7 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   /** `done` — Sarvi replied without code changes; a follow-up continues the same task (same branch / session). */
   changes: ["preview", "approved", "failed", "deployed", "done"],
   /** Approve only marks the task "approved". The merge happens in the project batch (`deployApproved`). */
-  approve: ["preview"],
+  approve: ["preview", "failed"],
   /** Hold after a failed "Deploy approved" → back to approved. No Claude, no merge (see `retryDeployTask`). */
   retryDeploy: ["failed"],
   /** Project batch: merge every approved task, check once, push once. Started by `ceoDeployApproved` only. */
@@ -54,14 +55,18 @@ export const ALLOWED: Record<Action, CeoStatus[]> = {
   apk: ["deployed"],
   live: ["deployed"],
   cancel: ["waitingLimit"],
+  /** "Try now": do not wait for the reset time — re-check the limit by resuming at once. */
+  retryNow: ["waitingLimit"],
   /** Stop button — only while the agent is working on a normal command. */
   stop: ["routing", "working"],
   /** Review: put one changed file back to production's version. */
   discardFile: ["preview"],
 };
 
-/** multisarv14 cha fine-grained token — job suru karne (Actions) ani repos chi yadi. */
-export const GITHUB_TOKEN = defineSecret("CEO_GITHUB_TOKEN");
+/**
+ * DEV-000223: the GitHub token is NOT a Firebase secret binding (that pins a version at deploy time). It is read at
+ * runtime from Secret Manager `versions/latest` (`githubToken.ts`), saved in Settings > Integrations > GitHub.
+ */
 const WORKFLOW_REPO = process.env.CEO_WORKFLOW_REPO ?? "multisarv14/MultiSarv-Core";
 const WORKFLOW_REF = process.env.CEO_WORKFLOW_REF ?? "main";
 
@@ -70,22 +75,15 @@ export async function requireKey() {
   if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) fail("failed-precondition", "ceoKeyMissing");
 }
 
-const github = (path: string) =>
-  fetch(`https://api.github.com${path}`, {
-    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
-    signal: AbortSignal.timeout(15_000),
-  });
+const github = async (path: string) =>
+  fetch(`https://api.github.com${path}`, { headers: await githubHeaders(), signal: AbortSignal.timeout(15_000) });
 
 /** GitHub Actions job suru. Jamla nahi tar task "failed" + karan — command ranget atkun rahat nahi. */
 export async function dispatchCloud(taskId: string, fresh: boolean) {
   const ref = db.collection("ceoTasks").doc(taskId);
   const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-task.yml/dispatches`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${GITHUB_TOKEN.value()}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
+    headers: await githubHeaders(),
     body: JSON.stringify({ ref: WORKFLOW_REF, inputs: { task_id: taskId } }),
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
@@ -116,7 +114,7 @@ const USAGE_PROBE_GRACE_MS = 5 * 60_000;
 async function dispatchUsageProbe(): Promise<boolean> {
   const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-usage.yml/dispatches`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+    headers: await githubHeaders(),
     body: JSON.stringify({ ref: WORKFLOW_REF }),
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
@@ -148,10 +146,10 @@ export const ceoUsageRefresh = callable(async (req) => {
   await requireKey();
   if (!(await startUsageProbe())) fail("unavailable", "ceoCloudDispatch");
   return { started: true };
-}, [GITHUB_TOKEN]);
+});
 
 /** Regular refresh: every 15 minutes, only when the reading is older than 25 min or a window reset after it was read. */
-export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60, secrets: [GITHUB_TOKEN] }, async () => {
+export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60 }, async () => {
   if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) return;
   const d = await db.collection("ceoSettings").doc("usage").get();
   const updated = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
@@ -162,6 +160,21 @@ export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "
     return r > 0 && r < Date.now(); // a finished window is still shown — read again
   });
   if (Date.now() - updated > USAGE_STALE_MS || passed) await startUsageProbe();
+});
+
+/**
+ * DEV-000206 (6): a task stays "Deploying now" when its cloud job died without cleaning up (timeout, machine loss). The
+ * runner writes to every task of the queue before each ticket, so one that has not been touched for 90 min belongs to
+ * no running deploy: it returns to "approved" (keeps its place, press Deploy approved again) and the label goes away.
+ */
+export const ceoStaleDeploying = onSchedule({ schedule: "every 30 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
+  const snap = await db.collection("ceoTasks").where("status", "==", "deploying").limit(100).get();
+  for (const d of snap.docs) {
+    const touched = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
+    if (Date.now() - touched < 90 * 60_000) continue;
+    await d.ref.update({ status: "approved", pending: null, needsRunner: false, progress: null, deployCurrent: FieldValue.delete(), updatedAt: now() });
+    await d.ref.collection("events").add({ role: "system", text: "The deploy job stopped without finishing (no sign of life for 90 minutes), so this ticket is back in the deploy queue. Check the merge on production before pressing \"Deploy approved\" again: the job may have stopped after the push.", error: true, at: now() });
+  }
 });
 
 const projectId = (v: unknown) =>
@@ -179,7 +192,7 @@ async function requireCeoProject(by: Awaited<ReturnType<typeof requireSuper>>, c
 }
 
 /** Same for an existing task. A task without a project (new project / routing) belongs to Master and its creator. */
-async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
+export async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
   const t = await db.collection("ceoTasks").doc(taskId).get();
   if (!t.exists) fail("not-found", "ceoBadTask");
   const pid = t.get("projectId");
@@ -239,7 +252,7 @@ export const ceoCommand = callable<{ command?: string; projectId?: string | null
   }
   if (!startAt) await dispatchCloud(id, true);
   return { id };
-}, [GITHUB_TOKEN]);
+});
 
 /** Task kona sathi (push) — super admin kinva ticket CEO la denara. */
 export interface TaskBy {
@@ -308,7 +321,7 @@ export const ceoAddProject = callable<{ github?: string; branch?: string }>(asyn
   const branch = req.data.branch ? str(req.data.branch, "ceoBadRepo", 1, 100) : null;
   await requireKey();
   return { id: await newTask(who(by), `Project joda: ${repo}${branch ? ` (${branch})` : ""}`, { kind: "addProject", spec: { github: repo, branch } }) };
-}, [GITHUB_TOKEN]);
+});
 
 const KINDS = ["website", "webapp", "mobile", "webMobile"] as const;
 
@@ -322,7 +335,7 @@ export const ceoNewProject = callable<{ name?: string; kind?: string; idea?: str
   const idea = str(req.data.idea, "ceoBadCommand", 10, 4000);
   await requireKey();
   return { id: await newTask(who(by), `Navin project: ${name} (${kind})\n\n${idea}`, { kind: "newProject", spec: { name, kind, idea } }) };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * Sarvi projects this super admin may see (Project Access). Master reads the collection directly; everyone else
@@ -357,7 +370,7 @@ export const ceoRepos = callable(async (req) => {
       .filter((r) => !have.has(r.full_name.toLowerCase()))
       .map((r) => ({ github: r.full_name, branch: r.default_branch, empty: r.size === 0, private: r.private, pushedAt: r.pushed_at, description: r.description })),
   };
-}, [GITHUB_TOKEN]);
+});
 
 /** Checklist topics per project (same ids as `src/api/ceoLearned.ts`). */
 export const TOPICS = ["purpose", "users", "features", "code", "database", "deploy", "rules", "pending"] as const;
@@ -396,14 +409,47 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
   await requireKey();
   const name = String(proj.get("name") ?? pid);
   return { id: await newTask(who(by), `Learn: ${name} — ${topics.join(", ")}`, { kind: "learn", projectId: pid, spec: { topics } }) };
-}, [GITHUB_TOKEN]);
+});
 
 /** Agent ne shiklela niyam kadha / badla / swatah lihaa (`projectId` nasel tar sagalya projects sathi). */
-export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string }>(async (req) => {
+/**
+ * DEV-000171: the CEO corrects the 2-line summary Sarvi saved on a finished task. `summaryEdited` makes the runner
+ * keep it; the next job on the project reads it. Same SECRET filter as lessons.
+ */
+export const ceoTaskSummary = callable<{ taskId?: string; text?: string }>(async (req) => {
+  const by = await requireSuper(req);
+  const id = str(req.data.taskId, "ceoBadAction", 1, 64);
+  await requireCeoTask(by, id);
+  const summary = safeText(req.data.text, 3, 500);
+  await db.collection("ceoTasks").doc(id).update({ summary, summaryAt: now(), summaryBy: by.me.name, summaryEdited: true });
+  return { ok: true };
+});
+
+export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string; pinned?: boolean; batch?: string }>(async (req) => {
   const by = await requireSuper(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid) await requireCeoProject(by, pid);
   const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
+  // Pinned lessons are always in Sarvi's prompt and the tidy step never merges or removes them.
+  if (req.data.action === "pin") {
+    const ref = col.doc(str(req.data.id, "ceoBadAction", 1, 64));
+    const snap = await ref.get();
+    if (!snap.exists || snap.get("removed") === true) fail("not-found", "ceoBadAction");
+    await ref.update({ pinned: req.data.pinned === true, updatedAt: now() });
+    return { ok: true };
+  }
+  // Undo one tidy pass: bring back the lessons it removed and delete the merged lessons it created.
+  if (req.data.action === "undoTidy") {
+    const snap = await col.where("tidyBatch", "==", str(req.data.batch, "ceoBadAction", 1, 64)).get();
+    if (snap.empty) fail("not-found", "ceoBadAction");
+    const wb = db.batch();
+    for (const d of snap.docs) {
+      if (d.get("source") === "tidy") wb.delete(d.ref);
+      else wb.update(d.ref, { removed: FieldValue.delete(), removedAt: FieldValue.delete(), removedReason: FieldValue.delete(), mergedInto: FieldValue.delete(), replacedBy: FieldValue.delete(), tidyBatch: FieldValue.delete(), updatedAt: now() });
+    }
+    await wb.commit();
+    return { ok: true, restored: snap.docs.filter((d) => d.get("source") !== "tidy").length };
+  }
   if (req.data.action === "delete") {
     await col.doc(str(req.data.id, "ceoBadAction", 1, 64)).delete();
     return { ok: true };
@@ -488,6 +534,14 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     await cancelWait(taskId, by.me.name);
     return { ok: true };
   }
+  if (action === "retryNow") {
+    await resumeNow(taskId, by.me.name);
+    return { ok: true };
+  }
+  // During a limit wait the message box stays usable: "Check limit" gets a status answer, anything else is queued.
+  if (action === "changes" && text && !files.length && (await isWaitingLimit(taskId))) {
+    return handleWaitMessage(taskId, text, { uid: by.uid, name: by.me.name });
+  }
   if (action === "retryDeploy") {
     await retryDeployTask(taskId, by.me.name);
     return { ok: true };
@@ -505,20 +559,30 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
       return { ok: true, ack: true };
     }
   }
+  // A reply in the chat of a discarded task whose ticket is still open (not Closed / Live): start new work on that ticket.
+  if (action === "changes" && text && !files.length) {
+    const cur = (await db.collection("ceoTasks").doc(taskId).get()).data();
+    if (cur?.status === "rejected" && !cur.pending && !cur.needsRunner) {
+      const { reopenFromChat } = await import("./tickets.js");
+      if (await reopenFromChat(taskId, by.me, { uid: by.uid, name: by.me.name, email: "" }, text)) return { ok: true, reopened: true };
+    }
+  }
   // Only a "changes" message can wait for the reset; release steps (approve / Web live / APK) never do.
   const startAt = action === "changes" && req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
   await taskAction(taskId, action, text, pid, undefined, files, action === "changes" ? { model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true } : undefined, startAt);
   // Show what was typed in Sarvi on the ticket too. A ticket failure never blocks the task.
   if (action === "changes" && text) {
     try {
-      const { mirrorToTicket } = await import("./tickets.js");
+      const { mirrorToTicket, replyStartedWork } = await import("./tickets.js");
       await mirrorToTicket(taskId, { uid: by.uid, name: by.me.name, email: "" }, text);
+      // Sarvi works again: a ticket waiting at Open / UAT / Ready for Approval / Hold shows In Process.
+      if (!startAt) await replyStartedWork(taskId, { uid: by.uid, name: by.me.name, email: "" });
     } catch (err) {
       logger.warn("ticket mirror failed", { taskId, err });
     }
   }
   return { ok: true };
-}, [GITHUB_TOKEN]);
+});
 
 /**
  * Stop button: ask the runner to kill the running Claude process. The runner watches `stopRequested`, keeps the work
@@ -558,14 +622,11 @@ async function cancelWait(taskId: string, byName: string) {
  * Tasks stopped by the Claude usage limit restart by themselves once the reset time Claude reported has passed.
  * The runner only continues the coding step up to the preview — approve / deploy always need the CEO.
  */
-export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
+export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
   // Single-field query (no composite index); the reset time is checked here.
   const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
+  if (!waiting.size || (await anotherResumeRunning())) return;
   const nowMs = Date.now();
-  // One after another: while a task resumed from a limit wait is still running, the others keep waiting, so the
-  // limit is not used up again at once. A resume marker older than 90 min is stale (job timeout) and ignored.
-  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
-  if (running.docs.some((r) => r.get("limitResuming") === true && nowMs - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000)) return;
   // Oldest reset time first; at most ONE task is started per tick.
   const due = waiting.docs
     .filter((d) => {
@@ -573,45 +634,148 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
       return d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true && !!at && at.getTime() <= nowMs;
     })
     .sort((a, b) => a.get("limitResetAt").toMillis() - b.get("limitResetAt").toMillis());
-  for (const d of due.slice(0, 1)) {
-    // Claim first, so a second scheduler tick cannot start the same task twice.
+  for (const d of due.slice(0, 1)) await resumeWaitingTask(d.ref, "Claude limit has reset");
+});
+
+/** One after another: while a task resumed from a limit wait is still running, the others keep waiting. A marker older than 90 min is stale. */
+async function anotherResumeRunning(): Promise<boolean> {
+  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
+  return running.docs.some((r) => r.get("limitResuming") === true && Date.now() - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000);
+}
+
+/**
+ * Start a task that waits for the limit. Used by the scheduler (reset time passed) and by "Try now" / "Check limit".
+ * Messages queued during the wait go to Claude with the continuation. If the limit is still on, the runner moves the
+ * task back to "waitingLimit" with the NEW reset time Claude reports.
+ */
+async function resumeWaitingTask(ref: FirebaseFirestore.DocumentReference, why: string, manual = false): Promise<boolean> {
+  // Claim first, so a second scheduler tick cannot start the same task twice.
+  const claimed = await db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true || s.get("needsRunner") === true) return null;
+    // "Start after reset" tasks never ran yet: start them normally (not as a resume), so routing / ticket tidy / study still run.
+    const fresh = s.get("deferredStart") === true;
+    const queued = ((s.get("queuedMessages") as unknown[] | undefined) ?? []).filter((m): m is string => typeof m === "string" && !!m);
+    const note = queued.length ? `\n\nMessages the owner sent while Sarvi was waiting for the limit reset:\n${queued.map((m) => `- ${m}`).join("\n")}` : "";
+    const pending = (s.get("pending") as { action?: string; text?: string | null } | null) ?? null;
+    // Resumed task: the queued messages are added to its prompt. A task that never started gets them added to its command.
+    const withNote = note && !fresh ? { files: [], projectId: s.get("projectId") ?? null, ...pending, action: pending?.action ?? "changes", text: `${pending?.text ?? s.get("command") ?? ""}${note}` } : null;
+    tx.update(ref, {
+      status: fresh && !pending ? "routing" : "working",
+      resumeAfterLimit: false,
+      resumeFromLimit: !fresh,
+      limitResuming: !fresh,
+      limitResumedAt: now(),
+      deferredStart: false,
+      limitResetAt: null,
+      queuedMessages: [],
+      ...(withNote && { pending: withNote }),
+      ...(note && fresh && { command: `${s.get("command") ?? ""}${note}` }),
+      // A manual "Try now" that finds the limit still on must not use up one of the 3 automatic retries.
+      ...(manual && { limitWaits: Math.max(0, ((s.get("limitWaits") as number | undefined) ?? 1) - 1) }),
+      needsRunner: true,
+      runner: "cloud",
+      updatedAt: now(),
+    });
+    return { fresh, pending, queued };
+  });
+  if (!claimed) return false;
+  await ref.collection("events").add({ role: "system", text: `${why} — ${claimed.fresh ? "Sarvi is starting this task now." : "Sarvi is continuing from where it stopped."}${claimed.queued.length ? ` Your ${claimed.queued.length} saved message(s) go with it.` : ""}`, at: now() });
+  try {
+    await dispatchCloud(ref.id, false);
+  } catch (err) {
+    // Job did not start — wait 10 more minutes and try again (dispatchCloud already logged why).
+    console.error("ceoResumeWaiting", ref.id, err);
+    await ref.update({
+      status: "waitingLimit",
+      resumeAfterLimit: true,
+      resumeFromLimit: false,
+      ...(claimed.fresh && { deferredStart: true }),
+      limitResuming: false,
+      needsRunner: false,
+      pending: claimed.pending, // dispatchCloud clears it on failure
+      queuedMessages: claimed.queued,
+      limitResetAt: new Date(Date.now() + 10 * 60_000),
+      updatedAt: now(),
+    });
+    return false;
+  }
+  return true;
+}
+
+async function isWaitingLimit(taskId: string): Promise<boolean> {
+  return (await db.collection("ceoTasks").doc(taskId).get()).get("status") === "waitingLimit";
+}
+
+/** "Try now": resume at once instead of waiting for the reset time. */
+async function resumeNow(taskId: string, byName: string) {
+  await requireKey();
+  if (!(await isWaitingLimit(taskId))) fail("failed-precondition", "ceoBadAction");
+  if (await anotherResumeRunning()) fail("failed-precondition", "ceoBusy");
+  if (!(await resumeWaitingTask(db.collection("ceoTasks").doc(taskId), `${byName} pressed Try now`, true))) fail("failed-precondition", "ceoBusy");
+}
+
+const CHECK_LIMIT = /^\s*(please\s+)?(check|status|recheck)\s*(the\s*)?(claude\s*)?(usage\s*)?limit\s*[.!?]*\s*$/i;
+
+/** A message sent while the task waits for the limit: "Check limit" is answered with the status, anything else is queued. */
+async function handleWaitMessage(taskId: string, text: string, by: { uid: string; name: string }) {
+  const ref = db.collection("ceoTasks").doc(taskId);
+  const ev = ref.collection("events");
+  await ev.add({ role: "you", text, byName: by.name, at: now() });
+  const mirror = import("./tickets.js").then((m) => m.mirrorToTicket(taskId, { uid: by.uid, name: by.name, email: "" }, text)).catch((err) => logger.warn("ticket mirror failed", { taskId, err }));
+  const at = ((await ref.get()).get("limitResetAt") as { toDate?: () => Date } | null | undefined)?.toDate?.() ?? null;
+  const fmt = (d: Date) => `${d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST`;
+  const check = CHECK_LIMIT.test(text);
+  if (check) {
+    const u = (await db.collection("ceoSettings").doc("usage").get()).data() ?? {};
+    // Same reading as the panel (utilization is a 0–1 fraction). A window whose reset time passed is an old reading.
+    const pct = (k: string) => {
+      if (typeof u[k]?.utilization !== "number") return "not reported";
+      const reset = (u[k].resetsAt?.toMillis?.() as number | undefined) ?? 0;
+      return reset && reset < Date.now() ? `${Math.round(u[k].utilization * 100)}% (old reading, window already reset)` : `${Math.round(u[k].utilization * 100)}%`;
+    };
+    const lines = [`Limit check: Claude 5-hour ${pct("fiveHour")}, weekly ${pct("sevenDay")}.`, at ? `Saved reset time: ${fmt(at)}.` : "Claude did not report a reset time."];
+    if (at && at.getTime() <= Date.now()) {
+      if (await anotherResumeRunning()) lines.push("The reset time has passed; another task is resuming first, so Sarvi continues right after it.");
+      else if (await resumeWaitingTask(ref, "Limit check: the reset time has passed", true)) lines.push("Sarvi is resuming now.");
+      else lines.push("Sarvi could not resume yet; it retries within a minute.");
+    } else {
+      lines.push("Sarvi has not resumed yet. It continues by itself at the reset time, or press Try now.");
+    }
+    await ev.add({ role: "system", text: lines.join(" "), at: new Date(Date.now() + 1) });
+  } else {
+    await ref.update({ queuedMessages: FieldValue.arrayUnion(text), updatedAt: now() });
+    await ev.add({ role: "system", text: `Message saved. Sarvi is waiting for the Claude limit${at ? ` (reset ${fmt(at)})` : ""} and will handle it when it resumes.`, at: new Date(Date.now() + 1) });
+  }
+  await mirror;
+  return { ok: true, queued: !check };
+}
+
+/**
+ * A learn step that failed (Claude limit / no answer) is retried here. The runner saved `learnRetry: { outcome, at, tries }`
+ * on the task and told the task chat. This starts a runner job for it (action `learnRetry`) once `at` has passed.
+ * It never changes the task's status and waits while the task is busy with something else.
+ */
+export const ceoRetryLearn = onSchedule({ schedule: "every 10 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
+  const due = await db.collection("ceoTasks").where("learnRetry.at", "<=", new Date()).limit(20).get();
+  // One per tick, so retries do not use up the limit again at once.
+  for (const d of due.docs) {
     const claimed = await db.runTransaction(async (tx) => {
       const s = await tx.get(d.ref);
-      if (s.get("status") !== "waitingLimit" || s.get("resumeAfterLimit") !== true) return false;
-      // "Start after reset" tasks never ran yet: start them normally (not as a resume), so routing / ticket tidy / study still run.
-      const fresh = s.get("deferredStart") === true;
-      tx.update(d.ref, {
-        status: fresh && !s.get("pending") ? "routing" : "working",
-        resumeAfterLimit: false,
-              resumeFromLimit: !fresh, limitResuming: !fresh, limitResumedAt: now(),
-        deferredStart: false,
-        limitResetAt: null,
-        needsRunner: true,
-        runner: "cloud",
-        updatedAt: now(),
-      });
-      return true;
+      const r = s.get("learnRetry") as { outcome?: string; at?: unknown } | null | undefined;
+      if (!r?.at || s.get("pending") || s.get("needsRunner") === true || s.get("status") === "working") return null;
+      tx.update(d.ref, { pending: { action: "learnRetry", text: r.outcome ?? "changes", projectId: s.get("projectId") ?? null }, needsRunner: true, runner: "cloud", "learnRetry.at": null, updatedAt: now() });
+      return r.outcome ?? "changes";
     });
     if (!claimed) continue;
-    const fresh = d.get("deferredStart") === true;
-    await d.ref.collection("events").add({ role: "system", text: fresh ? "Claude limit has reset — Sarvi is starting this task now." : "Claude limit has reset — Sarvi is continuing from where it stopped.", at: now() });
     try {
       await dispatchCloud(d.id, false);
     } catch (err) {
-      // Job did not start — wait 10 more minutes and try again (dispatchCloud already logged why).
-      console.error("ceoResumeWaiting", d.id, err);
-      await d.ref.update({
-        status: "waitingLimit",
-        resumeAfterLimit: true,
-        resumeFromLimit: false,
-        ...(fresh && { deferredStart: true }),
-        limitResuming: false,
-        needsRunner: false,
-        pending: d.get("pending") ?? null, // dispatchCloud clears it on failure
-        limitResetAt: new Date(Date.now() + 10 * 60_000),
-        updatedAt: now(),
-      });
+      console.error("ceoRetryLearn", d.id, err);
+      // Job did not start — try again in 10 minutes. (dispatchCloud cleared pending / needsRunner.)
+      await d.ref.update({ "learnRetry.at": new Date(Date.now() + 10 * 60_000) });
     }
+    return;
   }
 });
 
@@ -639,7 +803,9 @@ export async function taskAction(
     const t = snap.data()!;
     // Runner adhichi action karat asel tar navin nako — double deploy talto.
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
-    if (!ALLOWED[action].includes(t.status)) fail("failed-precondition", "ceoBadAction");
+    // DEV-000225: a failed APK build leaves the task "failed"; only that case may build the APK again.
+    const retryApk = action === "apk" && t.status === "failed" && t.apkBuild?.state === "failed";
+    if (!ALLOWED[action].includes(t.status) && !retryApk) fail("failed-precondition", "ceoBadAction");
     tx.update(ref, {
       pending: { action, text, projectId: pid, files, ...(pick && { model: pick.model, effort: pick.effort, ...(pick.voice && { voice: true }) }) },
       stopRequested: false,
@@ -647,6 +813,8 @@ export async function taskAction(
       needsRunner: !startAt,
       runner: "cloud",
       ...(pid && { projectId: pid }),
+      // DEV-000225: the APK build is visible from the moment it is asked for (the runner moves it on: building → ready / failed).
+      ...(action === "apk" && { apkBuild: { state: "queued", at: now(), reason: null } }),
       // "Start after reset": wait as "waitingLimit"; `ceoResumeWaiting` starts the saved action after the reset.
       ...(startAt && { status: "waitingLimit", limitResetAt: startAt, resumeAfterLimit: true, deferredStart: true }),
       updatedAt: now(),
@@ -656,19 +824,24 @@ export async function taskAction(
   if (!startAt) await dispatchCloud(taskId, false);
 }
 
+/** The real reason an Approve is refused (DEV-000206 7): the screen shows it instead of "This status change isn't allowed". */
+export const approveBlock = (status: string) => (status === "failed" ? "ceoApproveFailed" : status === "deployed" || status === "rejected" ? "ceoApproveEnded" : "ceoApproveNotReady");
+
 /**
  * Approve = the CEO is happy after UAT. Only marks the task "approved" (no runner, no merge, no deploy).
  * The merge, checks, push and backend deploy run once per project when the CEO presses "Deploy approved".
  */
-async function approveTask(taskId: string, byName?: string) {
+export async function approveTask(taskId: string, byName?: string) {
   const ref = db.collection("ceoTasks").doc(taskId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail("not-found", "ceoBadTask");
     const t = snap.data()!;
     if (t.pending || t.needsRunner) fail("failed-precondition", "ceoBusy");
-    if (!ALLOWED.approve.includes(t.status)) fail("failed-precondition", "ceoBadAction");
-    tx.update(ref, { status: "approved", approvedAt: now(), progress: null, updatedAt: now() });
+    if (!ALLOWED.approve.includes(t.status)) fail("failed-precondition", approveBlock(t.status));
+    // DEV-000206 (7): a failed task may be approved only after an automatic rollback — its branch and preview are intact then.
+    if (t.status === "failed" && t.rolledBack !== true) fail("failed-precondition", "ceoApproveFailed");
+    tx.update(ref, { status: "approved", approvedAt: now(), progress: null, rolledBack: null, updatedAt: now() });
     tx.set(ref.collection("events").doc(), { role: "you", action: "approve", text: null, projectId: null, ...(byName && { byName }), at: now() });
   });
 }
@@ -704,18 +877,49 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
   const by = await requireSuper(req);
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
+  return startDeployBatch(pid, by.me.name, req.data.confirmSteps === true);
+});
+
+/**
+ * The deploy batch itself (the body of "Deploy approved"), unchanged. Make Live (`makeLive.ts`) calls it too — the
+ * runner is only started, never changed.
+ */
+export async function startDeployBatch(pid: string, byName: string, confirmSteps: boolean) {
   await requireKey();
+  // One deploy at a time per project: while any ticket of the queue is deploying, the next one waits.
+  const running = await db.collection("ceoTasks").where("status", "==", "deploying").get();
+  if (running.docs.some((d) => d.get("projectId") === pid)) fail("failed-precondition", "ceoDeployBusy");
   const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
-  const mine = snap.docs
-    .filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true)
-    .sort((a, b) => (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0));
+  // Queue order = the number shown to the owner (`queueRank`); tickets without one yet go by approval time.
+  const candidates = snap.docs.filter((d) => d.get("projectId") === pid && !d.get("pending") && d.get("needsRunner") !== true);
+  // DEV-000192: a ticket on Hold is never deployed (Hold also takes its task out of the queue; this covers older approved tasks).
+  const held = new Set(
+    (
+      await Promise.all(
+        candidates.map(async (d) => {
+          const tid = d.get("ticketId");
+          return typeof tid === "string" && tid && (await db.collection("tickets").doc(tid).get()).get("status") === "hold" ? d.id : null;
+        }),
+      )
+    ).filter((x): x is string => !!x),
+  );
+  const mine = candidates
+    .filter((d) => !held.has(d.id))
+    .sort(
+      (a, b) =>
+        (typeof a.get("queueRank") === "number" ? a.get("queueRank") : Infinity) - (typeof b.get("queueRank") === "number" ? b.get("queueRank") : Infinity) ||
+        (a.get("approvedAt")?.toMillis?.() ?? 0) - (b.get("approvedAt")?.toMillis?.() ?? 0),
+    );
   if (!mine.length) fail("failed-precondition", "ceoBadAction");
   // DEV-000168: Sarvi lists manual steps at preview (one-time setup, migrations, rules + website order…). The batch
   // starts only after the CEO saw that list and confirmed it — a missed step (DEV-000167's Master setup) broke access.
   const steps = mine.flatMap((d) => ((d.get("manualSteps") as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim()));
-  if (steps.length && req.data.confirmSteps !== true) fail("failed-precondition", "ceoConfirmSteps");
+  if (steps.length && !confirmSteps) fail("failed-precondition", "ceoConfirmSteps");
   const ids = mine.map((d) => d.id);
   const lead = mine[0].ref;
+  // DEV-000159: readable text for the chat bubble, e.g. "Deploy approved (2 tickets: DEV-000112, DEV-000158)".
+  const ticketNos = mine.map((d) => d.get("ticketId")).filter((x): x is string => typeof x === "string" && !!x);
+  const deployLabel = `Deploy approved (${ids.length} ticket${ids.length === 1 ? "" : "s"}${ticketNos.length ? `: ${ticketNos.join(", ")}` : ""})`;
   const claimed = await db.runTransaction(async (tx) => {
     const fresh = await Promise.all(mine.map((d) => tx.get(d.ref)));
     // Someone pressed it a moment ago — those tasks are no longer "approved".
@@ -724,6 +928,8 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
       const isLead = d.id === lead.id;
       tx.update(d.ref, {
         status: "deploying",
+        // Only the first ticket deploys now; the rest wait their turn (the runner moves this flag on).
+        deployCurrent: isLead,
         progress: null,
         stopRequested: false,
         updatedAt: now(),
@@ -733,12 +939,12 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
       tx.set(d.ref.collection("events").doc(), {
         role: "you",
         action: "deployApproved",
-        text: own.length ? `Deploy approved (${ids.length}) — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : `Deploy approved (${ids.length})`,
+        text: `${deployLabel}${own.length ? ` — confirmed the manual steps:\n${own.map((m) => `• ${m}`).join("\n")}` : ""}`,
         projectId: pid,
-        byName: by.me.name,
+        byName,
         at: now(),
       });
-      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: by.me.name });
+      if (own.length) tx.update(d.ref, { manualStepsConfirmedAt: now(), manualStepsConfirmedBy: byName });
     }
     return true;
   });
@@ -751,7 +957,16 @@ export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: b
     throw err;
   }
   return { ok: true, count: ids.length };
-}, [GITHUB_TOKEN]);
+}
+
+/** The owner moves a waiting ticket in the deploy queue (position `to`, 1-based). Sarvi's own order stays the default. */
+export const ceoQueueMove = callable<{ taskId?: string; to?: number }>(async (req) => {
+  const by = await requireSuper(req);
+  const id = typeof req.data.taskId === "string" ? req.data.taskId : "";
+  await requireCeoTask(by, id);
+  await moveInQueue(id, Number(req.data.to), by.me.name);
+  return { ok: true };
+});
 
 /**
  * Ticket cha project → CEO project. Adhi `ticketProjectId` (id vegla asel tar, udaharan garage-guru →

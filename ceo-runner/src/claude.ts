@@ -17,6 +17,9 @@ const ALLOWED = [
   "Write",
   "Glob",
   "Grep",
+  "Bash(git fetch origin main)",
+  "Bash(git rebase origin/main)",
+  "Bash(python3 -I /tmp/iconscript/gen_icons.py:*)",
   "Bash(npm run:*)",
   "Bash(npm --prefix:*)",
   "Bash(npx tsc:*)",
@@ -121,6 +124,12 @@ export interface AgentResult {
   stopped?: boolean;
   /** Model name Claude reported in its `system`/`init` event (field name unverified — `null` if not seen). */
   model?: string | null;
+  /** DEV-000172: cost (USD) Claude reported for this run (`total_cost_usd` of the `result` event). Absent = not reported, never estimated. */
+  costUsd?: number;
+  /** DEV-000172: wall-clock time of this run in ms (measured by the runner). */
+  ms: number;
+  /** DEV-000221: commands Claude wanted to run but that were blocked because they need the owner's approval (`permission_denials` of the `result` event; the field name is unverified against a real run). */
+  blocked?: string[];
 }
 
 /**
@@ -215,11 +224,13 @@ export async function runAgent(opts: {
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
   ];
-  let result: AgentResult = { text: "", ok: false };
+  const startedAt = Date.now();
+  let costUsd: number | undefined;
+  let result: AgentResult = { text: "", ok: false, ms: 0 };
   let rejected: RateLimitInfo | null = null;
   let seenModel: string | null = null;
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
-    let ev: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown[] }; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
+    let ev: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown[] }; result?: string; is_error?: boolean; total_cost_usd?: unknown; rate_limit_info?: RateLimitInfo; permission_denials?: { tool_name?: string; tool_input?: { command?: unknown } }[] };
     try {
       ev = JSON.parse(line);
     } catch {
@@ -233,7 +244,10 @@ export async function runAgent(opts: {
         for (const e of editsOf(b, opts.cwd)) if (e.path && !e.path.startsWith("..")) opts.onEdit?.(e);
       }
     } else if (ev.type === "result") {
-      result = { text: ev.result ?? "", ok: !ev.is_error };
+      result = { text: ev.result ?? "", ok: !ev.is_error, ms: 0 };
+      const blocked = (ev.permission_denials ?? []).filter((x) => x.tool_name === "Bash" && typeof x.tool_input?.command === "string").map((x) => String(x.tool_input!.command).slice(0, 300));
+      if (blocked.length) result.blocked = [...new Set(blocked)];
+      if (typeof ev.total_cost_usd === "number") costUsd = ev.total_cost_usd;
     } else if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
       void saveUsage(ev.rate_limit_info);
       if (ev.rate_limit_info.status === "rejected") rejected = ev.rate_limit_info;
@@ -241,6 +255,8 @@ export async function runAgent(opts: {
   }, opts.signal);
   if (code !== 0 && result.ok) result.ok = false;
   result.model = seenModel;
+  result.ms = Date.now() - startedAt;
+  if (costUsd !== undefined) result.costUsd = costUsd;
   if (opts.signal?.aborted) {
     result.stopped = true;
     return result;
@@ -253,13 +269,27 @@ export async function runAgent(opts: {
  * Ek prashna, JSON uttar. Default: tools nahit, swast model (project olkhne, shikne).
  * `read: true` — repo vachayla Read / Glob / Grep ani agent cha model (juna repo jodtana config).
  */
-export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean; meta?: { costUsd?: number } } = {}): Promise<T | null> {
+/** Filled by `askJson` when it returns null: was it the usage limit, and when Claude said it resets (never guessed). */
+export interface AskFailure {
+  limit?: boolean;
+  resetsAt?: Date | null;
+}
+
+export async function askJson<T>(prompt: string, schema: object, cwd: string, opts: { read?: boolean; meta?: { costUsd?: number }; failure?: AskFailure } = {}): Promise<T | null> {
   const model = opts.read ? MODEL : process.env.CEO_ROUTER_MODEL || "haiku";
   const tools = opts.read ? ["--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write"] : ["--tools", ""];
   const args = ["-p", "--output-format", "json", ...(model ? ["--model", model] : []), ...tools, "--json-schema", JSON.stringify(schema)];
   let out = "";
   const code = await spawnClaude(args, cwd, prompt, (l) => (out += l));
-  if (code !== 0) return null;
+  if (code !== 0) {
+    // Same text signal as the agent run (`limitFrom`) — unverified against a real limit hit.
+    if (opts.failure && LIMIT_TEXT.test(out)) {
+      opts.failure.limit = true;
+      const epoch = Number(/\|(\d{10})\b/.exec(out)?.[1]);
+      opts.failure.resetsAt = epoch ? new Date(epoch * 1000) : null;
+    }
+    return null;
+  }
   try {
     const j = JSON.parse(out);
     // Cost only if Claude reported it (field `total_cost_usd` — unverified until a real run logs it).

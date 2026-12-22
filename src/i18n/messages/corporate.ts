@@ -8,7 +8,16 @@ const m = (en: string, hi: string, mr: string, gu: string): Tr => ({ en, hi, mr,
  * cha label ch disto, itar bhashet he; nasel tar English.
  */
 export const corporateMsgs = defineMessages({
-  "master.nav.corporate": m("Corporate Affairs", "कॉर्पोरेट अफेयर्स", "कॉर्पोरेट अफेअर्स", "કોર્પોરેટ અફેર્સ"),
+  "master.nav.corporate": m("Founder Hub", "Founder Hub", "Founder Hub", "Founder Hub"),
+  "master.nav.founderHub": m("Founder Hub", "Founder Hub", "Founder Hub", "Founder Hub"),
+  "corp.nav.dashboard": m("Dashboard", "डैशबोर्ड", "डॅशबोर्ड", "ડેશબોર્ડ"),
+  "corp.notFound.title": m("Page not found", "पेज नहीं मिला", "पेज सापडले नाही", "પેજ મળ્યું નથી"),
+  "corp.notFound.desc": m(
+    "There is no Founder Hub page at this address. Pick a page from the menu above.",
+    "इस पते पर Founder Hub का कोई पेज नहीं है। ऊपर के मेनू से पेज चुनें।",
+    "या पत्त्यावर Founder Hub चे पेज नाही. वरील मेनूमधून पेज निवडा.",
+    "આ સરનામે Founder Hub નું કોઈ પેજ નથી. ઉપરના મેનુમાંથી પેજ પસંદ કરો.",
+  ),
   "corp.nav.overview": m("Overview & Reports", "अवलोकन और रिपोर्ट", "आढावा आणि रिपोर्ट", "ઝાંખી અને રિપોર્ટ"),
   "corp.subtitle": m(
     "Confidential legal, ownership, shareholder and investor records of the company",
@@ -452,7 +461,14 @@ export const corporateMsgs = defineMessages({
     "CIN, PAN, GST, नोंदणीकृत कार्यालय आणि भांडवल जोडा. मूळ तपशील सेटिंग्ज → कंपनीमधून भरले जातात.",
     "CIN, PAN, GST, નોંધાયેલ ઓફિસ અને મૂડી ઉમેરો. મૂળ વિગતો સેટિંગ્સ → કંપનીમાંથી ભરાય છે.",
   ),
-  "corp.company.setup": m("Set up company profile", "कंपनी प्रोफ़ाइल सेट करें", "कंपनी प्रोफाइल सेट करा", "કંપની પ્રોફાઇલ સેટ કરો"),
+  "corp.company.brandNote": m(
+    "Name, logo, contact, GST and PAN are kept in Settings → Company. This page holds legal details only.",
+    "नाम, लोगो, संपर्क, GST और PAN सेटिंग्स → कंपनी में रखे जाते हैं। यह पेज केवल कानूनी विवरण दिखाता है।",
+    "नाव, लोगो, संपर्क, GST आणि PAN सेटिंग्ज → कंपनी मध्ये ठेवले जातात. हे पान फक्त कायदेशीर तपशील दाखवते.",
+    "નામ, લોગો, સંપર્ક, GST અને PAN સેટિંગ્સ → કંપનીમાં રાખેલ છે. આ પેજ ફક્ત કાનૂની વિગતો બતાવે છે.",
+  ),
+  "corp.company.brandLink": m("Open Settings → Company", "सेटिंग्स → कंपनी खोलें", "सेटिंग्ज → कंपनी उघडा", "સેટિંગ્સ → કંપની ખોલો"),
+  "corp.company.setup":m("Set up company profile", "कंपनी प्रोफ़ाइल सेट करें", "कंपनी प्रोफाइल सेट करा", "કંપની પ્રોફાઇલ સેટ કરો"),
   "corp.company.historyHint": m("Every change to company details", "कंपनी विवरण का हर बदलाव", "कंपनी तपशीलातील प्रत्येक बदल", "કંપની વિગતોનો દરેક ફેરફાર"),
 
   // ── Reports ──

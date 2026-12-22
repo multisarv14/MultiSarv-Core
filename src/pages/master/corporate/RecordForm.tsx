@@ -8,7 +8,7 @@ import { Button, Input, Label, Select, Textarea, Toggle } from "@/components/ui/
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-import { isVisible, patternExample, validate } from "./shared";
+import { isSettingsOwned, isVisible, patternExample, validate } from "./shared";
 
 type Form = Record<string, unknown>;
 
@@ -125,7 +125,7 @@ export function RecordForm({
     }
   }, [open, kind.kind, row?.id]);
 
-  const visible = kind.fields.filter((f) => isVisible(kind.kind, f, form));
+  const visible = kind.fields.filter((f) => isVisible(kind.kind, f, form) && !isSettingsOwned(kind.kind, f));
   const errors = useMemo(
     () => Object.fromEntries(visible.map((f) => [f.key, validate(f, form[f.key], schema)]).filter(([, e]) => e)) as Record<string, string>,
     [visible, form, schema],

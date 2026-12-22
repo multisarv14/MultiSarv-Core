@@ -1,5 +1,5 @@
 import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { core } from "@/lib/firebase";
 
@@ -51,17 +51,40 @@ export function useCompany(): CompanyProfile | null {
   return company;
 }
 
-/** Company logo asel tar browser tab cha favicon tech; nasel tar Multisarv cha. */
+/**
+ * One shared live listener for the company logo — many project marks on one page must not open
+ * one Firestore listener each. Starts with the first subscriber, stops with the last.
+ */
+let logo = "";
+let stopLogo: (() => void) | null = null;
+const logoListeners = new Set<() => void>();
+const subscribeLogo = (l: () => void) => {
+  logoListeners.add(l);
+  stopLogo ??= onSnapshot(
+    ref(),
+    (snap) => {
+      logo = String(snap.data()?.logo ?? "");
+      logoListeners.forEach((x) => x());
+    },
+    () => {},
+  );
+  return () => {
+    logoListeners.delete(l);
+    if (logoListeners.size === 0) {
+      stopLogo?.();
+      stopLogo = null;
+    }
+  };
+};
+
+/** MultiSarv Core's own logo (Settings → Company); "" = none, callers fall back to favicon.svg. */
+export const useCoreLogo = () => useSyncExternalStore(subscribeLogo, () => logo);
+
+/** Browser tab: the Core logo (`favicon.svg`) — not the company logo (DEV-000212) — and the title. */
 export function useCompanyFavicon() {
-  const company = useCompany();
   useEffect(() => {
-    const links = document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]');
-    links.forEach((l) => {
-      l.dataset.default ??= l.href;
-      l.href = company?.logo || l.dataset.default;
-    });
     document.title = "MultiSarv Core";
-  }, [company?.logo]);
+  }, []);
 }
 
 /** Fakt super admin (core rules). */

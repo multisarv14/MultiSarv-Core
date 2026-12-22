@@ -25,9 +25,10 @@ import {
 import { DataTable, ErrorState, PageHeader, StatCard, type Column } from "@/components/ui/data";
 import { Modal } from "@/components/ui/overlay";
 import { Badge, Button, EmptyState, Input, Segmented, Select, Textarea } from "@/components/ui/primitives";
-import { useProjects } from "@/context/projects";
+import { useRegProjects } from "@/api/registry";
+import { MULTISARV_PROJECT, useProjects } from "@/context/projects";
 
-import { ClientModal, ClientSelect, Field, ProjectSelect, useProjectName } from "./shared";
+import { ClientModal, ClientSelect, Field, ProjectLabel, ProjectSelect, useProjectName } from "./shared";
 
 type Tab = "overview" | "plans" | "clients";
 
@@ -83,14 +84,21 @@ function Overview() {
   const projects = useProjects();
   const navigate = useNavigate();
   const data = s.data?.projects ?? {};
-  const rows = [...projects.map((p) => ({ id: p.id, name: p.name })), ...(data[""] ? [{ id: "", name: "General (no project)" }] : [])];
+  // One list: panel projects + MultiSarv Core + registry projects (Maha Passport, TheAutoMesh …) + any id that already has billing.
+  // The registry call needs registry access; if it is refused the list still shows the other sources.
+  const reg = useRegProjects();
+  const merged = new Map<string, string>();
+  for (const p of [MULTISARV_PROJECT, ...projects]) merged.set(p.id, p.name);
+  for (const p of reg.data?.projects ?? []) if (!merged.has(p.id)) merged.set(p.id, p.name);
+  for (const id of Object.keys(data)) if (id && !merged.has(id)) merged.set(id, id);
+  const rows = [...[...merged].map(([id, name]) => ({ id, name })), ...(data[""] ? [{ id: "", name: "General (no project)" }] : [])];
   const totals = Object.values(data).reduce(
     (a, p) => ({ outstanding: a.outstanding + p.outstanding, overdue: a.overdue + p.overdue, invoiced: a.invoiced + p.invoiced, due: a.due + p.due }),
     { outstanding: 0, overdue: 0, invoiced: 0, due: 0 },
   );
 
   const columns: Column<{ id: string; name: string }>[] = [
-    { key: "name", header: "Project", sticky: true, cell: (r) => <span className="font-medium whitespace-nowrap">{r.name}</span> },
+    { key: "name", header: "Project", sticky: true, cell: (r) => <span className="font-medium whitespace-nowrap">{r.id ? <ProjectLabel id={r.id} /> : r.name}</span> },
     {
       key: "status",
       header: "Status",
@@ -393,7 +401,7 @@ function Clients({ onEdit }: { onEdit: (c: Client) => void }) {
 
   const columns: Column<Client>[] = [
     { key: "name", header: "Client", sticky: true, cell: (c) => <span className="font-medium">{c.name}</span> },
-    { key: "project", header: "Project", cell: (c) => <span className="text-xs">{projectName(c.projectId)}</span> },
+    { key: "project", header: "Project", cell: (c) => <span className="text-xs"><ProjectLabel id={c.projectId} /></span> },
     { key: "gstin", header: "GSTIN", hideSm: true, cell: (c) => <span className="font-mono text-xs">{c.gstin || "—"}</span> },
     { key: "state", header: "State", hideSm: true, cell: (c) => <span className="text-xs">{stateName(c.stateCode) || c.state || "—"}</span> },
     { key: "email", header: "Email", hideMd: true, cell: (c) => <span className="text-xs">{c.email || "—"}</span> },

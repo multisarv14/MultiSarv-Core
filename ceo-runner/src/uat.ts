@@ -103,7 +103,7 @@ async function plan(p: Project, dir: string, summary: string): Promise<Step[]> {
 }
 
 /** Playwright, installed into a throw-away folder (never into the repo). */
-async function browser(): Promise<string> {
+export async function browser(): Promise<string> {
   const home = path.join(os.tmpdir(), "sarvi-uat-pw");
   fs.mkdirSync(home, { recursive: true });
   if (!fs.existsSync(path.join(home, "node_modules/playwright"))) {
@@ -124,14 +124,36 @@ const cfg = JSON.parse(require("fs").readFileSync(cfgPath, "utf8"));
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
   const out = [];
+  // signInWithCustomToken is async and the app may pass through /login first: wait (max 20s) until the URL has left
+  // /login and stayed away for 1.5s. Only a page still on /login after that counts as "could not sign in".
+  const onLogin = () => /\\/login/.test(page.url());
+  const waitSignedIn = async () => {
+    const end = Date.now() + 20000;
+    let since = 0;
+    while (Date.now() < end) {
+      if (onLogin()) since = 0;
+      else if (!since) since = Date.now();
+      else if (Date.now() - since >= 1500) return true;
+      await page.waitForTimeout(250);
+    }
+    return !onLogin();
+  };
   await page.goto(cfg.base + "/#sarvi-token=" + cfg.token, { waitUntil: "load" });
+  const signedIn = await waitSignedIn();
   for (const s of cfg.steps) {
     const before = errors.length;
     try {
-      if (s.path !== "/") await page.goto(cfg.base + s.path, { waitUntil: "load" });
+      if (!signedIn) {
+        out.push({ name: s.name, ok: false, detail: "Redirected to login: the tester could not sign in" });
+        continue;
+      }
+      if (s.path !== "/") {
+        await page.goto(cfg.base + s.path, { waitUntil: "load" });
+        await waitSignedIn();
+      }
       await page.waitForTimeout(2500);
       const text = (await page.locator("body").innerText()).toLowerCase();
-      const login = /\\/login/.test(page.url());
+      const login = onLogin();
       const missing = s.expectText.filter((t) => !text.includes(String(t).toLowerCase()));
       const errs = errors.slice(before);
       const ok = !login && missing.length === 0 && errs.length === 0;

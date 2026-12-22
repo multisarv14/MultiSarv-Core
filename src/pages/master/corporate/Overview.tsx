@@ -1,11 +1,13 @@
-import { AlertTriangle, BadgeIndianRupee, CalendarClock, ChevronLeft, ChevronRight, Download, Landmark, PieChart, ScrollText, ShieldCheck, TrendingUp, Users } from "lucide-react";
+import { AlertTriangle, BadgeIndianRupee, CalendarClock, ChevronLeft, ChevronRight, Download, Landmark, PieChart, ScrollText, ShieldCheck, Users } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
-import { fieldLabel, kindLabel, optionLabel, useCorpHistory, useCorpReport, type CorpHistoryItem, type CorpSchema } from "@/api/corporate";
+import { fetchCorpHistory, fieldLabel, kindLabel, optionLabel, useCorpHistory, useCorpReport, type CorpHistoryItem, type CorpSchema } from "@/api/corporate";
 import { ErrorState, PageHeader, StatCard } from "@/components/ui/data";
-import { Badge, Button, Card, CardHeader, Input, Segmented, Select, Skeleton } from "@/components/ui/primitives";
+import { Badge, Button, Card, CardHeader, Input, Select, Skeleton } from "@/components/ui/primitives";
 import { t } from "@/i18n";
+import { errorMessage } from "@/lib/firebase";
 import { date, dateTime, money, moneyCompact, num } from "@/lib/format";
 import { downloadCsv } from "@/lib/utils";
 
@@ -51,7 +53,6 @@ function Report({ schema }: { schema: CorpSchema }) {
   const kind = (k: string) => schema.kinds.find((x) => x.kind === k)!;
   const field = (k: string, f: string) => kind(k).fields.find((x) => x.key === f)!;
   const cap = data.capital.latest;
-  const val = data.valuation.latest;
 
   const exportCapTable = () =>
     downloadCsv(
@@ -76,7 +77,8 @@ function Report({ schema }: { schema: CorpSchema }) {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* "Latest valuation" card is hidden until a valuation source exists (FH-01). Re-add it with the valuations feature. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatCard index={0} label={t("corp.report.directors")} value={num(data.counts.directors)} icon={<Users className="size-4" />} onClick={() => navigate("/corporate/directors")} />
         <StatCard
           index={1}
@@ -89,16 +91,6 @@ function Report({ schema }: { schema: CorpSchema }) {
         />
         <StatCard
           index={2}
-          label={t("corp.report.valuation")}
-          value={val ? moneyCompact(Number(val.valuation)) : "—"}
-          hint={val ? date(ymd(val.date)) : undefined}
-          spark={data.valuation.series.length > 1 ? data.valuation.series.map((v) => Number(v.valuation)) : undefined}
-          icon={<TrendingUp className="size-4" />}
-          tone="violet"
-          onClick={() => navigate("/corporate/capital?tab=valuations")}
-        />
-        <StatCard
-          index={3}
           label={t("corp.report.overdue")}
           value={num(data.compliance.overdue.length)}
           hint={t("corp.report.pendingFiled", { pending: data.compliance.pending, filed: data.compliance.filedThisFy })}
@@ -253,18 +245,28 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
   const [page, setPage] = useState(0);
   const params = { kind: kind || undefined, action: action || undefined, q: q.trim() || undefined, from: from || undefined, to: to || undefined };
   const { data, error, refetch, isFetching } = useCorpHistory({ ...params, offset: page * AUDIT_PAGE, limit: AUDIT_PAGE });
-  const all = useCorpHistory({ ...params, offset: 0, limit: 500 });
+  const [exporting, setExporting] = useState(false);
   const open = useOpen(schema);
   const total = data?.total ?? 0;
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    setExporting(true);
+    let rows: CorpHistoryItem[] = [];
+    try {
+      rows = (await fetchCorpHistory({ ...params, offset: 0, limit: 500 })).rows;
+    } catch (err) {
+      toast.error(errorMessage(err));
+      return;
+    } finally {
+      setExporting(false);
+    }
     const kindName = (k: string) => {
       const d = schema.kinds.find((x) => x.kind === k);
       return d ? kindLabel(d) : k;
     };
     downloadCsv(
       `corporate-audit-${new Date().toISOString().slice(0, 10)}.csv`,
-      (all.data?.rows ?? []).map((h: CorpHistoryItem) => ({
+      rows.map((h: CorpHistoryItem) => ({
         [t("corp.audit.when")]: h.at ? new Date(h.at) : "",
         [t("corp.audit.who")]: `${h.byName} <${h.byEmail}>`,
         [t("corp.audit.action")]: actionLabel(h.action),
@@ -300,7 +302,7 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
         <Input type="date" className="w-38" value={from} onChange={(e) => (setFrom(e.target.value), setPage(0))} aria-label={t("corp.filter.from")} />
         <span className="text-xs text-muted">–</span>
         <Input type="date" className="w-38" value={to} onChange={(e) => (setTo(e.target.value), setPage(0))} aria-label={t("corp.filter.to")} />
-        <Button size="sm" className="ml-auto" icon={<Download className="size-3.5" />} disabled={!all.data?.rows.length} onClick={exportCsv}>
+        <Button size="sm" className="ml-auto" icon={<Download className="size-3.5" />} loading={exporting} disabled={!total} onClick={exportCsv}>
           {t("act.exportCsv")}
         </Button>
       </div>
@@ -332,32 +334,29 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
   );
 }
 
-/** `/corporate` — reports (cap table, capital, compliance …) ani audit log. */
-export function CorporateOverview() {
+/**
+ * `/corporate` — Founder Hub dashboard (cap table, capital, compliance …); `/corporate/audit` — audit log.
+ * The old `/corporate?tab=audit` link still works (it opens `/corporate/audit`).
+ */
+export function CorporateAudit() {
+  return <CorporateOverview audit />;
+}
+
+export function CorporateOverview({ audit = false }: { audit?: boolean }) {
   const s = useSchema();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "audit" ? "audit" : "overview";
+  const [params] = useSearchParams();
+  if (!audit && params.get("tab") === "audit") return <Navigate to="/corporate/audit" replace />;
   return (
     <>
       <PageHeader
         title={
           <span className="inline-flex items-center gap-2">
-            {t("master.nav.corporate")} <Badge tone="violet">{t("corp.confidential")}</Badge>
+            {audit ? t("corp.audit.title") : t("master.nav.founderHub")} <Badge tone="violet">{t("corp.confidential")}</Badge>
           </span>
         }
         description={t("corp.subtitle")}
-        actions={
-          <Segmented
-            value={tab}
-            onChange={(v) => setParams(v === "audit" ? { tab: "audit" } : {}, { replace: true })}
-            options={[
-              { value: "overview", label: t("corp.nav.overview") },
-              { value: "audit", label: t("corp.audit.title") },
-            ]}
-          />
-        }
       />
-      {s.error ? <ErrorState error={s.error} onRetry={() => s.refetch()} /> : !s.schema ? <Skeleton className="h-96 rounded-2xl" /> : tab === "audit" ? <AuditLog schema={s.schema} /> : <Report schema={s.schema} />}
+      {s.error ? <ErrorState error={s.error} onRetry={() => s.refetch()} /> : !s.schema ? <Skeleton className="h-96 rounded-2xl" /> : audit ? <AuditLog schema={s.schema} /> : <Report schema={s.schema} />}
     </>
   );
 }

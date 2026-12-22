@@ -8,6 +8,9 @@ import { callCore, core, storageFor } from "@/lib/firebase";
 
 /** Internal Chat — fakt Core Users (core `chats`). Writes core functions karto. */
 
+/** Sarvi, the AI chief of staff, is a chat partner with this uid (core `listChatUsers` lists it first). No calls with it. */
+export const SARVI_UID = "ceo-agent";
+
 export interface ChatUser {
   uid: string;
   name: string;

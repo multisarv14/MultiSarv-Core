@@ -13,17 +13,21 @@ import {
   RotateCcw,
   Send,
   CheckCircle2,
+  Download,
   ExternalLink,
   UserPlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
   addTicketComment,
   discardTicketWork,
+  isReadOnlyTicket,
   isSarviTicket,
+  sarviNotStarted,
+  startSarviTicket,
   ticketFileUrl,
   uploadTicketFiles,
   TICKET_MAX_FILE,
@@ -45,6 +49,7 @@ import { MentionText, MentionTextarea, mentionsIn } from "@/components/MentionTe
 import { ErrorState } from "@/components/ui/data";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { applyView, loadView } from "./view";
+import { MakeLiveBar } from "./MakeLiveBar";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
 import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
@@ -183,7 +188,11 @@ const RESULT_TONE: Record<Result, Tone> = { passed: "green", failed: "red", pend
 /** Who has to act next. */
 function nextActor(tk: Ticket): { label: string; person: Ticket["assignedTo"] } {
   if (tk.status === "closed") return { label: t("tickets.d.nobody"), person: null };
-  if (tk.status === "uat" || tk.status === "readyForApproval" || tk.status === "live") return { label: t("tickets.d.review", { name: tk.raisedBy.name }), person: tk.raisedBy };
+  // DEV-000220: a Live ticket waits for nobody (a comment on it must not bring the review back).
+  if (tk.status === "live") return { label: t("tickets.d.nobodyDone"), person: null };
+  // Sarvi is blocked / asked something: the ticket waits for the owner.
+  if (tk.status === "hold" && tk.holdReason === "waitingYou") return { label: t("tickets.d.waitYou", { name: tk.raisedBy.name }), person: tk.raisedBy };
+  if (tk.status === "uat" || tk.status === "readyForApproval") return { label: t("tickets.d.review", { name: tk.raisedBy.name }), person: tk.raisedBy };
   if (!tk.assignedTo) return { label: t("tickets.d.needsAssignee"), person: null };
   return { label: t("tickets.d.dev", { name: tk.assignedTo.name }), person: tk.assignedTo };
 }
@@ -276,9 +285,12 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const [confirm, setConfirm] = useState<"close" | "approve" | "back" | "discard" | null>(null);
   const [moving, setMoving] = useState(false);
   const [tab, setTab] = useState<"details" | "discussion">("details");
+  const [followUp, setFollowUp] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const base = KIND_META[kind].path;
+  const navigate = useNavigate();
 
   const { prev, next } = useMemo(() => {
     // Same filters + sort as the list the user came from (saved view).
@@ -327,12 +339,14 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     setFiles((cur) => [...cur, ...ok].slice(0, TICKET_MAX_FILES));
   };
 
-  const move = async (status: TicketStatus, note = "") => {
+  // DEV-000221: a Sarvi ticket with no preview / code change yet shows the "No code changes yet" warning on Approve too.
+  const noPreview = !!tk && isSarviTicket(tk) && !tk.uat;
+  const move = async (status: TicketStatus, note = "", confirmNoChanges = false) => {
     if (!tk) return;
     setMoving(true);
     try {
       if (note) await addTicketComment(tk.id, `Test note: ${note}`);
-      await setTicketStatus(tk.id, status);
+      await setTicketStatus(tk.id, status, confirmNoChanges ? { confirmNoChanges: true } : {});
       toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(status) }));
       if (status === "hold" && isSarviTicket(tk)) toast.info(t("tickets.holdKept"));
       setConfirm(null);
@@ -400,11 +414,38 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const inReview = tk.status === "uat" || tk.status === "readyForApproval";
   // Closed is allowed only after Live; a ticket that will never go Live is cancelled from the Status menu instead.
   const canClose = canMove && tk.status === "live";
-  const canApprove = canMove && inReview;
+  // Pending (Ready for Approval + Approved) uses Make Live / Send back (MakeLiveBar); the plain Approve / Request changes stay for UAT.
+  const canApprove = canMove && tk.status === "uat";
   const canSendBack = canApprove;
   // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (review or Hold).
   const canDiscard = canMove && isSarviTicket(tk) && (inReview || tk.status === "hold");
   const latestId = comments?.filter((c) => c.type === "comment").at(-1)?.id;
+  const readOnly = isReadOnlyTicket(tk);
+  const notStarted = canMove && sarviNotStarted(tk);
+  // One small line about Sarvi's run. It never changes the status (the status field is the only truth).
+  const sarviLine = !isSarviTicket(tk)
+    ? null
+    : tk.status === "hold" && tk.holdReason === "waitingYou"
+      ? t("tickets.sarvi.waiting")
+      : tk.status === "inProcess" || tk.status === "open"
+        ? tk.ceoTaskId
+          ? t("tickets.sarvi.working")
+          : t("tickets.sarvi.idle")
+        : t("tickets.sarvi.idle");
+  const answer = () => {
+    setTab("discussion");
+    setTimeout(() => document.querySelector<HTMLTextAreaElement>("[data-ticket-reply] textarea")?.focus(), 50);
+  };
+  const startSarvi = async () => {
+    setStarting(true);
+    try {
+      await startSarviTicket(tk.id);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setStarting(false);
+    }
+  };
 
   return (
     <>
@@ -480,7 +521,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight break-words sm:text-xl">{tk.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <StatusBadge status={tk.status} release={tk.release} limitWait={tk.limitWait} holdReason={tk.holdReason} />
+                <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} apkBuild={tk.apkBuild} hasTask={!!tk.ceoTaskId} apkChoice={tk.apkChoice} />
                 <PriorityBadge priority={tk.priority} />
                 <span className="inline-flex items-center gap-1.5 text-muted">
                   {t("tickets.col.assignedTo")}: <PersonCell person={tk.assignedTo} />
@@ -495,6 +536,20 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                   </Button>
                 </a>
               )}
+              {/* DEV-000220: Download APK on every ticket that has an APK, whatever its status. */}
+              {tk.apkUrl && (
+                <a href={tk.apkUrl} target="_blank" rel="noreferrer">
+                  <Button icon={<Download className="size-3.5" />} tabIndex={-1}>
+                    {t("tickets.downloadApk")}
+                  </Button>
+                </a>
+              )}
+              {readOnly && perms.raise && (
+                <Button icon={<PlusCircle className="size-3.5" />} onClick={() => setFollowUp(true)}>
+                  {t("tickets.followUp")}
+                </Button>
+              )}
+              {canMove && <MakeLiveBar ticket={tk} />}
               {canSendBack && (
                 <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
                   {t("tickets.d.requestChanges")}
@@ -530,6 +585,25 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
             </div>
           </div>
 
+          {sarviLine && <p className="mt-3 text-xs text-muted">{sarviLine}</p>}
+          {readOnly && <p className="mt-2 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">{t("tickets.readOnly", { status: statusLabel(tk.status) })}</p>}
+          {notStarted && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+              <span className="font-semibold">{t("tickets.sarvi.notStarted")}</span>
+              <Button size="sm" loading={starting} onClick={startSarvi}>
+                {t("tickets.sarvi.start")}
+              </Button>
+            </div>
+          )}
+          {tk.status === "hold" && tk.holdReason === "waitingYou" && tk.sarviAsk && (
+            <div className="mt-2 space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+              <p className="font-semibold text-amber-600">{t("tickets.sarvi.ask")}</p>
+              <p className="break-words whitespace-pre-wrap">{tk.sarviAsk}</p>
+              <Button size="sm" onClick={answer}>
+                {t("tickets.sarvi.answer")}
+              </Button>
+            </div>
+          )}
           {inReview && tk.uat && (
             <p className={cn("mt-3 rounded-xl px-3 py-2 text-xs", tk.uat.tested && tk.uat.failed === 0 ? "bg-surface-2" : "bg-amber-500/10 text-amber-600")}>
               {tk.uat.tested ? t("tickets.d.autoTested", { passed: tk.uat.passed, failed: tk.uat.failed }) : t("tickets.d.autoNotTested")}
@@ -617,7 +691,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
         )}
 
         {/* Comment box — fixed at the bottom: one full-width box (text, file chips, toolbar) */}
-        <form onSubmit={send} className="shrink-0 border-t border-border bg-surface px-3 py-3 sm:px-6 lg:px-8">
+        <form data-ticket-reply onSubmit={send} className="shrink-0 border-t border-border bg-surface px-3 py-3 sm:px-6 lg:px-8">
           <input
             ref={picker}
             type="file"
@@ -689,6 +763,7 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       </div>
 
       <TicketFormModal kind={kind} ticket={tk} open={editing} onClose={() => setEditing(false)} />
+      <TicketFormModal kind={kind} followUpOf={tk} open={followUp} onClose={() => setFollowUp(false)} onRaised={(id) => navigate(`${base}/${id}`)} />
       <AssignModal ticket={assigning ? tk : null} onClose={() => setAssigning(false)} />
       <ConfirmDialog
         open={confirm === "close"}
@@ -705,12 +780,12 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
       <ConfirmDialog
         open={confirm === "approve"}
         onClose={() => setConfirm(null)}
-        onConfirm={() => move("approved")}
+        onConfirm={() => move("approved", "", noPreview)}
         loading={moving}
-        tone="success"
-        title={t("tickets.d.approveTitle", { id: tk.id })}
-        description={t("tickets.d.approveBody")}
-        confirmLabel={t("tickets.d.approve")}
+        tone={noPreview ? "danger" : "success"}
+        title={noPreview ? t("tickets.noChanges.title") : t("tickets.d.approveTitle", { id: tk.id })}
+        description={noPreview ? t("tickets.noChanges.approveBody", { id: tk.id }) : t("tickets.d.approveBody")}
+        confirmLabel={noPreview ? t("tickets.noChanges.approveConfirm") : t("tickets.d.approve")}
       />
       <ConfirmDialog
         open={confirm === "discard"}

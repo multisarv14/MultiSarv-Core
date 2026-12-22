@@ -1,10 +1,12 @@
-import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Sparkles, Ticket as TicketIcon } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Rocket, RefreshCw, Ticket as TicketIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { CEO_BUSY, usageOld, usagePct, usageStale, usageTone, useCeoLastError, useCeoProjects, useCeoTasks, useCeoUsage, type CeoTask, type CeoUsage, type CeoUsageWindow } from "@/api/ceo";
 import { PROVIDER_LABEL, useRegOverview } from "@/api/registry";
 import type { Ticket } from "@/api/tickets";
+import { SarviLogo } from "@/components/BrandLogos";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
 import { t, type MsgKey } from "@/i18n";
 import { clockIst, clockOrDayIst } from "@/lib/format";
@@ -98,6 +100,7 @@ function ErrorLine({ task, projectName }: { task: CeoTask; projectName: string }
         : ((reason.split("\n")[0] ?? "").replace(/^[✘✗x]\s*/i, "").trim().slice(0, 110) || "Failed — no reason recorded");
   return (
     <>
+      {task.projectId && <ProjectLogo projectId={task.projectId} name={projectName} size="xs" />}{" "}
       <span className="font-mono">{number ?? projectName}</span> · {title} — <span className="text-red-600 dark:text-red-400">{why}</span>
     </>
   );
@@ -120,8 +123,8 @@ function SarviRows() {
       const p = projects?.find((pr) => pr.id === x.projectId);
       return (!!p?.web && (x.webPending ?? !x.liveAt)) || (!!p?.mobile && (x.apkPending ?? !x.apkAt));
     });
-  const byProject = new Map<string, number>();
-  for (const x of pending) byProject.set(name(x.projectId), (byProject.get(name(x.projectId)) ?? 0) + 1);
+  const byProject = new Map<string, { n: number; id: string | null }>();
+  for (const x of pending) byProject.set(name(x.projectId), { n: (byProject.get(name(x.projectId))?.n ?? 0) + 1, id: x.projectId });
 
   return (
     <>
@@ -143,7 +146,15 @@ function SarviRows() {
         loading={loading}
         to="/ceo"
         clear="Nothing waiting to go live"
-        items={[...byProject].map(([p, n]) => ({ key: p, text: `${p} · ${n} ${n === 1 ? "task" : "tasks"}` }))}
+        items={[...byProject].map(([p, { n, id }]) => ({
+          key: p,
+          text: (
+            <span className="inline-flex items-center gap-1.5">
+              {id && <ProjectLogo projectId={id} name={p} size="xs" />}
+              {p} · {n} {n === 1 ? "task" : "tasks"}
+            </span>
+          ),
+        }))}
       />
     </>
   );
@@ -163,9 +174,7 @@ function SarviStatus() {
   return (
     <Link to="/ceo" className="group mb-6 block rounded-xl border border-border bg-surface/60 p-3 transition hover:bg-surface-2/60 sm:p-4">
       <div className="flex items-center gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-          <Sparkles className="size-4" />
-        </span>
+        <SarviLogo className="size-8" />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2 text-sm font-semibold">
             Sarvi
@@ -227,7 +236,7 @@ export function WhatNeedsMe({ isSuper, canRegistry, uat, uatLoading }: { isSuper
           {uat && (
             <Row
               icon={<TicketIcon className="size-4" />}
-              title="UAT tickets"
+              title="UAT + Ready for Approval tickets"
               count={uat.length}
               tone="blue"
               loading={uatLoading}

@@ -2,12 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Lock, Plug } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { CoreLogo } from "@/components/BrandLogos";
 import { cachedQueues, fetchProjectQueues, projectQueueItems } from "@/components/layout/projectQueues";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { rise } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/data";
 import { Badge, Card, Skeleton, type Tone } from "@/components/ui/primitives";
-import { PRIORITY_RANK, useTickets, type Ticket as TicketRow, type TicketKind } from "@/api/tickets";
+import { PRIORITY_RANK, useTickets, type Ticket as TicketRow, type TicketKind, type TicketPick } from "@/api/tickets";
 import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
 import { useCompany } from "@/context/company";
@@ -16,7 +17,8 @@ import { canModule, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects
 import { t, type MsgKey } from "@/i18n";
 
 import { WhatNeedsMe } from "./HomeToday";
-import { DEFAULT_VIEW, saveView } from "./tickets/view";
+import { pickLabel } from "./tickets/shared";
+import { DEFAULT_VIEW, pickCounts, saveView } from "./tickets/view";
 
 export function NoProjects() {
   return (
@@ -102,6 +104,7 @@ function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index
                 className="flex min-w-16 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs transition hover:border-accent/40"
               >
                 {open ? <q.icon className="size-3.5 text-muted" /> : <Lock className="size-3.5 text-muted/60" />}
+                <span className="text-muted">{q.label}</span>
                 {open && isLoading ? <Skeleton className="h-4 w-5" /> : <span className="font-semibold tabular">{open ? (q.value ?? 0) : "—"}</span>}
               </Link>
             );
@@ -126,8 +129,10 @@ function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index
   );
 }
 
-type Counts = Record<Exclude<TicketRow["status"], "closed">, number>;
-const NO_COUNTS: Counts = { open: 0, inProcess: 0, uat: 0, readyForApproval: 0, approved: 0, live: 0, hold: 0 };
+// DEV-000221: the Home cards are the Tickets page buttons (Working / Pending / Live / Hold) with the SAME count function
+// (`pickCounts`), so a card always shows the number its button shows. Project filter: none (all projects).
+type Counts = Record<TicketPick, number>;
+const NO_COUNTS: Counts = { working: 0, pending: 0, live: 0, closed: 0, discarded: 0, hold: 0 };
 
 /** Tickets of one kind — only if the module is visible (otherwise no query). Newest first. */
 function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid: string) {
@@ -136,8 +141,7 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
   if (!data) return { loading: true as const, uat: [] as TicketRow[], mine: [] as TicketRow[], counts: NO_COUNTS };
   const newest = (a: TicketRow, b: TicketRow) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0);
   const live = data.filter((x) => x.status !== "closed");
-  const counts = { ...NO_COUNTS };
-  for (const x of live) counts[x.status as keyof Counts]++;
+  const counts = pickCounts(data, "");
   return {
     loading: false as const,
     // Tickets waiting for the owner: UAT - Testing and Ready for Approval.
@@ -147,23 +151,22 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
   };
 }
 
-const CARDS: { status: keyof Counts; tone: string }[] = [
-  { status: "open", tone: "text-blue-600 dark:text-blue-400" },
-  { status: "inProcess", tone: "text-amber-600 dark:text-amber-400" },
-  { status: "uat", tone: "text-cyan-600 dark:text-cyan-400" },
-  { status: "readyForApproval", tone: "text-accent" },
+const CARDS: { status: TicketPick; tone: string }[] = [
+  { status: "working", tone: "text-amber-600 dark:text-amber-400" },
+  { status: "pending", tone: "text-accent" },
+  { status: "live", tone: "text-emerald-600 dark:text-emerald-400" },
   { status: "hold", tone: "text-violet-600 dark:text-violet-400" },
 ];
 
-/** Big counts of Dev tickets by status. A click opens the Dev Tickets list filtered to that status (same saved view the list uses). */
+/** Big counts of Dev tickets by button. A click opens the Dev Tickets list on that same button (same saved view the list uses). */
 function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean }) {
   const navigate = useNavigate();
-  const open = (status: keyof Counts) => {
+  const open = (status: TicketPick) => {
     saveView("dev", { ...DEFAULT_VIEW, status });
     navigate("/dev-tickets");
   };
   return (
-    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Dev ticket summary">
+    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Dev ticket summary">
       {CARDS.map((c, i) => (
         <button
           key={c.status}
@@ -172,7 +175,10 @@ function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean })
           style={rise(i)}
           className="animate-rise rounded-xl border border-border bg-surface/60 px-4 py-3 text-left transition hover:border-accent/40 hover:bg-surface-2/60"
         >
-          <span className="block text-xs font-medium text-muted">{t(STATUS_KEY[c.status])}</span>
+          <span className="block text-xs font-medium text-muted">{pickLabel(c.status)}</span>
+          <span className="block truncate text-[11px] text-muted/80" title={t(`home.card.${c.status}` as MsgKey)}>
+            {t(`home.card.${c.status}` as MsgKey)}
+          </span>
           {loading ? <Skeleton className="mt-1 h-8 w-12" /> : <span className={`mt-0.5 block text-3xl font-semibold tabular ${c.tone}`}>{counts[c.status]}</span>}
         </button>
       ))}
@@ -250,7 +256,15 @@ export function Dashboard() {
 
   return (
     <>
-      <PageHeader title={t("master.nav.home")} description={`${t("master.dash.role", { role })} · ${company?.name || t("home.title")}`} />
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-2">
+            <CoreLogo animate className="size-6" />
+            {t("master.nav.home")}
+          </span>
+        }
+        description={`${t("master.dash.role", { role })} · ${company?.name || t("home.title")}`}
+      />
 
       {dev && <SummaryCards counts={dev.counts} loading={dev.loading} />}
 

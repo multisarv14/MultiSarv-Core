@@ -650,6 +650,14 @@ export const corpHistory = callable<{
   limit?: number;
 }>(async (req) => {
   await requireSuper(req);
+  // Fast path (no filters): read just the requested page + a count, instead of up to 3000 docs.
+  const filtered = ["id", "kind", "action", "by", "q", "from", "to"].some((k) => typeof (req.data as Record<string, unknown>)[k] === "string" && (req.data as Record<string, unknown>)[k]);
+  if (!filtered) {
+    const pageSize = Math.min(Math.max(Number(req.data.limit) || 50, 1), 500);
+    const start = Math.max(Number(req.data.offset) || 0, 0);
+    const [page, count] = await Promise.all([history.orderBy("at", "desc").offset(start).limit(pageSize).get(), history.count().get()]);
+    return { rows: page.docs.map(serializeHistory), total: count.data().count, offset: start };
+  }
   const snap = req.data.id
     ? await history.where("recordId", "==", idOf(req.data.id)).limit(2000).get()
     : await history.orderBy("at", "desc").limit(3000).get();
