@@ -11,8 +11,9 @@ import { db, now } from "./firebase.ts";
 const ref = db.collection("ceoSettings").doc("usage");
 try {
   const started = Date.now();
-  const { saved, code } = await probeUsage();
-  const error = code !== 0 ? `Claude exited with code ${code}.` : saved === 0 ? "Claude sent no usage reading." : null;
+  const { saved, code, why } = await probeUsage();
+  // The real reason is shown in the panel (never a silent "fresh").
+  const error = saved > 0 ? null : code !== 0 ? `Claude exited with code ${code}. ${why ?? ""}`.trim() : `No usage number received. ${why ?? "Claude sent no usage reading."}`;
   // A window whose reset time has passed and that Claude did not report again is finished: drop its old numbers
   // instead of showing them (the panel then says "not reported yet", not a 99% from before the reset).
   const d = (await ref.get()).data() ?? {};

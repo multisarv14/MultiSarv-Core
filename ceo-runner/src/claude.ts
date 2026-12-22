@@ -80,12 +80,54 @@ async function saveUsage(i: RateLimitInfo): Promise<boolean> {
   // Fakt field *nave* ani limit type log hotat — kadhich values / tokens nahit.
   console.log(`ℹ rate_limit_event type=${String(i.rateLimitType)} fields=${Object.keys(i).sort().join(",")}`);
   const key = i.rateLimitType === "five_hour" ? "fiveHour" : i.rateLimitType === "seven_day" ? "sevenDay" : null;
-  if (!key) return false;
+  // An event without a number (status "allowed") says nothing new — do not wipe a good reading with it.
+  if (!key || typeof i.utilization !== "number") return false;
   const win: Record<string, unknown> = { seenAt: now(), fields: Object.keys(i).sort() };
   if (typeof i.utilization === "number") win.utilization = i.utilization;
   if (typeof i.resetsAt === "number") win.resetsAt = new Date(i.resetsAt * 1000);
   if (typeof i.status === "string") win.status = i.status;
-  return db.collection("ceoSettings").doc("usage").set({ [key]: win, updatedAt: now() }, { merge: true }).then(() => true, () => false);
+  return writeWindow(key, win, typeof i.utilization === "number");
+}
+
+/**
+ * DEV-000178 (22 Dec): `mergeFields` REPLACES the whole window. The old `{ merge: true }` deep-merged the map, so an
+ * event without `utilization` (Claude only sends it near the limit) kept the old 99% and only refreshed the reset
+ * time — a finished window's number looked current. Only a reading that carries a number moves `updatedAt`
+ * ("Last updated" must mean a real number was received); `true` is returned only for such a reading.
+ */
+async function writeWindow(key: "fiveHour" | "sevenDay", win: Record<string, unknown>, hasNumber: boolean): Promise<boolean> {
+  const data: Record<string, unknown> = { [key]: win, ...(hasNumber && { updatedAt: now() }) };
+  const ok = await db.collection("ceoSettings").doc("usage").set(data, { mergeFields: Object.keys(data) }).then(() => true, () => false);
+  return ok && hasNumber;
+}
+
+/**
+ * The plan's real numbers: Claude's OAuth usage endpoint (the one the Claude apps use for their usage bar) —
+ * `five_hour` / `seven_day` with `utilization` (percent) and `resets_at`. Needs the subscription token; an API key has
+ * no plan limits. UNVERIFIED against the live account: the endpoint is undocumented and a `claude setup-token` token
+ * may lack the scope (then the status code is shown in the panel instead of a guess).
+ */
+async function fetchPlanUsage(): Promise<{ saved: number; error: string | null }> {
+  const token = (await claudeEnv()).CLAUDE_CODE_OAUTH_TOKEN;
+  if (!token) return { saved: 0, error: "Saved Claude key is an API key — only a subscription token has plan limits." };
+  const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
+    headers: { Authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  }).catch((e: Error) => e);
+  if (res instanceof Error) return { saved: 0, error: `Usage endpoint not reachable (${res.message.slice(0, 80)}).` };
+  if (!res.ok) return { saved: 0, error: `Usage endpoint answered ${res.status}.` };
+  const j = (await res.json().catch(() => null)) as Record<string, { utilization?: unknown; resets_at?: unknown } | null> | null;
+  let saved = 0;
+  for (const [src, key] of [["five_hour", "fiveHour"], ["seven_day", "sevenDay"]] as const) {
+    const w = j?.[src];
+    if (typeof w?.utilization !== "number") continue;
+    const at = typeof w.resets_at === "string" ? new Date(w.resets_at) : null;
+    const win: Record<string, unknown> = { seenAt: now(), fields: ["utilization", "resets_at"], utilization: w.utilization / 100, source: "oauth-usage" };
+    if (at && !Number.isNaN(at.getTime())) win.resetsAt = at;
+    if (await writeWindow(key, win, true)) saved++;
+  }
+  console.log(`ℹ usage endpoint: ${saved} window(s) saved`);
+  return { saved, error: saved ? null : "Usage endpoint answered without 5-hour / weekly numbers." };
 }
 
 /**
@@ -94,7 +136,10 @@ async function saveUsage(i: RateLimitInfo): Promise<boolean> {
  * task running. UNVERIFIED until a real run: whether Claude sends the event for every call and for both windows.
  * Windows Claude did not report stay as they were (the panel marks them old once their reset time has passed).
  */
-export async function probeUsage(): Promise<{ saved: number; code: number }> {
+export async function probeUsage(): Promise<{ saved: number; code: number; why: string | null }> {
+  // 1. The plan's real numbers (usage endpoint). 2. Fallback: the stream's rate_limit_event (numbers only near the limit).
+  const plan = await fetchPlanUsage().catch((e: Error) => ({ saved: 0, error: e.message.slice(0, 120) }));
+  if (plan.saved >= 2) return { saved: plan.saved, code: 0, why: null };
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", process.env.CEO_ROUTER_MODEL || "haiku", "--tools", ""];
   const saves: Promise<boolean>[] = [];
   const code = await spawnClaude(args, process.cwd(), "Reply with the single word: ok", (line) => {
@@ -105,7 +150,8 @@ export async function probeUsage(): Promise<{ saved: number; code: number }> {
       /* not JSON */
     }
   });
-  return { saved: (await Promise.all(saves)).filter(Boolean).length, code };
+  const events = (await Promise.all(saves)).filter(Boolean).length;
+  return { saved: plan.saved + events, code, why: plan.error };
 }
 
 export interface AgentResult {
