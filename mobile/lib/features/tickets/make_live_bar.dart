@@ -115,40 +115,47 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
           if (pending && t.makeLiveError != null)
             Text(t.makeLiveError!, maxLines: 3, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(color: Colors.red.shade600)),
           if (admin && pending && !t.makeLiveRunning)
-            Wrap(
-              spacing: Sp.sm,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (t.status == TicketStatus.readyForApproval)
-                  FilledButton(
-                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: Colors.amber.shade700),
-                    onPressed: _busy ? null : _approve,
-                    child: const Text('Approve'),
+            // DEV-000227: always one row — on a narrow phone or with large text it scales down instead of wrapping.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (t.status == TicketStatus.readyForApproval) ...[
+                    FilledButton(
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: Colors.amber.shade700),
+                      onPressed: _busy ? null : _approve,
+                      child: const Text('Approve'),
+                    ),
+                    const SizedBox(width: Sp.sm),
+                  ],
+                  Tooltip(
+                    message: t.status != TicketStatus.approved ? 'Approve first' : !turn ? 'Deploy #$low goes first' : 'Make Live',
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: TicketPick.live.color),
+                      onPressed: _busy || t.status != TicketStatus.approved || !turn ? null : _makeLive,
+                      child: const Text('Make Live'),
+                    ),
                   ),
-                Tooltip(
-                  message: t.status != TicketStatus.approved ? 'Approve first' : !turn ? 'Deploy #$low goes first' : 'Make Live',
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: TicketPick.live.color),
-                    onPressed: _busy || t.status != TicketStatus.approved || !turn ? null : _makeLive,
-                    child: const Text('Make Live'),
+                  const SizedBox(width: Sp.sm),
+                  DropdownButton<String>(
+                    value: _apk,
+                    isDense: true,
+                    underline: const SizedBox.shrink(),
+                    style: Ty.caption.copyWith(color: Wa.text(context)),
+                    items: [for (final e in _apkLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.key == 'later' ? e.value : 'APK: ${e.value}'))],
+                    onChanged: _busy ? null : (v) => setState(() => _apk = v ?? 'later'),
                   ),
-                ),
-                DropdownButton<String>(
-                  value: _apk,
-                  isDense: true,
-                  underline: const SizedBox.shrink(),
-                  style: Ty.caption.copyWith(color: Wa.text(context)),
-                  items: [for (final e in _apkLabels.entries) DropdownMenuItem(value: e.key, child: Text('APK: ${e.value}'))],
-                  onChanged: _busy ? null : (v) => setState(() => _apk = v ?? 'later'),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                  icon: const Icon(Icons.undo, size: 16),
-                  label: const Text('Back to work'),
-                  onPressed: _busy ? null : _sendBack,
-                ),
-              ],
+                  const SizedBox(width: Sp.sm),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                    icon: const Icon(Icons.undo, size: 16),
+                    label: const Text('Back to work'),
+                    onPressed: _busy ? null : _sendBack,
+                  ),
+                ],
+              ),
             ),
           if (admin && buildApk && t.apkInBuild) Text('APK building...', style: small.copyWith(color: Colors.amber.shade800)),
           if (admin && buildApk && !t.apkInBuild)

@@ -82,7 +82,8 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
 
   return (
     <div className={cn("space-y-1", className)} onClick={(e) => e.stopPropagation()}>
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* DEV-000227: always one row; in a very narrow column it scrolls sideways instead of wrapping. */}
+      <div className="flex items-center gap-1.5 overflow-x-auto">
         {tk.status === "readyForApproval" && (
           <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => (isSarviTicket(tk) && !tk.uat ? setNoPreview(true) : run(() => setTicketStatus(tk.id, "approved")))}>
             <Check className="size-3.5" />
@@ -109,7 +110,8 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
         >
           {APK_CHOICES.map((c) => (
             <option key={c} value={c}>
-              {t("tickets.apk.label")}: {t(`tickets.apk.${c}` as "tickets.apk.none")}
+              {c === "later" ? "" : `${t("tickets.apk.label")}: `}
+              {t(`tickets.apk.${c}` as "tickets.apk.none")}
             </option>
           ))}
         </select>
