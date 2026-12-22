@@ -122,7 +122,7 @@ AppBar subBar(BuildContext context, String title, {List<Widget>? actions, Prefer
 class AppRow extends StatelessWidget {
   const AppRow({super.key, required this.leading, required this.title, this.titleLines = 1, this.lines = const [], this.trailing, this.trailingBottom, this.footer, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
 
-  /// Optional action area under the text lines (e.g. Make Live / Send back).
+  /// Optional action area under the text lines (e.g. Make Live / Back to work).
   final Widget? footer;
 
   /// Round avatar / logo, 40dp (radius 20 / size 40).

@@ -70,7 +70,7 @@ export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps
   }
   await db.collection("ceoTasks").doc(task.id).update({ makeLive: { apk, by: me.name, at: now() }, updatedAt: now() });
   await ref.update({ ...choice, makeLiveRunning: true, updatedAt: now() });
-  await ceoSay(ref, `🚀 Make Live started by ${me.name} (APK: ${apk === "none" ? "not needed" : apk === "now" ? "build now" : "later"}). Merge, checks, deploy and the live check run in queue order. If a step fails, the ticket stays Pending.`);
+  await ceoSay(ref, `🚀 Make Live started by ${me.name} (APK: ${apk === "none" ? "not needed" : apk === "now" ? "build now" : "next APK"}). Merge, checks, deploy and the live check run in queue order. If a step fails, the ticket stays Pending.`);
   try {
     await continueMakeLive(pid, me.name, true);
   } catch (err) {

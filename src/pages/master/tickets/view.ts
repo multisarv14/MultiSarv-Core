@@ -1,4 +1,4 @@
-import { PICK_TABS, TICKET_PICKS, firstPick, isSarviPerson, pickOfTab, tabOfTicket, type Ticket, type TicketKind, type TicketPick, type TicketPriority } from "@/api/tickets";
+import { PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, isSarviPerson, pickOfTab, tabOfTicket, type Ticket, type TicketKind, type TicketPick, type TicketPriority } from "@/api/tickets";
 
 import { sortTickets, type SortKey } from "./sort";
 
@@ -69,5 +69,7 @@ export function applyView(data: Ticket[], v: TicketView, uid: string, q = ""): T
         tk.raisedBy?.name.toLowerCase().includes(term) ||
         tk.assignedTo?.name.toLowerCase().includes(term)),
   );
-  return sortTickets(list, v.sort, v.dir);
+  const sorted = sortTickets(list, v.sort, v.dir);
+  // DEV-000227: Review follows the Make Live sequence (deploy number) unless the owner picked another sort.
+  return pick === "pending" && v.sort === DEFAULT_VIEW.sort ? sorted.sort(byDeployNumber) : sorted;
 }

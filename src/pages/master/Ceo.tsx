@@ -89,7 +89,7 @@ import { t, tMaybe, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { KIND_META, PICK_TABS, TICKET_PICKS, firstPick, setTicketStatus, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, setTicketStatus, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
@@ -1271,7 +1271,8 @@ function ChatListBody({
         .map((tk): Row => ({ task: null, ticket: tk, tab: tabOfTicket(tk) })),
     ]
       .filter((r) => PICK_TABS[v].includes(r.tab))
-      .sort((a, b) => rowTime(b) - rowTime(a));
+      // DEV-000227: Review follows the Make Live sequence (deploy number); everything else is newest first.
+      .sort((a, b) => (v === "pending" ? byDeployNumber(a.ticket, b.ticket) : 0) || rowTime(b) - rowTime(a));
   const countIn = (v: TicketPick, id: string) => rowsFor(v, id).length;
   const projectIds = [...new Set([...tasks.map((x) => x.projectId), ...(devTickets ?? []).map((x) => x.projectId)].filter((x): x is string => !!x))];
   const options = projectIds.map((id) => ({ id, name: projects.find((p) => p.id === id)?.name ?? findTicketProject(id)?.name ?? id })).sort((a, b) => a.name.localeCompare(b.name));

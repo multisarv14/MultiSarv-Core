@@ -841,7 +841,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         asking
           ? "❓ Sarvi needs your yes / no before a risky step — the ticket is on Hold."
           : makeLive
-          ? `✘ Make Live did not finish${rolled ? " — the live check failed and the previous live version is back" : ""}. Nothing is half-live: the ticket stays Pending. Fix the reason below, or use Send back.`
+          ? `✘ Make Live did not finish${rolled ? " — the live check failed and the previous live version is back" : ""}. Nothing is half-live: the ticket stays Pending. Fix the reason below, or use Back to work.`
           : rolled
           ? "↩ Rolled back — the live check failed after deploying, so the previous live version is back. The ticket is In Process (changes needed)."
           : deploy

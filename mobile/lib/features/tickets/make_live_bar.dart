@@ -6,7 +6,7 @@ import '../../core/backend.dart';
 import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 
-/// Actions of a Pending ticket (Ready for Approval / Approved): Make Live and Send back, with the APK choice next to
+/// Actions of a Pending ticket (Ready for Approval / Approved): Make Live and Back to work, with the APK choice next to
 /// Make Live. A Live ticket whose APK is still to build gets a small Build APK button. Same wording as the web
 /// `MakeLiveBar`. Only super admins see the buttons (the server checks too).
 class MakeLiveBar extends StatefulWidget {
@@ -22,7 +22,7 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
   String _apk = 'later';
   bool _busy = false;
 
-  static const _apkLabels = {'none': 'Not needed', 'now': 'Build now', 'later': 'Later'};
+  static const _apkLabels = {'none': 'Not needed', 'now': 'Build now', 'later': 'Next APK'};
 
   Future<void> _run(Future<void> Function() job) async {
     setState(() => _busy = true);
@@ -80,11 +80,11 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: const Text('Send back'),
+          title: const Text('Back to work'),
           content: TextField(controller: c, autofocus: true, minLines: 3, maxLines: 6, onChanged: (_) => set(() {}), decoration: const InputDecoration(hintText: 'What should change?')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(onPressed: c.text.trim().length >= 3 ? () => Navigator.pop(ctx, c.text.trim()) : null, child: const Text('Send back')),
+            FilledButton(onPressed: c.text.trim().length >= 3 ? () => Navigator.pop(ctx, c.text.trim()) : null, child: const Text('Back to work')),
           ],
         ),
       ),
@@ -103,7 +103,7 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
     if (!t.apkLater && !(pending && (t.makeLiveRunning || t.makeLiveError != null || admin)) && !(admin && buildApk)) return const SizedBox.shrink();
     final small = Ty.caption.copyWith(fontWeight: FontWeight.w600);
     // Queue order: only the lowest deploy number may go live now (no number known = no gate).
-    final low = TicketRepository.nextDeployPos;
+    final low = TicketRepository.nextDeployPos(t.projectId);
     final turn = t.queuePos == null || low == null || t.queuePos! <= low;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
@@ -115,8 +115,10 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
           if (pending && t.makeLiveError != null)
             Text(t.makeLiveError!, maxLines: 3, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(color: Colors.red.shade600)),
           if (admin && pending && !t.makeLiveRunning)
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              spacing: Sp.sm,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (t.status == TicketStatus.readyForApproval)
                   FilledButton(
@@ -125,14 +127,13 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                     child: const Text('Approve'),
                   ),
                 Tooltip(
-                  message: t.status != TicketStatus.approved ? 'Approve first' : !turn ? 'Deploy #${TicketRepository.nextDeployPos} goes first' : 'Make Live',
+                  message: t.status != TicketStatus.approved ? 'Approve first' : !turn ? 'Deploy #$low goes first' : 'Make Live',
                   child: FilledButton(
                     style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: TicketPick.live.color),
                     onPressed: _busy || t.status != TicketStatus.approved || !turn ? null : _makeLive,
                     child: const Text('Make Live'),
                   ),
                 ),
-                const SizedBox(width: Sp.sm),
                 DropdownButton<String>(
                   value: _apk,
                   isDense: true,
@@ -141,10 +142,10 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                   items: [for (final e in _apkLabels.entries) DropdownMenuItem(value: e.key, child: Text('APK: ${e.value}'))],
                   onChanged: _busy ? null : (v) => setState(() => _apk = v ?? 'later'),
                 ),
-                IconButton(
-                  tooltip: 'Send back',
-                  icon: const Icon(Icons.undo, size: 18),
-                  visualDensity: VisualDensity.compact,
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.undo, size: 16),
+                  label: const Text('Back to work'),
                   onPressed: _busy ? null : _sendBack,
                 ),
               ],

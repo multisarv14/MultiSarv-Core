@@ -458,7 +458,11 @@ class _ChatListState extends State<_ChatList> {
             if (ceoTaskTab(t, widget.tickets[t.ticketId]) case final tab when pick.tabs.contains(tab)) (task: t, ticket: widget.tickets[t.ticketId]),
         for (final k in widget.tickets.values)
           if (!newest.containsKey(k.id) && _ticketInSearch(k) && _ticketInProject(k, project) && pick.tabs.contains(k.tab)) (task: null, ticket: k),
-      ]..sort((a, b) => timeOf(b.task, b.ticket).compareTo(timeOf(a.task, a.ticket)));
+      ]..sort((a, b) {
+          // DEV-000227: Review follows the Make Live sequence (deploy number); everything else is newest first.
+          final seq = pick == TicketPick.pending ? TicketRepository.byDeployNumber(a.ticket, b.ticket) : 0;
+          return seq != 0 ? seq : timeOf(b.task, b.ticket).compareTo(timeOf(a.task, a.ticket));
+        });
       return mine;
     }
     final chatRows = [

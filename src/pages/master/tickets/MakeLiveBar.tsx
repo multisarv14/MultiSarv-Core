@@ -15,8 +15,8 @@ const small = "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[1
 export const isPendingTicket = (tk: Pick<Ticket, "status">) => tk.status === "readyForApproval" || tk.status === "approved";
 
 /**
- * The owner's two buttons on a Pending ticket — Make Live (after "Are you sure?") and Send back — with the small APK
- * choice next to Make Live (default "Later"), and Approve first on Ready for Approval. On a Live ticket: a small Build APK when an APK is still to build.
+ * The owner's two buttons on a Pending ticket — Make Live (after "Are you sure?") and Back to work — with the small APK
+ * choice next to Make Live (default "Next APK"), and Approve first on Ready for Approval. On a Live ticket: a small Build APK when an APK is still to build.
  * One component for the Sarvi page, the Tickets list and the ticket page. The server checks who may do it.
  */
 export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; className?: string }) {
@@ -77,12 +77,12 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
   const running = tk.makeLiveRunning && tk.status === "approved";
   const approved = tk.status === "approved";
   // Queue order: only the lowest deploy number may go live now (no number known = no gate).
-  const low = nextDeployNumber();
+  const low = nextDeployNumber(tk.projectId);
   const turn = !tk.deployQueue || low === null || tk.deployQueue.pos <= low;
 
   return (
     <div className={cn("space-y-1", className)} onClick={(e) => e.stopPropagation()}>
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {tk.status === "readyForApproval" && (
           <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => (isSarviTicket(tk) && !tk.uat ? setNoPreview(true) : run(() => setTicketStatus(tk.id, "approved")))}>
             <Check className="size-3.5" />
@@ -116,12 +116,11 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
         <button
           type="button"
           disabled={busy || running}
-          aria-label={t("tickets.sendBack")}
-          title={t("tickets.sendBack")}
-          className={cn(small, "w-7 justify-center px-0 border-border bg-surface-2 text-fg hover:bg-border")}
+          className={cn(small, "border-border bg-surface-2 text-fg hover:bg-border")}
           onClick={() => setBack(true)}
         >
           <RotateCcw className="size-3.5" />
+          {t("tickets.sendBack")}
         </button>
       </div>
       {tk.makeLiveError && !running && <p className="line-clamp-3 text-[11px] leading-snug whitespace-pre-line text-rose-600">{t("tickets.makeLive.failed", { why: tk.makeLiveError })}</p>}

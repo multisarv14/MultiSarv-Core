@@ -361,21 +361,25 @@ class TicketRepository {
   /// Project Access and the Dev rules (Firestore rules deny a direct list query), [refresh] / every 20s reloads.
   Stream<List<Ticket>> tickets(TicketKind kind, {required bool master}) =>
       _ticketsRaw(kind, master: master).map((list) {
-        if (kind == TicketKind.dev) nextDeployPos = _lowestDeployPos(list);
+        if (kind == TicketKind.dev) _nextDeployPos = _lowestDeployPos(list);
         return list;
       });
 
-  /// Lowest deploy number among Approved tickets waiting in the queue (null = none). Make Live is enabled only for
-  /// the ticket holding this number, so tickets go live in queue order.
-  static int? nextDeployPos;
-  static int? _lowestDeployPos(List<Ticket> list) {
-    int? low;
+  /// Lowest deploy number among a project's Approved tickets (null = none). Every project has its own queue (1..N), so
+  /// Make Live is enabled for that one ticket of each project and tickets go live in queue order.
+  static Map<String, int> _nextDeployPos = {};
+  static int? nextDeployPos(String projectId) => _nextDeployPos[projectId];
+  static Map<String, int> _lowestDeployPos(List<Ticket> list) {
+    final low = <String, int>{};
     for (final t in list) {
       final p = t.queuePos;
-      if (t.status == TicketStatus.approved && p != null && (low == null || p < low)) low = p;
+      if (t.status == TicketStatus.approved && p != null && p < (low[t.projectId] ?? p + 1)) low[t.projectId] = p;
     }
     return low;
   }
+
+  /// Make Live order: tickets with a deploy number first (#1, #2 ...), the others after them.
+  static int byDeployNumber(Ticket? a, Ticket? b) => (a?.queuePos ?? 1 << 30).compareTo(b?.queuePos ?? 1 << 30);
 
   Stream<List<Ticket>> _ticketsRaw(TicketKind kind, {required bool master}) {
     if (!master) {

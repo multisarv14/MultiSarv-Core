@@ -205,11 +205,17 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
   List<Ticket> get _visible {
     final q = _query.trim().toLowerCase();
     final pick = _tab;
-    return (_tickets ?? const <Ticket>[])
+    final list = (_tickets ?? const <Ticket>[])
         .where((t) => _project.isEmpty || t.projectId == _project)
         .where((t) => pick.tabs.contains(t.tab))
         .where((t) => q.isEmpty || t.id.toLowerCase().contains(q) || t.title.toLowerCase().contains(q))
         .toList();
+    if (pick != TicketPick.pending) return list;
+    // DEV-000227: Review follows the Make Live sequence (deploy number). The rest keep their order (List.sort is not stable).
+    return [
+      ...list.where((t) => t.queuePos != null).toList()..sort(TicketRepository.byDeployNumber),
+      ...list.where((t) => t.queuePos == null),
+    ];
   }
 
   /// Tab count: the same rule as the list (chosen project), so a number always equals the rows shown.

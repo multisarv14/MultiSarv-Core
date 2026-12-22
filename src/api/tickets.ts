@@ -228,13 +228,22 @@ const bump = () => changed.forEach((f) => f());
  * Dev Tickets (non-super): `listDevTickets` — server fakt allowed tickets deto
  * (project + assigned / raised / assign permission); badal / focus / 20s la taje.
  */
-/** Lowest deploy number among Approved Dev tickets in the queue (null = none). Make Live is enabled only for that ticket, so tickets go live in queue order. */
-let nextDeployPos: number | null = null;
-export const nextDeployNumber = () => nextDeployPos;
+/**
+ * Lowest deploy number among a project's Approved Dev tickets (null = none). Every project has its own queue (1..N), so
+ * Make Live is enabled for that one ticket of each project and tickets go live in queue order.
+ */
+let nextDeployPos = new Map<string, number>();
+export const nextDeployNumber = (projectId: string) => nextDeployPos.get(projectId) ?? null;
+/** Make Live order: tickets with a deploy number first (#1, #2 ...), the others after them. */
+export const byDeployNumber = (a: Ticket | null, b: Ticket | null) => (a?.deployQueue?.pos ?? Number.MAX_SAFE_INTEGER) - (b?.deployQueue?.pos ?? Number.MAX_SAFE_INTEGER);
 function noteQueue(kind: TicketKind, list: Ticket[]) {
   if (kind !== "dev") return;
-  const ps = list.filter((x) => x.status === "approved" && x.deployQueue).map((x) => x.deployQueue!.pos);
-  nextDeployPos = ps.length ? Math.min(...ps) : null;
+  const low = new Map<string, number>();
+  for (const x of list) {
+    if (x.status !== "approved" || !x.deployQueue) continue;
+    low.set(x.projectId, Math.min(x.deployQueue.pos, low.get(x.projectId) ?? Infinity));
+  }
+  nextDeployPos = low;
 }
 
 export function useTickets(kind: TicketKind, scoped = false, enabled = true): Live<Ticket[]> {
