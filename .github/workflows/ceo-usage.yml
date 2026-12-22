@@ -1,13 +1,21 @@
 # Claude usage probe (DEV-000178) — refreshes ceoSettings/usage without a task. Started by the Core functions
 # `ceoUsageTick` (every 15 min, only when the reading is old) and `ceoUsageRefresh` (the Refresh button).
+# With limit_probe=true it is the limit-wait probe: `ceoResumeWaiting` starts it every 30 min while a ticket
+# waits for the limit; a real small Claude call decides whether the waiting tickets resume.
 name: CEO usage
-run-name: "CEO usage probe"
+run-name: "CEO usage probe${{ inputs.limit_probe == 'true' && ' (limit wait)' || '' }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      limit_probe:
+        description: "true = limit-wait probe (result decides resume)"
+        required: false
+        default: "false"
+        type: string
 
 concurrency:
-  group: ceo-usage
+  group: ceo-usage-${{ inputs.limit_probe }}
   cancel-in-progress: false
 
 permissions:
@@ -17,6 +25,8 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CEO_LIMIT_PROBE: ${{ inputs.limit_probe }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -77,6 +77,7 @@ import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
 import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
+import { LimitProbeLine } from "@/components/LimitProbeLine";
 import { t, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, limitTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -222,6 +223,7 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
         <p>{t("ceo.usage.neverUpdated")}</p>
       )}
       {usage.probeError && !usage.refreshing && <p className="text-red-600 dark:text-red-400">{usage.probeError}</p>}
+      <LimitProbeLine />
       {refreshButton}
       {(stale || detailed) && <p>{t("ceo.usage.staleNote")}</p>}
       {detailed && <p>{t("ceo.usage.separate")}</p>}

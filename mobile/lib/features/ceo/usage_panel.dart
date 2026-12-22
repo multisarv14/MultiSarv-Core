@@ -32,6 +32,20 @@ class _UsagePanelState extends State<UsagePanel> {
     }
   }
 
+  /// Last try of the 30-minute limit check (same wording as web). Nothing before the first try.
+  Widget _limitLine(BuildContext context) => StreamBuilder<CeoLimitProbe>(
+    stream: _limit,
+    builder: (_, s) {
+      final line = s.data?.line;
+      if (line == null) return const SizedBox.shrink();
+      final ok = s.data?.result == 'ok' && !(s.data?.running ?? false);
+      final muted = Ty.small.copyWith(color: Wa.muted(context));
+      return Text(line, style: ok ? muted : muted.copyWith(color: Colors.amber.shade700));
+    },
+  );
+
+  late final Stream<CeoLimitProbe> _limit = CeoRepository().limitProbe();
+
   Widget _refreshButton(BuildContext context, bool busy) => Align(
     alignment: Alignment.centerLeft,
     child: TextButton.icon(
@@ -115,6 +129,7 @@ class _UsagePanelState extends State<UsagePanel> {
           ),
           if (u == null) ...[
             Text('Not reported yet', style: muted),
+            _limitLine(context),
             _refreshButton(context, _asking),
           ] else ...[
             // Two short lines: 5-hour and weekly, each with its reset time.
@@ -133,6 +148,7 @@ class _UsagePanelState extends State<UsagePanel> {
               if (u.stale) Text('Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.', style: muted),
             ],
             if (u.probeError != null && !u.refreshing) Text(u.probeError!, style: muted.copyWith(color: Colors.red.shade600)),
+            _limitLine(context),
             _refreshButton(context, _asking || u.refreshing),
             if (_notes) Text('5-hour and weekly are two separate limits. Whichever fills up first stops Sarvi.', style: muted),
           ],

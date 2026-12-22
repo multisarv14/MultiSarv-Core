@@ -317,7 +317,37 @@ class CeoUsage {
   }
 }
 
+/// Last try of the 30-minute limit check (`ceoSettings/limitProbe`): a real small Claude job run while tickets wait for the limit.
+class CeoLimitProbe {
+  CeoLimitProbe({this.lastTryAt, this.result, this.message, this.running = false});
+  factory CeoLimitProbe.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data();
+    final started = _when(m?['startedAt']);
+    final r = m?['lastResult'];
+    return CeoLimitProbe(
+      lastTryAt: _when(m?['lastTryAt']),
+      result: r is String && const ['ok', 'limit', 'error'].contains(r) ? r : null,
+      message: m?['lastMessage'] is String ? m!['lastMessage'] as String : null,
+      // A job that never reported back counts as finished after 12 minutes.
+      running: m?['running'] == true && started != null && DateTime.now().difference(started) < const Duration(minutes: 12),
+    );
+  }
+  final DateTime? lastTryAt;
+  final String? result;
+  final String? message;
+  final bool running;
+
+  /// "Limit check: Claude works · last try 10:10 pm" (null before the first try). Same wording as web.
+  String? get line {
+    if (lastTryAt == null && !running) return null;
+    final what = running ? 'trying now…' : (result == 'ok' ? 'Claude works' : (result == 'limit' ? 'limit still reached' : 'no answer'));
+    return 'Limit check: $what · last try ${lastTryAt == null ? '—' : istTime(lastTryAt)}';
+  }
+}
+
 class CeoRepository {
+  Stream<CeoLimitProbe> limitProbe() => AppEnv.db.collection('ceoSettings').doc('limitProbe').snapshots().map(CeoLimitProbe.fromDoc);
+
   /// Refresh button: ask the backend to read the current Claude limits now (the box updates when the reading is saved).
   Future<void> refreshUsage() => callCore<Object?>('ceoUsageRefresh', {});
 

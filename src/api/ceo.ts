@@ -461,6 +461,31 @@ export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {
   return w?.resetsAt && !usageOld(w) && !usageStale(u) && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
 }
 
+/** Limit-wait probe (`ceoSettings/limitProbe`): the last real small Claude job tried while tickets wait for the limit. */
+export interface CeoLimitProbe {
+  lastTryAt: Date | null;
+  result: "ok" | "limit" | "error" | null;
+  message: string | null;
+  running: boolean;
+}
+
+export const useCeoLimitProbe = () =>
+  useLive<CeoLimitProbe>(
+    (set) =>
+      onSnapshot(doc(core().db, "ceoSettings", "limitProbe"), (snap) => {
+        const d = snap.data() ?? {};
+        const started = toDate(d.startedAt);
+        set({
+          lastTryAt: toDate(d.lastTryAt),
+          result: d.lastResult === "ok" || d.lastResult === "limit" || d.lastResult === "error" ? d.lastResult : null,
+          message: str(d.lastMessage) || null,
+          // A job that never reported back counts as finished after 12 minutes.
+          running: d.running === true && !!started && Date.now() - started.getTime() < 12 * 60_000,
+        });
+      }, showError),
+    [],
+  );
+
 export const useCeoUsage = () =>
   useLive<CeoUsage>(
     (set) =>

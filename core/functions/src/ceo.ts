@@ -113,11 +113,11 @@ export async function dispatchCloud(taskId: string, fresh: boolean) {
 const USAGE_STALE_MS = 25 * 60_000;
 const USAGE_PROBE_GRACE_MS = 5 * 60_000;
 
-async function dispatchUsageProbe(): Promise<boolean> {
+async function dispatchUsageProbe(limitProbe = false): Promise<boolean> {
   const res = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}/actions/workflows/ceo-usage.yml/dispatches`, {
     method: "POST",
     headers: { Authorization: `Bearer ${GITHUB_TOKEN.value()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
-    body: JSON.stringify({ ref: WORKFLOW_REF }),
+    body: JSON.stringify({ ref: WORKFLOW_REF, inputs: { limit_probe: limitProbe ? "true" : "false" } }),
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
     console.error("ceo usage dispatch", err);
@@ -555,25 +555,63 @@ async function cancelWait(taskId: string, byName: string) {
 }
 
 /**
- * Tasks stopped by the Claude usage limit restart by themselves once the reset time Claude reported has passed.
+ * DEV-000178 — tasks stopped by the Claude usage limit. The usage reading and the reset time are NOT trusted any more
+ * (they were stale). While any task is in "Waiting for limit reset", one real small Claude job (the "CEO usage"
+ * workflow in limit mode, `ceo-runner/src/usage.ts`) runs every 30 minutes and writes its result to
+ * `ceoSettings/limitProbe`. Worked → every waiting task resumes, in queue order (oldest first), except tasks marked
+ * DO NOT EXECUTE. Limit still reached (or any failure) → they keep waiting for the next try.
  * The runner only continues the coding step up to the preview — approve / deploy always need the CEO.
  */
+const LIMIT_PROBE_EVERY_MS = 30 * 60_000;
+const LIMIT_PROBE_MAX_RUN_MS = 12 * 60_000;
+const DO_NOT_EXECUTE = /do[\s_-]*not[\s_-]*execute/i;
+
+/** The task (or its Dev ticket title / description) says DO NOT EXECUTE → never started by itself. */
+async function doNotExecute(d: FirebaseFirestore.QueryDocumentSnapshot): Promise<boolean> {
+  if (DO_NOT_EXECUTE.test(String(d.get("command") ?? ""))) return true;
+  const tid = d.get("ticketId");
+  if (typeof tid !== "string" || !tid) return false;
+  const t = await db.collection("tickets").doc(tid).get();
+  return DO_NOT_EXECUTE.test(`${t.get("title") ?? ""}\n${t.get("description") ?? ""}`);
+}
+
 export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120, secrets: [GITHUB_TOKEN] }, async () => {
-  // Single-field query (no composite index); the reset time is checked here.
-  const waiting = await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get();
+  // Single-field query (no composite index); the rest is checked here. Queue order = oldest task first.
+  const waiting = (await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get()).docs
+    .filter((d) => d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true)
+    .sort((a, b) => ((a.get("createdAt")?.toMillis?.() as number | undefined) ?? 0) - ((b.get("createdAt")?.toMillis?.() as number | undefined) ?? 0));
+  if (!waiting.length) return;
+  const probe = db.collection("ceoSettings").doc("limitProbe");
+  const p = await probe.get();
   const nowMs = Date.now();
-  // One after another: while a task resumed from a limit wait is still running, the others keep waiting, so the
-  // limit is not used up again at once. A resume marker older than 90 min is stale (job timeout) and ignored.
-  const running = await db.collection("ceoTasks").where("status", "==", "working").limit(50).get();
-  if (running.docs.some((r) => r.get("limitResuming") === true && nowMs - ((r.get("limitResumedAt")?.toMillis?.() as number | undefined) ?? 0) < 90 * 60_000)) return;
-  // Oldest reset time first; at most ONE task is started per tick.
-  const due = waiting.docs
-    .filter((d) => {
-      const at = d.get("limitResetAt")?.toDate?.() as Date | undefined;
-      return d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true && !!at && at.getTime() <= nowMs;
-    })
-    .sort((a, b) => a.get("limitResetAt").toMillis() - b.get("limitResetAt").toMillis());
-  for (const d of due.slice(0, 1)) {
+  // 1. A finished probe that worked: claim it once (a second tick must not resume twice), then resume.
+  if (p.get("resumePending") === true) {
+    const claimed = await db.runTransaction(async (tx) => {
+      if ((await tx.get(probe)).get("resumePending") !== true) return false;
+      tx.set(probe, { resumePending: false }, { merge: true });
+      return true;
+    });
+    if (claimed) await resumeWaiting(waiting);
+    return;
+  }
+  // 2. Start a probe when 30 minutes passed since the last start (a run stuck for 12 minutes counts as finished).
+  const startedAt = (p.get("startedAt")?.toMillis?.() as number | undefined) ?? 0;
+  if (p.get("running") === true && nowMs - startedAt < LIMIT_PROBE_MAX_RUN_MS) return;
+  if (nowMs - startedAt < LIMIT_PROBE_EVERY_MS) return;
+  await probe.set({ running: true, startedAt: now(), resumePending: false }, { merge: true });
+  if (!(await dispatchUsageProbe(true))) await probe.set({ running: false, lastTryAt: now(), lastResult: "error", lastMessage: "The limit check could not be started (GitHub dispatch failed) — trying again in 30 minutes.", resumePending: false }, { merge: true });
+});
+
+/** Start every waiting task, oldest first. Tasks marked DO NOT EXECUTE stay waiting (noted once on the task). */
+async function resumeWaiting(waiting: FirebaseFirestore.QueryDocumentSnapshot[]) {
+  for (const d of waiting) {
+    if (await doNotExecute(d)) {
+      if (d.get("doNotExecuteNoted") !== true) {
+        await d.ref.update({ doNotExecuteNoted: true, updatedAt: now() });
+        await d.ref.collection("events").add({ role: "system", text: "Claude works again, but this task is marked DO NOT EXECUTE — Sarvi will not start it by itself.", at: now() });
+      }
+      continue;
+    }
     // Claim first, so a second scheduler tick cannot start the same task twice.
     const claimed = await db.runTransaction(async (tx) => {
       const s = await tx.get(d.ref);
@@ -583,7 +621,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
       tx.update(d.ref, {
         status: fresh && !s.get("pending") ? "routing" : "working",
         resumeAfterLimit: false,
-              resumeFromLimit: !fresh, limitResuming: !fresh, limitResumedAt: now(),
+        resumeFromLimit: !fresh, limitResuming: !fresh, limitResumedAt: now(),
         deferredStart: false,
         limitResetAt: null,
         needsRunner: true,
@@ -594,7 +632,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
     });
     if (!claimed) continue;
     const fresh = d.get("deferredStart") === true;
-    await d.ref.collection("events").add({ role: "system", text: fresh ? "Claude limit has reset — Sarvi is starting this task now." : "Claude limit has reset — Sarvi is continuing from where it stopped.", at: now() });
+    await d.ref.collection("events").add({ role: "system", text: fresh ? "A test run of Claude worked — Sarvi is starting this task now." : "A test run of Claude worked — Sarvi is continuing from where it stopped.", at: now() });
     try {
       await dispatchCloud(d.id, false);
     } catch (err) {
@@ -613,7 +651,7 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
       });
     }
   }
-});
+}
 
 /**
  * Task la action (CEO page kinva ticket varun). Runner kaam karat asel tar `ceoBusy`, status la chalat

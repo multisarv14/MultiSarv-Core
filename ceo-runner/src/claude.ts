@@ -136,22 +136,32 @@ async function fetchPlanUsage(): Promise<{ saved: number; error: string | null }
  * task running. UNVERIFIED until a real run: whether Claude sends the event for every call and for both windows.
  * Windows Claude did not report stay as they were (the panel marks them old once their reset time has passed).
  */
-export async function probeUsage(): Promise<{ saved: number; code: number; why: string | null }> {
+export async function probeUsage(opts: { real?: boolean } = {}): Promise<{ saved: number; code: number; why: string | null; works: boolean; limited: boolean; detail: string }> {
   // 1. The plan's real numbers (usage endpoint). 2. Fallback: the stream's rate_limit_event (numbers only near the limit).
   const plan = await fetchPlanUsage().catch((e: Error) => ({ saved: 0, error: e.message.slice(0, 120) }));
-  if (plan.saved >= 2) return { saved: plan.saved, code: 0, why: null };
+  // `real` (limit-wait probe): the Claude call below ALWAYS runs — it is the proof that Claude works again.
+  if (plan.saved >= 2 && !opts.real) return { saved: plan.saved, code: 0, why: null, works: true, limited: false, detail: "" };
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", process.env.CEO_ROUTER_MODEL || "haiku", "--tools", ""];
   const saves: Promise<boolean>[] = [];
+  let rejected = false;
+  let result: { text: string; ok: boolean } | null = null;
   const code = await spawnClaude(args, process.cwd(), "Reply with the single word: ok", (line) => {
     try {
-      const ev = JSON.parse(line) as { type?: string; rate_limit_info?: RateLimitInfo };
-      if (ev.type === "rate_limit_event" && ev.rate_limit_info) saves.push(saveUsage(ev.rate_limit_info));
+      const ev = JSON.parse(line) as { type?: string; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
+      if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
+        saves.push(saveUsage(ev.rate_limit_info));
+        if (ev.rate_limit_info.status === "rejected") rejected = true;
+      } else if (ev.type === "result") result = { text: ev.result ?? "", ok: !ev.is_error };
     } catch {
       /* not JSON */
     }
   });
   const events = (await Promise.all(saves)).filter(Boolean).length;
-  return { saved: plan.saved + events, code, why: plan.error };
+  const r = result as { text: string; ok: boolean } | null;
+  // Works = Claude exited 0 AND answered AND no limit signal. Limit = a rejected event, or a failed answer that says so.
+  const limited = rejected || (!!r && !r.ok && LIMIT_TEXT.test(r.text));
+  const works = code === 0 && !!r?.ok && !limited;
+  return { saved: plan.saved + events, code, why: plan.error, works, limited, detail: (r?.text ?? "").slice(0, 160) };
 }
 
 export interface AgentResult {

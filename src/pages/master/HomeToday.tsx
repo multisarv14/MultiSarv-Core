@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useCeoProjects, useCeoTasks } from "@/api/ceo";
 import { useRegOverview } from "@/api/registry";
 import type { Ticket } from "@/api/tickets";
+import { LimitProbeLine } from "@/components/LimitProbeLine";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
@@ -74,6 +75,9 @@ function SarviRows() {
         clear="No failed tasks"
         items={errors.map((x) => ({ key: x.id, text: `${name(x.projectId)} · ${x.command}` }))}
       />
+      <li className="px-3 py-2 text-xs text-muted sm:px-4">
+        <LimitProbeLine />
+      </li>
       <Row
         icon={<Rocket className="size-4" />}
         title="Pending deploys"

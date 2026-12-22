@@ -247,6 +247,11 @@ export const ceoMsgs = defineMessages({
   },
   "ceo.usage.updated": { en: "Last updated {when}", hi: "आखिरी अपडेट {when}", mr: "शेवटचे अपडेट {when}", gu: "છેલ્લું અપડેટ {when}" },
   "ceo.usage.neverUpdated": { en: "Not updated yet", hi: "अभी अपडेट नहीं हुआ", mr: "अजून अपडेट नाही", gu: "હજી અપડેટ થયું નથી" },
+  "ceo.limitProbe.line": { en: "Limit check: {result} · last try {when}", hi: "Limit check: {result} · last try {when}", mr: "Limit check: {result} · last try {when}", gu: "Limit check: {result} · last try {when}" },
+  "ceo.limitProbe.ok": { en: "Claude works", hi: "Claude works", mr: "Claude works", gu: "Claude works" },
+  "ceo.limitProbe.limit": { en: "limit still reached", hi: "limit still reached", mr: "limit still reached", gu: "limit still reached" },
+  "ceo.limitProbe.error": { en: "no answer", hi: "no answer", mr: "no answer", gu: "no answer" },
+  "ceo.limitProbe.running": { en: "trying now…", hi: "trying now…", mr: "trying now…", gu: "trying now…" },
   "ceo.usage.refresh": { en: "Refresh", hi: "Refresh", mr: "Refresh", gu: "Refresh" },
   "ceo.usage.refreshing": { en: "Refreshing…", hi: "Refreshing…", mr: "Refreshing…", gu: "Refreshing…" },
   "ceo.usage.refreshFailed": {
