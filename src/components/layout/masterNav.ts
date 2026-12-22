@@ -3,13 +3,15 @@ import type { ComponentType } from "react";
 import { SarviNavIcon } from "@/components/BrandLogos";
 import {
   BadgeIndianRupee,
-  Briefcase,
+  BriefcaseBusiness,
+  Cloud,
+  Headset,
+  Radar,
   Building2,
   CalendarClock,
   CreditCard,
   FileText,
   FolderOpen,
-  HardDrive,
   History,
   Home,
   Landmark,
@@ -17,7 +19,6 @@ import {
   PieChart,
   Scale,
   Megaphone,
-  Network,
   Newspaper,
   PlugZap,
   ReceiptText,
@@ -25,7 +26,7 @@ import {
   Share2,
   SlidersHorizontal,
   Ticket,
-  FolderKanban,
+  Folders,
   UserRound,
   Users,
   Wallet,
@@ -80,14 +81,14 @@ export const MASTER_NAV: MasterNavItem[] = [
   {
     to: "/projects",
     label: "master.nav.projects",
-    icon: FolderKanban,
+    icon: Folders,
     match: ["/projects", "/registry"],
     tabs: [
-      { to: "/projects", label: "master.nav.projects", icon: FolderKanban },
+      { to: "/projects", label: "master.nav.projects", icon: Folders },
       {
         to: "/registry",
         label: "master.nav.registry",
-        icon: Network,
+        icon: Radar,
         module: "projectRegistry",
         children: [
           { to: "/registry", label: "reg.nav.dashboard", end: true },
@@ -101,14 +102,15 @@ export const MASTER_NAV: MasterNavItem[] = [
     ],
   },
   {
-    to: "/client-tickets",
+    to: "/dev-tickets",
     label: "master.nav.tickets",
     icon: Ticket,
     anyModule: ["clientTickets", "devTickets"],
     match: ["/client-tickets", "/dev-tickets"],
+    // Dev Tickets first and default; Client Tickets second.
     tabs: [
-      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Ticket, module: "clientTickets" },
       { to: "/dev-tickets", label: "master.nav.devTickets", icon: Wrench, module: "devTickets" },
+      { to: "/client-tickets", label: "master.nav.clientTickets", icon: Headset, module: "clientTickets" },
     ],
   },
   {
@@ -125,7 +127,7 @@ export const MASTER_NAV: MasterNavItem[] = [
     ],
   },
   // SarvDrive — company document drive. Visible with View on the Drive module (Module Access); super admin always.
-  { to: "/drive", label: "master.nav.drive", icon: HardDrive, anyModule: ["drive"], match: ["/drive"] },
+  { to: "/drive", label: "master.nav.drive", icon: Cloud, anyModule: ["drive"], match: ["/drive"] },
   // Marketing (phase 1: screens + settings only, no real posting).
   {
     to: "/marketing/posts",
@@ -145,7 +147,7 @@ export const MASTER_NAV: MasterNavItem[] = [
   {
     to: "/corporate",
     label: "master.nav.founderHub",
-    icon: Briefcase,
+    icon: BriefcaseBusiness,
     // Visible to super admin, or to a user who has View on Company Profile and/or Directors (Module Access → Company).
     anyModule: ["companyProfile", "directors"],
     match: ["/corporate"],

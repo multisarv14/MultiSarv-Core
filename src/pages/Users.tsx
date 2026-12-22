@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import type { UserFilter } from "@/api/admin";
 import { KYC_STATUSES, ROLES, type KycStatus, type Role, type User } from "@/api/types";
 import { DataTable, ErrorState, LoadMore, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Avatar, Badge, Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { KycBadge, kycLabel, RoleBadge, roleLabel } from "@/components/ui/status";
 import { useProject } from "@/context/project";
@@ -182,30 +183,39 @@ export function Users() {
             onChange={(e) => setParam("q", e.target.value)}
           />
         </div>
-        <Select className="sm:w-40" value={filter.role ?? ""} onChange={(e) => setParam("role", e.target.value)}>
-          <option value="">{t("users.filter.allRoles")}</option>
-          {FILTER_ROLES.map((r) => (
-            <option key={r} value={r}>
-              {roleLabel(r)}
-            </option>
-          ))}
-        </Select>
-        <Select className="sm:w-40" value={filter.kyc ?? ""} onChange={(e) => setParam("kyc", e.target.value)}>
-          <option value="">{t("users.filter.anyKyc")}</option>
-          {KYC_STATUSES.map((k) => (
-            <option key={k} value={k}>
-              {kycLabel(k)}
-            </option>
-          ))}
-        </Select>
-        <Select
-          className="sm:w-36"
-          value={params.get("blocked") ?? ""}
-          onChange={(e) => setParam("blocked", e.target.value)}
+        <FilterMenu
+          active={(filter.role ? 1 : 0) + (filter.kyc ? 1 : 0) + (filter.blocked ? 1 : 0)}
+          onReset={() =>
+            setParams((p) => {
+              const n = new URLSearchParams(p);
+              n.delete("role");
+              n.delete("kyc");
+              n.delete("blocked");
+              return n;
+            })
+          }
         >
-          <option value="">{t("users.filter.anyStatus")}</option>
-          <option value="1">{t("users.filter.blockedOnly")}</option>
-        </Select>
+          <Select className="w-full" value={filter.role ?? ""} onChange={(e) => setParam("role", e.target.value)}>
+            <option value="">{t("users.filter.allRoles")}</option>
+            {FILTER_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {roleLabel(r)}
+              </option>
+            ))}
+          </Select>
+          <Select className="w-full" value={filter.kyc ?? ""} onChange={(e) => setParam("kyc", e.target.value)}>
+            <option value="">{t("users.filter.anyKyc")}</option>
+            {KYC_STATUSES.map((k) => (
+              <option key={k} value={k}>
+                {kycLabel(k)}
+              </option>
+            ))}
+          </Select>
+          <Select className="w-full" value={params.get("blocked") ?? ""} onChange={(e) => setParam("blocked", e.target.value)}>
+            <option value="">{t("users.filter.anyStatus")}</option>
+            <option value="1">{t("users.filter.blockedOnly")}</option>
+          </Select>
+        </FilterMenu>
       </div>
 
       {list.error ? (

@@ -10,6 +10,27 @@ const ceoModels = <({String id, String label})>[
   (id: 'opus', label: 'Opus'),
   (id: 'fable', label: 'Fable'),
 ];
+
+/// alias → "Sonnet 5.6": the version Sarvi REALLY ran (the runner passes only the alias and stores the model id Claude
+/// reported on the task). An alias that has not run yet shows the family name only.
+final ceoModelVersions = ValueNotifier<Map<String, String>>(const {});
+
+/// "claude-sonnet-5-6" → "Sonnet 5.6" (a date suffix is ignored). Unknown shapes are returned as they are.
+String prettyModelId(String id) {
+  final m = RegExp(r'^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$').firstMatch(id);
+  if (m == null) return id;
+  final f = m.group(1)!;
+  return '${f[0].toUpperCase()}${f.substring(1)} ${m.group(2)}${m.group(3) != null ? '.${m.group(3)}' : ''}';
+}
+
+/// [runs] newest first: the alias that was picked and the model id Claude reported.
+void updateCeoModelVersions(Iterable<({String? alias, String? used})> runs) {
+  final out = <String, String>{};
+  for (final r in runs) {
+    if (r.alias != null && r.used != null) out.putIfAbsent(r.alias!, () => prettyModelId(r.used!));
+  }
+  ceoModelVersions.value = out;
+}
 const ceoEfforts = <({String id, String label})>[
   (id: 'low', label: 'Low'),
   (id: 'medium', label: 'Medium'),
@@ -53,8 +74,10 @@ class PickChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: pick,
+      listenable: Listenable.merge([pick, ceoModelVersions]),
       builder: (context, _) {
+        final versions = ceoModelVersions.value;
+        String name(({String id, String label}) x) => versions[x.id] ?? x.label;
         final m = ceoModels.where((x) => x.id == pick.model).firstOrNull;
         final e = ceoEfforts.where((x) => x.id == pick.effort).firstOrNull;
         return Wrap(
@@ -63,9 +86,9 @@ class PickChips extends StatelessWidget {
           children: [
             _Chip(
               icon: Icons.memory_rounded,
-              label: m?.label ?? (usedModel ?? 'Model'),
+              label: m != null ? name(m) : (usedModel != null ? prettyModelId(usedModel!) : 'Model'),
               enabled: enabled,
-              options: [for (final x in ceoModels) (id: x.id, label: x.label)],
+              options: [for (final x in ceoModels) (id: x.id, label: name(x))],
               selected: pick.model,
               onPick: (id) => pick.set(model: id, clearModel: id == null),
             ),

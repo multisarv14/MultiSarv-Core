@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { shortDate, useIntegrations, useRegProjects, useRegResources, type DataStatus, type ProjectRow, type Resource, type ResourceType } from "@/api/registry";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, Card, EmptyState, Input, Segmented, Select } from "@/components/ui/primitives";
 import { cn, downloadCsv } from "@/lib/utils";
 
@@ -434,43 +435,6 @@ function GridView({ tab, grid, projects, loading, syncStatus }: { tab: Tab; grid
 
       <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
         <Input icon={<Search className="size-4" />} placeholder="Search this grid" value={q} onChange={(e) => setQ(e.target.value)} className="lg:max-w-64" />
-        {overview && (
-          <Select value={provider} onChange={(e) => setProvider(e.target.value)} className="lg:w-56" aria-label="Provider">
-            <option value="">All providers</option>
-            {Object.entries(PROVIDER_OF)
-              .filter(([k]) => k !== "asc")
-              .map(([k, v]) => (
-                <option key={k} value={k}>
-                  Missing {v}
-                </option>
-              ))}
-          </Select>
-        )}
-        <Select value={project} onChange={(e) => setProject(e.target.value)} className="lg:w-48" aria-label="Core project">
-          <option value="">All Core projects</option>
-          {!overview && <option value="none">Not mapped to a project</option>}
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-        <Select value={mapping} onChange={(e) => setMapping(e.target.value)} className="lg:w-44" aria-label={overview ? "Issues" : "Mapping"}>
-          {overview ? (
-            <>
-              <option value="">All projects</option>
-              <option value="issues">With issues</option>
-              <option value="clean">No issues</option>
-            </>
-          ) : (
-            <>
-              <option value="">Mapped, pending, ignored</option>
-              <option value="mapped">Mapped</option>
-              <option value="pending">Pending</option>
-              <option value="ignored">Ignored</option>
-            </>
-          )}
-        </Select>
         <div className="flex items-center gap-2 lg:ml-auto">
           <span className="mr-1 text-[11px] text-muted" title={syncStatus ? `Integration: ${syncStatus}` : undefined}>
             Last synced: {grid.syncedAt ? shortDate(grid.syncedAt) : "never"}
@@ -481,6 +445,54 @@ function GridView({ tab, grid, projects, loading, syncStatus }: { tab: Tab; grid
           <Button size="sm" icon={<Download className="size-3.5" />} onClick={excel} disabled={rows.length === 0}>
             Excel
           </Button>
+          {/* ONE Filter button at the far right. */}
+          <FilterMenu
+            className="ml-0"
+            active={[overview ? provider : "", project, mapping].filter(Boolean).length}
+            onReset={() => {
+              setProvider("");
+              setProject("");
+              setMapping("");
+            }}
+          >
+            {overview && (
+              <Select value={provider} onChange={(e) => setProvider(e.target.value)} aria-label="Provider">
+                <option value="">All providers</option>
+                {Object.entries(PROVIDER_OF)
+                  .filter(([k]) => k !== "asc")
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>
+                      Missing {v}
+                    </option>
+                  ))}
+              </Select>
+            )}
+            <Select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Core project">
+              <option value="">All Core projects</option>
+              {!overview && <option value="none">Not mapped to a project</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+            <Select value={mapping} onChange={(e) => setMapping(e.target.value)} aria-label={overview ? "Issues" : "Mapping"}>
+              {overview ? (
+                <>
+                  <option value="">All projects</option>
+                  <option value="issues">With issues</option>
+                  <option value="clean">No issues</option>
+                </>
+              ) : (
+                <>
+                  <option value="">Mapped, pending, ignored</option>
+                  <option value="mapped">Mapped</option>
+                  <option value="pending">Pending</option>
+                  <option value="ignored">Ignored</option>
+                </>
+              )}
+            </Select>
+          </FilterMenu>
         </div>
       </div>
       {grid.note && <p className="mb-2 text-[11px] text-muted">{grid.note}</p>}

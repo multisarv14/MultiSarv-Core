@@ -28,10 +28,17 @@ export type CeoAction = "pick" | "changes" | "approve" | "retryDeploy" | "deploy
 
 /** Models / effort levels Sarvi accepts (server + runner use the same lists). `null` = Claude Code's own default. */
 export const CEO_MODELS = [
+  // Labels are the family only. The version is added from what Sarvi really ran: `useModelVersions` below.
   { id: "sonnet", label: "Sonnet" },
   { id: "opus", label: "Opus" },
   { id: "fable", label: "Fable" },
 ] as const;
+
+/** "claude-sonnet-5-6" → "Sonnet 5.6" (display only; a date suffix is ignored). */
+export const prettyModel = (id: string) => {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
+};
 export const CEO_EFFORTS = [
   { id: "low", label: "Low" },
   { id: "medium", label: "Medium" },
@@ -303,6 +310,20 @@ export const useCeoTask = (id: string | null) =>
     },
     [id],
   );
+
+/**
+ * Model picker labels with the version Sarvi REALLY ran: the runner passes only the alias (sonnet / opus / fable) and
+ * stores the model id Claude reported (`modelUsed`) on the task. For each alias the newest task that used it gives the
+ * version. An alias that has not run yet shows the family name only (no guessed version).
+ */
+export function useModelVersions(): Record<string, string> {
+  const tasks = useCeoTasks(60);
+  const out: Record<string, string> = {};
+  for (const task of tasks ?? []) {
+    if (task.model && task.modelUsed && !out[task.model]) out[task.model] = prettyModel(task.modelUsed);
+  }
+  return out;
+}
 
 /** Newest `max` chats; the chat list raises `max` to load older ones. */
 export const useCeoTasks = (max = 200) => {

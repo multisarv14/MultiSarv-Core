@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { TXN_TYPES, type Transaction, type TxnType } from "@/api/types";
 import { DataTable, ErrorState, LoadMore, PageHeader, type Column } from "@/components/ui/data";
+import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, EmptyState, Select } from "@/components/ui/primitives";
 import { TXN_META, TxnBadge, txnLabel } from "@/components/ui/status";
 import { useTransactions } from "@/hooks/queries";
@@ -87,19 +88,6 @@ export function Ledger() {
         description={t("finance.ledger.desc")}
         actions={
           <>
-            {userId && (
-              <Button size="sm" variant="secondary" onClick={() => setParam("userId", "")}>
-                {t("finance.ledger.userFilter", { id: `${userId.slice(0, 8)}…` })} <X className="size-3.5" />
-              </Button>
-            )}
-            <Select className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={type ?? ""} onChange={(e) => setParam("type", e.target.value)}>
-              <option value="">{t("finance.ledger.allTypes")}</option>
-              {TXN_TYPES.map((ty) => (
-                <option key={ty} value={ty}>
-                  {txnLabel(ty)}
-                </option>
-              ))}
-            </Select>
             <Button
               icon={<Download className="size-4" />}
               disabled={rows.length === 0}
@@ -123,6 +111,32 @@ export function Ledger() {
             >
               CSV
             </Button>
+            <FilterMenu
+              className="ml-0"
+              active={(type ? 1 : 0) + (userId ? 1 : 0)}
+              onReset={() =>
+                setParams((p) => {
+                  const n = new URLSearchParams(p);
+                  n.delete("type");
+                  n.delete("userId");
+                  return n;
+                })
+              }
+            >
+              <Select className="w-full" value={type ?? ""} onChange={(e) => setParam("type", e.target.value)}>
+                <option value="">{t("finance.ledger.allTypes")}</option>
+                {TXN_TYPES.map((ty) => (
+                  <option key={ty} value={ty}>
+                    {txnLabel(ty)}
+                  </option>
+                ))}
+              </Select>
+              {userId && (
+                <Button size="sm" variant="secondary" onClick={() => setParam("userId", "")}>
+                  {t("finance.ledger.userFilter", { id: `${userId.slice(0, 8)}…` })} <X className="size-3.5" />
+                </Button>
+              )}
+            </FilterMenu>
           </>
         }
       />
