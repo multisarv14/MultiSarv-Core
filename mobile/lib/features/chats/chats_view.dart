@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:stacked/stacked.dart';
 
+import '../../app/filter_button.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
@@ -233,17 +234,32 @@ class _Filters extends StatelessWidget {
   final ChatsViewModel vm;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
+  Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.xs),
-    child: Row(
-      children: [
-        FilterPill(label: 'All', selected: vm.filter == 'all', onTap: () => vm.setFilter('all')),
-        const SizedBox(width: Sp.sm),
-        FilterPill(label: vm.unread > 0 ? 'Unread  ${vm.unread}' : 'Unread', selected: vm.filter == 'unread', onTap: () => vm.setFilter('unread')),
-        const SizedBox(width: Sp.sm),
-        FilterPill(label: 'Groups', selected: vm.filter == 'groups', onTap: () => vm.setFilter('groups')),
-      ],
+    child: FilterButton(
+      count: vm.filter == 'all' ? 0 : 1,
+      onTap: () => showFilterPanel(
+        context,
+        count: () => vm.filter == 'all' ? 0 : 1,
+        onClear: () => vm.setFilter('all'),
+        children: (ctx, rebuild) => [
+          Wrap(
+            spacing: Sp.sm,
+            runSpacing: Sp.sm,
+            children: [
+              for (final f in const [('all', 'All'), ('unread', 'Unread'), ('groups', 'Groups')])
+                FilterPill(
+                  label: f.$1 == 'unread' && vm.unread > 0 ? 'Unread  ${vm.unread}' : f.$2,
+                  selected: vm.filter == f.$1,
+                  onTap: () {
+                    vm.setFilter(f.$1);
+                    rebuild();
+                  },
+                ),
+            ],
+          ),
+        ],
+      ),
     ),
   );
 }

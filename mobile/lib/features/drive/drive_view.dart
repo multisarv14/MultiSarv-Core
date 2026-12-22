@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/locator.dart';
 import '../../app/theme.dart';
@@ -43,6 +44,10 @@ class _DriveViewState extends State<DriveView> {
   String? _error;
   bool _busy = false;
 
+  /// List / Grid — remembered (same idea as web `drive.layout`).
+  bool _grid = false;
+  static const _layoutKey = 'core.drive.layout';
+
   /// Juna request (tab / folder badalla) cha result nako.
   int _gen = 0;
 
@@ -52,6 +57,14 @@ class _DriveViewState extends State<DriveView> {
   void initState() {
     super.initState();
     _load();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted && p.getString(_layoutKey) == 'grid') setState(() => _grid = true);
+    });
+  }
+
+  Future<void> _setGrid(bool grid) async {
+    setState(() => _grid = grid);
+    (await SharedPreferences.getInstance()).setString(_layoutKey, grid ? 'grid' : 'list');
   }
 
   @override
@@ -181,8 +194,24 @@ class _DriveViewState extends State<DriveView> {
     }
   }
 
+  /// Download = fetch (audited) and save to the phone, same as the viewer's Download button.
+  Future<void> _download(DriveItem item) async {
+    setState(() => _busy = true);
+    try {
+      final file = await _repo.download(item);
+      final msg = await DriveViewer.saveToDevice(item, file);
+      if (mounted) _toast(msg);
+    } catch (e) {
+      _toast(errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _menu(DriveItem it, String action) async {
     switch (action) {
+      case 'download':
+        return _download(it);
       case 'open':
         return it.isFolder ? _openFolder(it.id) : _openFile(it);
       case 'star':
@@ -244,14 +273,47 @@ class _DriveViewState extends State<DriveView> {
       onTap: inTrash ? null : () => _menu(it, 'open'),
       trailing: PopupMenuButton<String>(
         onSelected: (a) => _menu(it, a),
-        itemBuilder: (_) => [
-          if (!inTrash) PopupMenuItem(value: 'open', child: Text(it.isFolder ? 'Open' : 'Open / share file')),
-          if (!inTrash) PopupMenuItem(value: 'star', child: Text(it.starred ? 'Remove star' : 'Star')),
-          if (!inTrash && _canEdit && it.canEdit) const PopupMenuItem(value: 'rename', child: Text('Rename')),
-          if (!inTrash && _canEdit && it.canEdit) const PopupMenuItem(value: 'trash', child: Text('Move to Trash')),
-          if (inTrash && _canEdit && it.canEdit) const PopupMenuItem(value: 'restore', child: Text('Restore')),
-          if (inTrash && _canEdit && it.isOwner) const PopupMenuItem(value: 'purge', child: Text('Delete forever')),
-        ],
+        itemBuilder: (_) => _menuItems(it, inTrash),
+      ),
+    );
+  }
+
+  List<PopupMenuEntry<String>> _menuItems(DriveItem it, bool inTrash) => [
+    if (!inTrash) const PopupMenuItem(value: 'open', child: Text('Open')),
+    if (!inTrash && !it.isFolder) const PopupMenuItem(value: 'download', child: Text('Download')),
+    if (!inTrash) PopupMenuItem(value: 'star', child: Text(it.starred ? 'Remove star' : 'Star')),
+    if (!inTrash && _canEdit && it.canEdit) const PopupMenuItem(value: 'rename', child: Text('Rename')),
+    if (!inTrash && _canEdit && it.canEdit) const PopupMenuItem(value: 'trash', child: Text('Move to Trash')),
+    if (inTrash && _canEdit && it.canEdit) const PopupMenuItem(value: 'restore', child: Text('Restore')),
+    if (inTrash && _canEdit && it.isOwner) const PopupMenuItem(value: 'purge', child: Text('Delete forever')),
+  ];
+
+  Widget _tile(DriveItem it) {
+    final (icon, color) = _look(it);
+    final inTrash = _view == 'trash';
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .5),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: inTrash ? null : () => _menu(it, 'open'),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 0, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: PopupMenuButton<String>(onSelected: (a) => _menu(it, a), itemBuilder: (_) => _menuItems(it, inTrash)),
+              ),
+              Expanded(child: Center(child: Icon(icon, color: color, size: 44))),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: Ty.small),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -272,6 +334,11 @@ class _DriveViewState extends State<DriveView> {
           'SarvDrive',
           // "New folder" lives in the app bar so the one floating button (Upload) stays alone.
           actions: [
+            IconButton(
+              tooltip: _grid ? 'List view' : 'Grid view',
+              onPressed: () => _setGrid(!_grid),
+              icon: Icon(_grid ? Icons.view_list_rounded : Icons.grid_view_rounded),
+            ),
             if (_canEdit && _view == 'folder') IconButton(tooltip: 'New folder', onPressed: _busy ? null : _newFolder, icon: const Icon(Icons.create_new_folder_outlined)),
           ],
           bottom: PreferredSize(
@@ -349,11 +416,18 @@ class _DriveViewState extends State<DriveView> {
                                     ),
                                   ],
                                 )
-                              : ListView.builder(
-                                  padding: const EdgeInsets.only(bottom: fabClearance),
-                                  itemCount: rows.length,
-                                  itemBuilder: (_, i) => _row(rows[i]),
-                                ),
+                              : _grid
+                                  ? GridView.builder(
+                                      padding: const EdgeInsets.fromLTRB(Sp.side, Sp.sm, Sp.side, fabClearance),
+                                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 160, mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: .95),
+                                      itemCount: rows.length,
+                                      itemBuilder: (_, i) => _tile(rows[i]),
+                                    )
+                                  : ListView.builder(
+                                      padding: const EdgeInsets.only(bottom: fabClearance),
+                                      itemCount: rows.length,
+                                      itemBuilder: (_, i) => _row(rows[i]),
+                                    ),
                         ),
             ),
           ],
