@@ -59,6 +59,61 @@ export function lessonsPrompt(lessons: Lesson[]): string {
   ].join("\n");
 }
 
+// ── Notes from "What Sarvi learned": About you / About MultiSarv / project checklist ──
+const NOTE_MAX = 30;
+const NOTE_CHARS = 300;
+const SECTION_CHARS = 2000;
+
+/** One section: `- ` lines, newest first, secret-looking notes skipped, capped at 2000 chars in total. */
+export function noteSection(title: string, texts: string[]): string {
+  const lines: string[] = [];
+  let size = title.length;
+  for (const raw of texts) {
+    const t = raw.replace(/\s+/g, " ").trim().slice(0, NOTE_CHARS);
+    if (!t || SECRET.some((r) => r.test(t))) continue;
+    if (lines.length >= NOTE_MAX || size + t.length + 3 > SECTION_CHARS) break;
+    lines.push(`- ${t}`);
+    size += t.length + 3;
+  }
+  return lines.length ? [title, ...lines].join("\n") : "";
+}
+
+/** Read one source; a read error is logged and gives no notes — it must never stop the job. */
+async function safeRead(what: string, read: () => Promise<string[]>): Promise<string[]> {
+  try {
+    return await read();
+  } catch (e) {
+    console.error(`memory read (${what})`, e);
+    return [];
+  }
+}
+
+/** System prompt part: About you, About MultiSarv (`ceoMemory`) and the project checklist (`knowledge`). */
+export async function memoryPrompt(projectId: string | null): Promise<string> {
+  const about = (kind: "you" | "company") =>
+    safeRead(`ceoMemory ${kind}`, async () => {
+      const snap = await db.collection("ceoMemory").orderBy("createdAt", "desc").limit(200).get();
+      return snap.docs.filter((d) => (d.get("about") === "company" ? "company" : "you") === kind).map((d) => String(d.get("text") ?? ""));
+    });
+  const checklist = projectId
+    ? safeRead("knowledge", async () => {
+        const snap = await db.collection("ceoProjects").doc(projectId).collection("knowledge").get();
+        return snap.docs.map((d) => {
+          const parts = [d.get("note"), d.get("nextStep") && `next: ${d.get("nextStep")}`, d.get("needs") && `needs: ${d.get("needs")}`].filter((x) => typeof x === "string" && x);
+          return `${d.id} (${String(d.get("status") ?? "unknown")})${parts.length ? ` — ${parts.join("; ")}` : ""}`;
+        });
+      })
+    : Promise.resolve([] as string[]);
+  const [you, company, list] = await Promise.all([about("you"), about("company"), checklist]);
+  return [
+    noteSection("About the CEO (notes from the CEO):", you),
+    noteSection("About MultiSarv (notes from the CEO):", company),
+    noteSection("Project checklist (set by the CEO for this project):", list),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 const SCHEMA = {
   type: "object",
   properties: {
