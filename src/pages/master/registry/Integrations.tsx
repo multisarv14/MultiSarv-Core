@@ -1,5 +1,6 @@
 import { Copy, KeyRound, Plug, PlugZap, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useCeoClaude, useCeoUsage, type CeoUsageWindow } from "@/api/ceo";
@@ -35,6 +36,15 @@ export function RegistryIntegrations() {
   return (
     <>
       <PageHeader title="Integrations" description="Read-only connections. Keys are kept in Google Secret Manager — they are never shown again or sent to the browser." />
+      {canEdit && (
+        <p className="mb-4 text-xs text-muted">
+          The GitHub token Sarvi uses to start jobs is set in{" "}
+          <Link to="/settings/integrations" className="font-medium text-accent hover:underline">
+            Settings → Integrations
+          </Link>
+          .
+        </p>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         {isLoading && Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-56" />)}
         {data?.map((i) => <IntegrationCard key={i.provider} i={i} canEdit={canEdit} onConnect={() => setOpen(i.provider)} gcpConnected={data.find((x) => x.provider === "gcp")?.status === "connected"} />)}

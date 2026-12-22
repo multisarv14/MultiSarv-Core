@@ -90,7 +90,10 @@ class ProjectMark extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => ClipOval(
+  Widget build(BuildContext context) => project.id == 'multisarv'
+      // DEV-000212: MultiSarv Core always shows the 4-colour ring, not the company logo.
+      ? Logo(size: size)
+      : ClipOval(
     child: SizedBox.square(
       dimension: size,
       child: project.logo != null ? Image.memory(project.logo!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _letter()) : _letter(),
@@ -107,6 +110,21 @@ class ProjectMark extends StatelessWidget {
         style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .42),
       ),
     ),
+  );
+}
+
+/// THE project logo on mobile, by project id — live from [ProjectRepository.directory], so a logo changed in Projects
+/// shows everywhere (Sarvi, Home, Tickets …). MultiSarv Core uses its company logo; no logo = letter on the accent.
+class ProjectLogo extends StatelessWidget {
+  const ProjectLogo({super.key, required this.projectId, this.name, this.size = 24});
+  final String projectId;
+  final String? name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Map<String, Project>>(
+    valueListenable: locator<ProjectRepository>().directory,
+    builder: (_, dir, _) => ProjectMark(project: dir[projectId] ?? Project(id: projectId, name: name ?? projectId), size: size),
   );
 }
 
@@ -250,7 +268,8 @@ class _Info extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Row(
       children: [
-        SizedBox(width: 90, child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context)))),
+        // Label column grows with the font size so "Manager" never wraps at large text.
+        SizedBox(width: MediaQuery.textScalerOf(context).scale(90).clamp(90, 150).toDouble(), child: Text(label, style: Ty.caption.copyWith(color: Wa.muted(context)))),
         Expanded(child: Text(value, style: Ty.caption.copyWith(fontWeight: FontWeight.w600, color: Wa.text(context)))),
       ],
     ),

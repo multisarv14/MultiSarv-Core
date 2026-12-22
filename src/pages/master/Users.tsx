@@ -37,7 +37,7 @@ import { ago, dateTime, num } from "@/lib/format";
 import { callCore, core, errorMessage } from "@/lib/firebase";
 import { cn, copyText } from "@/lib/utils";
 
-import { shownName, useAdmins, useAudit, type AuditRow } from "./admins";
+import { shownName, useAdmins, useAudit, useProjectOptions, type AuditRow } from "./admins";
 
 type Filter = "all" | "active" | "disabled";
 
@@ -49,6 +49,8 @@ export function Users() {
   const navigate = useNavigate();
   const projects = useProjects();
   const { admins, error } = useAdmins();
+  // Same project list as Project Access (Master); others see the registry list plus MultiSarv Core.
+  const options = useProjectOptions(me.role === "master");
   const [tab, setTab] = useState<"admins" | "activity">("admins");
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
@@ -116,7 +118,7 @@ export function Users() {
         <StatCard index={0} label={t("access.stat.total")} icon={<UsersIcon className="size-4" />} loading={!admins} value={<CountUp value={stats.total} format={num} />} />
         <StatCard index={1} tone="green" label={t("access.stat.active")} icon={<Check className="size-4" />} loading={!admins} value={<CountUp value={stats.active} format={num} />} />
         <StatCard index={2} tone="violet" label={t("access.stat.supers")} icon={<Crown className="size-4" />} loading={!admins} value={<CountUp value={stats.supers} format={num} />} />
-        <StatCard index={3} tone="blue" label={t("access.stat.projects")} icon={<Layers className="size-4" />} value={<CountUp value={projects.length} format={num} />} />
+        <StatCard index={3} tone="blue" label={t("access.stat.projects")} icon={<Layers className="size-4" />} value={<CountUp value={options?.length ?? projects.length + 1} format={num} />} />
       </div>
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -242,16 +244,19 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
     );
   };
 
-  const projectsOf = (a: AdminProfile) => Object.entries(a.projects).filter(([, m]) => m.length);
+  // One source of truth (Project Access): the ticked projects. Not migrated yet → what the user could reach before.
+  const projectIds = (a: AdminProfile): string[] | null =>
+    a.role === "master" ? null : (a.projectAccess ?? (a.role === "admin" ? ["multisarv", ...Object.keys(a.projects).filter((id) => a.projects[id]?.length)] : null));
 
   const accessCell = (a: AdminProfile) => {
-    if (a.role !== "admin")
+    const ids = projectIds(a);
+    if (ids === null)
       return (
         <span className="inline-flex items-center gap-1.5 text-xs text-muted">
           <Sparkles className="size-3.5 text-violet-500" /> {t("access.admins.everything")}
         </span>
       );
-    const n = projectsOf(a).length;
+    const n = ids.length;
     if (n === 0) return <span className="text-xs text-muted">{t("access.admins.noProjects")}</span>;
     return (
       <button type="button" onClick={() => setDetail(a)} className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2/60 px-2.5 py-0.5 text-xs font-medium whitespace-nowrap hover:border-accent/40 hover:text-accent">
@@ -292,10 +297,10 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   const actions = (a: AdminProfile) => (
     <div className="flex items-center justify-end gap-0.5 whitespace-nowrap">
       <Button size="icon" variant="ghost" className="size-8" title={t("master.nav.access")} aria-label={t("master.nav.access")} onClick={() => onAccess(a)}>
-        <KeyRound className="size-4" />
+        <ShieldCheck className="size-4" />
       </Button>
       <Button size="icon" variant="ghost" className="size-8" title={t("reset.title")} aria-label={t("reset.title")} disabled={!a.active || locked(a)} onClick={() => onReset(a)}>
-        <LockKeyhole className="size-4" />
+        <KeyRound className="size-4" />
       </Button>
       <Button size="icon" variant="ghost" className="size-8" title={t("master.users.edit")} aria-label={t("master.users.edit")} disabled={locked(a)} onClick={() => onEdit(a)}>
         <Pencil className="size-4" />
@@ -342,13 +347,16 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
       <Modal open={!!detail} onClose={() => setDetail(null)} size="sm" title={detail ? `${shownName(detail)} — projects` : ""} description="Menus this user can open in each project (allowed / total).">
         <ul className="divide-y divide-border">
           {detail &&
-            projectsOf(detail).map(([id, menus]) => {
+            (projectIds(detail) ?? []).map((id) => {
               const p = all.find((x) => x.id === id);
+              const nav = navFor(p).map((n) => n.menu as string);
+              // Only menus that still exist count, so a stale key can never give "9 of 4".
+              const own = detail.role === "admin" ? (detail.projects[id] ?? []).filter((m) => nav.includes(m)).length : nav.length;
               return (
                 <li key={id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                  <span className="min-w-0 truncate font-medium">{p?.name ?? id}</span>
+                  <span className="min-w-0 truncate font-medium">{p?.name ?? (id === "multisarv" ? "MultiSarv Core" : id)}</span>
                   <span className="shrink-0 text-xs text-muted tabular">
-                    {menus.length}/{navFor(p).length} menus
+                    {own}/{nav.length} menus
                   </span>
                 </li>
               );

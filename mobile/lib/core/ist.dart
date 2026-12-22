@@ -53,6 +53,15 @@ String istWeekday(Object? v) {
   return d == null ? '' : _weekdays[_ist(d).weekday - 1];
 }
 
+/// `18 Dec, 10:06 AM` (IST) — the who-and-when stamp on comments and status history (same text as web `stamp`).
+String istStamp(Object? v) {
+  final d = parseWhen(v);
+  if (d == null) return '—';
+  final t = _ist(d);
+  final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+  return '${t.day} ${_months[t.month - 1]}, $h:${_two(t.minute)} ${t.hour < 12 ? 'AM' : 'PM'}';
+}
+
 /// `12 Dec` (IST).
 String istDayMonth(Object? v) {
   final d = parseWhen(v);

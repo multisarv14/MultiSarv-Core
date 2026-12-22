@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, GraduationCap, MessageSquarePlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, GraduationCap, MessageSquarePlus, Pencil, Pin, Plus, Trash2, Undo2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -12,7 +12,9 @@ import {
   editCeoLesson,
   editCeoMemory,
   learnCeoNow,
+  pinCeoLesson,
   setCeoTopic,
+  undoCeoTidy,
   useCeoLearning,
   useCeoLessons,
   useCeoMemory,
@@ -28,6 +30,7 @@ import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, Input, Segmented, Select, Skeleton, Textarea, type Tone } from "@/components/ui/primitives";
 import { t } from "@/i18n";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { errorMessage } from "@/lib/firebase";
 import { dateTime } from "@/lib/format";
 import { KIND_LABEL, projectLearning, STATUS_LABEL, TOPICS, type ProjectLearning, type TopicState } from "@/lib/ceoLearning";
@@ -129,6 +132,7 @@ function ProjectCard({ x, open, toggle }: { x: ProjectLearning; open: boolean; t
       <button className="flex w-full items-center gap-3 p-4 text-left" onClick={toggle} aria-expanded={open}>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
+            <ProjectLogo projectId={p.id} name={p.name} size="sm" />
             <span className="truncate font-medium">{p.name}</span>
             <span className="text-xs text-muted">
               {x.known} known · {x.partial} partial · {x.unknown} unknown
@@ -398,26 +402,42 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
   const [text, setText] = useState("");
   const [kind, setKind] = useState<CeoKind>("fact");
   const [topic, setTopic] = useState("");
+  // Active = in Sarvi's prompt. Removed = merged or replaced by the tidy step: shown below, one click to undo.
+  const active = lessons?.filter((l) => !l.removed) ?? null;
+  const removed = lessons?.filter((l) => l.removed) ?? [];
+  const batches = [...new Set(removed.map((l) => l.tidyBatch).filter((b): b is string => !!b))];
 
   return (
     <div className="space-y-3">
-      {!lessons ? (
+      {!active ? (
         <Skeleton className="h-16" />
-      ) : !lessons.length ? (
+      ) : !active.length ? (
         <p className="text-sm text-muted">Nothing recorded yet.</p>
       ) : (
         <ul className="divide-y divide-border rounded-lg border border-border">
-          {lessons.map((l) => (
+          {[...active.filter((l) => l.pinned), ...active.filter((l) => !l.pinned)].map((l) => (
             <li key={l.id} className="flex items-start gap-2 px-3 py-2 text-sm">
               <div className="min-w-0 flex-1">
                 <p className="break-words">{l.text}</p>
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                   <Badge tone={kindTone[l.kind]}>{KIND_LABEL[l.kind]}</Badge>
+                  {l.pinned && <Badge tone="amber">Pinned</Badge>}
+                  {l.source === "tidy" && <Badge>Merged</Badge>}
                   {withTopic && l.topic && <Badge>{TOPICS.find((x) => x.id === l.topic)?.label ?? l.topic}</Badge>}
                   <Source l={l} />
                   <span>{dateTime(l.createdAt)}</span>
                 </p>
               </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={l.pinned ? "Unpin" : "Pin"}
+                title={l.pinned ? "Unpin — Sarvi may merge or drop it when tidying" : "Pin — Sarvi always gets this lesson"}
+                loading={busy === `pin-${l.id}`}
+                onClick={() => act(`pin-${l.id}`, () => pinCeoLesson(projectId, l.id, !l.pinned))}
+              >
+                <Pin className={cn("size-4", l.pinned && "fill-current text-amber-500")} />
+              </Button>
               <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEdit(l)}>
                 <Pencil className="size-4" />
               </Button>
@@ -427,6 +447,31 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
             </li>
           ))}
         </ul>
+      )}
+      {removed.length > 0 && (
+        <details className="rounded-lg border border-border text-sm">
+          <summary className="cursor-pointer px-3 py-2 font-medium">Tidied up ({removed.length}) — merged or replaced, no longer sent to Sarvi</summary>
+          <div className="space-y-3 border-t border-border px-3 py-2">
+            {batches.map((b) => {
+              const items = removed.filter((l) => l.tidyBatch === b);
+              return (
+                <div key={b} className="space-y-1">
+                  <ul className="space-y-1">
+                    {items.map((l) => (
+                      <li key={l.id}>
+                        <p className="break-words text-muted line-through">{l.text}</p>
+                        <p className="text-xs text-muted">{l.removedReason ?? "Removed"}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  <Button size="sm" variant="secondary" loading={busy === `undo-${b}`} icon={<Undo2 className="size-4" />} onClick={() => act(`undo-${b}`, () => undoCeoTidy(projectId, b), () => toast.success("Tidy undone"))}>
+                    Undo this tidy
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </details>
       )}
       <form
         className="flex flex-wrap gap-2"
@@ -531,7 +576,10 @@ function PlanTab({ all }: { all: ProjectLearning[] | null }) {
       {todo.map(({ x, rows }) => (
         <Card key={x.project.id} className="p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <span className="font-medium">{x.project.name}</span>
+            <span className="flex items-center gap-2 font-medium">
+              <ProjectLogo projectId={x.project.id} name={x.project.name} size="sm" />
+              {x.project.name}
+            </span>
             <span className="flex items-center gap-2">
               <LearnAll project={x.project} states={x.states} />
               <span className="text-sm tabular text-muted">{x.percent}% learned</span>
@@ -593,10 +641,13 @@ function AboutTab({ about, all }: { about: "you" | "company"; all?: ProjectLearn
           <ul className="divide-y divide-border rounded-lg border border-border">
             {all.map((x) => (
               <li key={x.project.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className="font-medium">{x.project.name}</span>
-                  <span className="block truncate text-xs text-muted">
-                    {x.project.type} · {x.project.github ?? "no repo"}
+                <span className="flex min-w-0 items-center gap-2">
+                  <ProjectLogo projectId={x.project.id} name={x.project.name} size="sm" />
+                  <span className="min-w-0">
+                    <span className="font-medium">{x.project.name}</span>
+                    <span className="block truncate text-xs text-muted">
+                      {x.project.type} · {x.project.github ?? "no repo"}
+                    </span>
                   </span>
                 </span>
                 <span className="text-sm tabular text-muted">{x.percent}%</span>

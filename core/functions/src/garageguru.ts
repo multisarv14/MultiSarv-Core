@@ -17,7 +17,8 @@ import { appForFirebaseProject, KEYS_SECRET } from "./projects.js";
 import { callable, db, fail, now } from "./shared.js";
 
 import { SMTP_URL } from "./mail.js";
-const MAIL_FROM = "Garage Guru <no-reply@multisarv.com>";
+// DEV-000222: sender display name is just "MultiSarv" (Garage Guru mails included); the address stays.
+const MAIL_FROM = "MultiSarv <no-reply@multisarv.com>";
 
 const FIREBASE_PROJECT = "multisarv-mobileapps";
 /** Ekach number la punha link — itke seconds thamba. */

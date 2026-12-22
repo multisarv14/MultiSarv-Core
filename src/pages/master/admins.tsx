@@ -1,6 +1,7 @@
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 import { Briefcase, ChevronRight, HardDrive, Network, Ticket, UserRound, Wrench } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { navFor, type MenuKey } from "@/components/layout/nav";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
@@ -8,7 +9,7 @@ import { Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
 import { MODULE_KEYS, MODULE_PERMS, PERMS_OF, toDate, toProfile, type AdminProfile, type ModuleKey, type ModulePerm } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
-import { core, errorMessage } from "@/lib/firebase";
+import { callCore, core, errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
 /** Core `admins` live — super admin pahile, mag naav. */
@@ -46,6 +47,8 @@ const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
 /** Readable "what" line of an access / role audit entry. */
 function auditDetail(x: Record<string, unknown>): string | null {
   if (x.action === "roleChange") return `Role: ${String(x.from ?? "none")} → ${String(x.to ?? "")}`;
+  // Sarvi's own log: which project it started (or was refused) work in, and for which ticket.
+  if (x.action === "sarviAccess") return `Sarvi ${String(x.result ?? "")} in ${String(x.projectId ?? "?")}${x.ticketId ? ` · ${String(x.ticketId)}` : ""}`;
   if (x.action === "projectAccessUpdate") {
     const added = list(x.added);
     const removed = list(x.removed);
@@ -86,8 +89,31 @@ export const shownName = (a: Pick<AdminProfile, "name" | "uid">) => (/^ceo[\s-]?
 
 export type Access = Record<string, MenuKey[]>;
 
-/** Project × menu checkbox grid — Module Access madhe. */
-export function AccessMatrix({ value, onChange }: { value: Access; onChange: (a: Access) => void }) {
+export interface ProjectOption {
+  id: string;
+  name: string;
+}
+
+/**
+ * THE project list for access screens (core projects + MultiSarv Core + Sarvi projects), from the server's
+ * `projectAccessOptions` — Project Access, its menu table and the Users stat card all use this one list. Master only.
+ */
+export function useProjectOptions(enabled = true) {
+  const [options, setOptions] = useState<ProjectOption[] | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    callCore<ProjectOption[]>("projectAccessOptions", {})
+      .then(setOptions)
+      .catch((err) => {
+        toast.error(errorMessage(err));
+        setOptions([]);
+      });
+  }, [enabled]);
+  return options;
+}
+
+/** Project × menu checkbox grid. Rows = the ticked projects only (unticked ones have no menus). */
+export function AccessMatrix({ value, onChange, options }: { value: Access; onChange: (a: Access) => void; options: ProjectOption[] }) {
   const toggleProject = (id: string, on: boolean) => {
     const next = { ...value };
     if (on) next[id] = ["dashboard"];
@@ -119,28 +145,35 @@ export function AccessMatrix({ value, onChange }: { value: Access; onChange: (a:
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {projects.map((p) => {
-            const menus = value[p.id];
-            const on = !!menus;
+          {options.map((o) => {
+            const p = projects.find((x) => x.id === o.id);
             const nav = navFor(p);
-            const expanded = open === p.id && on;
+            // Only menus that still exist count — a stale key can never give "9 of 4 menus".
+            const menus = value[o.id]?.filter((m) => nav.some((n) => n.menu === m));
+            const on = !!menus?.length;
+            const picked = menus ?? [];
+            const expanded = open === o.id && on;
             return (
-              <Fragment key={p.id}>
+              <Fragment key={o.id}>
                 <tr className={cn(!on && "text-muted")}>
                   <td className="px-3 py-2.5">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <ProjectMark project={p} size="sm" />
-                      <span className="truncate font-medium">{p.name}</span>
+                      {p ? (
+                        <ProjectMark project={p} size="sm" />
+                      ) : (
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-2 text-[11px] font-semibold">{o.name.charAt(0)}</span>
+                      )}
+                      <span className="truncate font-medium">{o.name}</span>
                     </div>
                   </td>
                   <td className="px-3 py-2.5 text-center">
-                    <Toggle checked={on} onChange={(v) => toggleProject(p.id, v)} size="sm" />
+                    <Toggle checked={on} onChange={(v) => toggleProject(o.id, v)} size="sm" />
                   </td>
                   <td className="px-3 py-2.5">
                     {on ? (
-                      <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : p.id)} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+                      <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : o.id)} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
                         <ChevronRight className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
-                        {t("access.home.menuCount", { n: menus.length, total: nav.length })}
+                        {t("access.home.menuCount", { n: picked.length, total: nav.length })}
                       </button>
                     ) : (
                       <span className="text-xs">{t("access.editor.noAccess")}</span>
@@ -151,14 +184,14 @@ export function AccessMatrix({ value, onChange }: { value: Access; onChange: (a:
                   <tr className="bg-surface-2/40">
                     <td colSpan={3} className="px-3 py-3">
                       <div className="mb-2 flex justify-end">
-                        <button type="button" className="text-[11px] font-medium text-accent hover:underline" onClick={() => setAll(p.id, menus.length !== nav.length)}>
-                          {menus.length === nav.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
+                        <button type="button" className="text-[11px] font-medium text-accent hover:underline" onClick={() => setAll(o.id, picked.length !== nav.length)}>
+                          {picked.length === nav.length ? t("access.editor.selectNone") : t("access.editor.selectAll")}
                         </button>
                       </div>
                       <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
                         {nav.map((n) => (
                           <label key={n.menu} className="flex cursor-pointer items-center gap-2 text-xs">
-                            <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={menus.includes(n.menu)} onChange={() => toggleMenu(p.id, n.menu)} />
+                            <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={picked.includes(n.menu)} onChange={() => toggleMenu(o.id, n.menu)} />
                             <span className="truncate">{t(n.label)}</span>
                           </label>
                         ))}

@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { finError, saveClient, STATES, useClients, useFinRefresh, invoiceState, type Client, type Invoice } from "@/api/fin";
+import { ProjectLogo } from "@/components/ProjectMark";
 import { Modal } from "@/components/ui/overlay";
 import { Badge, Button, Input, Label, Select, Textarea, Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
@@ -30,6 +31,18 @@ export function InvoiceBadge({ invoice }: { invoice: Pick<Invoice, "status" | "o
 export function useProjectName() {
   const projects = useProjects();
   return (id: string | null | undefined) => (id ? (projects.find((p) => p.id === id)?.name ?? id) : "General");
+}
+
+/** Project logo + name for tables / rows ("General" has no logo). */
+export function ProjectLabel({ id }: { id: string | null | undefined }) {
+  const name = useProjectName();
+  if (!id) return <>{name(id)}</>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <ProjectLogo projectId={id} name={name(id)} size="xs" />
+      {name(id)}
+    </span>
+  );
 }
 
 export function ProjectSelect({ value, onChange, className, allLabel }: { value: string; onChange: (v: string) => void; className?: string; allLabel?: string }) {

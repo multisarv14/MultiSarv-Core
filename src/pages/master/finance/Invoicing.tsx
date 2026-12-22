@@ -32,7 +32,7 @@ import { Button, Card, EmptyState, Input, KV, Segmented, Select, Skeleton, Texta
 import { downloadCsv } from "@/lib/utils";
 
 import { ReceiptModal } from "./ReceiptModal";
-import { ClientSelect, Field, InvoiceBadge, ProjectSelect, useProjectName } from "./shared";
+import { ClientSelect, Field, InvoiceBadge, ProjectLabel, ProjectSelect, useProjectName } from "./shared";
 
 type Filter = "all" | "draft" | "unpaid" | "overdue" | "paid" | "cancelled";
 
@@ -104,7 +104,7 @@ export function Invoicing() {
       cell: (i) => (
         <div className="min-w-40">
           <p className="truncate font-medium">{i.client.name}</p>
-          <p className="truncate text-[11px] text-muted">{projectName(i.projectId)}</p>
+          <p className="truncate text-[11px] text-muted"><ProjectLabel id={i.projectId} /></p>
         </div>
       ),
     },

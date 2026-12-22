@@ -4,8 +4,8 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:mime/mime.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -15,10 +15,16 @@ import '../../app/ui.dart';
 import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/ceo_repository.dart';
+import '../../data/project_repository.dart';
+import '../../data/ticket_repository.dart';
+import '../projects/projects_view.dart' show ProjectLogo;
+import '../tickets/pick_bar.dart';
 import '../../services/session_service.dart';
 import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
+import '../tickets/make_live_bar.dart';
+import '../tickets/ticket_detail_view.dart' show TicketDetailView;
 import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -35,6 +41,9 @@ class _CeoViewState extends State<CeoView> {
   final _subs = <StreamSubscription<Object?>>[];
   List<CeoTask>? _tasks;
   List<CeoProject> _projects = const [];
+
+  /// Dev tickets by id — the ONE status source (DEV-000192): every row shows its ticket's status and tab.
+  Map<String, Ticket> _tickets = const {};
   bool _hasKey = true;
   CeoUsage? _usage;
   String? _selected;
@@ -47,6 +56,11 @@ class _CeoViewState extends State<CeoView> {
     _subs
       ..add(_repo.tasks(master: master).listen((v) => setState(() => _tasks = v), onError: (_) => setState(() => _tasks = const [])))
       ..add(_repo.projects(master: master).listen((v) => setState(() => _projects = v), onError: (_) {}))
+      ..add(
+        locator<TicketRepository>()
+            .tickets(TicketKind.dev, master: master)
+            .listen((v) => setState(() => _tickets = {for (final t in v) t.id: t}), onError: (_) {}),
+      )
       ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}))
       ..add(_repo.usage().listen((v) => setState(() => _usage = v), onError: (_) {}));
   }
@@ -96,6 +110,7 @@ class _CeoViewState extends State<CeoView> {
             builder: (dc) => _ChatList(
               repo: _repo,
               tasks: _tasks,
+              tickets: _tickets,
               projects: _projects,
               selected: _selected,
               usage: _usage,
@@ -111,7 +126,7 @@ class _CeoViewState extends State<CeoView> {
         top: false,
         child: task == null
             ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
-            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, projects: _projects, usage: _usage),
+            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
       ),
     );
   }
@@ -144,15 +159,6 @@ TextSpan _inline(String text, TextStyle base) {
 
 String _projectName(List<CeoProject> ps, String? id) => id == null ? '' : (ps.where((p) => p.id == id).firstOrNull?.name ?? id);
 
-/// Same colours as the ticket statuses on web (Open blue, In Process amber, UAT cyan, Closed green, Hold violet).
-Color _statusColor(String s) => switch (ceoTicketStatus[s]) {
-  'inProcess' => Colors.amber,
-  'uat' => Colors.cyan,
-  'closed' => Colors.green,
-  'hold' => Colors.deepPurple,
-  _ => Colors.blue,
-};
-
 String _ago(DateTime? d) {
   if (d == null) return '';
   final m = DateTime.now().difference(d).inMinutes;
@@ -164,75 +170,28 @@ String _ago(DateTime? d) {
   return '${m ~/ (60 * 24)}d';
 }
 
-/// One bucket per chat — same groups as the web chat list (Working = routing, working, deploying, releasing;
-/// Needs attention = failed, needsProject). `done` (project added) has none and shows under "All" only.
-String? _bucketOf(CeoTask t, List<CeoProject> ps) => switch (t.status) {
-  'rejected' => 'rejected',
-  'failed' || 'needsProject' => 'attention',
-  'preview' || 'approved' => 'preview',
-  'waitingLimit' => 'waiting',
-  'routing' || 'working' || 'deploying' || 'releasing' => 'working',
-  'deployed' => (ps.where((p) => p.id == t.projectId).firstOrNull?.web == true && t.webReleasePending) ? 'webNotLive' : 'deployed',
-  _ => null,
-};
+// Every tab is a plain list (no Ready to deploy / Pending deploy sections): Pending rows carry Make Live / Send back.
 
-/// The one action shown on the right of a row (it opens the chat, where the action lives).
-String? _rowAction(CeoTask t, String? b) => switch (b) {
-  'preview' => t.status == 'approved' ? null : 'Review',
-  'webNotLive' => 'Make web live',
-  'attention' => t.status == 'needsProject' ? 'Choose project' : 'Fix error',
-  _ => null,
-};
+final _ticketPrefix = RegExp(r'^\s*(?:(?:dev|client)\s+ticket\s+)?[A-Z]{3}-\d+\s*[:\-–—]\s*', caseSensitive: false);
 
-/// List sections, top to bottom — same as the web Sarvi list. Each task is in ONE section only.
-/// `discarded` stays at the bottom (collapsed) so rejected chats can still be opened.
-const _sections = [('needs', 'NEEDS YOU'), ('ready', 'READY TO DEPLOY'), ('pending', 'PENDING DEPLOY'), ('progress', 'IN PROGRESS'), ('recent', 'RECENT')];
-const _tabs = [('active', 'Active'), ('done', 'Done'), ('discarded', 'Discarded')];
-
-/// Same grouping as the web list: which tab a chat belongs to.
-String _tabOf(CeoTask t, List<CeoProject> ps) => switch (_bucketOf(t, ps)) {
-  'attention' || 'preview' || 'webNotLive' || 'working' || 'waiting' => 'active',
-  'rejected' => 'discarded',
-  _ => 'done',
-};
-const _sectionsKey = 'sarvi.listSections';
-
-/// Section of a task (null = none, e.g. a project-added chat) and the release buttons it needs.
-/// Closed tasks are never in `needs`; a deployed task with nothing left to release goes to `recent`.
-({String? sec, bool web, bool apk}) _sectionOf(CeoTask t, List<CeoProject> ps) {
-  if (t.status == 'rejected') return (sec: 'discarded', web: false, apk: false);
-  if (t.kind != 'command') return (sec: null, web: false, apk: false);
-  switch (t.status) {
-    case 'failed' || 'needsProject' || 'preview':
-      return (sec: 'needs', web: false, apk: false);
-    // Approved after UAT: waits for the project's "Deploy approved" button.
-    case 'approved':
-      return (sec: 'ready', web: false, apk: false);
-    case 'routing' || 'working' || 'deploying' || 'releasing' || 'waitingLimit':
-      return (sec: 'progress', web: false, apk: false);
-    case 'deployed':
-      final p = ps.where((p) => p.id == t.projectId).firstOrNull;
-      final web = p?.web == true && t.webReleasePending;
-      final apk = p?.mobile == true && t.apkReleasePending;
-      return (sec: web || apk ? 'pending' : 'recent', web: web, apk: apk);
-    default:
-      return (sec: null, web: false, apk: false);
-  }
-}
-
-/// Short row title: the first line of the prompt, cut short (the whole prompt is too long for a list).
-String _shortTitle(CeoTask t) {
-  final s = _clean(t.command).split('\n').first.replaceAll('**', '').replaceAll('`', '').trim();
+/// Short row title: the ticket title when known, else the first line of the prompt, cut short. A leading
+/// "Dev ticket DEV-000183:" is dropped — the ticket number already shows beside the title.
+String _shortTitle(CeoTask t, [Ticket? ticket]) {
+  final raw = ticket?.title ?? _clean(t.command).split('\n').first;
+  final s = raw.replaceAll('**', '').replaceAll('`', '').trim().replaceFirst(_ticketPrefix, '');
   return s.length > 70 ? '${s.substring(0, 67)}…' : s;
 }
 
 const _noProject = '__none';
 
 class _ChatList extends StatefulWidget {
-  const _ChatList({required this.repo, required this.tasks, required this.projects, required this.selected, required this.usage, required this.onSelect});
+  const _ChatList({required this.repo, required this.tasks, required this.tickets, required this.projects, required this.selected, required this.usage, required this.onSelect});
   final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoTask>? tasks;
+
+  /// Dev tickets by id — the status source of every row.
+  final Map<String, Ticket> tickets;
   final List<CeoProject> projects;
   final String? selected;
   final void Function(String? id) onSelect;
@@ -243,28 +202,79 @@ class _ChatList extends StatefulWidget {
 
 class _ChatListState extends State<_ChatList> {
   String _project = '';
-  String _tab = 'active';
+  /// The owner's button; null = not chosen yet (the first button that has chats is shown).
+  TicketPick? _chosen;
   String _q = '';
-  // RECENT starts collapsed; what the CEO collapses is remembered.
-    final Map<String, bool> _open = {'needs': true, 'ready': true, 'pending': true, 'progress': true, 'recent': false};
+
+  /// Showing "Chats" (Sarvi tasks with no ticket) instead of a ticket button.
+  bool _chats = false;
+
+  bool _ticketInProject(Ticket k, String p) => p.isEmpty || (p == _noProject ? k.projectId.isEmpty : k.projectId == p);
+  bool _ticketInSearch(Ticket k) {
+    final q = _q.trim().toLowerCase();
+    return q.isEmpty || k.id.toLowerCase().contains(q) || k.title.toLowerCase().contains(q) || _projectName(projects, k.projectId).toLowerCase().contains(q);
+  }
+
+  /// A ticket with no Sarvi task: same look as a task row, no queue; a tap opens its Sarvi chat if it has one, else the ticket.
+  Widget _ticketRow(Ticket k) {
+    final muted = Wa.muted(context);
+    final label = k.tab == TicketTab.hold ? ticketStatusText('hold', k.holdReason) : k.tab.label;
+    final title = k.title.length > 70 ? '${k.title.substring(0, 67)}…' : k.title;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => k.ceoTaskId != null ? onSelect(k.ceoTaskId) : Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: k.id))),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Sp.touch),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(children: [TextSpan(text: '${k.id}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)), TextSpan(text: title)]),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Ty.title.copyWith(color: Wa.text(context)),
+                ),
+                const SizedBox(height: 2),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: label, style: TextStyle(color: k.tab.color, fontWeight: FontWeight.w600)),
+                      const TextSpan(text: ' · '),
+                      TextSpan(text: '${_projectName(projects, k.projectId)} · ${k.assignedTo?.label ?? 'Unassigned'}'),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Ty.caption.copyWith(color: muted),
+                ),
+                if (k.tab == TicketTab.readyForApproval || k.tab == TicketTab.approved || k.tab == TicketTab.live) MakeLiveBar(ticket: k),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Shared project directory — the same list the Tickets screen filters by.
+  late final ValueListenable<Map<String, Project>> _dir = locator<ProjectRepository>().directory;
+  void _dirChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) {
-      final saved = p.getStringList(_sectionsKey);
-      if (saved == null || !mounted) return;
-      setState(() {
-        for (final k in _open.keys) {
-          _open[k] = saved.contains(k);
-        }
-      });
-    });
+    _dir.addListener(_dirChanged);
   }
 
-  void _toggle(String key) {
-    setState(() => _open[key] = !(_open[key] ?? false));
-    SharedPreferences.getInstance().then((p) => p.setStringList(_sectionsKey, [for (final e in _open.entries) if (e.value) e.key]));
+  @override
+  void dispose() {
+    _dir.removeListener(_dirChanged);
+    super.dispose();
   }
 
   List<CeoProject> get projects => widget.projects;
@@ -274,7 +284,7 @@ class _ChatListState extends State<_ChatList> {
   bool _inProject(CeoTask t, String p) => p.isEmpty || (p == _noProject ? t.projectId == null : t.projectId == p);
   bool _inSearch(CeoTask t) {
     final q = _q.trim().toLowerCase();
-    return q.isEmpty || t.command.toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
+    return q.isEmpty || t.command.toLowerCase().contains(q) || (t.ticketId ?? '').toLowerCase().contains(q) || (widget.tickets[t.ticketId]?.title ?? '').toLowerCase().contains(q) || _projectName(projects, t.projectId).toLowerCase().contains(q);
   }
 
   /// Searchable project list (bottom sheet). Names only — the counts live on the tabs.
@@ -283,6 +293,10 @@ class _ChatListState extends State<_ChatList> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      // Solid panel above the list: opaque background, shadow, dimmed barrier (tap outside closes it).
+      backgroundColor: Wa.surface(context),
+      elevation: 16,
+      barrierColor: Colors.black54,
       builder: (ctx) {
         var q = '';
         return StatefulBuilder(
@@ -307,7 +321,13 @@ class _ChatListState extends State<_ChatList> {
                       child: ListView(
                         children: [
                           for (final o in list)
-                            SheetOption(icon: Icons.folder_copy_outlined, label: o.$2, selected: o.$1 == _project, onTap: () => Navigator.pop(ctx, o.$1)),
+                            SheetOption(
+                              icon: o.$1.isEmpty || o.$1 == _noProject ? Icons.folder_copy_outlined : null,
+                              leading: o.$1.isEmpty || o.$1 == _noProject ? null : ProjectLogo(projectId: o.$1, name: o.$2, size: 28),
+                              label: o.$2,
+                              selected: o.$1 == _project,
+                              onTap: () => Navigator.pop(ctx, o.$1),
+                            ),
                         ],
                       ),
                     ),
@@ -322,38 +342,28 @@ class _ChatListState extends State<_ChatList> {
     if (picked != null) setState(() => _project = picked);
   }
 
-  Widget _groupHeader(String key, String label, int n, bool open) => InkWell(
-    onTap: () => _toggle(key),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Sp.touch),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-        child: Row(
-          children: [
-            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: Wa.muted(context)),
-            const SizedBox(width: Sp.xs),
-            Text(label, style: Ty.label.copyWith(color: key == 'needs' ? Wa.accent : Wa.muted(context))),
-            const SizedBox(width: 6),
-            Text('$n', style: Ty.small.copyWith(fontWeight: FontWeight.w600, color: Wa.muted(context))),
-          ],
-        ),
-      ),
-    ),
-  );
+  /// Deploy queue numbers (1..N per project), rebuilt on every build from the task list.
+  Map<String, ({int pos, int total})> _queue = const {};
 
-  Widget _row(CeoTask x, String? bucket, {bool web = false, bool apk = false}) {
+  Widget _row(CeoTask x) {
     final on = x.id == selected;
-    // Pending-deploy rows have no button of their own: Web live / APK sit on the project header.
-    final action = web || apk ? null : _rowAction(x, bucket);
-    final danger = bucket == 'attention';
-    final color = _statusColor(x.status);
+    final q = _queue[x.id];
+    // No buttons on rows (Web live / APK sit on the project header). The status is the ticket's own, "Hold - Fix Error"
+    // included; only the two Sarvi-only waiting states keep their own wording.
+    final ticket = x.ticketId == null ? null : widget.tickets[x.ticketId];
+    final tab = ceoTaskTab(x, ticket);
+    final own = x.status == 'waitingLimit' || x.status == 'deploying';
+    var label = own ? ceoStatusText(x.status, x.limitResetAt, x.deployCurrent) : (tab == TicketTab.hold ? ticketStatusText('hold', ticket?.holdReason) : tab.label);
+    // Merged but not released yet: the ticket stays Approved and says what is pending (never "Live" early).
+    if (!own && tab == TicketTab.approved && ticket != null) {
+      if (ticket.releaseWeb == 'pending') label += ' · Web live pending';
+      if (ticket.releaseApk == 'pending') label += ' · APK pending';
+    }
+    final color = own ? Colors.amber : tab.color;
     final muted = Wa.muted(context);
     final age = _ago(x.createdAt);
-    final pill = action != null
-        ? Tag(action, danger ? Colors.red : Wa.accent)
-        : (bucket == 'waiting' ? Text('Waiting for reset', style: Ty.small.copyWith(color: muted)) : null);
-    // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status · project · age,
-    // Review / Fix error pill on the right. The ticket number shows once.
+    // Plain text row (no icon / avatar): line 1 = ticket number + title, line 2 = status [- action] · project · age.
+    // No buttons on rows. The ticket number shows once.
     return Material(
       color: on ? Wa.accent.withValues(alpha: .08) : Colors.transparent,
       child: InkWell(
@@ -371,183 +381,96 @@ class _ChatListState extends State<_ChatList> {
                       Text.rich(
                         TextSpan(
                           children: [
+                            if (q != null) TextSpan(text: '#${q.pos}  ', style: const TextStyle(color: Wa.accent, fontWeight: FontWeight.w700)),
                             if (x.ticketId != null) TextSpan(text: '${x.ticketId}  ', style: TextStyle(color: muted, fontWeight: FontWeight.w600)),
-                            TextSpan(text: _shortTitle(x)),
+                            TextSpan(text: _shortTitle(x, ticket)),
                           ],
                         ),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Ty.title.copyWith(color: Wa.text(context)),
                       ),
+                      if (q != null)
+                        Text(
+                          '${x.status == 'deploying' ? (x.deployCurrent ? 'Deploying now' : 'Waiting in the deploy queue') : 'Deploy #${q.pos} of ${q.total}'}${(x.queueReason ?? '').isEmpty ? '' : ' · ${x.queueReason}'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Ty.caption.copyWith(color: muted),
+                        ),
                       const SizedBox(height: 2),
                       Text.rich(
                         TextSpan(
                           children: [
-                            TextSpan(text: ceoStatusText(x.status, x.limitResetAt), style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
-                            TextSpan(text: ' · ${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
+                            TextSpan(text: label, style: TextStyle(color: color.withValues(alpha: 1), fontWeight: FontWeight.w600)),
+                            const TextSpan(text: ' · '),
+                            if (x.projectId != null) ...[
+                              WidgetSpan(alignment: PlaceholderAlignment.middle, child: ProjectLogo(projectId: x.projectId!, name: _projectName(projects, x.projectId), size: 14)),
+                              const TextSpan(text: ' '),
+                            ],
+                            TextSpan(text: '${x.projectId != null ? _projectName(projects, x.projectId) : 'No project'}${age.isEmpty ? '' : ' · $age'}'),
                           ],
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Ty.caption.copyWith(color: muted),
                       ),
+                      if (ticket != null) MakeLiveBar(ticket: ticket),
                     ],
                   ),
                 ),
-                if (pill != null) ...[const SizedBox(width: Sp.sm), pill],
               ],
             ),
           ),
         ),
       ),
     );
-  }
-
-  String? _releasing;
-
-  /// One release ships every merged task of the project, so there is one Web live / APK button per project.
-  Future<void> _release(CeoTask task, String action) async {
-    final live = action == 'live';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(live ? 'Make web live' : 'Production APK'),
-        content: Text(
-          live
-              ? 'Deploys the current production branch of ${_projectName(projects, task.projectId)} to the website. All merged tasks of this project go live together.'
-              : 'Builds one production APK of ${_projectName(projects, task.projectId)} with all merged tasks.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(live ? 'Make web live' : 'Build APK')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _releasing = '${task.projectId}:$action');
-    try {
-      await widget.repo.action(task.id, action);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    } finally {
-      if (mounted) setState(() => _releasing = null);
-    }
-  }
-
-  /// "Deploy approved (N)": one batch for the whole project. N counts every approved task of it (search does not change it).
-  Future<void> _deployApproved(String projectId) async {
-    final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == projectId) t];
-    final n = approved.length;
-    // DEV-000168: manual steps of the batch; confirming sends them (the server refuses the batch without it).
-    final steps = [for (final t in approved) ...t.manualSteps];
-    final name = _projectName(projects, projectId);
-    final branch = projects.where((p) => p.id == projectId).firstOrNull?.branch ?? 'main';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Deploy approved ($n)'),
-        content: SingleChildScrollView(
-          child: Text(
-            '$name: Sarvi pulls the latest $branch, merges every approved ticket in approval order, runs the checks once, pushes once and deploys the backend if needed. '
-            'A ticket with a conflict or a failing check goes to Hold with the reason; the others still ship. Merged tickets close by themselves. Web live and APK stay separate buttons.'
-            '${steps.isEmpty ? '' : '\n\nManual steps for this deploy — do the "Before deploy" ones first:\n${steps.map((s) => '• $s').join('\n')}'}',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(steps.isEmpty ? 'Deploy approved ($n)' : 'Steps checked — deploy')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _releasing = '$projectId:deploy');
-    try {
-      await widget.repo.deployApproved(projectId, confirmSteps: steps.isNotEmpty);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    } finally {
-      if (mounted) setState(() => _releasing = null);
-    }
-  }
-
-  Widget _projectBtn(String label, String key, VoidCallback onTap) => TextButton(
-    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, Sp.touch)),
-    onPressed: _releasing != null ? null : onTap,
-    child: Text(_releasing == key ? '…' : label, style: Ty.small.copyWith(fontWeight: FontWeight.w700)),
-  );
-
-  /// One section's body: "Nothing here" when empty; PENDING DEPLOY rows are grouped by project.
-  List<Widget> _sectionBody(String key, List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> items) {
-    if (items.isEmpty) {
-      return [Padding(padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.sm), child: Text('Nothing here', style: Ty.small.copyWith(color: Wa.muted(context))))];
-    }
-    if (key != 'pending' && key != 'ready') return [for (final r in items) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk)];
-    // READY TO DEPLOY and PENDING DEPLOY: grouped by project, with the project's own buttons on the header.
-    final ids = {for (final r in items) r.task.projectId ?? _noProject}.toList()..sort((a, b) => _projectName(projects, a == _noProject ? null : a).toLowerCase().compareTo(_projectName(projects, b == _noProject ? null : b).toLowerCase()));
-    return [
-      for (final id in ids) ...() {
-        final mine = items.where((r) => (r.task.projectId ?? _noProject) == id).toList();
-        final name = _projectName(projects, id == _noProject ? null : id);
-        final webTask = mine.where((r) => r.info.web).map((r) => r.task).firstOrNull;
-        final apkTask = mine.where((r) => r.info.apk).map((r) => r.task).firstOrNull;
-        final approved = [for (final t in widget.tasks ?? const <CeoTask>[]) if (t.kind == 'command' && t.status == 'approved' && t.projectId == id) t].length;
-        return <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Sp.side, 2, Sp.sm, 2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    key == 'pending' ? '${name.isEmpty ? 'No project' : name} (${mine.length})' : (name.isEmpty ? 'No project' : name),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: Wa.text(context)),
-                  ),
-                ),
-                if (key == 'ready' && id != _noProject) _projectBtn('Deploy approved ($approved)', '$id:deploy', () => _deployApproved(id)),
-                if (webTask != null) _projectBtn('Web live', '$id:live', () => _release(webTask, 'live')),
-                if (apkTask != null) _projectBtn('APK', '$id:apk', () => _release(apkTask, 'apk')),
-              ],
-            ),
-          ),
-          for (final r in mine) _row(r.task, _bucketOf(r.task, projects), web: r.info.web, apk: r.info.apk),
-        ];
-      }(),
-    ];
   }
 
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
-    // ONE function decides what each tab lists for a project; tab counts and the list both use it, so a number
-    // always equals the rows shown. RECENT keeps the last 5 per project (the same cap in the list and every count).
-    List<({CeoTask task, ({String? sec, bool web, bool apk}) info})> rowsFor(String tab, String project) {
-      final mine = [
-        for (final t in all ?? const <CeoTask>[])
-          if (_inSearch(t) && _inProject(t, project)) (task: t, info: _sectionOf(t, projects)),
-      ];
-      if (tab != 'active') {
-        return [for (final r in mine) if (_tabOf(r.task, projects) == tab) (task: r.task, info: (sec: null, web: false, apk: false))];
-      }
-      final recent = mine.where((r) => r.info.sec == 'recent').toList()
-        ..sort((a, b) => (b.task.updatedAt ?? b.task.createdAt ?? DateTime(0)).compareTo(a.task.updatedAt ?? a.task.createdAt ?? DateTime(0)));
-      final seen = <String, int>{};
-      final capped = [
-        for (final r in recent)
-          if ((seen[r.task.projectId ?? _noProject] = (seen[r.task.projectId ?? _noProject] ?? 0) + 1) <= 5) r,
-      ];
-      return [for (final r in mine) if (r.info.sec != null && r.info.sec != 'recent' && r.info.sec != 'discarded') r, ...capped];
+    _queue = CeoTask.queuePositions(all ?? const <CeoTask>[]);
+    // One row per ticket (its newest Sarvi task, as the ticket follows that one); chats without a ticket each have a row.
+    final newest = <String, CeoTask>{};
+    for (final t in all ?? const <CeoTask>[]) {
+      final id = t.ticketId;
+      if (id == null) continue;
+      final o = newest[id];
+      if (o == null || (t.updatedAt ?? t.createdAt ?? DateTime(0)).isAfter(o.updatedAt ?? o.createdAt ?? DateTime(0))) newest[id] = t;
     }
-    final tabRows = rowsFor(_tab, _project);
-    final tabCount = {for (final tb in _tabs) tb.$1: rowsFor(tb.$1, _project).length};
-    final ids = {for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!};
+    // ONE function decides what each tab lists for a project; tab counts and the list both use it (and the search), so a
+    // number always equals the rows shown. The tab of a row is its ticket's tab — the same as on the Tickets screen.
+    // DEV-000221: EVERY Dev ticket is a row, exactly like the Tickets screen. A ticket with no Sarvi task (a developer's, an
+    // Open one, one Sarvi has not started) is a ticket-only row; chat-only and Learn tasks (no ticket) live under "Chats"
+    // and are never counted as tickets. While the tickets load, every linked task counts.
+    final haveTickets = widget.tickets.isNotEmpty;
+    bool isTicketRow(CeoTask t) => t.ticketId != null && (!haveTickets || widget.tickets.containsKey(t.ticketId));
+    DateTime timeOf(CeoTask? t, Ticket? k) => (t != null ? (t.updatedAt ?? t.createdAt) : (k?.updatedAt ?? k?.createdAt)) ?? DateTime(0);
+    List<({CeoTask? task, Ticket? ticket})> rowsFor(TicketPick pick, String project) {
+      final mine = <({CeoTask? task, Ticket? ticket})>[
+        for (final t in all ?? const <CeoTask>[])
+          if (isTicketRow(t) && newest[t.ticketId] == t && _inSearch(t) && _inProject(t, project))
+            if (ceoTaskTab(t, widget.tickets[t.ticketId]) case final tab when pick.tabs.contains(tab)) (task: t, ticket: widget.tickets[t.ticketId]),
+        for (final k in widget.tickets.values)
+          if (!newest.containsKey(k.id) && _ticketInSearch(k) && _ticketInProject(k, project) && pick.tabs.contains(k.tab)) (task: null, ticket: k),
+      ]..sort((a, b) => timeOf(b.task, b.ticket).compareTo(timeOf(a.task, a.ticket)));
+      return mine;
+    }
+    final chatRows = [
+      for (final t in all ?? const <CeoTask>[])
+        if (!isTicketRow(t) && _inSearch(t) && _inProject(t, _project)) t,
+    ]..sort((a, b) => (b.updatedAt ?? b.createdAt ?? DateTime(0)).compareTo(a.updatedAt ?? a.createdAt ?? DateTime(0)));
+    final tabCount = {for (final p in TicketPick.values) p: rowsFor(p, _project).length};
+    // Not chosen yet = the first button that has chats (never an empty one); the owner's own choice stays.
+    final tab = _chosen ?? TicketPick.first((p) => tabCount[p] ?? 0);
+    final tabRows = _chats ? [for (final t in chatRows) (task: t as CeoTask?, ticket: null as Ticket?)] : rowsFor(tab, _project);
+    // Same project list as the Tickets screen (shared directory + any project a chat or ticket still uses).
     final projectChips = [
       ('', 'All projects'),
-      for (final id in ids.toList()..sort((a, b) => _projectName(projects, a).toLowerCase().compareTo(_projectName(projects, b).toLowerCase()))) (id, _projectName(projects, id)),
+      for (final o in projectFilterOptions(_dir.value, [for (final t in all ?? const <CeoTask>[]) if (t.projectId != null) t.projectId!, for (final k in widget.tickets.values) if (k.projectId.isNotEmpty) k.projectId], names: {for (final p in projects) p.id: p.name})) o,
       if (all?.any((t) => t.projectId == null) ?? false) (_noProject, 'No project'),
     ];
     final currentName = projectChips.firstWhere((c) => c.$1 == _project, orElse: () => projectChips.first).$2;
-    final searching = _q.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -596,7 +519,7 @@ class _ChatListState extends State<_ChatList> {
               onPressed: () => _pickProject(projectChips),
               child: Row(
                 children: [
-                  const Icon(Icons.folder_copy_outlined, size: 18),
+                  if (_project.isEmpty || _project == _noProject) const Icon(Icons.folder_copy_outlined, size: 18) else ProjectLogo(projectId: _project, name: currentName, size: 22),
                   const SizedBox(width: Sp.sm),
                   Expanded(child: Text(currentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(fontWeight: FontWeight.w600))),
                   const Icon(Icons.expand_more, size: 20),
@@ -605,27 +528,23 @@ class _ChatListState extends State<_ChatList> {
             ),
           ),
         ),
-        // Three text tabs with the count on the tab itself; the chosen project stays when switching tabs.
-        Row(
-          children: [
-            for (final tb in _tabs)
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _tab = tb.$1),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: Sp.touch),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(width: 2, color: _tab == tb.$1 ? Wa.accent : Colors.transparent)),
-                    ),
-                    child: Text(
-                      '${tb.$2} ${tabCount[tb.$1]}',
-                      style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: _tab == tb.$1 ? Wa.accent : Wa.muted(context)),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+        // Same tabs, names, order and counts as the Tickets screen and web; small pills, the chosen project stays when switching tabs.
+        TicketPickBar(selected: tab, counts: tabCount, onChanged: (p) => setState(() {
+          _chats = false;
+          _chosen = p;
+        })),
+        // Chats = Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.xs),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: Text('Chats ${chatRows.length}'),
+              selected: _chats,
+              onSelected: (v) => setState(() => _chats = v),
+            ),
+          ),
         ),
         Divider(height: 1, color: Wa.border(context)),
         Expanded(
@@ -634,50 +553,51 @@ class _ChatListState extends State<_ChatList> {
               Positioned.fill(
                 child: all == null
               ? const LoadingState()
-              : all.isEmpty
+              : all.isEmpty && widget.tickets.isEmpty
               ? const EmptyState(icon: Icons.smart_toy_outlined, title: 'No commands yet')
               : tabRows.isEmpty
               // One empty message only (never empty sections), with a button to each other tab that has chats.
               ? EmptyState(
                   icon: Icons.inbox_outlined,
-                  title: _project.isEmpty ? 'No $_tab chats' : 'No $_tab chats for $currentName',
+                  title: _project.isEmpty ? 'Nothing here' : 'Nothing here for $currentName',
                   action: Wrap(
                     alignment: WrapAlignment.center,
                     spacing: Sp.sm,
                     children: [
-                      for (final tb in _tabs)
-                        if (tb.$1 != _tab && (tabCount[tb.$1] ?? 0) > 0)
+                      for (final tb in TicketPick.values)
+                        if (tb != tab && (tabCount[tb] ?? 0) > 0)
                           OutlinedButton(
-                            onPressed: () => setState(() => _tab = tb.$1),
-                            child: Text('${tabCount[tb.$1]} in ${tb.$2}'),
+                            onPressed: () => setState(() => _chosen = tb),
+                            child: Text('${tabCount[tb]} in ${tb.label}'),
                           ),
                     ],
                   ),
                 )
               : ListView(
                   padding: const EdgeInsets.only(bottom: fabClearance),
-                  children: _tab == 'active'
-                      ? [
-                          for (final g in _sections)
-                            ...() {
-                              final items = tabRows.where((r) => r.info.sec == g.$1).toList();
-                              if (items.isEmpty) return <Widget>[];
-                              // A search opens every section, so a match is never hidden in a collapsed one.
-                              final open = (_open[g.$1] ?? false) || searching;
-                              return <Widget>[_groupHeader(g.$1, g.$2, items.length, open), if (open) ..._sectionBody(g.$1, items)];
-                            }(),
-                        ]
-                      : [for (final r in tabRows) _row(r.task, _bucketOf(r.task, projects))],
+                  children: [
+                    for (final r in tabRows) r.task != null ? _row(r.task!) : _ticketRow(r.ticket!),
+                  ],
                 ),
               ),
             ],
           ),
         ),
         Divider(height: 1, color: Wa.border(context)),
-        UsagePanel(usage: widget.usage),
+        // ONE small usage line at the very bottom (account-wide; it does not change with the project filter).
+        UsageLine(usage: widget.usage),
       ],
     );
   }
+}
+
+/// DEV-000172: Sarvi's Claude time of a job — `45s`, `3m 20s`, `1h 05m` (same text as the web panel).
+String _jobTime(int ms) {
+  final s = (ms / 1000).round().clamp(0, 1 << 31);
+  if (s < 60) return '${s}s';
+  final m = s ~/ 60;
+  if (m < 60) return '${m}m ${(s % 60).toString().padLeft(2, '0')}s';
+  return '${m ~/ 60}h ${(m % 60).toString().padLeft(2, '0')}m';
 }
 
 /// Khalcha message box — focus var accent border + glow, 📎 ne files, gol send button.
@@ -863,15 +783,14 @@ class _ComposerState extends State<_Composer> {
             if (widget.tools != null || widget.leading != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-                // One compact line that scrolls sideways instead of stacking into a tall block.
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      ?widget.leading,
-                      if (widget.leading != null && widget.tools != null) const SizedBox(width: Sp.sm),
-                      ?widget.tools,
-                    ],
+                // DEV-000222: chips wrap to a second line when they do not fit (never cut off at the right edge).
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: Sp.sm,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [?widget.leading, ?widget.tools],
                   ),
                 ),
               ),
@@ -1085,12 +1004,7 @@ class _NewChatState extends State<_NewChat> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
-                      child: const Icon(Icons.smart_toy_outlined, color: Wa.accent, size: 28),
-                    ),
+                    const SarviLogo(size: 56),
                     const SizedBox(height: 16),
                     const Text(
                       'What should we build today?',
@@ -1145,7 +1059,11 @@ class _NewChatState extends State<_NewChat> {
                   style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
                   items: [
                     const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
-                    for (final p in widget.projects) DropdownMenuItem(value: p.id, child: Text(p.name)),
+                    for (final p in widget.projects)
+                      DropdownMenuItem(
+                        value: p.id,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [ProjectLogo(projectId: p.id, name: p.name, size: 20), const SizedBox(width: 8), Text(p.name)]),
+                      ),
                   ],
                   selectedItemBuilder: (ctx) => [
                     const SizedBox.shrink(),
@@ -1153,7 +1071,7 @@ class _NewChatState extends State<_NewChat> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
+                          ProjectLogo(projectId: p.id, name: p.name, size: 18),
                           const SizedBox(width: 6),
                           Text(p.name, maxLines: 1),
                         ],
@@ -1170,10 +1088,16 @@ class _NewChatState extends State<_NewChat> {
 }
 
 class _TaskChat extends StatefulWidget {
-  const _TaskChat({super.key, required this.repo, required this.task, required this.projects, required this.usage});
+  const _TaskChat({super.key, required this.repo, required this.task, required this.ticket, required this.projects, required this.usage, this.queueTotal});
+
+  /// Number of tickets in this task's deploy queue (null = not queued).
+  final int? queueTotal;
   final CeoUsage? usage;
   final CeoRepository repo;
   final CeoTask task;
+
+  /// The ticket this chat belongs to (null = none or not loaded yet).
+  final Ticket? ticket;
   final List<CeoProject> projects;
 
   @override
@@ -1215,14 +1139,32 @@ class _TaskChatState extends State<_TaskChat> {
     _flushQueue();
   }
 
+  /// A finished / discarded chat whose ticket is still open (not Closed, Live or Discarded) can be answered: the reply
+  /// starts new work on the ticket (same as the web).
+  bool get _reopenable {
+    final tk = widget.ticket;
+    return !widget.task.busy && tk != null && tk.status != TicketStatus.closed && tk.status != TicketStatus.live && const {'rejected', 'done'}.contains(widget.task.status);
+  }
+
+  bool get _canChange => widget.task.canChange || _reopenable;
+
   /// Run finished and changes are allowed again: send the queued message now.
   void _flushQueue() {
     final q = _queued;
-    if (q == null || _acting != null || !widget.task.canChange) return;
+    if (q == null || _acting != null || !_canChange) return;
     _queued = null;
     _drafts = _queuedDrafts;
     _queuedDrafts = const [];
     _act('changes', text: q, afterReset: _queuedAfter);
+  }
+
+  /// Waiting for the Claude limit: the server saves the message (or answers "Check limit"); the box is never locked.
+  void _sendWhileWaiting() {
+    if (_drafts.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Files can be added after Sarvi resumes. Send the text only, or press Try now first.')));
+      return;
+    }
+    _act('changes', text: _text.text.trim(), afterReset: false);
   }
 
   Future<void> _queueMessage() async {
@@ -1284,6 +1226,30 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
+  /// Deploy queue: move this approved ticket to position [to] (the server keeps it inside 1..N and after a running deploy).
+  Future<void> _moveInQueue(int to) async {
+    setState(() => _acting = 'queueMove');
+    try {
+      await widget.repo.queueMove(widget.task.id, to);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _acting = null);
+    }
+  }
+
+  Future<void> _holdTicket() async {
+    setState(() => _acting = 'hold');
+    try {
+      await locator<TicketRepository>().setStatus(widget.task.ticketId!, TicketStatus.hold, holdReason: HoldReason.waitingYou);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('On Hold — taken out of the deploy queue. The work is kept.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _acting = null);
+    }
+  }
+
   /// Review: put one file back to the live version (the runner only acts on files the task really changed).
   Future<void> _discardFile(String path) async {
     final ok = await showDialog<bool>(
@@ -1338,7 +1304,7 @@ class _TaskChatState extends State<_TaskChat> {
     null || 'changes' => e.text ?? '',
     'pick' => 'Project: ${_projectName(widget.projects, e.projectId)}',
     'approve' => 'Approved',
-    'deployApproved' => 'Deploy approved',
+    'deployApproved' => (e.text?.isNotEmpty ?? false) ? e.text! : 'Deploy approved',
     'reject' => 'Discarded',
     'apk' => 'Asked for production APK',
     'live' => 'Asked to make web live',
@@ -1348,6 +1314,7 @@ class _TaskChatState extends State<_TaskChat> {
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
+    final waiting = task.status == 'waitingLimit';
     final project = _project;
     final events = _events;
     final actions = <Widget>[
@@ -1378,7 +1345,26 @@ class _TaskChatState extends State<_TaskChat> {
         ),
       ],
       if (!task.busy && task.status == 'approved')
-        Chip(avatar: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green), label: const Text('Approved — waiting for Deploy approved')),
+        Chip(
+          avatar: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green),
+          label: Text(task.queuePos == null ? 'Approved — waiting for Deploy approved' : 'Approved — Deploy #${task.queuePos}${(task.queueReason ?? '').isEmpty ? '' : ' · ${task.queueReason}'}'),
+        ),
+      // The owner can change the order: one step earlier / later in the project's deploy queue.
+      // DEV-000206 (9): one position picker (the owner chooses the exact place) instead of two easy-to-mis-tap buttons.
+      if (!task.busy && task.status == 'approved' && task.queuePos != null && (widget.queueTotal ?? 0) > 1)
+        DropdownButton<int>(
+          value: task.queuePos,
+          hint: const Text('Deploy position'),
+          items: [for (var n = 1; n <= widget.queueTotal!; n++) DropdownMenuItem(value: n, child: Text('Deploy #$n'))],
+          onChanged: _acting != null ? null : (n) => n == null || n == task.queuePos ? null : _moveInQueue(n),
+        ),
+      // DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — out of the deploy queue, work kept.
+      if (!task.busy && task.status == 'approved' && task.ticketId != null)
+        OutlinedButton.icon(
+          onPressed: _acting != null ? null : _holdTicket,
+          icon: const Icon(Icons.pause_circle_outline, size: 16),
+          label: const Text('Hold'),
+        ),
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
       if (!task.busy && task.status == 'failed' && _deployHold)
@@ -1392,7 +1378,7 @@ class _TaskChatState extends State<_TaskChat> {
         TextButton.icon(
           onPressed: _acting != null
               ? null
-              : () => _confirm('reject', 'Discard', 'The branch and all its changes will be deleted. Nothing is deployed.', danger: true),
+              : () => _confirm('reject', 'Discard', "This deletes Sarvi's branch and all its changes. It cannot be undone. Nothing is deployed.", danger: true),
           icon: const Icon(Icons.delete_outline, size: 16),
           label: const Text('Discard'),
         ),
@@ -1407,10 +1393,10 @@ class _TaskChatState extends State<_TaskChat> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
-                    for (final e in events) _Message(e: e, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
                     if (task.busy || _acting == 'changes')
                       _Thinking(
-                        label: ceoStatusText(task.busy ? task.status : 'working'),
+                        label: ceoStatusText(task.busy ? task.status : 'working', null, task.deployCurrent),
                         text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
@@ -1433,6 +1419,7 @@ class _TaskChatState extends State<_TaskChat> {
                   children: [
                     for (final id in {...task.candidates, ...widget.projects.map((p) => p.id)})
                       ActionChip(
+                        avatar: ProjectLogo(projectId: id, name: _projectName(widget.projects, id), size: 20),
                         label: Text(_projectName(widget.projects, id)),
                         onPressed: _acting != null ? null : () => _act('pick', projectId: id),
                       ),
@@ -1450,27 +1437,38 @@ class _TaskChatState extends State<_TaskChat> {
               borderRadius: BorderRadius.circular(Rad.lg),
               border: Border.all(color: Colors.orange.withValues(alpha: .4)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
-                      const SizedBox(height: 2),
-                      Text(
-                        task.limitResetAt != null
-                            ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
-                            : 'Claude did not report the reset time.',
-                        style: Ty.caption.copyWith(color: Wa.muted(context)),
-                      ),
-                    ],
-                  ),
+                Text('Waiting for limit reset', style: Ty.title.copyWith(color: Wa.text(context))),
+                const SizedBox(height: 2),
+                Text(
+                  task.limitResetAt != null
+                      ? 'The Claude limit resets at ${istDateTime(task.limitResetAt)}. Sarvi then continues from where it stopped. Nothing is deployed automatically.'
+                      : 'Claude did not report the reset time.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
-                TextButton.icon(
-                  onPressed: _acting != null ? null : () => _act('cancel'),
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Cancel wait'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _acting != null ? null : () => _act('retryNow'),
+                      icon: _acting == 'retryNow' ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 16),
+                      label: const Text('Try now'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _acting != null ? null : () => _act('cancel'),
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('Stop waiting'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Try now: Sarvi checks the limit at once and continues if it is free. Stop waiting: Sarvi will not restart by itself; your work so far stays on the branch, send a message to continue.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
               ],
             ),
@@ -1481,6 +1479,14 @@ class _TaskChatState extends State<_TaskChat> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Wrap(spacing: 8, runSpacing: 8, children: actions),
+            ),
+          ),
+        if (task.kind == 'command' && task.agentMs != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text(
+              'Sarvi time ${_jobTime(task.agentMs!)} · Claude cost ${task.costUsd != null ? '\$${task.costUsd!.toStringAsFixed(2)}' : 'not reported'} · ${task.agentRuns ?? 1} run(s)',
+              style: Ty.caption,
             ),
           ),
         if (_queued != null)
@@ -1508,21 +1514,21 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: (task.canChange || task.busy) && _queued == null,
-          queueMode: !task.canChange,
+          enabled: (_canChange || task.busy || waiting) && _queued == null,
+          queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
-          onSend: task.canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage,
-          hint: task.canChange
+          onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
+          hint: waiting
+              ? 'Type a message — it is saved and handled when Sarvi resumes. Type "Check limit" for the status.'
+              : _canChange
               ? 'What else should change?'
               : task.busy
               ? 'Sarvi is working… type your next message'
               : task.status == 'needsProject'
               ? 'Choose a project above'
-              : task.status == 'waitingLimit'
-              ? 'Waiting for the Claude limit to reset — cancel the wait to send a change'
               : 'This chat is finished — start a new chat',
         ),
       ],
@@ -1531,8 +1537,11 @@ class _TaskChatState extends State<_TaskChat> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.text});
+  const _Bubble({required this.text, this.by});
   final String text;
+
+  /// "Ramshree · 18 Dec, 10:06 AM" under the bubble.
+  final String? by;
 
   @override
   Widget build(BuildContext context) => Align(
@@ -1541,13 +1550,20 @@ class _Bubble extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 14, left: 48),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.sheet)),
-      child: SelectableText.rich(_inline(text, Ty.body.copyWith(color: Wa.text(context)))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          SelectableText.rich(_inline(text, Ty.body.copyWith(color: Wa.text(context)))),
+          if (by != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(by!, style: Ty.small.copyWith(color: Wa.muted(context)))),
+        ],
+      ),
     ),
   );
 }
 
 class _Message extends StatelessWidget {
-  const _Message({required this.e, required this.youText, required this.onOpen});
+  const _Message({required this.e, required this.youText, required this.onOpen, this.owner});
+  final String? owner;
   final CeoEvent e;
   final String youText;
   final void Function(CeoFile f) onOpen;
@@ -1566,7 +1582,7 @@ class _Message extends StatelessWidget {
                 onOpen: (i) => onOpen(e.files[i]),
               ),
             ),
-          if (youText.isNotEmpty) _Bubble(text: youText),
+          if (youText.isNotEmpty) _Bubble(text: youText, by: '${e.byName ?? owner ?? '—'} · ${istStamp(e.at)}'),
         ],
       );
     }
@@ -1590,6 +1606,8 @@ class _Message extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const SizedBox(height: 4),
+                Text('Sarvi · ${istStamp(e.at)}', style: Ty.small.copyWith(color: Wa.muted(context))),
+                const SizedBox(height: 2),
                 _Rich(text: e.text ?? ''),
                 if (e.link != null)
                   TextButton.icon(
@@ -1667,7 +1685,7 @@ class _Avatar extends StatelessWidget {
       border: Border.all(color: Wa.border(context)),
       color: Wa.surface(context),
     ),
-    child: Center(child: child ?? const Icon(Icons.smart_toy_outlined, size: 17, color: Wa.accent)),
+    child: Center(child: child ?? const SarviLogo(size: 24)),
   );
 }
 

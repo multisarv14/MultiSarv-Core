@@ -10,8 +10,11 @@ import '../../services/session_service.dart';
 /// Navin ticket — title, description, project, priority (+ assign permission asel tar assignee).
 /// Banla ki tyacha id parat (list to ticket ughadte).
 class RaiseTicketView extends StatefulWidget {
-  const RaiseTicketView({super.key, required this.kind});
+  const RaiseTicketView({super.key, required this.kind, this.followUpOf});
   final TicketKind kind;
+
+  /// DEV-000220: a follow-up of a Live / Closed ticket — starts with its project and priority and names it in the description.
+  final Ticket? followUpOf;
 
   @override
   State<RaiseTicketView> createState() => _RaiseTicketViewState();
@@ -36,6 +39,14 @@ class _RaiseTicketViewState extends State<RaiseTicketView> {
   @override
   void initState() {
     super.initState();
+    final f = widget.followUpOf;
+    if (f != null) {
+      final title = 'Follow-up: ${f.title}';
+      _title.text = title.length > 150 ? title.substring(0, 150) : title;
+      _desc.text = 'Follow-up of ${f.id}.\n';
+      _project = f.projectId;
+      _priority = f.priority;
+    }
     _repo.projects().then((p) {
       // Only my allowed projects (Project Access, super admins too; Master: all). The server checks it as well.
       final list = p.where((x) => _me.canProject(x.id)).toList();

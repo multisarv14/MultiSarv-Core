@@ -273,7 +273,7 @@ class _CorporateRecordViewState extends State<CorporateRecordView> {
   }
 
   Widget _details(CorpRow row) {
-    final short = _kind.fields.where((f) => f.type != 'textarea' && corpVisible(_kind.kind, f, row.data)).toList();
+    final short = _kind.fields.where((f) => f.type != 'textarea' && corpVisible(_kind.kind, f, row.data) && !corpSettingsOwned(_kind.kind, f)).toList();
     final long = _kind.fields.where((f) => f.type == 'textarea' && (row[f.key] ?? '') != '').toList();
     String fmt(DateTime d) => istDateTime(d);
     return RefreshIndicator(

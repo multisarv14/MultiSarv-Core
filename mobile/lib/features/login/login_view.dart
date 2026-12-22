@@ -86,7 +86,7 @@ class LoginView extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Center(child: Logo(size: 64)),
+                            const Center(child: Logo(size: 72, animated: true)),
                             const SizedBox(height: Sp.xl),
                             Rise(
                               index: 1,

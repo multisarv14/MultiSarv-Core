@@ -20,7 +20,10 @@ export function Roles() {
   const [removing, setRemoving] = useState<CoreRole | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const usage = (id: string) => admins?.filter((a) => a.roleId === id).length ?? 0;
+  // The Master role is the Master account's own level (`role: "master"`), not a roleId: count those users too and never allow delete.
+  const isMasterRole = (r: CoreRole) => r.name.trim().toLowerCase() === "master";
+  const usage = (r: CoreRole) =>
+    admins?.filter((a) => a.roleId === r.id || (isMasterRole(r) && a.role === "master" && !a.roleId)).length ?? 0;
 
   const remove = async () => {
     if (!removing) return;
@@ -81,7 +84,7 @@ export function Roles() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="truncate text-sm font-semibold">{r.name}</p>
-                  <Badge tone="neutral">{t("roles.users", { n: usage(r.id) })}</Badge>
+                  <Badge tone="neutral">{t("roles.users", { n: usage(r) })}</Badge>
                 </div>
                 {r.description && <p className="mt-1 line-clamp-2 text-xs text-muted">{r.description}</p>}
               </div>
@@ -94,7 +97,7 @@ export function Roles() {
                   variant="ghost"
                   className="size-8 text-rose-500 hover:text-rose-600"
                   title={t("access.admins.delete")}
-                  disabled={usage(r.id) > 0}
+                  disabled={usage(r) > 0 || isMasterRole(r)}
                   onClick={() => setRemoving(r)}
                 >
                   <Trash2 className="size-4" />

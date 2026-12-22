@@ -130,8 +130,19 @@ export async function headAuthor(p: Project, taskId: string): Promise<string | n
 }
 
 /** Push; if GitHub still says GH007, throw the exact error plus HEAD's author email (the task goes to Hold with it). */
+const PUSH_NETWORK = /Failed to connect|Could not resolve host|Connection (timed out|reset|refused)|unable to access|early EOF|RPC failed|remote end hung up|The requested URL returned error: 5\d\d|Operation timed out/i;
+/** Waits before push retries 2, 3, 4 (DEV-000206 10: a network error must not put the ticket on Hold). */
+const PUSH_RETRY_MS = [5_000, 20_000, 60_000];
+
 async function push(dir: string, cmd: string) {
-  const r = await sh(cmd, dir);
+  let r = await sh(cmd, dir);
+  for (const wait of PUSH_RETRY_MS) {
+    // Only a network failure is retried; GH007 and every other rejection stops at once.
+    if (r.code === 0 || /GH007/.test(r.out) || !PUSH_NETWORK.test(r.out)) break;
+    console.log(`🔁 push network error — retrying in ${wait / 1000} s: ${tail(r.out, 200).replace(/\s+/g, " ")}`);
+    await new Promise((res) => setTimeout(res, wait));
+    r = await sh(cmd, dir);
+  }
   if (r.code === 0) return;
   if (!/GH007/.test(r.out)) throw new Error(`\`${cmd}\` fail (${r.code}):\n${tail(r.out, 1500)}`);
   const head = (await sh("git log -1 --format='%h author=%ae committer=%ce'", dir)).out.trim();
@@ -180,6 +191,86 @@ export async function mergeTaskBranch(p: Project, dir: string, taskId: string): 
   const files = (await sh("git diff --name-only --diff-filter=U", dir)).out.split("\n").filter(Boolean);
   await sh("git merge --abort", dir);
   return { ok: false, reason: files.length ? "Merge conflict" : `Merge failed:\n${tail(r.out, 800)}`, files };
+}
+
+/**
+ * Deploy queue: put the worktree on the LATEST production branch (fetched now), then rebase the task branch
+ * `ceo/<task>` (from GitHub) on top of it. HEAD ends on the rebased tip = production + this ticket only, so the push is
+ * a plain fast-forward.
+ * Rebase conflict → the rebase is aborted and the same branch is MERGED with the latest production instead (same
+ * result, one merge commit). Merges cleanly: `ok` (`merged: true`). Files still conflict: the merge is left OPEN
+ * (`open: true`, HEAD = task tip) so Sarvi can resolve the files; the caller then commits, or calls `abandonMerge`.
+ * A missing branch is a normal failure for that one ticket.
+ */
+export async function rebaseTaskBranch(
+  p: Project,
+  dir: string,
+  taskId: string,
+): Promise<{ ok: true; merged: boolean } | { ok: false; reason: string; files: string[]; open: boolean }> {
+  await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, dir);
+  await run(`git checkout --detach -f ${q(base(p))} && git clean -fd`, dir);
+  const fetched = await sh(`git fetch ${q(p.remotes[0])} ${q(branchOf(taskId))}`, dir);
+  if (fetched.code !== 0) return { ok: false, reason: `Branch ${branchOf(taskId)} was not found on GitHub (${tail(fetched.out, 300)})`, files: [], open: false };
+  await run("git checkout --detach -f FETCH_HEAD", dir);
+  const r = await sh(`git -c user.name='Sarvi' -c user.email=${q(SARVI_EMAIL)} rebase ${q(base(p))}`, dir);
+  if (r.code === 0) return { ok: true, merged: false };
+  await sh("git rebase --abort", dir);
+  // Back on the task tip: merge production into it (conflicts are resolved once, not commit by commit).
+  const m = await sh(`git -c user.name='Sarvi' -c user.email=${q(SARVI_EMAIL)} merge --no-edit ${q(base(p))}`, dir);
+  if (m.code === 0) return { ok: true, merged: true };
+  const files = (await sh("git diff --name-only --diff-filter=U", dir)).out.split("\n").filter(Boolean);
+  if (!files.length) {
+    await abandonMerge(p, dir);
+    return { ok: false, reason: `Rebase failed:\n${tail(m.out, 800)}`, files: [], open: false };
+  }
+  return { ok: false, reason: "Merge conflict", files, open: true };
+}
+
+/** Drop an open merge and put the worktree back on production (nothing of the ticket is kept here). */
+export async function abandonMerge(p: Project, dir: string) {
+  await sh("git merge --abort", dir);
+  await run(`git checkout --detach -f ${q(base(p))} && git clean -fd`, dir);
+}
+
+/** Conflict markers still left in `files` (empty = all resolved). */
+export async function conflictMarkersLeft(dir: string, files: string[]): Promise<string[]> {
+  if (!files.length) return [];
+  const r = await sh(`git grep -l -e '^<<<<<<< ' -e '^>>>>>>> ' -- ${files.map(q).join(" ")}`, dir);
+  return r.code === 0 ? r.out.split("\n").filter(Boolean) : [];
+}
+
+/**
+ * Rollback after a bad deploy: one NEW commit on top of what is live that puts every file back to `from` (production
+ * before this ticket), then push it. No force push, so history stays and the previous version is live again.
+ */
+export async function revertDeploy(p: Project, dir: string, from: string, pushed: string, taskId: string, log: (l: string) => void) {
+  await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, dir);
+  // Someone else pushed after this ticket: a file reset would throw their work away, so stop and let a human decide.
+  if ((await run(`git rev-parse ${q(base(p))}`, dir)).trim() !== pushed) throw new Error(`${p.branch} moved after this deploy (another push), so an automatic rollback would drop it`);
+  await run(`git checkout --detach -f ${q(base(p))} && git clean -fd`, dir);
+  await run(`git read-tree -u --reset ${q(from)}`, dir);
+  const env = `GIT_AUTHOR_NAME='Sarvi' GIT_AUTHOR_EMAIL=${q(SARVI_EMAIL)} GIT_COMMITTER_NAME='Sarvi' GIT_COMMITTER_EMAIL=${q(SARVI_EMAIL)}`;
+  await run(`${env} git commit --allow-empty -m ${q(`ceo: rollback ${taskId} (live check failed)`)}`, dir);
+  for (const remote of p.remotes) await run(`git push ${q(remote)} HEAD:${q(p.branch)}`, dir);
+  log(`↩ ${p.branch} is back at the version before ${taskId}`);
+}
+
+/**
+ * After a rollback the ticket's own commits are in production's history AND reverted. A later rebase would skip them
+ * (same patches) and the revert would then delete the ticket's work. So the task branch is moved to
+ * "production (with the revert) + one commit that re-applies the ticket", pushed to `ceo/<task>` only (force: it is
+ * the ticket's own branch), and the old local worktree is dropped so the next run starts from it.
+ * Call with HEAD = the rollback commit; `pushed` = the commit that went live and was reverted.
+ */
+export async function restoreTaskBranch(p: Project, dir: string, pushed: string, taskId: string, log: (l: string) => void) {
+  await run(`git read-tree -u --reset ${q(pushed)}`, dir);
+  const env = `GIT_AUTHOR_NAME='Sarvi' GIT_AUTHOR_EMAIL=${q(SARVI_EMAIL)} GIT_COMMITTER_NAME='Sarvi' GIT_COMMITTER_EMAIL=${q(SARVI_EMAIL)}`;
+  await run(`${env} git commit --allow-empty -m ${q(`ceo: reapply ${taskId} after rollback`)}`, dir);
+  await run(`git push --force ${q(p.remotes[0])} HEAD:refs/heads/${q(branchOf(taskId))}`, dir);
+  const wt = path.join(HOME, "worktrees", p.id, taskId);
+  if (fs.existsSync(wt)) await sh(`git worktree remove --force ${q(wt)}`, p.root);
+  await sh(`git branch -D ${q(branchOf(taskId))}`, p.root);
+  log(`↩ ${branchOf(taskId)} keeps the ticket's changes, ready for a fix`);
 }
 
 /** Files a merge commit brought in (compared with its first parent). */

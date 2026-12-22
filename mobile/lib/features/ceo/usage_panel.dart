@@ -158,6 +158,68 @@ class _UsagePanelState extends State<UsagePanel> {
   }
 }
 
+/// ONE small line at the very bottom of the Sarvi and Tickets screens: "5h 42% · Week 18% · Updated 10:12".
+/// Stale (older than 30 min) is marked; tap = refresh. Claude usage belongs to the account, so it does not change with the project filter.
+class UsageLine extends StatefulWidget {
+  const UsageLine({super.key, required this.usage});
+  final CeoUsage? usage;
+
+  @override
+  State<UsageLine> createState() => _UsageLineState();
+}
+
+class _UsageLineState extends State<UsageLine> {
+  bool _asking = false;
+
+  Future<void> _refresh() async {
+    setState(() => _asking = true);
+    try {
+      await CeoRepository().refreshUsage();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not refresh: ${errorText(e)}')));
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final u = widget.usage;
+    final muted = Ty.caption.copyWith(color: Wa.muted(context));
+    String win(String label, CeoUsageWindow? w) => w?.pct == null ? '$label —' : '$label ${w!.pct}%${w.old ? ' (old)' : ''}';
+    final text = u == null
+        ? 'Claude usage: not reported'
+        : [
+            // Same wording as the web line (`UsageLine.tsx`): "Claude 5-hour 42% · Weekly 18% · Stale".
+            win('Claude 5-hour', u.fiveHour),
+            win('Weekly', u.sevenDay),
+            if (u.stale) 'Stale',
+          ].join(' · ');
+    return InkWell(
+      onTap: _asking || (u?.refreshing ?? false) ? null : _refresh,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: u != null && u.stale ? muted.copyWith(color: Colors.amber.shade700) : muted,
+              ),
+            ),
+            if (_asking || (u?.refreshing ?? false))
+              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))
+            else
+              Icon(Icons.refresh, size: 14, color: Wa.muted(context)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 5-hour limit at 95% or more: a task must not start (or be queued) silently and fail halfway.
 /// Returns `false` = go ahead (no warning needed, or "Start anyway"), `true` = "Start after reset", `null` = cancelled.
 Future<bool?> askLimit(BuildContext context, CeoUsage? usage) async {

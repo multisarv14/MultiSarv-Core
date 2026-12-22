@@ -43,6 +43,8 @@ export const deleteRole = callable<{ id?: string }>(async (req) => {
   const ref = roles.doc(str(req.data.id, "badRole", 1, 64));
   const snap = await ref.get();
   if (!snap.exists) fail("not-found", "badRole");
+  // The Master role is never deleted (the Master account itself is `role: "master"`, not a roleId).
+  if (String(snap.get("key") ?? snap.get("name") ?? "").toLowerCase() === "master") fail("failed-precondition", "roleLocked");
   const used = await db.collection("admins").where("roleId", "==", ref.id).count().get();
   if (used.data().count > 0) fail("failed-precondition", "roleInUse");
   await ref.delete();

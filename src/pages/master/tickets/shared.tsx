@@ -1,4 +1,4 @@
-import { ArrowRight, Check, ChevronDown, Loader2, UserMinus, UserPlus } from "lucide-react";
+import { Check, ChevronDown, Loader2, UserMinus, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import {
   assignTicket,
+  isSarviTicket,
   NEXT_STATUS,
   raiseTicket,
   addTicketComment,
@@ -13,6 +14,10 @@ import {
   updateTicket,
   useAssignees,
   KIND_META,
+  HOLD_REASONS,
+  type HoldReason,
+  type StatusName,
+  type TicketPick,
   type Ticket,
   type TicketKind,
   type TicketStatus,
@@ -37,30 +42,117 @@ export const KIND_LABEL: Record<TicketKind, MsgKey> = {
   dev: "master.nav.devTickets",
 };
 
-const STATUS_META: Record<TicketStatus, { label: MsgKey; tone: Tone }> = {
+const STATUS_META: Record<StatusName | "discarded", { label: MsgKey; tone: Tone }> = {
   open: { label: "tickets.status.open", tone: "blue" },
   inProcess: { label: "tickets.status.inProcess", tone: "amber" },
   uat: { label: "tickets.status.uat", tone: "cyan" },
-  closed: { label: "tickets.status.closed", tone: "green" },
+  readyForApproval: { label: "tickets.status.readyForApproval", tone: "accent" },
+  changesRequested: { label: "tickets.status.changesRequested", tone: "amber" },
+  approved: { label: "tickets.status.approved", tone: "blue" },
+  live: { label: "tickets.status.live", tone: "green" },
+  closed: { label: "tickets.status.closed", tone: "neutral" },
+  discarded: { label: "tickets.status.discarded", tone: "neutral" },
   hold: { label: "tickets.status.hold", tone: "violet" },
 };
 
-export const statusLabel = (s: TicketStatus) => t(STATUS_META[s].label);
-export const statusTone = (s: TicketStatus): Tone => STATUS_META[s].tone;
+/** "Hold - Fix Error" when the reason is known, otherwise the plain status name. Also takes the "discarded" tab. */
+export const statusLabel = (s: StatusName | "discarded", reason?: HoldReason | null) =>
+  s === "hold" && reason ? `${t(STATUS_META.hold.label)} - ${t(`tickets.hold.${reason}` as MsgKey)}` : t(STATUS_META[s].label);
+/** Name of a list button: Working / Pending / Live / More; the entries inside More use their status name. */
+export const pickLabel = (p: TicketPick | "more") =>
+  p === "working" ? t("tickets.pick.working") : p === "pending" ? t("tickets.pick.pending") : p === "more" ? t("tickets.pick.more") : statusLabel(p);
+export const statusTone = (s: StatusName | "discarded"): Tone => STATUS_META[s].tone;
 
-/** `release` (Sarvi tickets, once Closed): Web live / APK chips — merged but not released = pending (amber), released = green. */
-export function StatusBadge({ status, release, limitWait }: { status: TicketStatus; release?: Ticket["release"]; limitWait?: Date | null }) {
-  const chips = status === "closed" && release ? ([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s) : [];
+/** `release` (Sarvi tickets, from Approved on): Web live / APK chips — merged but not released = pending (amber), released = green. */
+export function StatusBadge({
+  status,
+  cancelled,
+  release,
+  limitWait,
+  holdReason,
+  queue,
+  apkLater,
+  apkBuild,
+  hasTask,
+  apkChoice,
+}: {
+  /** DEV-000225: APK build state; a queued / running / failed build replaces the APK chip. */
+  apkBuild?: Ticket["apkBuild"];
+  status: StatusName;
+  /** The ticket has a Sarvi task: a missing release record then reads "not recorded", never "not needed" (DEV-000221). */
+  hasTask?: boolean;
+  /** The owner's APK choice at Make Live (only "none" is a real "not needed"). */
+  apkChoice?: Ticket["apkChoice"];
+  /** APK choice "Later" and not built yet: a small "APK later" label (Live tickets). */
+  apkLater?: boolean;
+  /** A Closed ticket the owner cancelled reads "Discarded". */
+  cancelled?: boolean;
+  release?: Ticket["release"];
+  /** Deploy queue number (Approved tickets waiting to deploy). */
+  queue?: Ticket["deployQueue"];
+  limitWait?: Date | null;
+  holdReason?: HoldReason | null;
+}) {
+  const deploying = status === "approved" && !!queue?.running;
+  const discarded = status === "closed" && !!cancelled;
+  // DEV-000220: a Live / Closed ticket always shows BOTH chips — Web (live / pending / not needed) and APK (ready / pending /
+  // later / not needed) — with the reason as a tooltip, never a blank. Approved shows only what is recorded.
+  const settled = !discarded && (status === "live" || status === "closed");
+  // DEV-000221: the chips come from the ticket's `release` record only. A missing record on a ticket that has a Sarvi task
+  // reads "not recorded" (with the reason), never "not needed"; "not needed" shows only when the record says so, no Sarvi
+  // task exists, or the owner chose APK "not needed".
+  const web = release?.web ?? (hasTask ? "unknown" : "none");
+  const apk = release?.apk === "pending" || release?.apk === "live" ? release.apk : apkLater ? "later" : (release?.apk ?? (apkChoice === "none" || !hasTask ? "none" : "unknown"));
+  const whyWeb = release?.web ? "" : t(hasTask ? "tickets.release.why.web.unknown" : "tickets.release.why.web.none");
+  const whyApk = release?.apk === "pending" || release?.apk === "live" ? "" : t(apkLater ? "tickets.release.why.apk.later" : apk === "unknown" ? "tickets.release.why.apk.unknown" : "tickets.release.why.apk.none");
+  const chips: (readonly ["web" | "apk", string, string])[] = discarded
+    ? []
+    : settled
+      ? [
+          ["web", web, whyWeb],
+          ["apk", apk, whyApk],
+        ]
+      : status === "approved" && release
+        ? (([["web", release.web], ["apk", release.apk]] as const).filter(([, s]) => s).map(([k, s]) => [k, s as string, ""] as const))
+        : [];
+  const building = settled && apkBuild && apkBuild.state !== "ready" && release?.apk === "pending" ? apkBuild : null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <Badge tone={STATUS_META[status].tone} dot>
-        {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(status)}
-      </Badge>
-      {chips.map(([kind, s]) => (
-        <Badge key={kind} tone={s === "live" ? "green" : "amber"}>
-          {t(`tickets.release.${kind}.${s}` as MsgKey)}
+      {deploying ? (
+        // DEV-000193: the ticket being deployed right now reads "Deploying" (then Live, or In Process / Hold with the reason).
+        <span title={queue?.reason || undefined}>
+          <Badge tone="amber" dot>
+            {t("tickets.queue.running")}
+          </Badge>
+        </span>
+      ) : (
+        <Badge tone={STATUS_META[discarded ? "discarded" : status].tone} dot>
+          {status === "inProcess" && limitWait ? `${t("tickets.status.waitLimit")} · ${limitTime(limitWait)}` : statusLabel(discarded ? "discarded" : status, holdReason)}
         </Badge>
-      ))}
+      )}
+      {status === "approved" && queue && !queue.running && (
+        <span title={queue.reason || undefined}>
+          <Badge tone="accent">{t("tickets.queue.pos", { n: queue.pos })}</Badge>
+        </span>
+      )}
+      {chips
+        .filter(([kind]) => !(building && kind === "apk"))
+        .map(([kind, s, why]) => (
+          <span key={kind} title={why || undefined}>
+            <Badge tone={s === "live" ? "green" : s === "pending" ? "amber" : "neutral"}>{t(`tickets.release.${kind}.${s}` as MsgKey)}</Badge>
+          </span>
+        ))}
+      {building && (
+        <span title={building.reason || undefined}>
+          <Badge tone={building.state === "failed" ? "red" : "amber"}>
+            {building.state === "queued"
+              ? t("tickets.apk.build.queued")
+              : building.state === "building"
+                ? `${t("tickets.apk.build.building")}${building.at ? ` · ${limitTime(building.at)}` : ""}`
+                : `${t("tickets.apk.build.failed")}${building.reason ? `: ${building.reason.slice(0, 60)}` : ""}`}
+          </Badge>
+        </span>
+      )}
     </span>
   );
 }
@@ -87,13 +179,36 @@ export function PriorityBadge({ priority }: { priority: TicketPriority }) {
 }
 
 /**
- * Ticket sathi app modules — project che menus (`navFor`, core `menusFor` sobat same).
- * Multisarv (core) la app modules nahit → rikama.
+ * DEV-000199: MultiSarv Core's own modules (a ticket on Core can be tagged by the part of the panel it is about).
+ * Same keys as `CORE_MODULES` in core/functions/src/tickets.ts. Names are product names, shown as is.
  */
-export const ticketModules = (projectId: string) =>
-  !projectId || projectId === MULTISARV_PROJECT.id ? [] : navFor(findTicketProject(projectId));
+export const CORE_MODULES: { menu: string; name: string }[] = [
+  { menu: "core-home", name: "Home" },
+  { menu: "core-sarvi", name: "Sarvi" },
+  { menu: "core-registry", name: "Projects / Registry" },
+  { menu: "core-tickets", name: "Tickets" },
+  { menu: "core-finance", name: "Finance" },
+  { menu: "core-drive", name: "SarvDrive" },
+  { menu: "core-marketing", name: "Marketing" },
+  { menu: "core-company", name: "Company" },
+  { menu: "core-settings", name: "Settings" },
+  { menu: "core-access", name: "Users & Access" },
+];
+
+/**
+ * Ticket sathi app modules — project che menus (`navFor`, core `menusFor` sobat same).
+ * Multisarv (core): the Core modules above.
+ */
+export const ticketModules = (projectId: string): { menu: string; name: string }[] =>
+  !projectId
+    ? []
+    : projectId === MULTISARV_PROJECT.id
+      ? CORE_MODULES
+      : navFor(findTicketProject(projectId)).map((m) => ({ menu: m.menu, name: t(m.label) }));
 
 export const moduleLabel = (m: string | null) => {
+  const core = m ? CORE_MODULES.find((x) => x.menu === m) : undefined;
+  if (core) return core.name;
   const n = m ? (NAV.find((x) => x.menu === m) ?? SOCIETY_NAV.find((x) => x.menu === m)) : undefined;
   return n ? t(n.label) : (m ?? "");
 };
@@ -139,10 +254,13 @@ export function TicketFormModal({
   open,
   onClose,
   onRaised,
+  followUpOf,
 }: {
   kind: TicketKind;
   /** Asel tar Edit, nasel tar Raise. */
   ticket?: Ticket | null;
+  /** DEV-000220: raise a new ticket that starts from this (Live / Closed) one — same project, module and priority; the description names it. */
+  followUpOf?: Ticket | null;
   open: boolean;
   onClose: () => void;
   onRaised?: (id: string) => void;
@@ -171,14 +289,15 @@ export function TicketFormModal({
 
   useEffect(() => {
     if (!open) return;
-    setTitle(ticket?.title ?? "");
-    setDescription(ticket?.description ?? "");
-    setProjectId(ticket?.projectId ?? "");
-    setPriority(ticket?.priority ?? "medium");
-    setModule(ticket?.module ?? "");
+    const f = ticket ? null : followUpOf;
+    setTitle(ticket?.title ?? (f ? t("tickets.followUp.title", { title: f.title }).slice(0, 120) : ""));
+    setDescription(ticket?.description ?? (f ? t("tickets.followUp.desc", { id: f.id }) + "\n" : ""));
+    setProjectId(ticket?.projectId ?? f?.projectId ?? "");
+    setPriority(ticket?.priority ?? f?.priority ?? "medium");
+    setModule(ticket?.module ?? f?.module ?? "");
     setAssignee("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, ticket?.id]);
+  }, [open, ticket?.id, followUpOf?.id]);
 
   const valid = title.trim().length >= 3 && description.trim().length >= 3 && !!projectId;
 
@@ -266,7 +385,7 @@ export function TicketFormModal({
               <option value="">{projectId && ticketModules(projectId).length === 0 ? t("tickets.module.none") : t("tickets.module.pick")}</option>
               {ticketModules(projectId).map((m) => (
                 <option key={m.menu} value={m.menu}>
-                  {t(m.label)}
+                  {m.name}
                 </option>
               ))}
             </Select>
@@ -323,7 +442,7 @@ export function AssignModal({ ticket, onClose }: { ticket: Ticket | null; onClos
       onClose={busy ? () => {} : onClose}
       size="sm"
       title={ticket?.assignedTo ? t("tickets.reassignTitle", { id: ticket?.id ?? "" }) : t("tickets.assignTitle", { id: ticket?.id ?? "" })}
-      description={t("tickets.assignHint")}
+      description={ticket && isSarviTicket(ticket) ? `${t("tickets.assignHint")} ${t("tickets.assignSarviNote")}` : t("tickets.assignHint")}
     >
       {!assignees ? (
         <div className="flex justify-center py-8">
@@ -379,13 +498,28 @@ export function AssignModal({ ticket, onClose }: { ticket: Ticket | null; onClos
 
 // ── Change status ────────────────────────────────────────────────────
 
-/** Workflow pramane pudhche status — Open → In Process → Closed, In Process ⇄ Hold. */
+/** One menu row: a target status (Hold once per reason) or the owner's Cancel. */
+type MenuItem = { key: string; to: TicketStatus; reason?: HoldReason; cancel?: boolean };
+
+/**
+ * Next statuses of the workflow (Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed,
+ * Hold from any step with a reason). Closed is offered only from Live; super admins can Cancel any open ticket.
+ */
 export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: Ticket; size?: "sm" | "md"; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const next = NEXT_STATUS[ticket.status];
+  const me = useAdmin();
+  const canCancel = (me?.role === "master" || me?.role === "superAdmin") && ticket.status !== "closed";
+  // DEV-000220: only the destinations that are allowed next, one word each, each once. Hold is ONE row; its reason
+  // (Fix error / Live failed / Waiting for you) is picked inside it.
+  const items: MenuItem[] = [
+    ...NEXT_STATUS[ticket.status].map((s): MenuItem => ({ key: s, to: s })),
+    // Closed without Live — the owner's own choice, kept apart from the normal flow.
+    ...(canCancel && ticket.status !== "live" ? [{ key: "cancel", to: "closed", cancel: true } satisfies MenuItem] : []),
+  ];
+  const next = items;
 
   useEffect(() => {
     if (!open) return;
@@ -401,24 +535,54 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
   }, [open, align]);
 
   const [closing, setClosing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  // The target of the "No code changes yet" warning: Review (DEV-000220) or Approve (DEV-000221). null = closed.
+  const [noChangesTo, setNoChangesTo] = useState<"readyForApproval" | "approved" | null>(null);
+  const noChanges = noChangesTo !== null;
+  const setNoChanges = (v: boolean) => !v && setNoChangesTo(null);
+  const [holdOpen, setHoldOpen] = useState(false);
 
-  const change = async (s: TicketStatus, note = "") => {
+  const change = async (s: TicketStatus, note = "", opts: { holdReason?: HoldReason; cancel?: boolean; confirmNoChanges?: boolean } = {}) => {
     setOpen(false);
     setBusy(true);
     try {
       if (note) await addTicketComment(ticket.id, `Test note: ${note}`);
-      await setTicketStatus(ticket.id, s);
-      toast.success(t("tickets.toast.status", { id: ticket.id, status: statusLabel(s) }));
+      await setTicketStatus(ticket.id, s, opts);
+      toast.success(t("tickets.toast.status", { id: ticket.id, status: statusLabel(s, opts.holdReason) }));
+      if (s === "hold" && isSarviTicket(ticket)) toast.info(t("tickets.holdKept"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
       setClosing(false);
+      setCancelling(false);
+      setNoChanges(false);
     }
   };
 
   return (
     <>
+      {/* DEV-000220 (G): Review by hand while Sarvi has made no change / posted no preview. */}
+      <ConfirmDialog
+        open={noChanges}
+        onClose={() => setNoChanges(false)}
+        onConfirm={() => change(noChangesTo ?? "readyForApproval", "", { confirmNoChanges: true })}
+        loading={busy}
+        tone="danger"
+        title={t("tickets.noChanges.title")}
+        description={t(noChangesTo === "approved" ? "tickets.noChanges.approveBody" : "tickets.noChanges.body", { id: ticket.id })}
+        confirmLabel={t(noChangesTo === "approved" ? "tickets.noChanges.approveConfirm" : "tickets.noChanges.confirm")}
+      />
+      <ConfirmDialog
+        open={cancelling}
+        onClose={() => setCancelling(false)}
+        onConfirm={() => change("closed", "", { cancel: true })}
+        loading={busy}
+        tone="danger"
+        title={t("tickets.cancelTitle", { id: ticket.id })}
+        description={t("tickets.cancelBody")}
+        confirmLabel={t("tickets.cancel")}
+      />
       {/* Closing is final — always confirm, with an optional test note. */}
       <ConfirmDialog
         open={closing}
@@ -451,30 +615,56 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
         createPortal(
           <div className="fixed inset-0 z-50" onClick={() => setOpen(false)}>
             <div
-              className="animate-pop absolute w-52 overflow-hidden rounded-xl border border-border bg-surface p-1 shadow-pop"
-              style={{ top: pos.top, left: Math.min(Math.max(8, pos.left), window.innerWidth - 216) }}
+              className="animate-pop absolute w-60 overflow-hidden rounded-xl border border-border bg-surface p-1 shadow-pop"
+              style={{ top: pos.top, left: Math.min(Math.max(8, pos.left), window.innerWidth - 248) }}
               onClick={(e) => e.stopPropagation()}
             >
               <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
                 {t("tickets.moveTo")}
               </p>
-              {next.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => {
-                    if (s === "closed") {
-                      setOpen(false);
-                      setClosing(true);
-                    } else void change(s);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition hover:bg-surface-2"
-                >
-                  <StatusBadge status={ticket.status} />
-                  <ArrowRight className="size-3.5 text-muted" />
-                  <StatusBadge status={s} />
-                </button>
+              {next.map((it) => (
+                <div key={it.key}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (it.cancel) {
+                        setOpen(false);
+                        setCancelling(true);
+                      } else if (it.to === "hold") {
+                        setHoldOpen((o) => !o);
+                      } else if (it.to === "closed") {
+                        setOpen(false);
+                        setClosing(true);
+                      } else if ((it.to === "readyForApproval" || it.to === "approved") && isSarviTicket(ticket) && !ticket.uat) {
+                        setOpen(false);
+                        setNoChangesTo(it.to);
+                      } else void change(it.to);
+                    }}
+                    className="block w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2"
+                  >
+                    {/* One word per option, the hint under it. The current status is never repeated here. */}
+                    <span className={cn("block text-sm font-medium", it.cancel && "text-red-600 dark:text-red-400")}>
+                      {it.cancel ? t("tickets.status.cancelled") : statusLabel(it.to)}
+                    </span>
+                    <span className="block text-[11px] leading-snug text-muted">{t(`tickets.hint.${it.cancel ? "cancelled" : it.to}` as MsgKey)}</span>
+                  </button>
+                  {it.to === "hold" && holdOpen && (
+                    <div className="flex flex-wrap gap-1 px-2.5 pb-2">
+                      {HOLD_REASONS.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => void change("hold", "", { holdReason: r })}
+                          className="rounded-md border border-border px-2 py-1 text-[11px] font-medium transition hover:bg-surface-2"
+                        >
+                          {t(`tickets.hold.${r}` as MsgKey)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ))}
+              {next.length === 0 && <p className="px-2.5 py-2 text-xs text-muted">{t("tickets.noMoves")}</p>}
             </div>
           </div>,
           document.body,

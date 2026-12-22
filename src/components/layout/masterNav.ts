@@ -1,15 +1,25 @@
+import type { ComponentType } from "react";
+
+import { SarviNavIcon } from "@/components/BrandLogos";
 import {
-  Bot,
+  BadgeIndianRupee,
   Briefcase,
   Building2,
+  CalendarClock,
   CreditCard,
   FileText,
+  FolderOpen,
   HardDrive,
+  History,
   Home,
   Landmark,
+  LayoutDashboard,
+  PieChart,
+  Scale,
   Megaphone,
   Network,
   Newspaper,
+  PlugZap,
   ReceiptText,
   Settings,
   Share2,
@@ -31,7 +41,7 @@ export interface NavTab {
   to: string;
   label: MsgKey;
   /** Small icon shown in the section tab. */
-  icon?: LucideIcon;
+  icon?: LucideIcon | ComponentType<{ className?: string }>;
   /** Fakt super admin la. */
   superOnly?: boolean;
   /** Master only (Project Access). */
@@ -49,7 +59,7 @@ export interface NavTab {
 export interface MasterNavItem {
   to: string;
   label: MsgKey;
-  icon: LucideIcon;
+  icon: LucideIcon | ComponentType<{ className?: string }>;
   superOnly?: boolean;
   /** Visible when the user can view ANY of these modules (Tickets: client or dev). */
   anyModule?: ModuleKey[];
@@ -66,7 +76,7 @@ export interface MasterNavItem {
  */
 export const MASTER_NAV: MasterNavItem[] = [
   { to: "/", label: "master.nav.home", icon: Home },
-  { to: "/ceo", label: "master.nav.ceo", icon: Bot, superOnly: true },
+  { to: "/ceo", label: "master.nav.ceo", icon: SarviNavIcon, superOnly: true },
   {
     to: "/projects",
     label: "master.nav.projects",
@@ -130,19 +140,25 @@ export const MASTER_NAV: MasterNavItem[] = [
     ],
   },
   // Confidential — fakt super admin (server `corp*` callables pan `requireSuper`).
-  // New company with 2 directors: only Company Profile + Directors are shown. The other Corporate pages
-  // (Overview, Shareholders, Capital, Investors, Documents, Meetings, Compliance, Assets, Related Parties)
-  // still exist at /corporate/<section>; add a tab here to turn one on again.
+  // Founder Hub (was "Company"). Every existing /corporate/* page that has a UI is a tab here. Share Capital,
+  // Assets & IP and Related Parties still open at /corporate/<section> but are not in the menu (not in FH-01).
   {
-    to: "/corporate/company",
-    label: "master.nav.companyGroup",
+    to: "/corporate",
+    label: "master.nav.founderHub",
     icon: Briefcase,
     // Visible to super admin, or to a user who has View on Company Profile and/or Directors (Module Access → Company).
     anyModule: ["companyProfile", "directors"],
     match: ["/corporate"],
     tabs: [
+      { to: "/corporate", label: "corp.nav.dashboard", icon: LayoutDashboard, superOnly: true, end: true },
       { to: "/corporate/company", label: "corp.s.company", icon: Building2, module: "companyProfile" },
       { to: "/corporate/directors", label: "corp.s.directors", icon: UserRound, module: "directors" },
+      { to: "/corporate/shareholders", label: "corp.s.shareholders", icon: PieChart, superOnly: true },
+      { to: "/corporate/investors", label: "corp.s.investors", icon: BadgeIndianRupee, superOnly: true },
+      { to: "/corporate/compliance", label: "corp.s.compliance", icon: Scale, superOnly: true },
+      { to: "/corporate/documents", label: "corp.s.documents", icon: FolderOpen, superOnly: true },
+      { to: "/corporate/meetings", label: "corp.s.meetings", icon: CalendarClock, superOnly: true },
+      { to: "/corporate/audit", label: "corp.audit.title", icon: History, superOnly: true },
     ],
   },
   {
@@ -168,8 +184,9 @@ export const MASTER_NAV: MasterNavItem[] = [
           { to: "/settings/project-access", label: "master.nav.projectAccess", masterOnly: true },
         ],
       },
-      { to: "/settings/sarvi", label: "master.nav.ceo", icon: Bot },
+      { to: "/settings/sarvi", label: "master.nav.ceo", icon: SarviNavIcon },
       { to: "/settings/marketing", label: "master.nav.marketing", icon: Megaphone },
+      { to: "/settings/integrations", label: "master.nav.integrations", icon: PlugZap },
     ],
   },
 ];

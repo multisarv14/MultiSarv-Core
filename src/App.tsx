@@ -85,6 +85,7 @@ const Chat = page(() => import("./pages/master/Chat"), "Chat");
 const Roles = page(() => import("./pages/master/Roles"), "Roles");
 const CoreNotifications = page(() => import("./pages/master/Notifications"), "Notifications");
 const Ceo = page(() => import("./pages/master/Ceo"), "Ceo");
+const SettingsIntegrations = page(() => import("./pages/master/SettingsIntegrations"), "SettingsIntegrations");
 const SarviSettings = page(() => import("./pages/master/Ceo"), "SarviSettings");
 const GeneralSettings = page(() => import("./pages/master/GeneralSettings"), "GeneralSettings");
 const CeoLearned = page(() => import("./pages/master/CeoLearned"), "CeoLearned");
@@ -92,6 +93,7 @@ const MarketingAccounts = page(() => import("./pages/master/marketing/Accounts")
 const MarketingSettings = page(() => import("./pages/master/marketing/Settings"), "MarketingSettingsPage");
 const MarketingPosts = page(() => import("./pages/master/marketing/Posts"), "MarketingPosts");
 const CorporateOverview= page(() => import("./pages/master/corporate/Overview"), "CorporateOverview");
+const CorporateAudit  = page(() => import("./pages/master/corporate/Overview"), "CorporateAudit");
 const CorporateSection = page(() => import("./pages/master/corporate/Section"), "CorporateSection");
 const Drive = page(() => import("./pages/master/drive/Drive"), "Drive");
 const ModuleAccess = page(() => import("./pages/master/ModuleAccess"), "ModuleAccess");
@@ -167,6 +169,7 @@ const router = createBrowserRouter([
               { path: "/settings/general", element: <GeneralSettings /> },
               { path: "/settings/sarvi", element: <SarviSettings /> },
               { path: "/settings/marketing", element: <MarketingSettings /> },
+              { path: "/settings/integrations", element: <SettingsIntegrations /> },
               { path: "/settings/company", element: <CompanyProfile /> },
               { path: "/settings/users", element: <AdminUsers /> },
               { path: "/settings/access", element: <ModuleAccess /> },
@@ -180,7 +183,9 @@ const router = createBrowserRouter([
               { path: "/marketing/settings", element: <MarketingSettings /> },
               { path: "/marketing/posts", element: <MarketingPosts /> },
               { path: "/corporate", element: <CorporateOverview /> },
+              { path: "/corporate/audit", element: <CorporateAudit /> },
               { path: "/corporate/:section", element: <CorporateSection /> },
+              { path: "/corporate/*", element: <CorporateSection /> },
             ],
           },
         ],

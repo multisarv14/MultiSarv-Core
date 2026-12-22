@@ -83,7 +83,7 @@ class _HomeViewState extends State<HomeView> {
           },
           destinations: [
             for (var n = 0; n < _tabs.length; n++) ...[
-              if (sarvi && n == _sarviSlot) const _SarviDestination(),
+              if (sarvi && n == _sarviSlot) _SarviDestination(onTap: _openSarvi),
               NavigationDestination(
                 icon: Icon(_tabs[n].$1),
                 selectedIcon: Icon(_tabs[n].$2, color: Wa.accent),
@@ -98,23 +98,29 @@ class _HomeViewState extends State<HomeView> {
   }
 }
 
-/// Big filled Sarvi button for the bottom bar (opens a new chat; never "selected").
+/// Sarvi button for the bottom bar: the turning star only, no text label (DEV-000222), 48 dp (1.5 x the old 32).
+/// Opens a new chat; never "selected". Screen readers read "Sarvi"; the touch area is the full tab (>= 44 dp).
 class _SarviDestination extends StatelessWidget {
-  const _SarviDestination();
+  const _SarviDestination({required this.onTap});
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => NavigationDestination(
-    tooltip: 'New Sarvi chat',
-    icon: Container(
-      width: 44,
-      height: 34,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Wa.logoFrom, Wa.logoTo]),
-        borderRadius: BorderRadius.circular(17),
-        boxShadow: [BoxShadow(color: Wa.accent.withValues(alpha: .35), blurRadius: 8, offset: const Offset(0, 2))],
-      ),
-      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
-    ),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
     label: 'Sarvi',
+    excludeSemantics: true,
+    child: Tooltip(
+      message: 'New Sarvi chat',
+      child: InkResponse(
+        onTap: onTap,
+        containedInkWell: true,
+        highlightShape: BoxShape.rectangle,
+        child: const SizedBox(
+          height: double.infinity,
+          width: double.infinity,
+          child: Center(child: SarviLogo(size: 48)),
+        ),
+      ),
+    ),
   );
 }

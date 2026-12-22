@@ -10,13 +10,14 @@ import 'package:mime/mime.dart';
 import '../core/backend.dart';
 import '../core/env.dart';
 import '../core/ist.dart';
+import 'ticket_repository.dart' show Ticket, TicketTab;
 
 /// CEO agent — web `src/api/ceo.ts` sarkhech. Reads Firestore (`ceoTasks`, `ceoProjects`),
 /// writes `ceoCommand` / `ceoAction` callables. Fakt super admin (rules ani server tapastat).
 
 const ceoBusy = {'routing', 'working', 'deploying', 'releasing'};
 
-/// Sarvi task status -> ticket status (Open / In Process / UAT / Closed / Hold). Same as web
+/// Sarvi task status -> ticket status (Open / In Process / UAT - Testing / Ready for Approval / Approved / Live / Closed / Hold). Same as web
 /// `CEO_TICKET_STATUS` in src/api/ceo.ts. Display only; the stored status is unchanged.
 const ceoTicketStatus = {
   'routing': 'open',
@@ -24,20 +25,45 @@ const ceoTicketStatus = {
   'working': 'inProcess',
   'deploying': 'inProcess',
   'releasing': 'inProcess',
-  'preview': 'uat',
-  'approved': 'uat',
-  'deployed': 'closed',
-  'done': 'closed',
+  'preview': 'readyForApproval', // Sarvi tested it and posted the report (DEV-000179)
+  'approved': 'approved',
+  'deployed': 'live',
+  'done': 'uat', // Sarvi only answered (no code); a discarded task ('rejected') is closed (cancelled)
   'rejected': 'closed',
   'failed': 'hold',
   'waitingLimit': 'inProcess', // own label via ceoStatusText; the ticket stays In Process, never Hold
 };
 
-const _ticketStatusText = {'open': 'Open', 'inProcess': 'In Process', 'uat': 'UAT', 'closed': 'Closed', 'hold': 'Hold'};
+/// DEV-000192: the tab (and status label) a Sarvi task shows — ONE source with the ticket lists. A task that has a ticket
+/// follows that ticket's status (a Closed ticket is Closed here too, a ticket on Hold is Hold even if the task still says
+/// approved); a task without a ticket falls back to its own status. Same as `taskTab` in src/api/ceo.ts.
+TicketTab ceoTaskTab(CeoTask t, Ticket? ticket) {
+  if (ticket != null) return ticket.tab;
+  if (t.status == 'rejected') return TicketTab.discarded;
+  // Chats that are not commands (add / new project, learn) have no ticket: finished = Live, running = In Process, the rest Open.
+  if (t.kind != 'command') {
+    return t.status == 'done' || t.status == 'deployed' ? TicketTab.live : (ceoTicketStatus[t.status] == 'inProcess' ? TicketTab.inProcess : TicketTab.open);
+  }
+  final name = ceoTicketStatus[t.status] ?? 'open';
+  return TicketTab.values.firstWhere((x) => x.name == name, orElse: () => TicketTab.open);
+}
+
+const _ticketStatusText = {
+  'open': 'Open',
+  'inProcess': 'Working',
+  'uat': 'Testing',
+  'readyForApproval': 'Review',
+  'approved': 'Approved',
+  'live': 'Live',
+  'closed': 'Closed',
+  'hold': 'Hold',
+};
 
 /// Label shown for a Sarvi task status — the ticket wording.
 /// `waitingLimit` reads "Waiting for limit reset · 10:10 pm" ([resetAt] = the time Claude reported).
-String ceoStatusText(String status, [DateTime? resetAt]) {
+/// `deploying` reads "Deploying" only for the ticket whose turn it is ([deployCurrent]); the others wait in the deploy queue.
+String ceoStatusText(String status, [DateTime? resetAt, bool deployCurrent = true]) {
+  if (status == 'deploying') return deployCurrent ? 'Deploying' : 'Waiting in the deploy queue';
   if (status == 'waitingLimit') return resetAt == null ? 'Waiting for limit reset' : 'Waiting for limit reset · ${limitTime(resetAt)}';
   return _ticketStatusText[ceoTicketStatus[status]] ?? status;
 }
@@ -89,6 +115,7 @@ class CeoTask {
       command = '${d.data()?['command'] ?? ''}',
       projectId = _str(d.data()?['projectId']),
       ticketId = _str(d.data()?['ticketId']),
+      byName = _str(d.data()?['byName']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
       candidates = [for (final c in ((d.data()?['match'] as Map?)?['candidates'] as List? ?? const [])) '$c'],
@@ -108,8 +135,27 @@ class CeoTask {
       },
       deployedAt = _when(d.data()?['deployedAt']),
       manualSteps = [for (final x in (d.data()?['manualSteps'] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x],
+      queuePos = switch (d.data()?['queuePos']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
+      queueReason = _str(d.data()?['queueReason']),
+      // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
+      deployCurrent = d.data()?['deployCurrent'] != false,
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
+      costUsd = switch (d.data()?['costUsd']) {
+        final num n => n.toDouble(),
+        _ => null,
+      },
+      agentMs = switch (d.data()?['agentMs']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
+      agentRuns = switch (d.data()?['agentRuns']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
       stopRequested = d.data()?['stopRequested'] == true,
       createdAt = _when(d.data()?['createdAt']),
       updatedAt = _when(d.data()?['updatedAt']);
@@ -120,11 +166,19 @@ class CeoTask {
 
   /// Model name the runner reported (shown only when Default is picked). null = not reported.
   final String? modelUsed;
+
+  /// DEV-000172: Claude cost (USD, as reported), Claude time (ms) and run count summed over the task's rounds. null = not recorded.
+  final double? costUsd;
+  final int? agentMs;
+  final int? agentRuns;
   final bool stopRequested;
   final String? projectId;
 
   /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
   final String? ticketId;
+
+  /// Name of the admin who started the task (author of its first message).
+  final String? byName;
   final String status;
   final bool waiting;
   final List<String> candidates;
@@ -146,8 +200,40 @@ class CeoTask {
 
   /// Manual steps Sarvi listed at preview; "Deploy approved" asks to confirm them (DEV-000168).
   final List<String> manualSteps;
+
+  /// Deploy queue (approved / deploying): stored number, Sarvi's one-line reason, and "its turn is now".
+  final int? queuePos;
+  final String? queueReason;
+  final bool deployCurrent;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// Position (1..N, no gaps) of every approved / deploying task in its project's deploy queue: the running one
+  /// first, then the stored order; a task without a number yet goes by its last update. Same rule as `queuePositions` in src/api/ceo.ts.
+  static Map<String, ({int pos, int total})> queuePositions(Iterable<CeoTask> tasks) {
+    final byProject = <String, List<CeoTask>>{};
+    for (final t in tasks) {
+      final p = t.projectId;
+      if (t.kind != 'command' || p == null || (t.status != 'approved' && t.status != 'deploying')) continue;
+      (byProject[p] ??= []).add(t);
+    }
+    final out = <String, ({int pos, int total})>{};
+    for (final list in byProject.values) {
+      list.sort((a, b) {
+        final run = (b.status == 'deploying' && b.deployCurrent ? 1 : 0) - (a.status == 'deploying' && a.deployCurrent ? 1 : 0);
+        if (run != 0) return run;
+        final dep = (b.status == 'deploying' ? 1 : 0) - (a.status == 'deploying' ? 1 : 0);
+        if (dep != 0) return dep;
+        final pa = a.queuePos ?? 1 << 30, pb = b.queuePos ?? 1 << 30;
+        if (pa != pb) return pa.compareTo(pb);
+        return (a.updatedAt ?? DateTime(0)).compareTo(b.updatedAt ?? DateTime(0));
+      });
+      for (var i = 0; i < list.length; i++) {
+        out[list[i].id] = (pos: i + 1, total: list.length);
+      }
+    }
+    return out;
+  }
 
   /// Old task (no pending flag) that a later release of the same project already shipped. Set by [resolveLegacyRelease].
   bool webShipped = false;
@@ -222,9 +308,15 @@ class CeoEvent {
       projectId = _str(d.data()?['projectId']),
       link = _str(d.data()?['link']),
       files = [for (final f in (d.data()?['files'] as List? ?? const [])) CeoFile.fromMap(f as Map)],
-      error = d.data()?['error'] == true;
+      error = d.data()?['error'] == true,
+      byName = _str(d.data()?['byName']),
+      at = _when(d.data()?['at']);
 
   final String id;
+
+  /// Who sent a "you" message (null on older ones → the task owner) and when.
+  final String? byName;
+  final DateTime? at;
   final String role;
   final String? text;
   final String? action;
@@ -259,22 +351,27 @@ class CeoChange {
 
 /// One Claude plan limit window (`ceoSettings/usage` → `fiveHour` / `sevenDay`). Same rules as web `src/api/ceo.ts`.
 class CeoUsageWindow {
-  CeoUsageWindow({this.utilization, this.resetsAt});
+  CeoUsageWindow({this.utilization, this.resetsAt, this.seenAt});
   static CeoUsageWindow? from(Object? v) {
     if (v is! Map) return null;
     final u = v['utilization'];
-    return CeoUsageWindow(utilization: u is num ? u.toDouble() : null, resetsAt: _when(v['resetsAt']));
+    return CeoUsageWindow(utilization: u is num ? u.toDouble() : null, resetsAt: _when(v['resetsAt']), seenAt: _when(v['seenAt']));
   }
 
   /// 0–1, as Claude reported it.
   final double? utilization;
   final DateTime? resetsAt;
 
+  /// When Claude last reported this window (DEV-000186: the doc-level updatedAt can be fresh while this number is not).
+  final DateTime? seenAt;
+
   /// Whole percent (the colour and the warning use this same number).
   int? get pct => utilization == null ? null : (utilization! * 100).round();
 
-  /// Reset time already passed → the percentage belongs to a finished window.
-  bool get old => resetsAt != null && resetsAt!.isBefore(DateTime.now());
+  /// Reset time already passed (finished window), or Claude did not report this window for 30 minutes.
+  bool get old =>
+      (resetsAt != null && resetsAt!.isBefore(DateTime.now())) ||
+      (seenAt != null && DateTime.now().difference(seenAt!) > const Duration(minutes: 30));
 
   /// Normal under 70%, amber from 70%, red from 90%.
   static String tone(int pct) => pct >= 90 ? 'red' : (pct >= 70 ? 'amber' : 'ok');
@@ -456,7 +553,10 @@ class CeoRepository {
     return '${r['id']}';
   }
 
-  /// "Deploy approved (N)": merges every approved task of the project in one batch (one check, one push, one backend deploy).
+  /// The owner moves a waiting ticket to position [to] (1-based) in the project's deploy queue.
+  Future<void> queueMove(String taskId, int to) => callCore<Object?>('ceoQueueMove', {'taskId': taskId, 'to': to});
+
+  /// "Deploy approved (N)": deploys the project's approved tasks one at a time in queue order (rebase on the latest main, check, push, backend deploy).
   /// [confirmSteps]: the CEO saw and confirmed the batch's manual steps (required when any task has them).
   Future<void> deployApproved(String projectId, {bool confirmSteps = false}) =>
       callCore<Object?>('ceoDeployApproved', {'projectId': projectId, if (confirmSteps) 'confirmSteps': true});

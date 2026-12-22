@@ -28,7 +28,7 @@ import { date, dateTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 
 import { RecordForm } from "./RecordForm";
-import { ComputedValue, FieldValue, fileSize, HistoryList, isVisible } from "./shared";
+import { ComputedValue, FieldValue, fileSize, HistoryList, isSettingsOwned, isVisible } from "./shared";
 
 export interface Target {
   kind: string;
@@ -146,7 +146,7 @@ export function Files({ kind, row, readOnly }: { kind: string; row: CorpRow; rea
 
 /** Record che sagle fields — label / value grid. */
 export function Details({ kind, row, onOpen }: { kind: CorpKind; row: CorpRow; onOpen?: (kind: string, id: string) => void }) {
-  const fields = kind.fields.filter((f) => isVisible(kind.kind, f, row) && f.type !== "textarea");
+  const fields = kind.fields.filter((f) => isVisible(kind.kind, f, row) && !isSettingsOwned(kind.kind, f) && f.type !== "textarea");
   const long = kind.fields.filter((f) => f.type === "textarea" && row[f.key]);
   return (
     <div className="space-y-4">

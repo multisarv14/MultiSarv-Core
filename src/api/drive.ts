@@ -145,13 +145,47 @@ export async function uploadDriveVersion(item: DriveItem, file: File) {
 /** "Save to SarvDrive" for a Storage attachment (Corporate / Ticket / Chat). Lands in the "From Core" folder. */
 export const saveToDrive = (path: string, name?: string) => callCore<{ id: string; folderId: string }>("driveImport", { path, name });
 
-/** Version / any file → Blob (audited like a download). */
-export async function fetchDriveBlob(item: DriveItem, version?: number): Promise<{ blob: Blob; name: string }> {
-  const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download: true, version });
+const LOAD_MS = 25_000;
+
+/**
+ * Any file / version → Blob. The server is asked first (access check, no audit row); the Storage read has a
+ * short time limit, so a blocked or slow read ends with a plain message in seconds instead of the SDK's 1-2 min retry.
+ * The audit row is written only after the file really loaded (`log`), so Activity never records a failed open.
+ */
+export async function fetchDriveBlob(
+  item: DriveItem,
+  version?: number,
+  opts: { download?: boolean; log?: boolean } = {},
+): Promise<{ blob: Blob; name: string; type: string }> {
+  const { download = true, log = true } = opts;
+  const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download, version, noLog: true });
   const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
-  return { blob: new Blob([blob], { type: meta.type }), name: meta.name };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const blob = await Promise.race([
+    getBlob(ref(storage, meta.path)),
+    new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error(t("drive.openFailed"))), LOAD_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  if (log) void callCore("driveFileLog", { id: item.id, download, version }).catch(() => undefined);
+  return { blob: new Blob([blob], { type: meta.type }), name: meta.name, type: meta.type };
 }
+
+/** Save a loaded file to the PC. */
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Download (a version of) a file. Previews go through `fetchDriveBlob` + the in-app viewer instead. */
+export async function openDriveFile(item: DriveItem, download = true, version?: number): Promise<void> {
+  const { blob, name } = await fetchDriveBlob(item, version, { download });
+  saveBlob(blob, name);
+}
+
+/** Thumbnail bytes: no audit row (a grid of thumbnails is not "opened"). */
+export const fetchThumb = async (item: DriveItem): Promise<Blob> => (await fetchDriveBlob(item, undefined, { download: false, log: false })).blob;
 
 export const shareDriveItem =(id: string, uid: string, role: DriveLevel | null) => callCore("driveShare", { id, uid, role });
 
@@ -167,23 +201,4 @@ export async function uploadDriveFile(parentId: string | null, file: File) {
   const { storage, ref, uploadBytes } = await storageFor();
   await uploadBytes(ref(storage, path), file, { contentType: file.type || "application/octet-stream" });
   return callCore("driveRegisterFile", { parentId, path, name: file.name });
-}
-
-/**
- * Open / download — `driveFileOpen` first (audit), then Storage (rules: Drive View).
- * No public download URL, so a link that leaks does not work. Returns false when it fell back to download.
- */
-export async function openDriveFile(item: DriveItem, download = false, version?: number): Promise<boolean> {
-  const meta = await callCore<{ path: string; name: string; type: string }>("driveFileOpen", { id: item.id, download, version });
-  const { storage, ref, getBlob } = await storageFor();
-  const blob = await getBlob(ref(storage, meta.path));
-  const url = URL.createObjectURL(new Blob([blob], { type: meta.type }));
-  const previewable = /^(application\/pdf|image\/|text\/)/.test(meta.type);
-  if (download || !previewable) {
-    Object.assign(document.createElement("a"), { href: url, download: meta.name }).click();
-  } else {
-    window.open(url, "_blank", "noopener");
-  }
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return !download && previewable;
 }

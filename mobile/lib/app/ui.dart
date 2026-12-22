@@ -120,7 +120,10 @@ AppBar subBar(BuildContext context, String title, {List<Widget>? actions, Prefer
 
 /// One list row: round avatar, title, up to 2 short lines, date (or any trailing widget) on the right.
 class AppRow extends StatelessWidget {
-  const AppRow({super.key, required this.leading, required this.title, this.titleLines = 1, this.lines = const [], this.trailing, this.trailingBottom, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
+  const AppRow({super.key, required this.leading, required this.title, this.titleLines = 1, this.lines = const [], this.trailing, this.trailingBottom, this.footer, this.onTap, this.onLongPress, this.bold = false, this.divider = true});
+
+  /// Optional action area under the text lines (e.g. Make Live / Send back).
+  final Widget? footer;
 
   /// Round avatar / logo, 40dp (radius 20 / size 40).
   final Widget leading;
@@ -169,17 +172,22 @@ class AppRow extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 2),
                       child: DefaultTextStyle.merge(style: Ty.caption.copyWith(color: Wa.muted(context)), maxLines: 1, overflow: TextOverflow.ellipsis, child: l),
                     ),
+                  if (footer != null) footer!,
                 ],
               ),
             ),
             if (trailing != null || trailingBottom != null) ...[
               const SizedBox(width: Sp.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (trailing != null) DefaultTextStyle.merge(style: Ty.small.copyWith(color: Wa.muted(context)), child: trailing!),
-                  if (trailingBottom != null) Padding(padding: const EdgeInsets.only(top: 6), child: trailingBottom),
-                ],
+              // At 320 dp / large font a wide pill must not squeeze the title to nothing: cap the right side at 45% of the width.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .45),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (trailing != null) DefaultTextStyle.merge(style: Ty.small.copyWith(color: Wa.muted(context)), child: trailing!),
+                    if (trailingBottom != null) Padding(padding: const EdgeInsets.only(top: 6), child: trailingBottom),
+                  ],
+                ),
               ),
             ],
           ],
@@ -335,8 +343,12 @@ class SheetHeader extends StatelessWidget {
 
 /// Row inside a bottom sheet / menu (44px+ target, icon on the left).
 class SheetOption extends StatelessWidget {
-  const SheetOption({super.key, required this.icon, required this.label, required this.onTap, this.subtitle, this.danger = false, this.selected = false});
-  final IconData icon;
+  const SheetOption({super.key, this.icon, this.leading, required this.label, required this.onTap, this.subtitle, this.danger = false, this.selected = false})
+    : assert(icon != null || leading != null);
+  final IconData? icon;
+
+  /// Custom left widget (e.g. a project logo); replaces [icon].
+  final Widget? leading;
   final String label;
   final String? subtitle;
   final VoidCallback? onTap;
@@ -348,7 +360,7 @@ class SheetOption extends StatelessWidget {
     final c = danger ? Theme.of(context).colorScheme.error : Wa.text(context);
     return ListTile(
       onTap: onTap,
-      leading: Icon(icon, color: danger ? c : (selected ? Wa.accent : Wa.muted(context))),
+      leading: leading ?? Icon(icon, color: danger ? c : (selected ? Wa.accent : Wa.muted(context))),
       title: Text(label, style: Ty.title.copyWith(color: c, fontWeight: FontWeight.w500)),
       subtitle: subtitle == null ? null : Text(subtitle!, style: Ty.caption.copyWith(color: Wa.muted(context))),
       trailing: selected ? const Icon(Icons.check_rounded, color: Wa.accent) : null,
@@ -372,7 +384,10 @@ class Tag extends StatelessWidget {
 
 /// Filter chip row item: 44px touch height, same look in every list.
 class FilterPill extends StatelessWidget {
-  const FilterPill({super.key, required this.label, required this.selected, required this.onTap, this.icon, this.color});
+  const FilterPill({super.key, required this.label, required this.selected, required this.onTap, this.icon, this.color, this.compact = false});
+
+  /// Smaller pill (about 30px high) so more of the list fits on screen.
+  final bool compact;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -386,11 +401,11 @@ class FilterPill extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(Rad.pill),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: Sp.touch),
+        constraints: BoxConstraints(minHeight: compact ? 32 : Sp.touch),
         child: Center(
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 4 : 8),
             decoration: BoxDecoration(
               color: selected ? c.withValues(alpha: .14) : Colors.transparent,
               borderRadius: BorderRadius.circular(Rad.pill),

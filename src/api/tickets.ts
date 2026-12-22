@@ -6,19 +6,60 @@ import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 /** Core `tickets` — Client (CLT-…) ani Dev (DEV-…). Writes fakt core functions. */
 export type TicketKind = "client" | "dev";
-export type TicketStatus = "open" | "inProcess" | "uat" | "closed" | "hold";
+export type TicketStatus = "open" | "inProcess" | "uat" | "readyForApproval" | "approved" | "live" | "closed" | "hold";
+/** "Changes Requested" is only a history entry (the owner rejects on preview, the ticket goes back to In Process). */
+export type StatusName = TicketStatus | "changesRequested";
+/** Why a ticket is on Hold; shown as "Hold - <reason>". */
+export type HoldReason = "fixError" | "liveFailed" | "waitingYou";
+export const HOLD_REASONS: HoldReason[] = ["fixError", "liveFailed", "waitingYou"];
 
 /** Client ani Dev donhi sathi hach kram — tabs, dropdowns, listing sagle ithun. */
-export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "closed", "hold"];
+export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "hold"];
 
 /**
- * Open → In Process → UAT → Closed; UAT fail zala tar parat In Process;
- * In Process / UAT ⇄ Hold (server pan hech tapasto).
+ * DEV-000192: the ONE tab set of every ticket list — Dev / Client Tickets, the Sarvi page, and the same on mobile
+ * (`TicketTab` in mobile/lib/data/ticket_repository.dart). "Discarded" = a ticket the owner cancelled (closed without
+ * going Live). Display only — the stored status is unchanged.
+ */
+export type TicketTab = TicketStatus | "discarded";
+export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold"];
+/**
+ * The three buttons the lists show: Working (Open + In Process + UAT - Testing), Pending (Ready for Approval + Approved —
+ * waiting for the owner) and Live, plus a small More (Closed, Discarded, Hold). Each row still shows its real status.
+ * Defined ONCE here; the phone has its twin (`TicketPick` in ticket_repository.dart).
+ */
+export type TicketPick = "working" | "pending" | "live" | "closed" | "discarded" | "hold";
+export const TICKET_PICKS: TicketPick[] = ["working", "pending", "live", "closed", "discarded", "hold"];
+export const MAIN_PICKS: TicketPick[] = ["working", "pending", "live"];
+export const MORE_PICKS: TicketPick[] = ["closed", "discarded", "hold"];
+export const PICK_TABS: Record<TicketPick, TicketTab[]> = {
+  working: ["open", "inProcess", "uat"],
+  pending: ["readyForApproval", "approved"],
+  live: ["live"],
+  closed: ["closed"],
+  discarded: ["discarded"],
+  hold: ["hold"],
+};
+export const pickOfTab = (tab: TicketTab): TicketPick => TICKET_PICKS.find((p) => PICK_TABS[p].includes(tab)) ?? "working";
+/** The first button (left to right) that has tickets, then the More ones; never an empty one if any has tickets. */
+export const firstPick = (count: (p: TicketPick) => number): TicketPick =>
+  ([...MAIN_PICKS, ...MORE_PICKS] as TicketPick[]).find((p) => count(p) > 0) ?? "working";
+/** The tab a ticket is counted in. */
+export const tabOfTicket = (tk: { status: TicketStatus; cancelled?: boolean }): TicketTab =>
+  tk.status === "closed" && tk.cancelled ? "discarded" : tk.status;
+
+/**
+ * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
+ * Changes requested (Ready for Approval / UAT → In Process); Hold from any step but Closed.
+ * Closed only after Live (server checks the same; the owner can Cancel instead). Same table as core `tickets.ts`.
  */
 export const NEXT_STATUS: Record<TicketStatus, TicketStatus[]> = {
-  open: ["inProcess"],
-  inProcess: ["uat", "hold"],
-  uat: ["inProcess", "closed", "hold"],
+  open: ["inProcess", "hold"],
+  inProcess: ["uat", "readyForApproval", "hold"],
+  uat: ["readyForApproval", "approved", "inProcess", "hold"],
+  readyForApproval: ["approved", "inProcess", "hold"],
+  approved: ["live", "inProcess", "hold"],
+  live: ["closed"],
   closed: [],
   hold: ["inProcess"],
 };
@@ -38,6 +79,10 @@ export const KIND_META: Record<TicketKind, { module: ModuleKey; path: string }> 
 const sarviLabel = <T extends { uid?: string; name?: string } | null>(p: T): T =>
   p && p.uid === "ceo-agent" && p.name !== "Sarvi" ? { ...p, name: "Sarvi" } : p;
 
+/** DEV-000199: Sarvi under either name — the real agent uid, or an old person named "CEO Agent" / "Sarvi". Filters list it once. */
+export const isSarviPerson = (p: { uid?: string; name?: string } | null | undefined): boolean =>
+  !!p && (p.uid === "ceo-agent" || /^(ceo[\s-]?agent|sarvi)$/i.test((p.name ?? "").trim()));
+
 export interface Person {
   uid: string;
   name: string;
@@ -55,19 +100,46 @@ export interface Ticket {
   /** Project che app module (`nav.ts` MenuKey); juna ticket / Multisarv = null. */
   module: string | null;
   status: TicketStatus;
+  /** Reason while the status is Hold; `null` otherwise (and for old Hold tickets). */
+  holdReason: HoldReason | null;
+  /** Closed by the owner without going Live (Cancel) — listed and labelled as Discarded. */
+  cancelled: boolean;
   /** Release stage of the ticket's Sarvi task (set by the server). `null` = no release / unknown. */
   release: { web: ReleaseStage; apk: ReleaseStage };
+  /** DEV-000225: state of the APK build (set by the server). `null` = no build asked yet. */
+  apkBuild: { state: "queued" | "building" | "ready" | "failed"; at: Date | null; reason: string | null } | null;
+  /** Deploy queue (Sarvi tickets, Approved and waiting to deploy): position 1..N, Sarvi's one-line reason, `running` = deploying now. */
+  deployQueue: { pos: number; reason: string; running: boolean } | null;
   /** Sarvi hit the Claude usage limit and resumes at this time (ticket stays In Process). `null` = not waiting. */
   limitWait: Date | null;
+  /** The ticket's Sarvi task (Make Live / Send back / Build APK act on it). `null` = not a Sarvi ticket. */
+  ceoTaskId: string | null;
+  /** APK choice set at Make Live. `null` = older ticket. */
+  apkChoice: ApkChoice | null;
+  /** APK choice "Later" and not built yet — shown as a small "APK later" label. */
+  apkLater: boolean;
+  /** Make Live is running (merge, checks, deploy, live check). */
+  makeLiveRunning: boolean;
+  /** Why the last Make Live stopped; the ticket stayed Pending. `null` = no error. */
+  makeLiveError: string | null;
+  /** Production / preview APK link of the ticket's Sarvi task (copied by the server). `null` = no APK. */
+  apkUrl: string | null;
+  /** What Sarvi is waiting on (its question / blocked command / answer), shown on the ticket. `null` = nothing. */
+  sarviAsk: string | null;
+  /** Sarvi's preview + automatic test result (set when the ticket reaches UAT). `null` = none. */
+  uat: { previewUrl: string; tested: boolean; passed: number; failed: number } | null;
   raisedBy: Person;
   assignedTo: Person | null;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
 
-/** `pending` = merged, not released yet · `live` = released. */
-export type ReleaseStage = "pending" | "live" | null;
-const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" ? v : null);
+export type ApkChoice = "none" | "now" | "later";
+export const APK_CHOICES: ApkChoice[] = ["none", "now", "later"];
+
+/** `pending` = merged, not released yet · `live` = released · `none` = merged, nothing to release · null = not recorded. */
+export type ReleaseStage = "pending" | "live" | "none" | null;
+const stage = (v: unknown): ReleaseStage => (v === "pending" || v === "live" || v === "none" ? v : null);
 
 export interface TicketFile {
   path: string;
@@ -85,12 +157,31 @@ export interface TicketComment {
   text?: string;
   from?: string;
   to?: string;
+  /** Hold reason of a status change to Hold. */
+  reason?: string;
   /** Comment madhe `@mention` kelele. */
   mentions: { uid: string; name: string }[];
   /** Files attached to the comment (Storage). */
   files: TicketFile[];
   by: Person;
   at: Date | null;
+}
+
+function toUat(v: unknown): Ticket["uat"] {
+  const u = v as Record<string, unknown> | null | undefined;
+  if (!u || typeof u.previewUrl !== "string" || !/^https:\/\//.test(u.previewUrl)) return null;
+  return { previewUrl: u.previewUrl, tested: u.tested === true, passed: Number(u.passed ?? 0), failed: Number(u.failed ?? 0) };
+}
+
+function toQueue(v: unknown): Ticket["deployQueue"] {
+  const q = v as Record<string, unknown> | null | undefined;
+  return q && typeof q.pos === "number" && q.pos > 0 ? { pos: q.pos, reason: typeof q.reason === "string" ? q.reason : "", running: q.running === true } : null;
+}
+
+function toApkBuild(v: unknown): Ticket["apkBuild"] {
+  const b = v as Record<string, unknown> | null | undefined;
+  const state = (["queued", "building", "ready", "failed"] as const).find((s) => s === b?.state);
+  return state ? { state, at: when(b?.at), reason: typeof b?.reason === "string" && b.reason ? b.reason : null } : null;
 }
 
 const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
@@ -103,8 +194,20 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   priority: TICKET_PRIORITIES.find((p) => p === d.priority) ?? "medium",
   module: typeof d.module === "string" && d.module ? d.module : null,
   status: (d.status as TicketStatus) ?? "open",
+  holdReason: HOLD_REASONS.find((r) => r === d.holdReason) ?? null,
+  cancelled: d.cancelled === true,
   release: { web: stage((d.release as Record<string, unknown> | undefined)?.web), apk: stage((d.release as Record<string, unknown> | undefined)?.apk) },
+  apkBuild: toApkBuild(d.apkBuild),
+  deployQueue: toQueue(d.deployQueue),
+  ceoTaskId: typeof d.ceoTaskId === "string" && d.ceoTaskId ? d.ceoTaskId : null,
+  apkChoice: APK_CHOICES.find((c) => c === d.apkChoice) ?? null,
+  apkLater: d.apkLater === true,
+  makeLiveRunning: d.makeLiveRunning === true,
+  makeLiveError: typeof d.makeLiveError === "string" && d.makeLiveError ? d.makeLiveError : null,
   limitWait: when((d.limitWait as Record<string, unknown> | null | undefined)?.at),
+  uat: toUat(d.uat),
+  apkUrl: typeof d.apkUrl === "string" && /^https:\/\//.test(d.apkUrl) ? d.apkUrl : null,
+  sarviAsk: typeof d.sarviAsk === "string" && d.sarviAsk ? d.sarviAsk : null,
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),
@@ -125,6 +228,15 @@ const bump = () => changed.forEach((f) => f());
  * Dev Tickets (non-super): `listDevTickets` — server fakt allowed tickets deto
  * (project + assigned / raised / assign permission); badal / focus / 20s la taje.
  */
+/** Lowest deploy number among Approved Dev tickets in the queue (null = none). Make Live is enabled only for that ticket, so tickets go live in queue order. */
+let nextDeployPos: number | null = null;
+export const nextDeployNumber = () => nextDeployPos;
+function noteQueue(kind: TicketKind, list: Ticket[]) {
+  if (kind !== "dev") return;
+  const ps = list.filter((x) => x.status === "approved" && x.deployQueue).map((x) => x.deployQueue!.pos);
+  nextDeployPos = ps.length ? Math.min(...ps) : null;
+}
+
 export function useTickets(kind: TicketKind, scoped = false, enabled = true): Live<Ticket[]> {
   const [state, setState] = useState<Live<Ticket[]>>({ data: null, error: null });
   useEffect(() => {
@@ -134,7 +246,12 @@ export function useTickets(kind: TicketKind, scoped = false, enabled = true): Li
       let alive = true;
       const load = () =>
         callCore<Record<string, unknown>[]>("listDevTickets", { kind })
-          .then((rows) => alive && setState({ data: rows.map((r) => toTicket(String(r.id), r)), error: null }))
+          .then((rows) => {
+            if (!alive) return;
+            const list = rows.map((r) => toTicket(String(r.id), r));
+            noteQueue(kind, list);
+            setState({ data: list, error: null });
+          })
           .catch((err) => alive && setState({ data: null, error: errorMessage(err) }));
       load();
       const timer = setInterval(load, 20_000);
@@ -149,7 +266,11 @@ export function useTickets(kind: TicketKind, scoped = false, enabled = true): Li
     }
     return onSnapshot(
       query(collection(core().db, "tickets"), where("kind", "==", kind), orderBy("createdAt", "desc"), limit(1000)),
-      (snap) => setState({ data: snap.docs.map((d) => toTicket(d.id, d.data())), error: null }),
+      (snap) => {
+        const list = snap.docs.map((d) => toTicket(d.id, d.data()));
+        noteQueue(kind, list);
+        setState({ data: list, error: null });
+      },
       (err) => setState({ data: null, error: errorMessage(err) }),
     );
   }, [kind, scoped, enabled]);
@@ -190,6 +311,7 @@ export function useTicketComments(id: string | undefined): TicketComment[] | nul
               text: x.text,
               from: x.from,
               to: x.to,
+              reason: x.reason,
               mentions: Array.isArray(x.mentions) ? x.mentions : [],
               files: Array.isArray(x.files) ? (x.files as TicketFile[]) : [],
               by: sarviLabel(x.by as Person)!,
@@ -235,7 +357,32 @@ export const raiseTicket = (kind: TicketKind, input: TicketInput & { assignee?: 
   andBump(callCore<{ id: string }>("raiseTicket", { kind, ...input }));
 export const updateTicket = (id: string, input: TicketInput) => andBump(callCore("updateTicket", { id, ...input }));
 export const assignTicket = (id: string, assignee: string | null) => andBump(callCore("assignTicket", { id, assignee }));
-export const setTicketStatus = (id: string, status: TicketStatus) => andBump(callCore("setTicketStatus", { id, status }));
+export const setTicketStatus = (id: string, status: TicketStatus, opts: { holdReason?: HoldReason; cancel?: boolean; confirmNoChanges?: boolean } = {}) =>
+  andBump(callCore("setTicketStatus", { id, status, ...opts }));
+/** "Sarvi has not started" → Start: creates the missing Sarvi task for a Sarvi ticket (Open / Working / Hold). */
+export const startSarviTicket = (id: string) => andBump(callCore<{ ok: boolean }>("startSarviTicket", { id }));
+
+/** DEV-000220 (H): grace time before a Sarvi ticket without a Sarvi task is shown as "Sarvi has not started". */
+export const NOT_STARTED_MS = 2 * 60_000;
+/** A ticket assigned to Sarvi that should be worked on (Open / Working) but has no Sarvi task for 2+ minutes. */
+export const sarviNotStarted = (t: Pick<Ticket, "status" | "assignedTo" | "ceoTaskId" | "updatedAt">, now = Date.now()) =>
+  t.assignedTo?.uid === "ceo-agent" && (t.status === "open" || t.status === "inProcess") && !t.ceoTaskId && !!t.updatedAt && now - t.updatedAt.getTime() > NOT_STARTED_MS;
+/** Live and Closed: status is read-only; a comment never starts a Sarvi run (the server enforces the same). */
+export const isReadOnlyTicket = (t: Pick<Ticket, "status">) => t.status === "live" || t.status === "closed";
+/**
+ * Make Live: merge, checks, backend deploy, website and live check in queue order (the existing release steps).
+ * `steps` comes back (nothing started) when Sarvi listed manual steps — show them, then call again with `confirmSteps`.
+ */
+export const makeTicketLive = (id: string, apk: ApkChoice, confirmSteps = false) =>
+  andBump(callCore<{ ok: boolean; steps?: string[] }>("ticketMakeLive", { id, apk, ...(confirmSteps && { confirmSteps: true }) }));
+/** Send back: the ticket returns to Working and Sarvi gets the text as the change request. */
+export const sendTicketBack = (id: string, text: string) => andBump(callCore<{ ok: boolean }>("ticketSendBack", { id, text }));
+/** Build APK on a Live ticket: the existing production APK build of its Sarvi task. */
+export const buildTicketApk = (ceoTaskId: string) => andBump(callCore<{ ok: boolean }>("ceoAction", { taskId: ceoTaskId, action: "apk" }));
+/** Discard = delete Sarvi's branch (cannot be undone). Hold / reassign never do this. The server needs `confirm: true`. */
+export const discardTicketWork = (id: string) => andBump(callCore("discardTicketWork", { id, confirm: true }));
+/** True for a ticket assigned to Sarvi (the CEO agent). */
+export const isSarviTicket = (t: { assignedTo: { uid: string } | null }) => t.assignedTo?.uid === "ceo-agent";
 /** `status` = assignee cha comment ticket Open → In Process kela tar. */
 export const addTicketComment = (id: string, text: string, mentions: string[] = [], files: TicketFile[] = []) =>
   andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions, ...(files.length && { files }) }));

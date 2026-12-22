@@ -57,8 +57,9 @@ class PickChips extends StatelessWidget {
       builder: (context, _) {
         final m = ceoModels.where((x) => x.id == pick.model).firstOrNull;
         final e = ceoEfforts.where((x) => x.id == pick.effort).firstOrNull;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
+        return Wrap(
+          spacing: Sp.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _Chip(
               icon: Icons.memory_rounded,
@@ -68,7 +69,6 @@ class PickChips extends StatelessWidget {
               selected: pick.model,
               onPick: (id) => pick.set(model: id, clearModel: id == null),
             ),
-            const SizedBox(width: Sp.sm),
             _Chip(
               icon: Icons.speed_rounded,
               label: e?.label ?? 'Effort',

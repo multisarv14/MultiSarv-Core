@@ -32,9 +32,9 @@ export function MarketingAccounts() {
                 </Badge>
               </div>
               <div className="mt-4 flex items-center justify-between gap-3">
-                <p className="text-[11px] text-muted">Connecting opens in the next phase.</p>
-                <Button size="sm" variant="primary" icon={<Link2 className="size-3.5" />} disabled title="Available in phase 2">
-                  Connect
+                <p className="text-[11px] text-muted">Coming soon — connecting is not built yet.</p>
+                <Button size="sm" variant="primary" icon={<Link2 className="size-3.5" />} disabled title="Coming soon">
+                  Coming soon
                 </Button>
               </div>
             </Card>

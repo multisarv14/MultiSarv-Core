@@ -22,7 +22,8 @@ import { db, TEST } from "./shared.js";
 export const ACTIVITY_TO = "ceomultisarv@gmail.com";
 export const ACTIVITY_CC = ["r@multisarv.com", "m@multisarv.com"];
 /** Only a sender override with a default — no new required setting (deploy must not block). */
-const FROM = "Multisarv Core <noreply@multisarv.com>";
+// DEV-000222: sender display name is just "MultiSarv"; the address is unchanged.
+const FROM = "MultiSarv <noreply@multisarv.com>";
 const CORE_URL = "https://core.multisarv.com";
 
 /**
@@ -89,7 +90,16 @@ const FIELD_LABEL: Record<string, string> = {
   role: "Role",
   attachments: "Attachments",
 };
-const STATUS: Record<string, string> = { open: "Open", inProcess: "In Process", uat: "UAT", closed: "Closed", hold: "Hold" };
+const STATUS: Record<string, string> = {
+  open: "Open",
+  inProcess: "In Process",
+  uat: "UAT - Testing",
+  readyForApproval: "Ready for Approval",
+  approved: "Approved",
+  live: "Live",
+  closed: "Closed",
+  hold: "Hold",
+};
 const PRIORITY: Record<string, string> = { medium: "Medium", low: "Low", high: "High", critical: "Critical", showstopper: "Showstopper" };
 
 type Doc = Record<string, unknown>;
@@ -197,7 +207,7 @@ function headline(col: string, before: Doc | undefined, after: Doc | undefined, 
   if (col !== "tickets") return `${label} ${changes.some((c) => c.field === "Status") ? "status changed" : "updated"}`;
   if (before.status !== after.status) {
     if (after.status === "closed") return "Ticket closed";
-    if (before.status === "closed" || (before.status === "uat" && after.status === "inProcess")) return "Ticket reopened";
+    if (before.status === "closed" || ((before.status === "uat" || before.status === "readyForApproval") && after.status === "inProcess")) return "Ticket reopened";
     return "Ticket status changed";
   }
   const a = (before.assignedTo as Doc | null)?.uid ?? null;

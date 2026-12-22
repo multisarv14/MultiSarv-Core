@@ -10,7 +10,7 @@ import { Badge, Button, EmptyState, Input, Segmented, Select } from "@/component
 import { downloadCsv } from "@/lib/utils";
 
 import { ReceiptModal } from "./ReceiptModal";
-import { ProjectSelect, useProjectName } from "./shared";
+import { ProjectLabel, ProjectSelect, useProjectName } from "./shared";
 
 export const receiptPrintUrl = (id: string) => `${import.meta.env.BASE_URL}receipts/${id}/print`;
 
@@ -75,7 +75,7 @@ export function Receipts() {
       cell: (r) => (
         <div className="min-w-40">
           <p className="truncate font-medium">{r.client.name}</p>
-          <p className="truncate text-[11px] text-muted">{projectName(r.projectId)}</p>
+          <p className="truncate text-[11px] text-muted"><ProjectLabel id={r.projectId} /></p>
         </div>
       ),
     },

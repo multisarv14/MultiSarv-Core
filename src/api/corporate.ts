@@ -270,6 +270,9 @@ export function useCorpHistory(params: CorpHistoryParams) {
   });
 }
 
+/** CSV export only — fetched on click, not on page load. */
+export const fetchCorpHistory = (params: CorpHistoryParams) => read<{ rows: CorpHistoryItem[]; total: number; offset: number }>("corpHistory", { ...params });
+
 /** Kontyahi badal nantar — list, record, report, history sagle taje. */
 export function useCorpRefresh() {
   const qc = useQueryClient();

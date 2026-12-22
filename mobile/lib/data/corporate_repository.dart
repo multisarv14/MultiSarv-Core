@@ -305,6 +305,11 @@ String? corpValidate(CorpField f, Object? v, CorpSchema schema) {
 
 String? corpExample(String? pattern) => _examples[pattern];
 
+/// Brand / contact / tax fields live only in Settings → Company (web twin: `isSettingsOwned` in shared.tsx).
+/// The legal Company Profile does not show or edit them; stored values are sent back unchanged.
+bool corpSettingsOwned(String kind, CorpField f) =>
+    kind == 'company' && const ['name', 'email', 'phone', 'website', 'pan', 'gstin'].contains(f.key);
+
 /// Prakar-nihay disnare fields (server pan hech kadhto).
 bool corpVisible(String kind, CorpField f, Map<String, Object?> form) {
   if (kind == 'shareTxns') {

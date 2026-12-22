@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { toDate, useSession } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
-import type { TicketStatus } from "./tickets";
+import { tabOfTicket, type Ticket, type TicketStatus, type TicketTab } from "./tickets";
 
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
@@ -24,7 +24,7 @@ export type CeoStatus =
   | "waitingLimit"
   | "done";
 
-export type CeoAction = "pick" | "changes" | "approve" | "retryDeploy" | "reject" | "apk" | "live" | "cancel" | "discardFile" | "stop";
+export type CeoAction = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "retryNow" | "discardFile" | "stop";
 
 /** Models / effort levels Sarvi accepts (server + runner use the same lists). `null` = Claude Code's own default. */
 export const CEO_MODELS = [
@@ -44,7 +44,7 @@ export interface CeoPick {
 
 /**
  * Sarvi task status → the ticket status shown for it. Dev / Client tickets and Sarvi tasks share one
- * status vocabulary (Open, In Process, UAT, Closed, Hold). Display only — the stored `status` is unchanged.
+ * status vocabulary (Open, In Process, UAT - Testing, Ready for Approval, Approved, Live, Closed, Hold). Display only — the stored `status` is unchanged.
  * Keep in sync with `ceoTicketStatus` in mobile/lib/data/ceo_repository.dart.
  */
 export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
@@ -53,15 +53,31 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   working: "inProcess",
   deploying: "inProcess",
   releasing: "inProcess",
-  preview: "uat",
-  approved: "uat",
-  deployed: "closed",
-  done: "closed",
+  // Preview = Sarvi tested it and posted the report (DEV-000179) → waiting for the owner's approval.
+  preview: "readyForApproval",
+  approved: "approved",
+  deployed: "live",
+  // Sarvi only answered (no code): the owner reads it in UAT - Testing. A discarded task is closed (cancelled).
+  done: "uat",
   rejected: "closed",
   failed: "hold",
   // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
   waitingLimit: "inProcess",
 };
+
+/**
+ * DEV-000192: the tab (and status label) a Sarvi task shows — ONE source with the ticket lists. A task that has a ticket
+ * follows that ticket's status (a Closed ticket is Closed here too, a ticket on Hold is Hold even if the task still
+ * says approved); a task without a ticket falls back to its own status.
+ * Keep in sync with `ceoTaskTab` in mobile/lib/data/ceo_repository.dart.
+ */
+export function taskTab(task: CeoTask, ticket?: Ticket | null): TicketTab {
+  if (ticket) return tabOfTicket(ticket);
+  if (task.status === "rejected") return "discarded";
+  // Chats that are not commands (add / new project, learn) have no ticket: finished = Live, running = In Process, the rest Open.
+  if (task.kind !== "command") return task.status === "done" || task.status === "deployed" ? "live" : CEO_TICKET_STATUS[task.status] === "inProcess" ? "inProcess" : "open";
+  return CEO_TICKET_STATUS[task.status];
+}
 
 /** Runner kaam karat aahe — buttons band. */
 export const CEO_BUSY: CeoStatus[] = ["routing", "working", "deploying", "releasing"];
@@ -83,10 +99,15 @@ export interface CeoTask {
   projectId: string | null;
   /** Dev ticket raised for this command (e.g. DEV-000045). `null` = none. */
   ticketId: string | null;
+  /** Name of the admin who started the task (author of the first message). */
+  byName: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
   costUsd: number | null;
+  /** DEV-000172: total Claude time (ms) and number of agent runs of this task, summed over its rounds. `null` = not recorded. */
+  agentMs: number | null;
+  agentRuns: number | null;
   /** Panel choices for the run (`null` = default). */
   model: string | null;
   effort: string | null;
@@ -112,6 +133,14 @@ export interface CeoTask {
   manualSteps: string[];
   /** Rules deploy commands held back at "Deploy" — "Web live" publishes them with the website (DEV-000168). */
   heldDeploy: string[];
+  /** DEV-000171: 2-line summary of a finished task (what was done, files, outcome). The CEO can correct it. */
+  summary: string | null;
+  summaryEdited: boolean;
+  /** Deploy queue (approved / deploying): number in the project's current queue (1..N), Sarvi's one-line reason, and the ticket being deployed now. */
+  queuePos: number | null;
+  queueReason: string | null;
+  /** `deploying` and its turn has come (the others of the batch wait). */
+  deployCurrent: boolean;
   progress: string | null;
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
@@ -136,6 +165,8 @@ export interface CeoEvent {
   projectId: string | null;
   link: string | null;
   error: boolean;
+  /** Who sent it (set on messages from a ticket comment or an action); older messages fall back to the task owner. */
+  byName: string | null;
   at: Date | null;
 }
 
@@ -147,9 +178,12 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   command: String(d.command ?? ""),
   projectId: str(d.projectId),
   ticketId: str(d.ticketId),
+  byName: str(d.byName),
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
+  agentMs: typeof d.agentMs === "number" ? d.agentMs : null,
+  agentRuns: typeof d.agentRuns === "number" ? d.agentRuns : null,
   model: str(d.model),
   effort: str(d.effort),
   modelUsed: str(d.modelUsed),
@@ -165,6 +199,12 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   deployedAt: toDate(d.deployedAt),
   manualSteps: strList(d.manualSteps),
   heldDeploy: strList(d.heldDeploy),
+  summary: str(d.summary),
+  summaryEdited: d.summaryEdited === true,
+  queuePos: typeof d.queuePos === "number" ? d.queuePos : null,
+  queueReason: str(d.queueReason),
+  // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
+  deployCurrent: d.deployCurrent !== false,
   progress: str(d.progress),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
@@ -250,6 +290,20 @@ export const useCeoProjects = () => {
   );
 };
 
+/** One chat by id — for a chat opened from a link or a row that is older than the newest `max` of the list. */
+export const useCeoTask = (id: string | null) =>
+  useLive<CeoTask | null>(
+    (set) => {
+      if (!id) return () => {};
+      return onSnapshot(
+        doc(core().db, "ceoTasks", id),
+        (snap) => set(snap.exists() ? resolveLegacyRelease([toTask(snap.id, snap.data())])[0] : null),
+        () => set(null),
+      );
+    },
+    [id],
+  );
+
 /** Newest `max` chats; the chat list raises `max` to load older ones. */
 export const useCeoTasks = (max = 200) => {
   const master = useIsMaster();
@@ -307,10 +361,23 @@ export const useCeoEvents = (taskId: string) =>
               link: str(e.link),
               files: Array.isArray(e.files) ? (e.files as CeoFile[]) : [],
               error: e.error === true,
+              byName: str(e.byName),
               at: toDate(e.at),
             };
           }),
         ),
+        showError,
+      ),
+    [taskId],
+  );
+
+/** The newest error line in a task's thread (what Sarvi wrote when it failed). `""` = none recorded, `null` = still loading. */
+export const useCeoLastError = (taskId: string) =>
+  useLive<string>(
+    (set) =>
+      onSnapshot(
+        query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "desc"), limit(10)),
+        (snap) => set(str(snap.docs.find((d) => d.get("error") === true)?.get("text")) ?? ""),
         showError,
       ),
     [taskId],
@@ -385,10 +452,42 @@ export async function ceoFileUrl(path: string) {
   return getDownloadURL(ref(storage, path));
 }
 
+/** DEV-000171: the CEO corrects the summary Sarvi saved on a finished task. */
+export const saveCeoSummary = (taskId: string, text: string) => callCore("ceoTaskSummary", { taskId, text });
+
 export const ceoAction = (taskId: string, action: CeoAction, extra: { text?: string; projectId?: string; files?: CeoFile[]; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean } = {}) =>
   callCore("ceoAction", { taskId, action, ...extra, ...(extra.files && !extra.files.length && { files: undefined }) });
 
-/** "Deploy approved (N)" — merges every approved task of the project in one batch (one check, one push, one backend deploy). */
+/**
+ * Position of every task in its project's deploy queue: 1..N, no gaps. The running ticket is first, then the stored
+ * order (`queuePos`, written by the server from Sarvi's / the owner's order); a task without a number yet (approved
+ * before the queue existed) goes by its last update, oldest first. Same rule as the server (`deployQueue.ts`).
+ */
+export function queuePositions(tasks: CeoTask[]): Map<string, { pos: number; total: number }> {
+  const out = new Map<string, { pos: number; total: number }>();
+  const byProject = new Map<string, CeoTask[]>();
+  for (const t of tasks) {
+    if (t.kind !== "command" || !t.projectId || (t.status !== "approved" && t.status !== "deploying")) continue;
+    byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
+  }
+  for (const list of byProject.values()) {
+    list
+      .sort(
+        (a, b) =>
+          Number(b.status === "deploying" && b.deployCurrent) - Number(a.status === "deploying" && a.deployCurrent) ||
+          Number(b.status === "deploying") - Number(a.status === "deploying") ||
+          (a.queuePos ?? Infinity) - (b.queuePos ?? Infinity) ||
+          (a.updatedAt?.getTime() ?? 0) - (b.updatedAt?.getTime() ?? 0),
+      )
+      .forEach((t, i) => out.set(t.id, { pos: i + 1, total: list.length }));
+  }
+  return out;
+}
+
+/** The owner moves a waiting ticket to position `to` (1-based) in the project's deploy queue. */
+export const ceoQueueMove = (taskId: string, to: number) => callCore<{ ok: boolean }>("ceoQueueMove", { taskId, to });
+
+/** "Deploy approved (N)" — deploys the project's approved tasks one at a time, in queue order (rebase on latest main, check, push, backend deploy). */
 /** `confirmSteps`: the CEO saw and confirmed the batch's manual steps (required when any task has them). */
 export const ceoDeployApproved = (projectId: string, confirmSteps = false) =>
   callCore<{ ok: boolean; count: number }>("ceoDeployApproved", { projectId, ...(confirmSteps && { confirmSteps: true }) });
@@ -450,8 +549,12 @@ export const usageTone = (pct: number): "ok" | "amber" | "red" => (pct >= 90 ? "
 /** The backend refreshes every 15 min; a reading older than 30 minutes (or never saved) = stale. */
 export const USAGE_STALE_MS = 30 * 60_000;
 export const usageStale = (u: CeoUsage | null | undefined) => !u?.updatedAt || Date.now() - u.updatedAt.getTime() > USAGE_STALE_MS;
-/** A reading whose reset time already passed belongs to a finished window. */
-export const usageOld = (w: CeoUsageWindow | null | undefined) => !!w?.resetsAt && w.resetsAt.getTime() < Date.now();
+/**
+ * A window reading is old when its reset time already passed (finished window) or Claude itself did not report this
+ * window for 30 minutes (DEV-000186: the doc-level "last updated" can be fresh while this window's number is not).
+ */
+export const usageOld = (w: CeoUsageWindow | null | undefined) =>
+  !!w && ((!!w.resetsAt && w.resetsAt.getTime() < Date.now()) || (!!w.seenAt && Date.now() - w.seenAt.getTime() > USAGE_STALE_MS));
 /** 5-hour window at 95% or more and not reset yet → the reset time (a new task must not start silently). Otherwise null. */
 export const FIVE_HOUR_WARN_PCT = 95;
 export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {
@@ -540,9 +643,20 @@ export interface CeoLesson {
   /** `manual` = tumhi lihilela; nahitar konta task. */
   source: string | null;
   createdAt: Date | null;
+  /** Always in Sarvi's prompt; the tidy step never merges or removes it. */
+  pinned: boolean;
+  /** Set by the tidy step: not in the prompt any more, kept here so it can be shown and undone. */
+  removed: boolean;
+  removedReason: string | null;
+  /** The tidy pass (merge / remove) this lesson belongs to — used by "Undo". */
+  tidyBatch: string | null;
 }
 
 const toLesson = (d: { id: string; get: (f: string) => unknown }): CeoLesson => ({
+  pinned: d.get("pinned") === true,
+  removed: d.get("removed") === true,
+  removedReason: str(d.get("removedReason")),
+  tidyBatch: str(d.get("tidyBatch")),
   id: d.id,
   text: String(d.get("text") ?? ""),
   kind: d.get("kind") === "fact" || d.get("kind") === "rule" ? (d.get("kind") as CeoKind) : "lesson",
@@ -556,7 +670,7 @@ export const useCeoLessons = (projectId: string | null) =>
   useLive<CeoLesson[]>(
     (set) =>
       onSnapshot(
-        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(100)),
+        query(projectId ? collection(core().db, "ceoProjects", projectId, "lessons") : collection(core().db, "ceoLessons"), orderBy("createdAt", "desc"), limit(200)),
         (snap) => set(snap.docs.map(toLesson)),
         showError,
       ),
@@ -570,7 +684,10 @@ export const addCeoLesson =(projectId: string | null, text: string, kind: CeoKin
   callCore("ceoLesson", { action: "add", projectId, text, kind, topic });
 export const editCeoLesson = (projectId: string | null, id: string, text: string, kind: CeoKind, topic: string | null) =>
   callCore("ceoLesson", { action: "edit", projectId, id, text, kind, topic });
-export const deleteCeoLesson = (projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
+export const pinCeoLesson = (projectId: string | null, id: string, pinned: boolean) => callCore("ceoLesson", { action: "pin", projectId, id, pinned });
+/** Undo one tidy pass: restores the removed lessons, deletes the merged ones it made. */
+export const undoCeoTidy = (projectId: string | null, batch: string) => callCore("ceoLesson", { action: "undoTidy", projectId, batch });
+export const deleteCeoLesson =(projectId: string | null, id: string) => callCore("ceoLesson", { action: "delete", projectId, id });
 
 // ── Checklist overrides + About you / About MultiSarv ─────────────────
 
@@ -603,7 +720,7 @@ export function useCeoLearning(projectIds: string[]) {
     setNotes({});
     const off = projectIds.flatMap((id) => [
       onSnapshot(
-        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(100)),
+        query(collection(core().db, "ceoProjects", id, "lessons"), orderBy("createdAt", "desc"), limit(200)),
         (snap) => setLessons((m) => ({ ...m, [id]: snap.docs.map(toLesson) })),
         showError,
       ),
