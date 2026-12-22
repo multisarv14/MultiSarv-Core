@@ -43,3 +43,12 @@ export function discardPlan(task: HoldTask | null, confirmed: boolean): "reject"
   if (busy(task)) return "busy";
   return confirmed ? "reject" : "needsConfirm";
 }
+
+/**
+ * A yes / no question of Sarvi's is open (a risky step, or a blocked command). A comment is then the answer, even a short
+ * "yes" / "no" / "ho" — it must reach Sarvi and never be dropped as a thank-you.
+ */
+export function questionOpen(task: (HoldTask & { askCeo?: unknown; blockedCommand?: unknown }) | null): boolean {
+  if (!task) return false;
+  return (task.status === "failed" && !!task.askCeo) || (task.status === "done" && !!task.blockedCommand);
+}
