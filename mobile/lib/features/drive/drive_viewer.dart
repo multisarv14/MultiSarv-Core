@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
@@ -26,6 +27,24 @@ class DriveViewer extends StatefulWidget {
     if (mime.startsWith('video/') || const ['mp4', 'mov', 'webm', 'm4v', 'mkv'].contains(ext)) return 'video';
     if (mime.startsWith('text/') || const ['txt', 'csv', 'md', 'log', 'json'].contains(ext)) return 'text';
     return 'other';
+  }
+
+  /// Download = keep a copy on the phone. Photos / videos go to the Gallery (Photos on iOS). Other types have no public
+  /// folder an app can write to on every phone, so the system "save" sheet opens (Save to Files / Drive / Downloads).
+  /// Returns the message to show.
+  static Future<String> saveToDevice(DriveItem item, File file) async {
+    final k = kind(item);
+    if (k == 'image' || k == 'video') {
+      try {
+        if (!await Gal.hasAccess() && !await Gal.requestAccess()) return 'Allow photo access in phone Settings to save.';
+        k == 'video' ? await Gal.putVideo(file.path) : await Gal.putImage(file.path);
+        return 'Saved to ${Platform.isIOS ? 'Photos' : 'Gallery'}';
+      } on GalException catch (e) {
+        return e.type.message;
+      }
+    }
+    await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: item.mime.isEmpty ? null : item.mime)]));
+    return 'Choose where to save the file';
   }
 
   @override
@@ -69,6 +88,15 @@ class _DriveViewerState extends State<DriveViewer> {
   Future<void> _share() => SharePlus.instance.share(
     ShareParams(files: [XFile(widget.file.path, mimeType: widget.item.mime.isEmpty ? null : widget.item.mime)]),
   );
+
+  Future<void> _download() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      messenger.showSnackBar(SnackBar(content: Text(await DriveViewer.saveToDevice(widget.item, widget.file))));
+    } catch (e) {
+      messenger.showSnackBar(const SnackBar(content: Text("Couldn't save the file.")));
+    }
+  }
 
   Widget _body() {
     if (_error != null) return _fallback(_error!);
@@ -123,7 +151,10 @@ class _DriveViewerState extends State<DriveViewer> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: Text(widget.item.name, overflow: TextOverflow.ellipsis),
-      actions: [IconButton(tooltip: 'Share', icon: const Icon(Icons.ios_share), onPressed: _share)],
+      actions: [
+        IconButton(tooltip: 'Download', icon: const Icon(Icons.download_rounded), onPressed: _download),
+        IconButton(tooltip: 'Share', icon: const Icon(Icons.ios_share), onPressed: _share),
+      ],
     ),
     body: _body(),
   );
