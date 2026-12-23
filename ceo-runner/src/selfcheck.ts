@@ -41,8 +41,8 @@ export const RISKY_RULE =
 /** Does the CEO's reply say yes? (English / Hindi / Marathi, Roman or Devanagari.) */
 export function isYes(text: string): boolean {
   const t = text.trim().toLowerCase();
-  if (/^(no|nahi|nako|नाही|नको|नहीं|नही|na)\b/i.test(t)) return false;
-  return /^(yes|y|yep|ok|okay|approved?|go ahead|proceed|ho|hoy|ha|haan|haa|हो|होय|हां|हाँ|हा)\b/i.test(t);
+  if (/^(no|nahi|nako|नाही|नको|नहीं|नही|na)(?![\p{L}\p{M}\p{N}_])/iu.test(t)) return false;
+  return /^(yes|y|yep|ok|okay|approved?|go ahead|proceed|ho|hoy|ha|haan|haa|हो|होय|हां|हाँ|हा)(?![\p{L}\p{M}\p{N}_])/iu.test(t);
 }
 
 /** Re-read the ticket and the change; list every requirement with its state. null = the review could not run. */

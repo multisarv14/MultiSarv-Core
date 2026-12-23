@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
+import { discardPlan, holdPlan, resumePlan, questionOpen } from "./ticketHold.js";
 
 test("Hold never rejects: every task status gives none / stop / busy", () => {
   for (const status of ["preview", "approved", "failed", "done", "working", "routing", "rejected", "needsProject"]) {
@@ -33,4 +33,13 @@ test("Discard deletes the branch only after confirmation", () => {
   assert.equal(discardPlan({ status: "working" }, true), "none");
   assert.equal(discardPlan({ status: "preview", needsRunner: true }, true), "busy");
   assert.equal(discardPlan(null, true), "none");
+});
+
+test("an open yes / no question takes a short answer", () => {
+  assert.equal(questionOpen({ status: "failed", askCeo: "Delete the old data?" }), true);
+  assert.equal(questionOpen({ status: "done", blockedCommand: "npm run migrate" }), true);
+  assert.equal(questionOpen({ status: "failed" }), false);
+  assert.equal(questionOpen({ status: "done" }), false);
+  assert.equal(questionOpen({ status: "preview", blockedCommand: "old" }), false);
+  assert.equal(questionOpen(null), false);
 });

@@ -12,7 +12,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { approveBlock, ceoProjectFor, createTask, dispatchCloud, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
-import { discardPlan, holdPlan, resumePlan } from "./ticketHold.js";
+import { discardPlan, holdPlan, resumePlan, questionOpen } from "./ticketHold.js";
 import { pushTo } from "./push.js";
 import { releaseOf } from "./releaseStage.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, str, type AdminDoc } from "./shared.js";
@@ -378,6 +378,8 @@ interface CeoTask {
   status?: string;
   pending?: unknown;
   needsRunner?: boolean;
+  askCeo?: string | null;
+  blockedCommand?: string | null;
 }
 
 export async function ceoTaskOf(t: FirebaseFirestore.DocumentData | undefined): Promise<CeoTask | null> {
@@ -648,22 +650,24 @@ export const discardTicketWork = callable<{ id?: string; confirm?: boolean }>(as
 async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc, by: Person, text: string, mentioned: boolean) {
   const ask = text.replace(/^\s*@(?:sarvi|ceo(?:\s+agent)?)\b[\s:,-]*/i, "").trim();
   // Any comment on a ticket assigned to Sarvi is an instruction — no `@Sarvi` needed.
-  if (ask.length < 3 || !canRunCeo(me)) return false;
+  if (!ask || !canRunCeo(me)) return false;
   const t = (await readTicket(ref)) as CeoTicket;
   if (t.assignedTo?.uid !== CEO_UID) return false;
   // DEV-000220: Live and Closed are read-only. A comment gets a short reply but never starts a run, never changes the
   // status and never brings back Approve / Discard. New work = a follow-up ticket (or an explicit reopen).
   if (t.status === "live" || t.status === "closed") {
-    if (!isAck(ask)) await ceoSay(ref, `This ticket is ${t.status === "live" ? "Live" : "Closed"}, so I did not start any work and its status is unchanged. For new work, raise a Follow-up ticket from this page.`);
+    if (ask.length >= 3 && !isAck(ask)) await ceoSay(ref, `This ticket is ${t.status === "live" ? "Live" : "Closed"}, so I did not start any work and its status is unchanged. For new work, raise a Follow-up ticket from this page.`);
     return false;
   }
   const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
+  const answering = questionOpen(task);
+  if (!answering && ask.length < 3) return false;
   // Hold is silent, except a Hold that Sarvi's own failed run put there: a comment there retries it.
   // A Hold from "Sarvi replied / asked" (task done) is the owner's turn to answer, so a comment there continues the work.
   if (t.status === "hold" && task?.status !== "failed" && task?.status !== "done") return false;
   // A plain "ok / done / theek ahe" answers Sarvi — it is not a new instruction and must never start a task.
-  if (isAck(ask)) {
+  if (!answering && isAck(ask)) {
     await ceoSay(ref, "👍 Noted.");
     return true;
   }
@@ -892,7 +896,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   }
   // DEV-000220: what Sarvi is waiting on (a question, a blocked command, an answer) is shown on the ticket.
   if (after.status === "done" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
-    const ask = last("ceo") || last("system");
+    const ask = (typeof after.askCeo === "string" && after.askCeo) || (typeof after.blockedCommand === "string" && after.blockedCommand) || last("ceo") || last("system");
     if (ask) await ref.update({ sarviAsk: ask.slice(0, 1500) });
   } else if (after.status === "working" || after.status === "preview" || after.status === "deployed") {
     if (t.sarviAsk) await ref.update({ sarviAsk: FieldValue.delete() });
