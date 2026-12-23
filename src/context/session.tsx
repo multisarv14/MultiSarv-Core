@@ -49,6 +49,8 @@ export interface AdminProfile {
   modules: Partial<Record<ModuleKey, ModulePerm[]>>;
   /** Project Access (set by Master). null = not migrated yet → keeps what the user could reach before. */
   projectAccess: string[] | null;
+  /** DEV-000231: Sarvi access given by Master to this user (Master has it without this). */
+  sarviAccess: boolean;
   createdAt?: Date | null;
   lastSeenAt?: Date | null;
 }
@@ -71,17 +73,22 @@ const refreshed = new Set<string>();
 export const toDate = (v: unknown): Date | null =>
   v && typeof (v as { toDate?: () => Date }).toDate === "function" ? (v as { toDate: () => Date }).toDate() : null;
 
+/** DEV-000231: the only account that can be Master (functions `MASTER_EMAIL`). */
+export const MASTER_EMAIL = "r@multisarv.com";
+
 export function toProfile(uid: string, d: Record<string, unknown>): AdminProfile {
+  const master = d.role === "master" && String(d.email ?? "").toLowerCase() === MASTER_EMAIL;
   return {
     uid,
     name: String(d.name ?? ""),
     email: String(d.email ?? ""),
-    role: d.role === "master" ? "master" : d.role === "superAdmin" ? "superAdmin" : "admin",
+    role: master ? "master" : d.role === "superAdmin" || d.role === "master" ? "superAdmin" : "admin",
     roleId: typeof d.roleId === "string" && d.roleId ? d.roleId : null,
     active: d.active !== false,
     projects: (d.projects as AdminProfile["projects"]) ?? {},
     modules: (d.modules as AdminProfile["modules"]) ?? {},
     projectAccess: Array.isArray(d.projectAccess) ? (d.projectAccess as string[]) : null,
+    sarviAccess: d.sarviAccess === true,
     createdAt: toDate(d.createdAt),
     lastSeenAt: toDate(d.lastSeenAt),
   };
@@ -194,6 +201,8 @@ export function useAdmin(): AdminProfile {
 /** Super admin level or above — Master counts as a super admin. */
 export const isSuper = (p: AdminProfile | null | undefined) => p?.role === "superAdmin" || p?.role === "master";
 export const isMaster = (p: AdminProfile | null | undefined) => p?.role === "master";
+/** May open Sarvi and give it work (approving its work is `isMaster` only). */
+export const hasSarvi = (p: AdminProfile | null | undefined) => isMaster(p) || (!!p?.active && p.sarviAccess);
 
 /**
  * May this user see this project? Master: every project. Everyone else (super admins and admins too): only the projects

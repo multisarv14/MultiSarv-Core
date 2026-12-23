@@ -12,10 +12,10 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { approveBlock, ceoProjectFor, createTask, dispatchCloud, requestStop, requireKey, taskAction } from "./ceo.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
-import { discardPlan, holdPlan, resumePlan, questionOpen } from "./ticketHold.js";
+import { discardPlan, holdPlan, resumePlan, questionOpen, mayMessage } from "./ticketHold.js";
 import { pushTo } from "./push.js";
 import { releaseOf } from "./releaseStage.js";
-import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, str, type AdminDoc } from "./shared.js";
+import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, hasSarvi, isMaster, isSuperRole, loadAdmin, now, projectAllowed, requireMaster, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
   client: { prefix: "CLT", module: "clientTickets", path: "/client-tickets", label: "Client ticket" },
@@ -101,8 +101,10 @@ const person = (uid: string, a: AdminDoc): Person => ({ uid, name: a.name, email
 export const CEO_UID = "ceo-agent";
 export const CEO_PERSON: Person = { uid: CEO_UID, name: "Sarvi", email: "" };
 
-/** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Closed (deploy) / Hold (radd) karu shakto. */
-export const canRunCeo = (a: AdminDoc) => isSuperRole(a) || hasModule(a, "devTickets", "assign");
+/** CEO la ticket deu shakto, `@CEO` ne badal sangu shakto, Hold (pause) karu shakto (DEV-000231: `hasSarvi`). Approve = Master only. */
+export const canRunCeo = (a: AdminDoc) => hasSarvi(a);
+/** Assigned to Sarvi, or carries Sarvi's work (also after a reassign). */
+export const isSarviTicket = (t: FirebaseFirestore.DocumentData) => (t.assignedTo as Person | null)?.uid === CEO_UID || !!t.ceoTaskId;
 
 function kindOf(v: unknown): Kind {
   if (v !== "client" && v !== "dev") fail("invalid-argument", "badTicketKind");
@@ -600,6 +602,8 @@ async function resumeCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc, by: Pe
   const plan = resumePlan(task);
   if (plan === "none") return false;
   if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  // DEV-000231: "Continue…" sent to an open question would be recorded as its answer.
+  if (!mayMessage(task, isMaster(me))) fail("permission-denied", "sarviMasterApproves");
   if (!task || plan === "new") return newCeoAllowed(me);
   if (plan === "busy") fail("failed-precondition", "ceoBusy");
   await requireKey();
@@ -625,7 +629,7 @@ async function approveCeo(t: FirebaseFirestore.DocumentData, me: AdminDoc): Prom
   if (task.status === "approved") return;
   // DEV-000206 (7): a failed task that was rolled back keeps its work and can be approved again; every other state says why not.
   if (task.status !== "preview" && !(task.status === "failed" && (task as { rolledBack?: boolean }).rolledBack === true)) fail("failed-precondition", approveBlock(String(task.status)));
-  if (!canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
+  if (!isMaster(me)) fail("permission-denied", "sarviMasterApproves");
   await taskAction(task.id, "approve", null, null, me.name);
 }
 
@@ -662,6 +666,11 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   const explicit = mentioned || ask !== text.trim();
   const task = await ceoTaskOf(t);
   const answering = questionOpen(task);
+  // DEV-000231: answering Sarvi's "may I?" is approving — a comment from anyone else starts nothing.
+  if (answering && !isMaster(me)) {
+    await ceoSay(ref, "Only Master can answer Sarvi's question, so I did not start anything.");
+    return false;
+  }
   if (!answering && ask.length < 3) return false;
   // Hold is silent, except a Hold that Sarvi's own failed run put there: a comment there retries it.
   // A Hold from "Sarvi replied / asked" (task done) is the owner's turn to answer, so a comment there continues the work.
@@ -717,6 +726,8 @@ async function runQueued(ref: FirebaseFirestore.DocumentReference, taskId: strin
       if (!t?.pending && !t?.needsRunner) break;
       await new Promise((r) => setTimeout(r, 2000));
     }
+    // DEV-000231: a queued comment (maybe not Master's) must never be read as the answer to Sarvi's question.
+    if (questionOpen((await db.collection("ceoTasks").doc(taskId).get()).data() as never)) return;
     await taskAction(taskId, "changes", queued.join("\n\n").slice(0, 4000), null, "ticket comment");
     await ref.update({ ceoQueued: [], updatedAt: now() });
     const st = (await ref.get()).get("status") as Status;
@@ -940,7 +951,7 @@ const TICKET_FOR_TASK: Record<string, Status[] | undefined> = {
  * `dryRun` (default true) only lists the mismatches — nothing is written until the CEO runs it with `dryRun: false`.
  */
 export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) => {
-  await requireSuper(req);
+  await requireMaster(req);
   const dry = req.data.dryRun !== false;
   const snap = await db.collection("tickets").where("assignedTo.uid", "==", CEO_UID).get();
   const out: { id: string; from: string; to: string; task: string }[] = [];
@@ -1006,7 +1017,7 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
  * (the ticket then shows the reason "no Sarvi release recorded" instead of an invented chip).
  */
 export const backfillTicketRelease = callable<{ dryRun?: boolean }>(async (req) => {
-  await requireSuper(req);
+  await requireMaster(req);
   const dry = req.data.dryRun !== false;
   const snap = await db.collection("tickets").where("kind", "==", "dev").get();
   const out: { id: string; status: string; from: unknown; to: unknown; apkUrl: string | null }[] = [];
@@ -1119,6 +1130,8 @@ export const updateTicket = callable<{
 }>(
   async (req) => {
     const { ref, data, kind, me, by } = await ticketFor(req, req.data.id, "edit");
+    // DEV-000231: the title and description of Sarvi's ticket are its instructions.
+    if (isSarviTicket(data) && !canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
     const projectId = await project(req.data.projectId);
     if (projectId !== data.projectId && !projectOk(me, projectId)) fail("permission-denied", "badProject");
     if (kind === "dev" && projectId !== data.projectId) {
@@ -1162,6 +1175,7 @@ export const assignTicket = callable<{ id?: string; assignee?: string | null }>(
   const next = await assignee(kind, req.data.assignee, String(data.projectId), me);
   const prev = (data.assignedTo as Person | null)?.uid ?? null;
   if ((next?.uid ?? null) === prev) return { ok: true };
+  if (prev === CEO_UID && !canRunCeo(me)) fail("permission-denied", "ceoTicketDenied");
   if (next?.uid === CEO_UID) {
     if (data.status === "closed") fail("failed-precondition", "badStatusMove");
     await requireKey();
@@ -1205,6 +1219,11 @@ export const setTicketStatus = callable<{ id?: string; status?: string; holdReas
   if (cancel && (to !== "closed" || !isSuperRole(me))) fail("permission-denied", "badStatusMove");
   const reason: HoldReason = HOLD_REASONS.includes(req.data.holdReason as HoldReason) ? (req.data.holdReason as HoldReason) : "waitingYou";
   const allowed = (cur: Status) => NEXT[cur]?.includes(to) || (cancel && cur !== "closed");
+  // DEV-000231: on Sarvi's ticket, Approved / Live / Closed approve the work (Master only); other moves need Sarvi access.
+  if (isSarviTicket(data)) {
+    const approves = to === "approved" || to === "live" || (to === "closed" && !cancel);
+    if (approves ? !isMaster(me) : !canRunCeo(me)) fail("permission-denied", approves ? "sarviMasterApproves" : "ceoTicketDenied");
+  }
   // CEO cha ticket: Approved = mark the Sarvi task approved, Hold = pause (work kept), Hold → In Process = same branch var punha suru.
   let restart = false;
   // DEV-000220 (G): Review by hand on a Sarvi ticket with no preview / report = nothing changed yet. The owner must confirm.
@@ -1299,7 +1318,7 @@ export async function startStuckSarviTickets(dryRun = false): Promise<{ id: stri
 
 /** Owner / super admin: run the check now (dryRun lists the tickets without starting them). */
 export const startStuckTickets = callable<{ dryRun?: boolean }>(async (req) => {
-  await requireSuper(req);
+  await requireMaster(req);
   return { dryRun: req.data.dryRun === true, tickets: await startStuckSarviTickets(req.data.dryRun === true) };
 });
 

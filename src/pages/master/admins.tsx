@@ -49,6 +49,7 @@ function auditDetail(x: Record<string, unknown>): string | null {
   if (x.action === "roleChange") return `Role: ${String(x.from ?? "none")} → ${String(x.to ?? "")}`;
   // Sarvi's own log: which project it started (or was refused) work in, and for which ticket.
   if (x.action === "sarviAccess") return `Sarvi ${String(x.result ?? "")} in ${String(x.projectId ?? "?")}${x.ticketId ? ` · ${String(x.ticketId)}` : ""}`;
+  if (x.action === "sarviGrant") return `Sarvi access: ${x.after === true ? "given" : "removed"}`;
   if (x.action === "projectAccessUpdate") {
     const added = list(x.added);
     const removed = list(x.removed);

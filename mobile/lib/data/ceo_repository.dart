@@ -158,6 +158,7 @@ class CeoTask {
         _ => null,
       },
       stopRequested = d.data()?['stopRequested'] == true,
+      asking = (d.data()?['status'] == 'failed' && (d.data()?['askCeo'] ?? false) != false) || (d.data()?['status'] == 'done' && (d.data()?['blockedCommand'] ?? false) != false),
       createdAt = _when(d.data()?['createdAt']),
       updatedAt = _when(d.data()?['updatedAt']);
 
@@ -176,6 +177,9 @@ class CeoTask {
   final int? agentMs;
   final int? agentRuns;
   final bool stopRequested;
+
+  /// DEV-000231: Sarvi asked a yes / no question and waits — only Master may answer it (server `questionOpen`).
+  final bool asking;
   final String? projectId;
 
   /// Dev ticket raised for this command (e.g. DEV-000045). null = none.

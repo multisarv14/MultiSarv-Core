@@ -214,7 +214,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
             ),
             ),
           ),
-          if (_me.superAdmin) const SarviHomeCard(),
+          if (_me.sarvi) const SarviHomeCard(),
           if (_me.can('projectRegistry', 'view')) const SyncErrorsCard(),
           if (_ticketError != null)
             ErrorCard(title: "Couldn't load tickets", message: _ticketError, onRetry: null)

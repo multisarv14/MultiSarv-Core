@@ -4,7 +4,7 @@ import { TestEmpty } from "@/components/layout/TestMode";
 import { Spinner } from "@/components/ui/primitives";
 import { useCompanyFavicon } from "@/context/company";
 import { useProjectsLoaded } from "@/context/projects";
-import { canModule, isSuper, useSession, type ModuleKey } from "@/context/session";
+import { canModule, hasSarvi, isSuper, useSession, type ModuleKey } from "@/context/session";
 
 /** Core login nasel tar `/login` (parat yayla `from`). */
 export function RequireSession() {
@@ -50,7 +50,20 @@ export function RequireSuper() {
   return <Outlet />;
 }
 
-/** Master only (Project Access). Everyone else goes back to the dashboard. */
+/** Sarvi access (Master, or given by Master). */
+export function RequireSarvi() {
+  const session = useSession();
+  if (session.status === "loading")
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  if (session.status !== "ready" || !hasSarvi(session.profile)) return <Navigate to="/" replace />;
+  return <Outlet />;
+}
+
+/** Master only (Project Access, Sarvi settings). Everyone else goes back to the dashboard. */
 export function RequireMaster() {
   const session = useSession();
   if (session.status === "loading")

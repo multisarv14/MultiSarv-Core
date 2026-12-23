@@ -306,7 +306,9 @@ export function Ceo() {
     close();
     select(id);
   };
-  const noKey = !!claude && !claude.hasKey;
+  // DEV-000231: the Claude account is set by Master only — nobody else gets a button to it.
+  const master = isMaster(useAdmin());
+  const noKey = master && !!claude && !claude.hasKey;
 
   const wide = useWide();
   const menu = (
@@ -323,7 +325,7 @@ export function Ceo() {
       dot={noKey}
       items={[
         { icon: <Brain className="size-4" />, label: t("ceo.lessons.title"), onClick: () => navigate("/ceo/learned") },
-        { icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => navigate("/settings/sarvi"), dot: noKey },
+        ...(master ? [{ icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => navigate("/settings/sarvi"), dot: noKey }] : []),
       ]}
     />
   );
@@ -1347,7 +1349,7 @@ function ChatListBody({
     // Deploy queue: "#2 of 5" + Sarvi's one-line reason; the waiting ones get arrows to change the order.
     const q = queue.get(task.id);
     const running = task.status === "deploying" && task.deployCurrent;
-    const movable = task.status === "approved" && !!q && q.total > 1;
+    const movable = isMaster(me) && task.status === "approved" && !!q && q.total > 1;
     const runningN = tasks.filter((x) => x.kind === "command" && x.projectId === task.projectId && x.status === "deploying").length;
     return (
       <li key={task.id} className="group relative">
@@ -1688,6 +1690,8 @@ function TaskSummary({ task }: { task: CeoTask }) {
   const [edit, setEdit] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
+  // DEV-000231: Sarvi learns from the summary, so only Master corrects it.
+  const master = isMaster(useAdmin());
   if (!task.summary) return null;
   const save = async () => {
     setSaving(true);
@@ -1708,7 +1712,7 @@ function TaskSummary({ task }: { task: CeoTask }) {
           {t("ceo.summary.title")}
           {task.summaryEdited ? ` · ${t("ceo.summary.corrected")}` : ""}
         </p>
-        {!edit && (
+        {master && !edit && (
           <Button
             size="sm"
             variant="ghost"
@@ -1749,6 +1753,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const [acting, setActing] = useState<CeoAction | null>(null);
   const [holding, setHolding] = useState(false);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
+  // DEV-000231: Approve / deploy, and the answer to Sarvi's yes / no question, are Master only.
+  const master = isMaster(useAdmin());
+  const masterOnlyAnswer = task.asking && !master;
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
   const drafts = useDrafts();
@@ -1795,7 +1802,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const reopenable = !busy && !!headTicket && !["closed", "live"].includes(headTicket.status) && ["rejected", "done"].includes(task.status);
   // Waiting for the Claude limit: the box stays usable; the server saves the message (or answers "Check limit").
   const waiting = task.status === "waitingLimit";
-  const typing = stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable;
+  const typing = !masterOnlyAnswer && (stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable);
   const sendWhileWaiting = () => {
     if (drafts.drafts.length) {
       toast.error(t("ceo.waitLimit.noFiles"));
@@ -1811,7 +1818,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       drafts.clear();
     });
 
-  const canChange = !busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
+  const canChange = !masterOnlyAnswer && !busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
   const deployHold = (events ?? []).findLast((e) => e.error)?.text?.includes("Not deployed — Hold") === true;
 
@@ -1850,7 +1857,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       }
       switch (intent) {
         case "approve":
-          if (task.status !== "preview" || busy) break;
+          if (!master || task.status !== "preview" || busy) break;
           setConfirm("approve");
           return t("ceo.voice.say.confirmApprove");
         case "reject":
@@ -2048,15 +2055,17 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             {/* Live / Closed tickets are read-only: no Approve / Discard, whatever state the Sarvi task is in. */}
             {task.status === "preview" && !(headTicket && ["live", "closed"].includes(headTicket.status)) && (
               <>
-                <Button variant="success" icon={<Rocket className="size-4" />} onClick={() => setConfirm("approve")}>
-                  {t("ceo.approve")}
-                </Button>
+                {master && (
+                  <Button variant="success" icon={<Rocket className="size-4" />} onClick={() => setConfirm("approve")}>
+                    {t("ceo.approve")}
+                  </Button>
+                )}
                 <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
                   {t("ceo.reject")}
                 </Button>
               </>
             )}
-            {task.status === "failed" && deployHold && !busy && (
+            {master && task.status === "failed" && deployHold && !busy && (
               <Button variant="success" icon={<Rocket className="size-4" />} loading={acting === "retryDeploy"} onClick={() => act("retryDeploy")}>
                 {t("ceo.retryDeploy")}
               </Button>
@@ -2146,7 +2155,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         onStop={stoppable ? () => act("stop") : undefined}
         stopping={acting === "stop" || task.stopRequested}
         placeholder={
-          waiting
+          masterOnlyAnswer
+            ? t("core.err.sarviMasterApproves" as MsgKey)
+            : waiting
             ? t("ceo.waitLimit.hint")
             : canChange
             ? t("ceo.changesPlaceholder")

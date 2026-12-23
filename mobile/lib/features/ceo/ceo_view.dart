@@ -1155,7 +1155,11 @@ class _TaskChatState extends State<_TaskChat> {
     return !widget.task.busy && tk != null && tk.status != TicketStatus.closed && tk.status != TicketStatus.live && const {'rejected', 'done'}.contains(widget.task.status);
   }
 
-  bool get _canChange => widget.task.canChange || _reopenable;
+  // DEV-000231: Approve / deploy, the queue order, and the answer to Sarvi's yes / no question are Master only.
+  bool get _master => locator<SessionService>().me.master;
+  bool get _masterOnlyAnswer => widget.task.asking && !_master;
+
+  bool get _canChange => !_masterOnlyAnswer && (widget.task.canChange || _reopenable);
 
   /// Run finished and changes are allowed again: send the queued message now.
   void _flushQueue() {
@@ -1339,7 +1343,7 @@ class _TaskChatState extends State<_TaskChat> {
           icon: const Icon(Icons.download, size: 16),
           label: const Text('Download APK'),
         ),
-      if (!task.busy && task.status == 'preview') ...[
+      if (_master && !task.busy && task.status == 'preview') ...[
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: Colors.green),
           onPressed: _acting != null
@@ -1360,7 +1364,7 @@ class _TaskChatState extends State<_TaskChat> {
         ),
       // The owner can change the order: one step earlier / later in the project's deploy queue.
       // DEV-000206 (9): one position picker (the owner chooses the exact place) instead of two easy-to-mis-tap buttons.
-      if (!task.busy && task.status == 'approved' && task.queuePos != null && (widget.queueTotal ?? 0) > 1)
+      if (_master && !task.busy && task.status == 'approved' && task.queuePos != null && (widget.queueTotal ?? 0) > 1)
         DropdownButton<int>(
           value: task.queuePos,
           hint: const Text('Deploy position'),
@@ -1376,7 +1380,7 @@ class _TaskChatState extends State<_TaskChat> {
         ),
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
-      if (!task.busy && task.status == 'failed' && _deployHold)
+      if (_master && !task.busy && task.status == 'failed' && _deployHold)
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: Colors.green),
           onPressed: _acting != null ? null : () => _act('retryDeploy'),
@@ -1523,14 +1527,16 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: (_canChange || task.busy || waiting) && _queued == null,
+          enabled: !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
           queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
           onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
-          hint: waiting
+          hint: _masterOnlyAnswer
+              ? "Only Master can answer Sarvi's question."
+              : waiting
               ? 'Type a message — it is saved and handled when Sarvi resumes. Type "Check limit" for the status.'
               : _canChange
               ? 'What else should change?'

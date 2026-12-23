@@ -13,7 +13,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 
 import { pushTo } from "./push.js";
 import { CEO_UID } from "./tickets.js";
-import { callable, db, FieldValue, fail, loadAdmin, now, str, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
+import { callable, db, FieldValue, fail, hasSarvi, loadAdmin, now, str, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 /** Storage rules sobat same. */
 export const CHAT_MAX_BYTES = 10 * 1024 * 1024;
@@ -117,7 +117,8 @@ export const listChatUsers = callable(async (req) => {
       return { uid: d.id, name: a.name, email: a.email, role: a.roleId ? (roleName.get(a.roleId) ?? null) : null };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-  return [{ uid: CEO_UID, name: SARVI_USER.name, email: "", role: "AI assistant" }, ...people];
+  // DEV-000231: Sarvi is offered only to users with Sarvi access.
+  return hasSarvi(await loadAdmin(uid)) ? [{ uid: CEO_UID, name: SARVI_USER.name, email: "", role: "AI assistant" }, ...people] : people;
 });
 
 /** Sarvi's reply in its 1:1 chat with `userUid` (called by the Sarvi chat trigger). Pushes to the user like any message. */
@@ -159,6 +160,7 @@ async function resolveTarget(uid: string, data: { to?: unknown; chatId?: unknown
   }
   const to = str(data.to, "chatBadUser", 1, 128);
   if (to === uid) fail("invalid-argument", "chatBadUser");
+  if (to === CEO_UID && !hasSarvi(await loadAdmin(uid))) fail("permission-denied", "sarviNoAccess");
   // Sarvi (the AI chief of staff) has no admin doc — it is a virtual chat partner.
   const other = to === CEO_UID ? SARVI_USER : await loadAdmin(to);
   if (!other?.active) fail("failed-precondition", "chatBadUser");

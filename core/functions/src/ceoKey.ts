@@ -8,7 +8,7 @@
  */
 import { GoogleAuth } from "google-auth-library";
 
-import { audit, callable, db, fail, now, requireSuper } from "./shared.js";
+import { audit, callable, db, fail, now, requireMaster } from "./shared.js";
 
 const SECRET = "CEO_CLAUDE_API_KEY";
 const settings = () => db.collection("ceoSettings").doc("claude");
@@ -57,8 +57,8 @@ async function destroyOld(keep: string | null) {
 }
 
 export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
-  const by = await requireSuper(req);
-  const key = typeof req.data.key === "string" ? req.data.key.trim() : "";
+  const by = await requireMaster(req);
+  const key =typeof req.data.key === "string" ? req.data.key.trim() : "";
   if (!KEY.test(key)) fail("invalid-argument", "ceoKeyFormat");
   const kind = isSubscription(key) ? "subscription" : "apiKey";
   // API key Anthropic kadun tapasta yete. Subscription token la tasa sadha check nahi — format barobar asel tar
@@ -99,7 +99,7 @@ export const ceoSetClaudeKey = callable<{ key?: string }>(async (req) => {
 });
 
 export const ceoRemoveClaudeKey = callable(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   await destroyOld(null);
   await settings().set({ hasKey: false, last4: null, version: null, updatedAt: now() }, { merge: true });
   await audit(by, "ceo.claudeKey.remove", { uid: by.uid, email: by.me.email });

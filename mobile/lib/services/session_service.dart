@@ -7,9 +7,18 @@ import 'package:stacked/stacked.dart';
 import '../core/backend.dart';
 import '../core/env.dart';
 
+/// DEV-000231: the only account that can be Master (functions `MASTER_EMAIL`, web `session.tsx`).
+const masterEmail = 'r@multisarv.com';
+
 /// Logged-in Core User (`admins/{uid}`) — web panel sarkha email + password.
 class Me {
-  const Me({required this.uid, required this.name, required this.email, required this.superAdmin, this.master = false, this.projectAccess, this.modules = const {}, this.projects = const []});
+  const Me({required this.uid, required this.name, required this.email, required this.superAdmin, this.master = false, this.sarviAccess = false, this.projectAccess, this.modules = const {}, this.projects = const []});
+
+  /// DEV-000231: per-user Sarvi access, given only by Master.
+  final bool sarviAccess;
+
+  /// May open Sarvi and give it work. Approving Sarvi's work stays Master only.
+  bool get sarvi => master || sarviAccess;
   final String uid;
   final String name;
   final String email;
@@ -96,12 +105,15 @@ class SessionService with ListenableServiceMixin {
         for (final e in ((x['modules'] as Map?) ?? const {}).entries)
           if (e.value is List) '${e.key}': (e.value as List).map((p) => '$p').toList(),
       };
+      // A `master` role on any other account counts as super admin.
+      final isMaster = x['role'] == 'master' && '${x['email'] ?? ''}'.toLowerCase() == masterEmail;
       _me = Me(
         uid: user.uid,
         name: '${x['name'] ?? ''}',
         email: '${x['email'] ?? user.email ?? ''}',
         superAdmin: x['role'] == 'superAdmin' || x['role'] == 'master',
-        master: x['role'] == 'master',
+        master: isMaster,
+        sarviAccess: x['sarviAccess'] == true,
         projectAccess: x['projectAccess'] is List ? (x['projectAccess'] as List).map((p) => '$p').toList() : null,
         modules: modules,
         projects: [

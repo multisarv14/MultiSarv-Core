@@ -2,9 +2,9 @@ import { Check, Rocket, RotateCcw, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { APK_CHOICES, buildTicketApk, isSarviTicket, nextDeployNumber, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
+import { APK_CHOICES, buildTicketApk, isSarviTicket, isSarviWork, nextDeployNumber, makeTicketLive, sendTicketBack, setTicketStatus, type ApkChoice, type Ticket } from "@/api/tickets";
 import { ConfirmDialog } from "@/components/ui/overlay";
-import { isSuper, useAdmin } from "@/context/session";
+import { hasSarvi, isMaster, isSuper, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,11 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
   const [back, setBack] = useState(false);
   const [noPreview, setNoPreview] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!isSuper(me)) return null;
+  // DEV-000231: Sarvi's work goes live (Approve, Make Live, APK) only by Master; Back to work needs Sarvi access.
+  const sarvi = isSarviWork(tk);
+  const canLive = sarvi ? isMaster(me) : isSuper(me);
+  const canBack = sarvi ? hasSarvi(me) : isSuper(me);
+  if (!canLive && !canBack) return null;
 
   const run = async (fn: () => Promise<unknown>, done?: () => void) => {
     setBusy(true);
@@ -54,7 +58,7 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
     });
 
   if (tk.status === "live") {
-    if (tk.release.apk !== "pending" || !tk.ceoTaskId) return null;
+    if (!canLive || tk.release.apk !== "pending" || !tk.ceoTaskId) return null;
     // DEV-000225: while a build is queued or running there is no Build APK button, only "APK building...".
     const inBuild = tk.apkBuild?.state === "queued" || tk.apkBuild?.state === "building";
     return inBuild ? (
@@ -84,12 +88,14 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
     <div className={cn("space-y-1", className)} onClick={(e) => e.stopPropagation()}>
       {/* DEV-000227: always one row; in a very narrow column it scrolls sideways instead of wrapping. */}
       <div className="flex items-center gap-1.5 overflow-x-auto">
-        {tk.status === "readyForApproval" && (
+        {canLive && tk.status === "readyForApproval" && (
           <button type="button" disabled={busy} className={cn(small, "border-[#F59E0B] bg-[#F59E0B] text-white hover:opacity-90")} onClick={() => (isSarviTicket(tk) && !tk.uat ? setNoPreview(true) : run(() => setTicketStatus(tk.id, "approved")))}>
             <Check className="size-3.5" />
             {t("tickets.approve")}
           </button>
         )}
+        {canLive && (
+          <>
         <button
           type="button"
           disabled={busy || running || !approved || !turn}
@@ -115,15 +121,19 @@ export function MakeLiveBar({ ticket: tk, className }: { ticket: Ticket; classNa
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          disabled={busy || running}
-          className={cn(small, "border-border bg-surface-2 text-fg hover:bg-border")}
-          onClick={() => setBack(true)}
-        >
-          <RotateCcw className="size-3.5" />
-          {t("tickets.sendBack")}
-        </button>
+          </>
+        )}
+        {canBack && (
+          <button
+            type="button"
+            disabled={busy || running}
+            className={cn(small, "border-border bg-surface-2 text-fg hover:bg-border")}
+            onClick={() => setBack(true)}
+          >
+            <RotateCcw className="size-3.5" />
+            {t("tickets.sendBack")}
+          </button>
+        )}
       </div>
       {tk.makeLiveError && !running && <p className="line-clamp-3 text-[11px] leading-snug whitespace-pre-line text-rose-600">{t("tickets.makeLive.failed", { why: tk.makeLiveError })}</p>}
 

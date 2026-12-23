@@ -90,6 +90,8 @@ export function ProjectAccess() {
   const [draft, setDraft] = useState<string[]>([]);
   const [menus, setMenus] = useState<Access>({});
   const [saving, setSaving] = useState(false);
+  // DEV-000231: the per-user "Sarvi access" tick (only Master reaches this page).
+  const [sarvi, setSarvi] = useState(false);
 
   // Master has every project, so only the other users are listed.
   const users = useMemo(() => (admins ?? []).filter((a) => a.role !== "master"), [admins]);
@@ -111,9 +113,16 @@ export function ProjectAccess() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.uid, savedMenusKey]);
 
+  useEffect(() => {
+    setSarvi(!!selected?.sarviAccess);
+  }, [selected?.uid, selected?.sarviAccess]);
+
+  // Sarvi's own account is not a user who gives Sarvi work.
+  const canGrantSarvi = !!selected && selected.uid !== "ceo-agent";
+  const sarviDirty = canGrantSarvi && sarvi !== selected.sarviAccess;
   const projectsDirty = !!selected && (key(draft) !== savedKey || selected.projectAccess === null);
   const menusDirty = !!selected && menusEditable && menuKey(menus) !== savedMenusKey;
-  const dirty = projectsDirty || menusDirty;
+  const dirty = projectsDirty || menusDirty || sarviDirty;
 
   // Unticking a project also drops its menus, so the two lists can never disagree.
   const toggle = (id: string) => {
@@ -129,6 +138,7 @@ export function ProjectAccess() {
     try {
       if (projectsDirty) await callCore("setProjectAccess", { uid: selected.uid, projects: draft });
       if (menusDirty) await callCore("updateAdmin", { uid: selected.uid, projects: menus });
+      if (sarviDirty) await callCore("setSarviAccess", { uid: selected.uid, allow: sarvi });
       toast.success(t("master.projectAccess.saved", { name: shownName(selected) }));
     } catch (err) {
       toast.error(errorMessage(err));
@@ -215,11 +225,22 @@ export function ProjectAccess() {
                 </>
               )}
 
+              {canGrantSarvi && (
+                <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3 py-2.5 text-sm hover:bg-surface-2/60">
+                  <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={sarvi} onChange={(e) => setSarvi(e.target.checked)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">{t("master.projectAccess.sarvi")}</span>
+                    <span className="block text-[11px] text-muted">{t("master.projectAccess.sarviHint")}</span>
+                  </span>
+                </label>
+              )}
+
               <div className="mt-5 flex items-center justify-end gap-2">
                 {dirty && <span className="mr-auto text-xs text-amber-600 dark:text-amber-400">{t("master.access.unsaved")}</span>}
                 <Button icon={<RotateCcw className="size-3.5" />} disabled={!dirty || saving} onClick={() => {
                     setDraft(saved);
                     setMenus(structuredClone(selected.projects));
+                    setSarvi(selected.sarviAccess);
                   }}>
                   {t("master.access.reset")}
                 </Button>

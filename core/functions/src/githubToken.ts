@@ -9,7 +9,7 @@
  */
 import { GoogleAuth } from "google-auth-library";
 
-import { audit, callable, db, fail, now, requireSuper } from "./shared.js";
+import { audit, callable, db, fail, now, requireMaster } from "./shared.js";
 
 const SECRET = "CEO_GITHUB_TOKEN";
 const settings = () => db.collection("ceoSettings").doc("github");
@@ -86,9 +86,9 @@ async function testToken(token: string): Promise<TestResult> {
   return { ok: true, login, scopes, expires };
 }
 
-/** Super admin / Master only. Never returns the token — only the last 4 characters. */
+/** Master only (DEV-000231). Never returns the token — only the last 4 characters. */
 export const githubTokenStatus = callable(async (req) => {
-  await requireSuper(req);
+  await requireMaster(req);
   const d = (await settings().get()).data() ?? {};
   return {
     hasToken: d.hasToken === true,
@@ -103,7 +103,7 @@ export const githubTokenStatus = callable(async (req) => {
 });
 
 export const githubTokenSet = callable<{ token?: string; account?: string; scopesNote?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   const token = typeof req.data.token === "string" ? req.data.token.trim() : "";
   if (!TOKEN.test(token)) fail("invalid-argument", "githubTokenFormat");
   const account = typeof req.data.account === "string" ? req.data.account.trim().slice(0, 80) : "";
@@ -127,7 +127,7 @@ export const githubTokenSet = callable<{ token?: string; account?: string; scope
 });
 
 export const githubTokenTest = callable(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   let result: TestResult;
   try {
     result = await testToken(await readGithubToken(true));

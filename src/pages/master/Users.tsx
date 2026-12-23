@@ -32,7 +32,7 @@ import { ConfirmDialog, Drawer, Modal } from "@/components/ui/overlay";
 import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Label, Segmented, Select, Skeleton, Toggle } from "@/components/ui/primitives";
 import { useProjects } from "@/context/projects";
-import { useAdmin, type AdminProfile, type AdminRole } from "@/context/session";
+import { MASTER_EMAIL, useAdmin, type AdminProfile, type AdminRole } from "@/context/session";
 import { getLang, t, tMaybe } from "@/i18n";
 import { ago, dateTime, num } from "@/lib/format";
 import { callCore, core, errorMessage } from "@/lib/firebase";
@@ -220,7 +220,7 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   const [detail, setDetail] = useState<AdminProfile | null>(null);
   // Only Master may touch a Master account (the server enforces it too).
   const meIsMaster = useAdmin().role === "master";
-  const locked = (a: AdminProfile) => a.role === "master" && !meIsMaster;
+  const locked = (a: AdminProfile) => (a.role === "master" || a.sarviAccess) && !meIsMaster;
 
   /** Role tags: "Super admin" (if super) + the Settings → Roles name (Owner / Developer / Support Executive…). */
   const roleTags = (a: AdminProfile) => {
@@ -366,7 +366,7 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
   );
 }
 
-const ACTION_ICON: Record<string, typeof UserPlus> = { create: UserPlus, update: Pencil, delete: UserX, passwordReset: LockKeyhole, roleChange: Crown, projectAccessUpdate: Layers };
+const ACTION_ICON: Record<string, typeof UserPlus> = { create: UserPlus, update: Pencil, delete: UserX, passwordReset: LockKeyhole, roleChange: Crown, projectAccessUpdate: Layers, sarviGrant: KeyRound };
 
 /**
  * Super admin → password reset: reset email (Firebase Auth) pathavto ani
@@ -511,6 +511,7 @@ function AdminEditor({
   const meIsMaster = useAdmin().role === "master";
   const isNew = target === "new";
   const existing = target && target !== "new" ? target : null;
+  const masterChoice = meIsMaster && existing?.email.toLowerCase() === MASTER_EMAIL;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -607,9 +608,9 @@ function AdminEditor({
 
           <section className="animate-rise" style={rise(2)}>
             <Label>{t("access.editor.level")}</Label>
-            <div className={cn("grid gap-2", meIsMaster ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
-              {/* Only Master can give (or remove) the Master role. */}
-              {((meIsMaster ? ["admin", "superAdmin", "master"] : ["admin", "superAdmin"]) as AdminRole[]).map((r) => {
+            <div className={cn("grid gap-2", masterChoice ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+              {/* DEV-000231: the Master role belongs to one account only — no other user can be given it. */}
+              {((masterChoice ? ["admin", "superAdmin", "master"] : ["admin", "superAdmin"]) as AdminRole[]).map((r) => {
                 const lock = existing?.uid === self && ROLE_RANK[r] < ROLE_RANK[existing.role];
                 return (
                   <button

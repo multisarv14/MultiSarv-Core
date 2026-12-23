@@ -5,7 +5,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useCorpList } from "@/api/corporate";
 import { CoreLogo } from "@/components/BrandLogos";
 import { useCompany } from "@/context/company";
-import { canModule, isSuper, signOutAll, useAdmin, useCanTest, type AdminProfile } from "@/context/session";
+import { canModule, hasSarvi, isSuper, signOutAll, useAdmin, useCanTest, type AdminProfile } from "@/context/session";
 import { TestModeSwitch } from "./TestMode";
 import { useTheme } from "@/context/theme";
 import { LANGUAGES, t, useLang } from "@/i18n";
@@ -27,8 +27,8 @@ const FLAT_NAV = [
 ];
 
 /** Same permission rule as before: super-only / module "view" / any of several modules. */
-const allowed = (me: AdminProfile, x: { superOnly?: boolean; masterOnly?: boolean; module?: NavTab["module"]; anyModule?: MasterNavItem["anyModule"] }) =>
-  x.masterOnly ? me.role === "master" : x.anyModule ? x.anyModule.some((m) => canModule(me, m, "view")) : x.module ? canModule(me, x.module, "view") : !x.superOnly || isSuper(me);
+const allowed = (me: AdminProfile, x: { superOnly?: boolean; masterOnly?: boolean; sarviOnly?: boolean; module?: NavTab["module"]; anyModule?: MasterNavItem["anyModule"] }) =>
+  x.sarviOnly ? hasSarvi(me) : x.masterOnly ? me.role === "master" : x.anyModule ? x.anyModule.some((m) => canModule(me, m, "view")) : x.module ? canModule(me, x.module, "view") : !x.superOnly || isSuper(me);
 
 const under = (path: string, to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
 const itemActive = (item: MasterNavItem, path: string) => (item.to === "/" ? path === "/" : (item.match ?? [item.to]).some((m) => under(path, m)));

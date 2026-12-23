@@ -29,6 +29,7 @@ import {
 import { PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, Input, Segmented, Select, Skeleton, Textarea, type Tone } from "@/components/ui/primitives";
+import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { errorMessage } from "@/lib/firebase";
@@ -41,6 +42,11 @@ import { cn } from "@/lib/utils";
 const STATUS_TONE: Record<TopicStatus, Tone> = { known: "green", partial: "amber", unknown: "neutral" };
 const BAR: Record<TopicStatus, string> = { known: "bg-emerald-500", partial: "bg-amber-500", unknown: "bg-border" };
 type Tab = "projects" | "plan" | "you" | "company";
+
+/** DEV-000231: what Sarvi knows is changed by Master only; others with Sarvi access read it (and may start "Learn now"). */
+function useMaster() {
+  return isMaster(useAdmin());
+}
 
 /** Runs an action with a spinner key and a toast on error. */
 function useAct() {
@@ -156,6 +162,7 @@ function ProjectBody({ x }: { x: ProjectLearning }) {
   const p = x.project;
   const lessons = useCeoLessons(p.id);
   const [topic, setTopic] = useState<TopicState | null>(null);
+  const master = useMaster();
   return (
     <div className="space-y-5 border-t border-border p-4">
       <div className="rounded-lg bg-surface-2 p-3 text-xs text-muted">
@@ -186,10 +193,12 @@ function ProjectBody({ x }: { x: ProjectLearning }) {
             </div>
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
               <GapActions project={p} s={s} />
-              <Button size="sm" variant="ghost" aria-label={`Correct ${s.topic.label}`} title="Correct this status" onClick={() => setTopic(s)}>
-                <Pencil className="size-4" />
-              </Button>
-              {s.note && <DeleteNote projectId={p.id} s={s} />}
+              {master && (
+                <Button size="sm" variant="ghost" aria-label={`Correct ${s.topic.label}`} title="Correct this status" onClick={() => setTopic(s)}>
+                  <Pencil className="size-4" />
+                </Button>
+              )}
+              {master && s.note && <DeleteNote projectId={p.id} s={s} />}
             </div>
           </li>
         ))}
@@ -269,6 +278,7 @@ function LearnAll({ project, states }: { project: CeoProject; states: TopicState
 /** "Learn now" + "Answer" for one gap (partial / unknown topic). */
 function GapActions({ project, s }: { project: CeoProject; s: TopicState }) {
   const [modal, setModal] = useState<"learn" | "answer" | null>(null);
+  const master = useMaster();
   if (s.status === "known") return null;
   return (
     <>
@@ -277,9 +287,11 @@ function GapActions({ project, s }: { project: CeoProject; s: TopicState }) {
           Learn now
         </Button>
       )}
-      <Button size="sm" variant="secondary" icon={<MessageSquarePlus className="size-4" />} onClick={() => setModal("answer")}>
-        Answer
-      </Button>
+      {master && (
+        <Button size="sm" variant="secondary" icon={<MessageSquarePlus className="size-4" />} onClick={() => setModal("answer")}>
+          Answer
+        </Button>
+      )}
       {modal === "learn" && <LearnDialog project={project} topics={[s]} onClose={() => setModal(null)} />}
       {modal === "answer" && <AnswerModal project={project} s={s} onClose={() => setModal(null)} />}
     </>
@@ -402,6 +414,7 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
   const [text, setText] = useState("");
   const [kind, setKind] = useState<CeoKind>("fact");
   const [topic, setTopic] = useState("");
+  const master = useMaster();
   // Active = in Sarvi's prompt. Removed = merged or replaced by the tidy step: shown below, one click to undo.
   const active = lessons?.filter((l) => !l.removed) ?? null;
   const removed = lessons?.filter((l) => l.removed) ?? [];
@@ -428,22 +441,26 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
                   <span>{dateTime(l.createdAt)}</span>
                 </p>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={l.pinned ? "Unpin" : "Pin"}
-                title={l.pinned ? "Unpin — Sarvi may merge or drop it when tidying" : "Pin — Sarvi always gets this lesson"}
-                loading={busy === `pin-${l.id}`}
-                onClick={() => act(`pin-${l.id}`, () => pinCeoLesson(projectId, l.id, !l.pinned))}
-              >
-                <Pin className={cn("size-4", l.pinned && "fill-current text-amber-500")} />
-              </Button>
-              <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEdit(l)}>
-                <Pencil className="size-4" />
-              </Button>
-              <Button size="sm" variant="ghost" aria-label="Delete" title="Delete" onClick={() => setDel(l)}>
-                <Trash2 className="size-4" />
-              </Button>
+              {master && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={l.pinned ? "Unpin" : "Pin"}
+                    title={l.pinned ? "Unpin — Sarvi may merge or drop it when tidying" : "Pin — Sarvi always gets this lesson"}
+                    loading={busy === `pin-${l.id}`}
+                    onClick={() => act(`pin-${l.id}`, () => pinCeoLesson(projectId, l.id, !l.pinned))}
+                  >
+                    <Pin className={cn("size-4", l.pinned && "fill-current text-amber-500")} />
+                  </Button>
+                  <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEdit(l)}>
+                    <Pencil className="size-4" />
+                  </Button>
+                  <Button size="sm" variant="ghost" aria-label="Delete" title="Delete" onClick={() => setDel(l)}>
+                    <Trash2 className="size-4" />
+                  </Button>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -464,9 +481,11 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
                       </li>
                     ))}
                   </ul>
-                  <Button size="sm" variant="secondary" loading={busy === `undo-${b}`} icon={<Undo2 className="size-4" />} onClick={() => act(`undo-${b}`, () => undoCeoTidy(projectId, b), () => toast.success("Tidy undone"))}>
-                    Undo this tidy
-                  </Button>
+                  {master && (
+                    <Button size="sm" variant="secondary" loading={busy === `undo-${b}`} icon={<Undo2 className="size-4" />} onClick={() => act(`undo-${b}`, () => undoCeoTidy(projectId, b), () => toast.success("Tidy undone"))}>
+                      Undo this tidy
+                    </Button>
+                  )}
                 </div>
               );
             })}
@@ -474,7 +493,7 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
         </details>
       )}
       <form
-        className="flex flex-wrap gap-2"
+        className={cn("flex flex-wrap gap-2", !master && "hidden")}
         onSubmit={(e) => {
           e.preventDefault();
           if (text.trim().length >= 3) act("add", () => addCeoLesson(projectId, text.trim(), kind, topic || null), () => setText(""));
@@ -625,6 +644,7 @@ function AboutTab({ about, all }: { about: "you" | "company"; all?: ProjectLearn
   const [del, setDel] = useState<CeoMemory | null>(null);
   const mine = memory?.filter((m) => m.about === about) ?? null;
   const you = about === "you";
+  const master = useMaster();
 
   return (
     <div className="space-y-5">
@@ -672,18 +692,22 @@ function AboutTab({ about, all }: { about: "you" | "company"; all?: ProjectLearn
                   <p className="break-words">{m.text}</p>
                   <p className="mt-1 text-xs text-muted">Added by you · {dateTime(m.createdAt)}</p>
                 </div>
-                <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEdit(m)}>
-                  <Pencil className="size-4" />
-                </Button>
-                <Button size="sm" variant="ghost" aria-label="Delete" title="Delete" onClick={() => setDel(m)}>
-                  <Trash2 className="size-4" />
-                </Button>
+                {master && (
+                  <>
+                    <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEdit(m)}>
+                      <Pencil className="size-4" />
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label="Delete" title="Delete" onClick={() => setDel(m)}>
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </>
+                )}
               </li>
             ))}
           </ul>
         )}
         <form
-          className="mt-3 flex gap-2"
+          className={cn("mt-3 flex gap-2", !master && "hidden")}
           onSubmit={(e) => {
             e.preventDefault();
             if (text.trim().length >= 3) act("add", () => addCeoMemory(about, text.trim()), () => setText(""));

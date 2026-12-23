@@ -47,6 +47,9 @@ class AppError implements Exception {
 /// Core functions che error keys (`core.err.*`, web `src/i18n/messages/coreAdmin.ts`) → text.
 const _errors = {
   'signIn': 'Please sign in again.',
+  'sarviNoAccess': "You don't have Sarvi access. Only Master can give it.",
+  'sarviMasterApproves': "Only Master can approve Sarvi's work or answer its questions.",
+  'masterFixed': "The Master role belongs to one account only and can't be given to anyone else.",
   'ceoConfirmSteps': 'This deploy has manual steps. Open Deploy approved on the web, read them and confirm.',
   'ceoApproveFailed': "Sarvi's task failed, so there is no finished work to approve. Comment on the ticket so Sarvi retries.",
   'ceoApproveEnded': "Sarvi's task for this ticket has already been deployed or discarded, so there is nothing to approve.",

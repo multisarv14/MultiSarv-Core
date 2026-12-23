@@ -8,7 +8,7 @@ import { connect, disconnect, PROVIDER_LABEL, shortDate, syncNow, testIntegratio
 import { ErrorState, PageHeader } from "@/components/ui/data";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Card, Input, Label, Segmented, Skeleton, Textarea } from "@/components/ui/primitives";
-import { isSuper, useAdmin } from "@/context/session";
+import { isMaster, isSuper, useAdmin } from "@/context/session";
 import { errorMessage } from "@/lib/firebase";
 
 import { IntegrationBadge } from "./shared";
@@ -36,7 +36,7 @@ export function RegistryIntegrations() {
   return (
     <>
       <PageHeader title="Integrations" description="Read-only connections. Keys are kept in Google Secret Manager — they are never shown again or sent to the browser." />
-      {canEdit && (
+      {isMaster(admin) && (
         <p className="mb-4 text-xs text-muted">
           The GitHub token Sarvi uses to start jobs is set in{" "}
           <Link to="/settings/integrations" className="font-medium text-accent hover:underline">

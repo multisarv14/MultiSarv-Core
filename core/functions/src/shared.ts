@@ -5,6 +5,8 @@ import { setGlobalOptions } from "firebase-functions/v2";
 import { HttpsError, onCall, type CallableRequest, type FunctionsErrorCode } from "firebase-functions/v2/https";
 import type { SecretParam } from "firebase-functions/params";
 
+import { MASTER_EMAIL } from "./masterCheck.js";
+
 initializeApp();
 setGlobalOptions({ region: "asia-south1", maxInstances: 3 });
 
@@ -62,17 +64,26 @@ export interface AdminDoc {
    * Missing = legacy user not migrated yet → treated as "what they could access before" (see `projectAllowed`).
    */
   projectAccess?: string[];
+  /** DEV-000231: Sarvi access for this one user, given only by Master (`setSarviAccess`). Master has it without this. */
+  sarviAccess?: boolean;
 }
 
-/** The first Master (rollout) — `rolloutMaster` gives this account the Master role. */
-export const FIRST_MASTER_EMAIL = "r@multisarv.com";
+/**
+ * DEV-000231: the Master role belongs to this one account (Ramshree). No other account can be given it, and a doc that
+ * says `role: "master"` with another email counts as super admin only. Same value in `firestore.rules`,
+ * `storage.rules`, `src/context/session.tsx` and `mobile/lib/services/session_service.dart`.
+ */
+export { MASTER_EMAIL };
 /** The master panel's own project (Dev tickets about Multisarv Core itself). */
 export const CORE_PROJECT_ID = "multisarv";
 
 /** Sarvi's admin doc / uid (same as `CEO_UID` in tickets.ts; kept here so shared.ts has no import cycle). */
 export const SARVI_UID = "ceo-agent";
 
-export const isMaster = (a: AdminDoc | null | undefined) => !!a?.active && a.role === "master";
+export const isMasterAccount = (a: Pick<AdminDoc, "email"> | null | undefined) => String(a?.email ?? "").toLowerCase() === MASTER_EMAIL;
+export const isMaster = (a: AdminDoc | null | undefined) => !!a?.active && a.role === "master" && isMasterAccount(a);
+/** May open Sarvi and give it work: Master, or a user Master gave it to. Approving Sarvi's work is Master only. */
+export const hasSarvi = (a: AdminDoc | null | undefined) => isMaster(a) || (!!a?.active && a.sarviAccess === true);
 /** Super admin level or above (Master counts as super admin everywhere a super admin is allowed). */
 export const isSuperRole = (a: AdminDoc | null | undefined) => a?.role === "superAdmin" || a?.role === "master";
 
@@ -117,7 +128,10 @@ export const callable = <T>(
 
 export async function loadAdmin(uid: string): Promise<AdminDoc | null> {
   const snap = await db.collection("admins").doc(uid).get();
-  return snap.exists ? (snap.data() as AdminDoc) : null;
+  if (!snap.exists) return null;
+  const a = snap.data() as AdminDoc;
+  // DEV-000231: every server check reads the role from here.
+  return a.role === "master" && !isMasterAccount(a) ? { ...a, role: "superAdmin" } : a;
 }
 
 export function str(v: unknown, key: string, min: number, max: number): string {
@@ -162,6 +176,15 @@ export async function requireMaster(req: CallableRequest<unknown>) {
   if (!uid) fail("unauthenticated", "signIn");
   const me = await loadAdmin(uid!);
   if (req.auth?.token.master !== true || me?.role !== "master" || !me.active) fail("permission-denied", "masterOnly");
+  return { uid: uid!, me: me! };
+}
+
+/** DEV-000231: a user with Sarvi access (`hasSarvi`), whatever the role. */
+export async function requireSarvi(req: CallableRequest<unknown>) {
+  const uid = req.auth?.uid;
+  if (!uid) fail("unauthenticated", "signIn");
+  const me = await loadAdmin(uid!);
+  if (uid === SARVI_UID || !hasSarvi(me)) fail("permission-denied", "sarviNoAccess");
   return { uid: uid!, me: me! };
 }
 

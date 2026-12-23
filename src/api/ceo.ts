@@ -122,6 +122,8 @@ export interface CeoTask {
   modelUsed: string | null;
   /** Stop button pressed, the runner has not ended the run yet. */
   stopRequested: boolean;
+  /** DEV-000231: Sarvi asked a yes / no question and waits — only Master may answer it (server `questionOpen`). */
+  asking: boolean;
   status: CeoStatus;
   /** Cloud job ne ajun uchalli nahi. */
   waiting: boolean;
@@ -195,6 +197,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   effort: str(d.effort),
   modelUsed: str(d.modelUsed),
   stopRequested: d.stopRequested === true,
+  asking: (d.status === "failed" && !!d.askCeo) || (d.status === "done" && !!d.blockedCommand),
   waiting: d.needsRunner === true,
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),

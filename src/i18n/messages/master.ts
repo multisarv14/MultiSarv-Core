@@ -164,6 +164,13 @@ export const master = defineMessages({
     mr: "Not saved yet. The ticks show what this user can access today. Save to make it their assigned list.",
     gu: "Not saved yet. The ticks show what this user can access today. Save to make it their assigned list.",
   },
+  "master.projectAccess.sarvi": { en: "Sarvi access", hi: "Sarvi एक्सेस", mr: "Sarvi ॲक्सेस", gu: "Sarvi ઍક્સેસ" },
+  "master.projectAccess.sarviHint": {
+    en: "This user can open Sarvi and give it work in the ticked projects. Approving Sarvi's work stays with Master only.",
+    hi: "यह यूज़र Sarvi खोल सकता है और टिक किए प्रोजेक्ट में उसे काम दे सकता है। Sarvi के काम को अप्रूव सिर्फ़ Master करता है।",
+    mr: "हा यूज़र Sarvi उघडू शकतो आणि टिक केलेल्या प्रोजेक्टमध्ये त्याला काम देऊ शकतो. Sarvi चं काम अप्रूव्ह फक्त Master करतो.",
+    gu: "આ યુઝર Sarvi ખોલી શકે અને ટિક કરેલા પ્રોજેક્ટમાં તેને કામ આપી શકે. Sarvi નું કામ અપ્રૂવ ફક્ત Master કરે છે.",
+  },
   "master.projectAccess.none": {
     en: "No project ticked: this user will see no project data.",
     hi: "No project ticked: this user will see no project data.",

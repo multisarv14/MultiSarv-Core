@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { discardPlan, holdPlan, resumePlan, questionOpen } from "./ticketHold.js";
+import { discardPlan, holdPlan, resumePlan, questionOpen, mayMessage } from "./ticketHold.js";
+
+test("an open question takes a message from Master only (Send back / resume would answer it)", () => {
+  const asked = { status: "failed", askCeo: "Delete the old data?" };
+  assert.equal(mayMessage(asked, false), false);
+  assert.equal(mayMessage(asked, true), true);
+  assert.equal(mayMessage({ status: "done", blockedCommand: "npm run migrate" }, false), false);
+  assert.equal(mayMessage({ status: "preview" }, false), true);
+});
 
 test("Hold never rejects: every task status gives none / stop / busy", () => {
   for (const status of ["preview", "approved", "failed", "done", "working", "routing", "rejected", "needsProject"]) {

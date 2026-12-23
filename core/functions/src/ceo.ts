@@ -13,7 +13,8 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { moveInQueue } from "./deployQueue.js";
 import { githubHeaders } from "./githubToken.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, FieldValue, now, projectAllowed, requireMaster, requireSuper, str } from "./shared.js";
+import { callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
+import { questionOpen } from "./ticketHold.js";
 
 export type CeoStatus =
   | "routing"
@@ -33,6 +34,9 @@ export type CeoStatus =
   | "done";
 
 export type Action = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "retryNow" | "discardFile" | "stop";
+
+/** Actions that approve Sarvi's work or release it (DEV-000231). */
+const MASTER_ACTIONS: Action[] = ["approve", "deployApproved", "retryDeploy", "apk", "live"];
 
 /** Model aliases and effort levels the panel may pick (same lists as `ceo-runner/src/claude.ts`; `claude --help` shows the aliases). */
 export const CEO_MODELS = ["sonnet", "opus", "fable"] as const;
@@ -142,7 +146,7 @@ async function startUsageProbe(): Promise<boolean> {
 
 /** Refresh button (web + mobile): fetch the current Claude reading now. */
 export const ceoUsageRefresh = callable(async (req) => {
-  await requireSuper(req);
+  await requireSarvi(req);
   await requireKey();
   if (!(await startUsageProbe())) fail("unavailable", "ceoCloudDispatch");
   return { started: true };
@@ -187,12 +191,12 @@ export async function ceoAccessKey(ceoProjectId: string): Promise<string> {
 }
 
 /** The signed-in super admin may work in this Sarvi project (Master: any; others: Project Access). */
-async function requireCeoProject(by: Awaited<ReturnType<typeof requireSuper>>, ceoProjectId: string) {
+async function requireCeoProject(by: Awaited<ReturnType<typeof requireSarvi>>, ceoProjectId: string) {
   if (!projectAllowed(by.me, await ceoAccessKey(ceoProjectId))) fail("permission-denied", "projectDenied");
 }
 
 /** Same for an existing task. A task without a project (new project / routing) belongs to Master and its creator. */
-export async function requireCeoTask(by: Awaited<ReturnType<typeof requireSuper>>, taskId: string) {
+export async function requireCeoTask(by: Awaited<ReturnType<typeof requireSarvi>>, taskId: string) {
   const t = await db.collection("ceoTasks").doc(taskId).get();
   if (!t.exists) fail("not-found", "ceoBadTask");
   const pid = t.get("projectId");
@@ -231,7 +235,7 @@ async function fiveHourResetOrFail(): Promise<Date> {
 }
 
 export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireSarvi(req);
   const command = str(req.data.command, "ceoBadCommand", 3, 4000);
   const files = ceoFiles(req.data.files, by.uid);
   // Project nivadla nasel tar runner command cha context baghun olkhto.
@@ -259,7 +263,7 @@ export interface TaskBy {
   uid: string;
   name: string;
 }
-const who = (by: Awaited<ReturnType<typeof requireSuper>>): TaskBy => ({ uid: by.uid, name: by.me.name });
+const who = (by: Awaited<ReturnType<typeof requireSarvi>>): TaskBy => ({ uid: by.uid, name: by.me.name });
 
 /** Navin task + pahila event + cloud job. */
 async function newTask(by: TaskBy, command: string, extra: Parameters<typeof createTask>[2]) {
@@ -342,7 +346,7 @@ export const ceoNewProject = callable<{ name?: string; kind?: string; idea?: str
  * gets this server-filtered list because Firestore rules cannot filter a collection query by project.
  */
 export const ceoProjectList = callable(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireSarvi(req);
   const snap = await db.collection("ceoProjects").get();
   return snap.docs
     .filter((d) => projectAllowed(by.me, String(d.get("ticketProjectId") || d.id)))
@@ -399,7 +403,7 @@ const oneOf = <T extends string>(v: unknown, list: readonly T[], fallback: T | n
  * for the gap topics. No code change, no preview, no deploy. Uses the Claude plan like any other Sarvi run.
  */
 export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireSarvi(req);
   const pid = projectId(req.data.projectId);
   const proj = await db.collection("ceoProjects").doc(pid).get();
   if (!proj.exists) fail("not-found", "ceoBadProject");
@@ -417,7 +421,7 @@ export const ceoLearnNow = callable<{ projectId?: string; topics?: unknown }>(as
  * keep it; the next job on the project reads it. Same SECRET filter as lessons.
  */
 export const ceoTaskSummary = callable<{ taskId?: string; text?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   const id = str(req.data.taskId, "ceoBadAction", 1, 64);
   await requireCeoTask(by, id);
   const summary = safeText(req.data.text, 3, 500);
@@ -426,7 +430,8 @@ export const ceoTaskSummary = callable<{ taskId?: string; text?: string }>(async
 });
 
 export const ceoLesson = callable<{ action?: string; projectId?: string | null; id?: string; text?: string; kind?: string; topic?: string; pinned?: boolean; batch?: string }>(async (req) => {
-  const by = await requireSuper(req);
+  // Sarvi's rules shape every later run, also Master's: Master only (not part of giving work).
+  const by = await requireMaster(req);
   const pid = req.data.projectId ? projectId(req.data.projectId) : null;
   if (pid) await requireCeoProject(by, pid);
   const col = pid ? db.collection("ceoProjects").doc(pid).collection("lessons") : db.collection("ceoLessons");
@@ -483,7 +488,7 @@ export const ceoKnow = callable<{
   nextStep?: string;
   needs?: string;
 }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   const action = req.data.action;
   if (action === "setTopic" || action === "clearTopic") {
     const topic = oneOf(req.data.topic, TOPICS);
@@ -520,15 +525,18 @@ export const ceoKnow = callable<{
 });
 
 export const ceoAction = callable<{ taskId?: string; action?: string; text?: string; projectId?: string; files?: unknown; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireSarvi(req);
   const taskId = str(req.data.taskId, "ceoBadTask", 1, 64);
   const action = req.data.action as Action;
   if (!(action in ALLOWED)) fail("invalid-argument", "ceoBadAction");
   // discardFile: `text` is the repo path (the runner only acts on paths the task really changed).
   const text = action === "changes" ? str(req.data.text, "ceoBadCommand", 3, 4000) : action === "discardFile" ? str(req.data.text, "ceoBadAction", 1, 500) : null;
   const pid = action === "pick" ? projectId(req.data.projectId) : null;
+  // DEV-000231: approving Sarvi's work (and answering its "may I?" question) is Master only, never granted.
+  if (MASTER_ACTIONS.includes(action) && !isMaster(by.me)) fail("permission-denied", "sarviMasterApproves");
   await requireCeoTask(by, taskId);
   if (pid) await requireCeoProject(by, pid);
+  if (action === "changes" && !isMaster(by.me) && questionOpen((await db.collection("ceoTasks").doc(taskId).get()).data() as never)) fail("permission-denied", "sarviMasterApproves");
   const files = action === "changes" ? ceoFiles(req.data.files, by.uid) : [];
   if (action === "cancel") {
     await cancelWait(taskId, by.me.name);
@@ -936,7 +944,7 @@ async function retryDeployTask(taskId: string, byName?: string) {
  * backend if needed. Nothing here runs unless the CEO calls this.
  */
 export const ceoDeployApproved = callable<{ projectId?: string; confirmSteps?: boolean }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   const pid = projectId(req.data.projectId);
   await requireCeoProject(by, pid);
   return startDeployBatch(pid, by.me.name, req.data.confirmSteps === true);
@@ -1023,7 +1031,7 @@ export async function startDeployBatch(pid: string, byName: string, confirmSteps
 
 /** The owner moves a waiting ticket in the deploy queue (position `to`, 1-based). Sarvi's own order stays the default. */
 export const ceoQueueMove = callable<{ taskId?: string; to?: number }>(async (req) => {
-  const by = await requireSuper(req);
+  const by = await requireMaster(req);
   const id = typeof req.data.taskId === "string" ? req.data.taskId : "";
   await requireCeoTask(by, id);
   await moveInQueue(id, Number(req.data.to), by.me.name);

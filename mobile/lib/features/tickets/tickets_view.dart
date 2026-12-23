@@ -323,7 +323,7 @@ class _TicketListState extends State<TicketList> with AutomaticKeepAliveClientMi
                 ),
               ),
             // One small usage line at the very bottom.
-            SliverToBoxAdapter(child: UsageLine(usage: _usage)),
+            if (_me.sarvi) SliverToBoxAdapter(child: UsageLine(usage: _usage)),
             // Room under the last row so the floating button never covers it.
             const SliverToBoxAdapter(child: SizedBox(height: fabClearance)),
           ],

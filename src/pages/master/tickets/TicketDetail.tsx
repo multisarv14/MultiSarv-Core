@@ -51,7 +51,7 @@ import { ConfirmDialog } from "@/components/ui/overlay";
 import { applyView, loadView } from "./view";
 import { MakeLiveBar } from "./MakeLiveBar";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
-import { isMaster, useAdmin } from "@/context/session";
+import { hasSarvi, isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { dateTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
@@ -65,6 +65,7 @@ import {
   PersonCell,
   PriorityBadge,
   ProjectName,
+  sarviRights,
   StatusBadge,
   StatusMenu,
   statusLabel,
@@ -410,13 +411,15 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
 
   const result = latestResult(tk.status, comments);
   const actor = nextActor(tk);
-  const canMove = perms.status;
+  // DEV-000231: Sarvi ticket = actions need Sarvi access; Approve / Close need Master.
+  const rights = sarviRights(me, tk);
+  const canMove = perms.status && rights.work;
   const inReview = tk.status === "uat" || tk.status === "readyForApproval";
   // Closed is allowed only after Live; a ticket that will never go Live is cancelled from the Status menu instead.
-  const canClose = canMove && tk.status === "live";
+  const canClose = canMove && rights.approve && tk.status === "live";
   // Pending (Ready for Approval + Approved) uses Make Live / Send back (MakeLiveBar); the plain Approve / Request changes stay for UAT.
-  const canApprove = canMove && tk.status === "uat";
-  const canSendBack = canApprove;
+  const canSendBack = canMove && tk.status === "uat";
+  const canApprove = canSendBack && rights.approve;
   // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (review or Hold).
   const canDiscard = canMove && isSarviTicket(tk) && (inReview || tk.status === "hold");
   const latestId = comments?.filter((c) => c.type === "comment").at(-1)?.id;
@@ -570,14 +573,14 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                   {t("tickets.d.close")}
                 </Button>
               )}
-              {perms.assign && (
+              {perms.assign && (!isSarviTicket(tk) || hasSarvi(me)) && (
                 <Button icon={<UserPlus className="size-3.5" />} onClick={() => setAssigning(true)}>
                   {tk.assignedTo ? t("tickets.reassign") : t("tickets.assign")}
                 </Button>
               )}
               {/* Other transitions (Start, Hold with a reason, Resume, Cancel) — only the ones that are valid now. */}
               {canMove && <StatusMenu ticket={tk} size="md" />}
-              {perms.edit && (
+              {perms.edit && rights.work && (
                 <Button variant="ghost" size="icon" title={t("tickets.edit")} aria-label={t("tickets.edit")} onClick={() => setEditing(true)}>
                   <Pencil className="size-4" />
                 </Button>

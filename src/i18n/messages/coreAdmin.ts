@@ -52,6 +52,24 @@ export const coreAdmin = defineMessages({
     mr: "Sarvi हा AI एजंट आहे: तो सुपर ॲडमिन किंवा Master होऊ शकत नाही आणि ॲडमिन मॅनेज करू शकत नाही.",
     gu: "Sarvi એક AI એજન્ટ છે: તે સુપર એડમિન કે Master ન બની શકે અને એડમિન મેનેજ ન કરી શકે.",
   },
+  "core.err.sarviNoAccess": {
+    en: "You don't have Sarvi access. Only Master can give it.",
+    hi: "आपके पास Sarvi एक्सेस नहीं है। यह सिर्फ़ Master दे सकता है।",
+    mr: "तुमच्याकडे Sarvi ॲक्सेस नाही. तो फक्त Master देऊ शकतो.",
+    gu: "તમારી પાસે Sarvi ઍક્સેસ નથી. તે ફક્ત Master આપી શકે.",
+  },
+  "core.err.sarviMasterApproves": {
+    en: "Only Master can approve Sarvi's work or answer its questions.",
+    hi: "Sarvi का काम अप्रूव करना या उसके सवाल का जवाब देना सिर्फ़ Master कर सकता है।",
+    mr: "Sarvi चं काम अप्रूव्ह करणं किंवा त्याच्या प्रश्नाचं उत्तर देणं फक्त Master करू शकतो.",
+    gu: "Sarvi નું કામ અપ્રૂવ કરવું કે તેના પ્રશ્નનો જવાબ આપવો ફક્ત Master કરી શકે.",
+  },
+  "core.err.masterFixed": {
+    en: "The Master role belongs to one account only and can't be given to anyone else.",
+    hi: "Master रोल सिर्फ़ एक अकाउंट का है, किसी और को नहीं दिया जा सकता।",
+    mr: "Master रोल फक्त एकाच अकाउंटचा आहे, दुसऱ्या कोणाला देता येत नाही.",
+    gu: "Master રોલ ફક્ત એક જ એકાઉન્ટનો છે, બીજા કોઈને આપી શકાતો નથી.",
+  },
   "core.err.roleLocked": {
     en: "The Master role can't be deleted.",
     hi: "Master रोल हटाया नहीं जा सकता।",

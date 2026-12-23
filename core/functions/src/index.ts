@@ -28,7 +28,9 @@ import {
   isSuperRole,
   projectAllowed,
   allowedProjectIds,
-  FIRST_MASTER_EMAIL,
+  isMaster,
+  isMasterAccount,
+  MASTER_EMAIL,
   SARVI_UID,
   type Access,
   type AdminDoc,
@@ -67,13 +69,21 @@ const role = (v: unknown): Role => (v === "master" ? "master" : v === "superAdmi
 /** Active Masters — the last one can never be removed or demoted. */
 async function otherActiveMasters(exceptUid: string): Promise<number> {
   const snap = await db.collection("admins").where("role", "==", "master").where("active", "==", true).get();
-  return snap.docs.filter((d) => d.id !== exceptUid).length;
+  return snap.docs.filter((d) => d.id !== exceptUid && isMaster(d.data() as AdminDoc)).length;
 }
 
-/** Only a Master may touch the Master role: give it, remove it, or edit / reset / delete a Master account. */
+/** The Master role can be given to one account only (`MASTER_EMAIL`), whoever asks. */
+function guardMasterRole(target: { email?: string }, nextRole?: Role) {
+  if (nextRole === "master" && !isMasterAccount({ email: target.email ?? "" })) fail("permission-denied", "masterFixed");
+}
+
+/**
+ * Only a Master may touch the Master role: give it, remove it, or edit / reset / delete a Master account. The same for
+ * an account with Sarvi access, else a super admin could reset its password and use that access.
+ */
 function guardMaster(by: { me: AdminDoc }, target: AdminDoc | null, nextRole?: Role) {
   if (by.me.role === "master") return;
-  if (target?.role === "master" || nextRole === "master") fail("permission-denied", "masterOnly");
+  if (target?.role === "master" || target?.sarviAccess === true || nextRole === "master") fail("permission-denied", "masterOnly");
 }
 
 /** Project ids Project Access may hold: connected-or-not core projects, Multisarv Core and every Sarvi (CEO) project key. */
@@ -220,6 +230,7 @@ export const createAdmin = callable<{
       projectAccess: [],
     };
     guardMaster(by, null, doc.role);
+    guardMasterRole(doc, doc.role);
 
     const user = await auth.createUser({ email, password, displayName: name }).catch((e: { code?: string }) => {
       if (e.code === "auth/email-already-exists") fail("already-exists", "emailExists");
@@ -250,6 +261,7 @@ export const updateAdmin = callable<{
     if (!before) fail("not-found", "adminNotFound");
 
     guardMaster(by, before, req.data.role !== undefined ? role(req.data.role) : undefined);
+    guardMasterRole(before!, req.data.role !== undefined ? role(req.data.role) : undefined);
     // Sarvi is an AI agent: never super admin / Master.
     if (uid === SARVI_UID && req.data.role !== undefined && role(req.data.role) !== "admin") fail("failed-precondition", "sarviNoSuper");
     const patch: Partial<AdminDoc> = {};
@@ -387,6 +399,22 @@ export const setProjectAccess = callable<{ uid?: string; projects?: unknown }>(a
 });
 
 /**
+ * DEV-000231: Sarvi access for one user (Settings > Users & Access > Project Access). Only Master gives or takes it.
+ * It lets the user open Sarvi and give it work in their projects; approving Sarvi's work stays Master only.
+ */
+export const setSarviAccess = callable<{ uid?: string; allow?: boolean }>(async (req) => {
+  const by = await requireMaster(req);
+  const uid = str(req.data.uid, "badUid", 1, 128);
+  if (typeof req.data.allow !== "boolean") fail("invalid-argument", "badProjects");
+  const before = await loadAdmin(uid);
+  if (!before || uid === SARVI_UID) fail("not-found", "adminNotFound");
+  const allow = req.data.allow === true;
+  await db.collection("admins").doc(uid).set({ sarviAccess: allow, updatedAt: now() }, { merge: true });
+  await audit(by, "sarviGrant", { uid, email: before!.email }, { before: before!.sarviAccess === true, after: allow });
+  return { ok: true };
+});
+
+/**
  * Master-only data fix (dry run by default — nothing is written until `dryRun: false`):
  *  1. Sarvi (`admins/ceo-agent`) becomes a plain admin (no super-admin rights, cannot manage admins). Its Project Access
  *     list is kept; if it has none yet it gets what it could reach before (so no ticket flow stops), Master then trims it.
@@ -475,7 +503,7 @@ export const previewAccess = callable<{ uid?: string }>(async (req) => {
 
 /**
  * One-time rollout (dry run by default — nothing is written until `dryRun: false`):
- *  1. gives the Master role to FIRST_MASTER_EMAIL (only while no Master exists, or when a Master calls it);
+ *  1. gives the Master role to MASTER_EMAIL (only while no Master exists, or when a Master calls it);
  *  2. pre-fills `projectAccess` for every user that has none yet, with what they can reach today
  *     (super admin → every project, admin → Multisarv Core + their Module Access projects), so nobody is locked out.
  * Master then removes what they should not have. Safe to run again: users that already have `projectAccess` are skipped.
@@ -484,9 +512,9 @@ export const rolloutMaster = callable<{ dryRun?: boolean }>(async (req) => {
   const by = await requireSuper(req);
   const dryRun = req.data?.dryRun !== false;
   const masters = (await db.collection("admins").where("role", "==", "master").limit(5).get()).docs;
-  if (masters.length && by.me.role !== "master") fail("permission-denied", "masterOnly");
+  if (masters.some((d) => isMaster(d.data() as AdminDoc)) && by.me.role !== "master") fail("permission-denied", "masterOnly");
 
-  const email = FIRST_MASTER_EMAIL.toLowerCase();
+  const email = MASTER_EMAIL;
   const target = (await db.collection("admins").where("email", "==", email).limit(1).get()).docs[0];
   if (!target) fail("not-found", "adminNotFound");
   const giveMaster = target!.get("role") !== "master";

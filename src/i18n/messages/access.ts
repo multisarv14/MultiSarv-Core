@@ -210,6 +210,8 @@ export const access = defineMessages({
   "access.activity.roleChange": { en: "changed the role of", hi: "changed the role of", mr: "changed the role of", gu: "changed the role of" },
   "access.activity.projectAccessUpdate": { en: "changed project access of", hi: "changed project access of", mr: "changed project access of", gu: "changed project access of" },
 
+  "access.activity.sarviGrant": { en: "changed Sarvi access of", hi: "ने Sarvi एक्सेस बदला", mr: "यांनी Sarvi ॲक्सेस बदलला", gu: "એ Sarvi ઍક્સેસ બદલ્યો" },
+
   // ── Editor ──
   "access.editor.newHint": {
     en: "They sign in with this email and the temporary password.",

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useGithubToken, useSaveGithubToken, useTestGithubToken } from "@/api/githubToken";
 import { PageHeader } from "@/components/ui/data";
 import { Badge, Button, Card, Input, Label } from "@/components/ui/primitives";
-import { isSuper, useAdmin } from "@/context/session";
+import { isMaster, useAdmin } from "@/context/session";
 import { errorMessage } from "@/lib/firebase";
 
 const at = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleString() : "—");
@@ -121,7 +121,7 @@ export function SettingsIntegrations() {
   return (
     <>
       <PageHeader title="Integrations" description="Connections the Core functions and Sarvi use. Secrets are stored in Google Secret Manager and are never sent to the browser." />
-      {isSuper(admin) ? (
+      {isMaster(admin) ? (
         <div className="space-y-4">
           <GithubCard />
           <p className="text-xs text-muted">
@@ -134,7 +134,7 @@ export function SettingsIntegrations() {
           </p>
         </div>
       ) : (
-        <p className="text-sm text-muted">Only a Super admin or Master can see this page.</p>
+        <p className="text-sm text-muted">Only Master can see this page.</p>
       )}
     </>
   );

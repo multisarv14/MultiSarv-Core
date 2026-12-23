@@ -8,7 +8,7 @@ import { Dashboard as MasterDashboard } from "./pages/master/Dashboard";
 import { ProjectGate } from "./pages/ProjectGate";
 import { EnvBanner } from "./components/layout/TestMode";
 import { EnvTransition } from "./components/layout/EnvTransition";
-import { RequireMaster, RequireModule, RequireSession, RequireSuper } from "./pages/RequireSession";
+import { RequireMaster, RequireModule, RequireSarvi, RequireSession, RequireSuper } from "./pages/RequireSession";
 
 // Pages vegle chunks — pahila load halka, page ughadlyavar ch download.
 // Navin deploy nantar junya tab cha chunk hash 404 hoto (hosting tyala index.html deto) —
@@ -159,6 +159,13 @@ const router = createBrowserRouter([
             ],
           },
           {
+            element: <RequireSarvi />,
+            children: [
+              { path: "/ceo", element: <Ceo /> },
+              { path: "/ceo/learned", element: <CeoLearned /> },
+            ],
+          },
+          {
             element: <RequireSuper />,
             children: [
               { path: "/billing", element: <Billing /> },
@@ -167,17 +174,20 @@ const router = createBrowserRouter([
               { path: "/accounts", element: <Accounts /> },
               { path: "/settings", element: <Navigate to="/settings/general" replace /> },
               { path: "/settings/general", element: <GeneralSettings /> },
-              { path: "/settings/sarvi", element: <SarviSettings /> },
               { path: "/settings/marketing", element: <MarketingSettings /> },
-              { path: "/settings/integrations", element: <SettingsIntegrations /> },
               { path: "/settings/company", element: <CompanyProfile /> },
               { path: "/settings/users", element: <AdminUsers /> },
               { path: "/settings/access", element: <ModuleAccess /> },
-              { element: <RequireMaster />, children: [{ path: "/settings/project-access", element: <ProjectAccess /> }] },
+              {
+                element: <RequireMaster />,
+                children: [
+                  { path: "/settings/project-access", element: <ProjectAccess /> },
+                  { path: "/settings/sarvi", element: <SarviSettings /> },
+                  { path: "/settings/integrations", element: <SettingsIntegrations /> },
+                ],
+              },
               { path: "/settings/roles", element: <Roles /> },
               { path: "/notifications", element: <CoreNotifications /> },
-              { path: "/ceo", element: <Ceo /> },
-              { path: "/ceo/learned", element: <CeoLearned /> },
               { path: "/marketing", element: <Navigate to="/marketing/posts" replace /> },
               { path: "/marketing/accounts", element: <MarketingAccounts /> },
               { path: "/marketing/settings", element: <MarketingSettings /> },

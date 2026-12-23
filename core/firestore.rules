@@ -20,7 +20,15 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.token.get('master', false) == true
         && myDoc().get('role', '') == 'master'
+        && myDoc().get('email', '') == 'r@multisarv.com'  // DEV-000231: one account (functions `MASTER_EMAIL`)
         && myDoc().get('active', false) == true;
+    }
+
+    // DEV-000231: Sarvi access = Master, or a user Master gave it to (functions `hasSarvi`).
+    function hasSarvi() {
+      return isMaster() || (request.auth != null
+        && myDoc().get('active', false) == true
+        && myDoc().get('sarviAccess', false) == true);
     }
 
     // Project Access (set by Master in Settings > Users & Access > Project Access). Applies to everyone except Master,
@@ -42,7 +50,7 @@ service cloud.firestore {
     }
     // Sarvi task visible: it has a project and the user has access to it (tasks without a project: Master only).
     function ceoTaskOk(t) {
-      return isMaster() || (isSuper() && t.get('projectId', null) is string && hasProject(ceoKey(t.projectId)));
+      return isMaster() || (hasSarvi() && t.get('projectId', null) is string && hasProject(ceoKey(t.projectId)));
     }
 
     // Admin la swatahcha doc (access / menus); super admin la sagle.
@@ -187,7 +195,7 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // CEO agent — fakt super admin vachto; writes `ceoCommand` / `ceoAction` ani runner (Admin SDK).
+    // CEO agent — fakt Sarvi access asnare vachtat (`hasSarvi`); writes `ceoCommand` / `ceoAction` ani runner (Admin SDK).
     // Project Access applies: Master reads everything; other super admins only tasks of their projects. A non-Master
     // query must therefore filter on one project (`where('projectId', '==', id)`) — an unfiltered list is Master only.
     match /ceoTasks/{taskId} {
@@ -205,19 +213,19 @@ service cloud.firestore {
       }
     }
     match /ceoProjects/{projectId} {
-      allow get: if isMaster() || (isSuper() && hasProject(ceoKey(projectId)));
+      allow get: if isMaster() || (hasSarvi() && hasProject(ceoKey(projectId)));
       // Collection list: Master only. Other super admins get their projects from the `ceoProjectList` function.
       allow list: if isMaster();
       allow write: if false;
 
       // Agent ne ya project sathi shiklele niyam (lihine runner / `ceoLesson`).
       match /lessons/{lessonId} {
-        allow read: if isMaster() || (isSuper() && hasProject(ceoKey(projectId)));
+        allow read: if isMaster() || (hasSarvi() && hasProject(ceoKey(projectId)));
         allow write: if false;
       }
       // Checklist status / next step per topic (written by `ceoKnow`).
       match /knowledge/{topic} {
-        allow read: if isMaster() || (isSuper() && hasProject(ceoKey(projectId)));
+        allow read: if isMaster() || (hasSarvi() && hasProject(ceoKey(projectId)));
         allow write: if false;
       }
     }
@@ -250,17 +258,17 @@ service cloud.firestore {
     }
     // Notes about the CEO ("you") and the company (written by `ceoKnow`).
     match /ceoMemory/{id} {
-      allow read: if isSuper();
+      allow read: if hasSarvi();
       allow write: if false;
     }
     // Sagalya projects la lagu niyam.
     match /ceoLessons/{lessonId} {
-      allow read: if isSuper();
+      allow read: if hasSarvi();
       allow write: if false;
     }
     // Claude account cha status (mode, shevatche 4 akshar). Key swatah Secret Manager madhe — ithe kadhich nahi.
     match /ceoSettings/{id} {
-      allow read: if isSuper();
+      allow read: if hasSarvi();
       allow write: if false;
     }
 

@@ -14,8 +14,9 @@ import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 
 import { approveTask, startDeployBatch, taskAction } from "./ceo.js";
-import { callable, db, FieldValue, isSuperRole, fail, now, str } from "./shared.js";
-import { CEO_PERSON, ceoSay, ceoTaskOf, log, logMove, statusPatch, ticketFor } from "./tickets.js";
+import { mayMessage } from "./ticketHold.js";
+import { callable,db, FieldValue, hasSarvi, isMaster, isSuperRole, fail, now, str } from "./shared.js";
+import { CEO_PERSON, ceoSay, ceoTaskOf, isSarviTicket, log, logMove, statusPatch, ticketFor } from "./tickets.js";
 
 export const APK_CHOICES = ["none", "now", "later"] as const;
 type ApkChoice = (typeof APK_CHOICES)[number];
@@ -34,8 +35,9 @@ async function stepsFor(pid: string, extra: string[]) {
  */
 export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps?: boolean }>(async (req) => {
   const { ref, data, me, by } = await ticketFor(req, req.data.id, "status");
-  if (!isSuperRole(me)) fail("permission-denied", "ceoTicketDenied");
-  const apk = (APK_CHOICES as readonly string[]).includes(String(req.data.apk)) ? (req.data.apk as ApkChoice) : "none";
+  // DEV-000231: releasing Sarvi's work is approving it — Master only.
+  if (isSarviTicket(data) ? !isMaster(me) : !isSuperRole(me)) fail("permission-denied", isSarviTicket(data) ? "sarviMasterApproves" : "ceoTicketDenied");
+  const apk =(APK_CHOICES as readonly string[]).includes(String(req.data.apk)) ? (req.data.apk as ApkChoice) : "none";
   const from = String(data.status);
   // Approve first: Make Live only ships a ticket the owner has already Approved (the app, web and old builds all hit this).
   if (from !== "approved") fail("failed-precondition", "makeLiveNeedsApproval");
@@ -87,11 +89,14 @@ export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps
  */
 export const ticketSendBack = callable<{ id?: string; text?: string }>(async (req) => {
   const { ref, data, me, by } = await ticketFor(req, req.data.id, "status");
-  if (!isSuperRole(me)) fail("permission-denied", "ceoTicketDenied");
+  // Sending Sarvi's work back = giving Sarvi work.
+  if (isSarviTicket(data) ? !hasSarvi(me) : !isSuperRole(me)) fail("permission-denied", "ceoTicketDenied");
   const text = str(req.data.text, "ceoBadCommand", 3, 4000);
   const from = String(data.status);
   if (from !== "readyForApproval" && from !== "approved") fail("failed-precondition", "badStatusMove");
   const task = await ceoTaskOf(data);
+  // DEV-000231: the send-back text would be taken as the answer to Sarvi's open question.
+  if (!mayMessage(task, isMaster(me))) fail("permission-denied", "sarviMasterApproves");
   const move = async () => {
     await ref.update({ ...statusPatch("inProcess"), makeLiveRunning: false, makeLiveError: FieldValue.delete(), apkChoice: FieldValue.delete(), apkLater: FieldValue.delete(), updatedBy: by, updatedAt: now() });
     await logMove(ref, by, from, "inProcess");

@@ -16,7 +16,7 @@ import { sarviReply, chatIdOf } from "./chat.js";
 import { readClaudeKey } from "./ceoKey.js";
 import { listProjects, MULTISARV_ID } from "./projects.js";
 import { addTicketComment, assignTicket, CEO_UID, devVisible, listDevTickets, raiseTicket, setTicketStatus, updateTicket } from "./tickets.js";
-import { audit, claimsFor, db, hasModule, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
+import { audit, claimsFor, db, hasModule, hasSarvi, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
 
 const MODEL = "claude-sonnet-5-5";
 const MAX_ROUNDS = 8;
@@ -474,7 +474,8 @@ export const onSarviChatMessage = onDocumentCreated(
       return;
     }
     const me = await loadAdmin(by);
-    if (!me?.active) return;
+    // DEV-000231: also covers a message written before the access was taken away.
+    if (!me?.active || !hasSarvi(me)) return;
     const say = (text: string) => sarviReply(by, text);
     try {
       const attachment = snap.get("attachment") as { type?: string } | null;

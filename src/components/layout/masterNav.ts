@@ -62,6 +62,8 @@ export interface MasterNavItem {
   label: MsgKey;
   icon: LucideIcon | ComponentType<{ className?: string }>;
   superOnly?: boolean;
+  /** Visible with Sarvi access (Master, or given by Master). */
+  sarviOnly?: boolean;
   /** Visible when the user can view ANY of these modules (Tickets: client or dev). */
   anyModule?: ModuleKey[];
   /** Path prefixes that keep this item highlighted. Defaults to `to`. */
@@ -77,7 +79,7 @@ export interface MasterNavItem {
  */
 export const MASTER_NAV: MasterNavItem[] = [
   { to: "/", label: "master.nav.home", icon: Home },
-  { to: "/ceo", label: "master.nav.ceo", icon: SarviNavIcon, superOnly: true },
+  { to: "/ceo", label: "master.nav.ceo", icon: SarviNavIcon, sarviOnly: true },
   {
     to: "/projects",
     label: "master.nav.projects",
@@ -186,9 +188,9 @@ export const MASTER_NAV: MasterNavItem[] = [
           { to: "/settings/project-access", label: "master.nav.projectAccess", masterOnly: true },
         ],
       },
-      { to: "/settings/sarvi", label: "master.nav.ceo", icon: SarviNavIcon },
+      { to: "/settings/sarvi", label: "master.nav.ceo", icon: SarviNavIcon, masterOnly: true },
       { to: "/settings/marketing", label: "master.nav.marketing", icon: Megaphone },
-      { to: "/settings/integrations", label: "master.nav.integrations", icon: PlugZap },
+      { to: "/settings/integrations", label: "master.nav.integrations", icon: PlugZap, masterOnly: true },
     ],
   },
 ];

@@ -85,11 +85,22 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
-    // CEO agent — command sobat jodleli files: ceo/{uid}/{batch}/{file}. Fakt super admin, swatahchya
+    // DEV-000231: Sarvi access = Master (one account), or a user Master gave it to (functions `hasSarvi`).
+    function isMaster() {
+      let me = firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
+      return request.auth != null && request.auth.token.get('master', false) == true
+        && me.get('role', '') == 'master' && me.get('email', '') == 'r@multisarv.com' && me.get('active', false) == true;
+    }
+    function hasSarvi() {
+      let me = firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
+      return isMaster() || (request.auth != null && me.get('active', false) == true && me.get('sarviAccess', false) == true);
+    }
+
+    // CEO agent — command sobat jodleli files: ceo/{uid}/{batch}/{file}. Fakt Sarvi access, swatahchya
     // folder madhe, 25 MB paryant (functions `ceoFiles` path tapasto; runner Admin SDK ne vachto).
     match /ceo/{uid}/{batch}/{fileName} {
-      allow read: if isSuper();
-      allow create: if isSuper()
+      allow read: if isMaster() || (hasSarvi() && request.auth.uid == uid);
+      allow create: if hasSarvi()
         && request.auth.uid == uid
         && request.resource.size > 0
         && request.resource.size <= 25 * 1024 * 1024

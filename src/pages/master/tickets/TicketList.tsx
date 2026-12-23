@@ -2,12 +2,12 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, isSarviPerson, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, isSarviPerson, isSarviTicket, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
 import { findTicketProject } from "@/context/projects";
-import { isMaster, isSuper, useAdmin } from "@/context/session";
+import { hasSarvi, isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { date, dateTime } from "@/lib/format";
 
@@ -19,6 +19,7 @@ import {
   PriorityBadge,
   ProjectName,
   pickLabel,
+  sarviRights,
   StatusBadge,
   StatusMenu,
   TicketFormModal,
@@ -126,12 +127,12 @@ function TicketList({ kind }: { kind: TicketKind }) {
       className: "text-right",
       cell: (tk) => (
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          {perms.edit && (
+          {perms.edit && sarviRights(me, tk).work && (
             <Button size="icon" variant="ghost" className="size-8" title={t("tickets.edit")} onClick={() => setEditing(tk)}>
               <Pencil className="size-4" />
             </Button>
           )}
-          {perms.assign && (
+          {perms.assign && (!isSarviTicket(tk) || hasSarvi(me)) && (
             <Button
               size="icon"
               variant="ghost"
@@ -290,8 +291,8 @@ function TicketList({ kind }: { kind: TicketKind }) {
         </div>
       )}
 
-      {/* Claude usage: one small line at the very bottom (Sarvi account, so only for Master / super admins). */}
-      {isSuper(me) && <UsageLine className="mt-4 border-t border-border pt-2" />}
+      {/* Claude usage: one small line at the very bottom (Sarvi account, so only with Sarvi access). */}
+      {hasSarvi(me) && <UsageLine className="mt-4 border-t border-border pt-2" />}
 
       <TicketFormModal kind={kind} open={raising} onClose={() => setRaising(false)} onRaised={(id) => navigate(`${base}/${id}`)} />
       <TicketFormModal kind={kind} ticket={editing} open={!!editing} onClose={() => setEditing(null)} />

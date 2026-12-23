@@ -13,7 +13,7 @@ import { projectBase, type ProjectDef } from "@/config/projects";
 import { useProjectAuth } from "@/context/auth";
 import { useCompany } from "@/context/company";
 import { allows } from "@/context/project";
-import { canModule, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects } from "@/context/session";
+import { canModule, hasSarvi, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 
 import { WhatNeedsMe } from "./HomeToday";
@@ -268,7 +268,7 @@ export function Dashboard() {
 
       {dev && <SummaryCards counts={dev.counts} loading={dev.loading} />}
 
-      <WhatNeedsMe isSuper={sup} canRegistry={canModule(me, "projectRegistry", "view")} uat={uat} uatLoading={!!(client?.loading || dev?.loading)} />
+      <WhatNeedsMe sarvi={hasSarvi(me)} canRegistry={canModule(me, "projectRegistry", "view")} uat={uat} uatLoading={!!(client?.loading || dev?.loading)} />
 
       {(client || dev) && (
         <section className="mb-6">

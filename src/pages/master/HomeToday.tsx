@@ -107,7 +107,7 @@ function ErrorLine({ task, projectName }: { task: CeoTask; projectName: string }
   );
 }
 
-/** Sarvi errors + pending deploys (super admin only — these read Sarvi's own tasks). */
+/** Sarvi errors + pending deploys (Sarvi access only — these read Sarvi's own tasks). */
 function SarviRows() {
   const tasks = useCeoTasks(200);
   const projects = useCeoProjects();
@@ -229,14 +229,14 @@ function SyncRow() {
 }
 
 /** Home → "What needs me today". Each row only appears if the user may see that area. */
-export function WhatNeedsMe({ isSuper, canRegistry, uat, uatLoading }: { isSuper: boolean; canRegistry: boolean; uat: Ticket[] | null; uatLoading: boolean }) {
+export function WhatNeedsMe({ sarvi, canRegistry, uat, uatLoading }: { sarvi: boolean;canRegistry: boolean; uat: Ticket[] | null; uatLoading: boolean }) {
   return (
     <>
-      {isSuper && <SarviStatus />}
+      {sarvi && <SarviStatus />}
       <section className="mb-6">
         <h2 className="mb-2 text-sm font-semibold">What needs me today</h2>
         <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/60">
-          {isSuper && <SarviRows />}
+          {sarvi && <SarviRows />}
           {uat && (
             <Row
               icon={<TicketIcon className="size-4" />}

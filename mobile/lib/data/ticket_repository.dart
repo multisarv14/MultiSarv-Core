@@ -313,6 +313,9 @@ class Ticket {
   final Person? assignedTo;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// DEV-000231: assigned to Sarvi or carries Sarvi's work — who may act on it follows Sarvi access.
+  bool get sarviWork => assignedTo?.uid == 'ceo-agent' || ceoTaskId != null;
 }
 
 class TicketComment {

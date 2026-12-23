@@ -374,10 +374,10 @@ export const ticketsMsgs = defineMessages({
     gu: "આ યુઝર અસાઇન ન થઈ શકે — તેને આ મૉડ્યુલનો View ઍક્સેસ જોઈએ.",
   },
   "core.err.ceoTicketDenied": {
-    en: "Only a super admin or someone who can assign Dev tickets can run Sarvi on a ticket.",
-    hi: "टिकट पर Sarvi सिर्फ़ सुपर एडमिन या Dev टिकट असाइन करने वाला चला सकता है।",
-    mr: "तिकिटावर Sarvi फक्त सुपर ॲडमिन किंवा Dev तिकिटं असाइन करणारा चालवू शकतो.",
-    gu: "ટિકિટ પર Sarvi ફક્ત સુપર એડમિન અથવા Dev ટિકિટ અસાઇન કરનાર ચલાવી શકે.",
+    en: "Only Master, or a user Master has given Sarvi access, can give Sarvi work on a ticket.",
+    hi: "टिकट पर Sarvi को काम सिर्फ़ Master, या Master से Sarvi एक्सेस पाया यूज़र दे सकता है।",
+    mr: "तिकिटावर Sarvi ला काम फक्त Master, किंवा Master ने Sarvi ॲक्सेस दिलेला यूज़र देऊ शकतो.",
+    gu: "ટિકિટ પર Sarvi ને કામ ફક્ત Master, અથવા Master એ Sarvi ઍક્સેસ આપેલ યુઝર આપી શકે.",
   },
   "core.err.sarviProjectDenied": {
     en: "Sarvi has no Project Access to this project. Master can tick it on the Project Access tab.",

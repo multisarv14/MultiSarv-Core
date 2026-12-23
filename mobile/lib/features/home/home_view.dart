@@ -62,7 +62,7 @@ class _HomeViewState extends State<HomeView> {
 
   @override
   Widget build(BuildContext context) {
-    final sarvi = locator<SessionService>().me.superAdmin;
+    final sarvi = locator<SessionService>().me.sarvi;
     return ValueListenableBuilder<int>(
       valueListenable: homeTab,
       // System back on Chats / Tickets / Projects goes to Home first. Only Home itself lets the app close.

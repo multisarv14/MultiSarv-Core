@@ -198,17 +198,18 @@ class _ProfileViewState extends State<ProfileView> {
             ],
           ),
           // Confidential — fakt super admin (server `corp*` callables pan tapastat).
-          if (me.superAdmin) ...[
-            const _Label('Super Admin'),
+          // DEV-000231: a plain admin given Sarvi access sees only the Sarvi row here.
+          if (me.superAdmin || me.sarvi) ...[
+            _Label(me.superAdmin ? 'Super Admin' : 'Sarvi'),
             _Group(
               children: [
-                _Tile(
+                if (me.superAdmin) _Tile(
                   icon: Icons.business_center_rounded,
                   title: 'Founder Hub',
                   subtitle: 'Company, directors, shareholders, investors, compliance',
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CorporateHomeView())),
                 ),
-                _Tile(
+                if (me.sarvi) _Tile(
                   icon: Icons.smart_toy_outlined,
                   title: 'Sarvi',
                   subtitle: 'Your AI CEO — tell Sarvi what to change — preview, then deploy',

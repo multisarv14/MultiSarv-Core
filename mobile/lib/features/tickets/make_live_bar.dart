@@ -97,10 +97,13 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
   @override
   Widget build(BuildContext context) {
     final t = widget.ticket;
-    final admin = locator<SessionService>().me.superAdmin;
+    // DEV-000231: Sarvi's work goes live (Approve, Make Live, APK) only by Master; Back to work needs Sarvi access.
+    final me = locator<SessionService>().me;
+    final admin = t.sarviWork ? me.master : me.superAdmin;
+    final canBack = t.sarviWork ? me.sarvi : me.superAdmin;
     final pending = t.status == TicketStatus.readyForApproval || t.status == TicketStatus.approved;
     final buildApk = t.status == TicketStatus.live && t.releaseApk == 'pending' && t.ceoTaskId != null;
-    if (!t.apkLater && !(pending && (t.makeLiveRunning || t.makeLiveError != null || admin)) && !(admin && buildApk)) return const SizedBox.shrink();
+    if (!t.apkLater && !(pending && (t.makeLiveRunning || t.makeLiveError != null || admin || canBack)) && !(admin && buildApk)) return const SizedBox.shrink();
     final small = Ty.caption.copyWith(fontWeight: FontWeight.w600);
     // Queue order: only the lowest deploy number may go live now (no number known = no gate).
     final low = TicketRepository.nextDeployPos(t.projectId);
@@ -114,7 +117,7 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
           if (pending && t.makeLiveRunning) Text('Make Live is running…', style: small.copyWith(color: Colors.blue)),
           if (pending && t.makeLiveError != null)
             Text(t.makeLiveError!, maxLines: 3, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(color: Colors.red.shade600)),
-          if (admin && pending && !t.makeLiveRunning)
+          if ((admin || canBack) && pending && !t.makeLiveRunning)
             // DEV-000227: always one row — on a narrow phone or with large text it scales down instead of wrapping.
             FittedBox(
               fit: BoxFit.scaleDown,
@@ -122,7 +125,7 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (t.status == TicketStatus.readyForApproval) ...[
+                  if (admin && t.status == TicketStatus.readyForApproval) ...[
                     FilledButton(
                       style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, backgroundColor: Colors.amber.shade700),
                       onPressed: _busy ? null : _approve,
@@ -130,6 +133,7 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                     ),
                     const SizedBox(width: Sp.sm),
                   ],
+                  if (admin) ...[
                   Tooltip(
                     message: t.status != TicketStatus.approved ? 'Approve first' : !turn ? 'Deploy #$low goes first' : 'Make Live',
                     child: FilledButton(
@@ -148,12 +152,14 @@ class _MakeLiveBarState extends State<MakeLiveBar> {
                     onChanged: _busy ? null : (v) => setState(() => _apk = v ?? 'later'),
                   ),
                   const SizedBox(width: Sp.sm),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                    icon: const Icon(Icons.undo, size: 16),
-                    label: const Text('Back to work'),
-                    onPressed: _busy ? null : _sendBack,
-                  ),
+                  ],
+                  if (canBack)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                      icon: const Icon(Icons.undo, size: 16),
+                      label: const Text('Back to work'),
+                      onPressed: _busy ? null : _sendBack,
+                    ),
                 ],
               ),
             ),

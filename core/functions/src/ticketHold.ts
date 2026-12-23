@@ -52,3 +52,9 @@ export function questionOpen(task: (HoldTask & { askCeo?: unknown; blockedComman
   if (!task) return false;
   return (task.status === "failed" && !!task.askCeo) || (task.status === "done" && !!task.blockedCommand);
 }
+
+/**
+ * DEV-000231: may this person send Sarvi a new message on the task? While a question is open any message is taken as the
+ * answer (Send back and Hold → In Process too), so only Master may.
+ */
+export const mayMessage = (task: Parameters<typeof questionOpen>[0], master: boolean) => master || !questionOpen(task);

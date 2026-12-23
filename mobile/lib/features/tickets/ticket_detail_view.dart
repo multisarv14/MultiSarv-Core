@@ -29,6 +29,11 @@ class _TicketDetailViewState extends State<TicketDetailView> {
   final _repo = locator<TicketRepository>();
   final _push = locator<PushService>();
   final Me _me = locator<SessionService>().me;
+
+  // DEV-000231: on Sarvi's ticket actions need Sarvi access, Approve / Close need Master (the server checks the same).
+  bool _canMove(Ticket t) => _me.can(t.kind.module, 'status') && (!t.sarviWork || _me.sarvi);
+  bool _canApprove(Ticket t) => !t.sarviWork || _me.master;
+  bool _canAssign(Ticket t) => _me.can(t.kind.module, 'assign') && (t.assignedTo?.uid != 'ceo-agent' || _me.sarvi);
   final _comment = TextEditingController();
   final _commentFocus = FocusNode();
   final _scroll = ScrollController();
@@ -133,7 +138,8 @@ class _TicketDetailViewState extends State<TicketDetailView> {
               const SheetHeader('Move to'),
               // DEV-000220: only the allowed next statuses, one word each, each once, with a one-line hint. Hold is one
               // row; its reason is picked next.
-              for (final s in t.status.next)
+              // DEV-000231: on Sarvi's ticket, Approved / Live / Closed are Master only.
+              for (final s in t.status.next.where((s) => !t.sarviWork || _me.master || !const {TicketStatus.approved, TicketStatus.live, TicketStatus.closed}.contains(s)))
                 SheetOption(
                   icon: Icons.circle,
                   label: s.label,
@@ -349,7 +355,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                         if (_me.can(t.kind.module, 'raise'))
                           TextButton.icon(onPressed: _busy ? null : _followUp, icon: const Icon(Icons.add_circle_outline_rounded, size: 18), label: const Text('Follow-up ticket')),
                       ],
-                      if (t.sarviNotStarted && _me.can(t.kind.module, 'status')) ...[
+                      if (t.sarviNotStarted && _canMove(t)) ...[
                         const SizedBox(height: Sp.sm),
                         Row(
                           children: [
@@ -370,7 +376,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                       // Status and Assign sit right under the title.
                       Row(
                         children: [
-                          if (_me.can(t.kind.module, 'status') && t.status.next.isNotEmpty)
+                          if (_canMove(t) && t.status.next.isNotEmpty)
                             Expanded(
                               child: FilledButton.icon(
                                 onPressed: _busy ? null : _changeStatus,
@@ -378,8 +384,8 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                                 label: const Text('Change status'),
                               ),
                             ),
-                          if (_me.can(t.kind.module, 'status') && t.status.next.isNotEmpty && _me.can(t.kind.module, 'assign')) const SizedBox(width: Sp.md),
-                          if (_me.can(t.kind.module, 'assign'))
+                          if (_canMove(t) && t.status.next.isNotEmpty && _canAssign(t)) const SizedBox(width: Sp.md),
+                          if (_canAssign(t))
                             Expanded(
                               child: OutlinedButton.icon(
                                 onPressed: _busy ? null : _assign,
@@ -389,18 +395,20 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                             ),
                         ],
                       ),
-                      if (_me.can(t.kind.module, 'status') && (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval)) ...[
+                      if (_canMove(t) && (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval)) ...[
                         const SizedBox(height: Sp.md),
                         Row(
                           children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: _busy ? null : () => _review(true),
-                                icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                                label: const Text('Approve'),
+                            if (_canApprove(t)) ...[
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: _busy ? null : () => _review(true),
+                                  icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                                  label: const Text('Approve'),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: Sp.md),
+                              const SizedBox(width: Sp.md),
+                            ],
                             Expanded(
                               child: OutlinedButton.icon(
                                 onPressed: _busy ? null : () => _review(false),
@@ -411,7 +419,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                           ],
                         ),
                       ],
-                      if (_me.can(t.kind.module, 'status') && t.status == TicketStatus.live) ...[
+                      if (_canMove(t) && _canApprove(t) && t.status == TicketStatus.live) ...[
                         const SizedBox(height: Sp.md),
                         FilledButton.icon(
                           onPressed: _busy ? null : () => _run(() => _repo.setStatus(t.id, TicketStatus.closed), 'Closed'),
@@ -419,7 +427,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                           label: const Text('Close ticket'),
                         ),
                       ],
-                      if (_me.can(t.kind.module, 'status') &&
+                      if (_canMove(t) &&
                           t.assignedTo?.uid == 'ceo-agent' &&
                           (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval || t.status == TicketStatus.hold)) ...[
                         const SizedBox(height: Sp.md),

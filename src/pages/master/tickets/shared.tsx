@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   assignTicket,
   isSarviTicket,
+  isSarviWork,
   NEXT_STATUS,
   raiseTicket,
   addTicketComment,
@@ -29,13 +30,19 @@ import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Input, Label, Select, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { findTicketProject, MULTISARV_PROJECT, useProjects } from "@/context/projects";
-import { canModule, canProject, useAdmin, useVisibleProjects, type ModulePerm } from "@/context/session";
+import { canModule, canProject, hasSarvi, isMaster, useAdmin, useVisibleProjects, type AdminProfile, type ModulePerm } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { limitTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // ── Labels / permissions ─────────────────────────────────────────────
+
+/** DEV-000231: on Sarvi's ticket `work` needs Sarvi access and `approve` needs Master. Other tickets: both true. The server checks the same. */
+export function sarviRights(me: AdminProfile, ticket: Ticket) {
+  const sarvi = isSarviWork(ticket);
+  return { work: !sarvi || hasSarvi(me), approve: !sarvi || isMaster(me) };
+}
 
 export const KIND_LABEL: Record<TicketKind, MsgKey> = {
   client: "master.nav.clientTickets",
@@ -519,7 +526,8 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
     // Closed without Live — the owner's own choice, kept apart from the normal flow.
     ...(canCancel && ticket.status !== "live" ? [{ key: "cancel", to: "closed", cancel: true } satisfies MenuItem] : []),
   ];
-  const next = items;
+  const rights = sarviRights(me, ticket);
+  const next = items.filter((it) => it.cancel || rights.approve || !["approved", "live", "closed"].includes(it.to));
 
   useEffect(() => {
     if (!open) return;
@@ -559,6 +567,8 @@ export function StatusMenu({ ticket, size = "sm", align = "right" }: { ticket: T
       setNoChanges(false);
     }
   };
+
+  if (!rights.work) return null;
 
   return (
     <>

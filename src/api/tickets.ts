@@ -392,6 +392,8 @@ export const buildTicketApk = (ceoTaskId: string) => andBump(callCore<{ ok: bool
 export const discardTicketWork = (id: string) => andBump(callCore("discardTicketWork", { id, confirm: true }));
 /** True for a ticket assigned to Sarvi (the CEO agent). */
 export const isSarviTicket = (t: { assignedTo: { uid: string } | null }) => t.assignedTo?.uid === "ceo-agent";
+/** DEV-000231: assigned to Sarvi or carries Sarvi's work (also after a reassign) — who may act on it follows Sarvi access. */
+export const isSarviWork = (t: { assignedTo: { uid: string } | null; ceoTaskId: string | null }) => isSarviTicket(t) || !!t.ceoTaskId;
 /** `status` = assignee cha comment ticket Open → In Process kela tar. */
 export const addTicketComment = (id: string, text: string, mentions: string[] = [], files: TicketFile[] = []) =>
   andBump(callCore<{ ok: boolean; status: TicketStatus | null }>("addTicketComment", { id, text, mentions, ...(files.length && { files }) }));
