@@ -18,7 +18,7 @@ type Log = (line: string) => void;
 export async function runChecks(p: Project, dir: string, log: Log): Promise<string | null> {
   for (const cmd of p.checks ?? []) {
     log(`✔︎ ${cmd}`);
-    const r = await sh(cmd, dir);
+    const r = await sh(cmd, dir, undefined, { untrusted: true });
     if (r.code !== 0) return `\`${cmd}\` fail:\n${tail(r.out, 3000)}`;
   }
   return null;

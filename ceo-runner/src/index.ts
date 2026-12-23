@@ -26,6 +26,7 @@ import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, memoryPrompt, s
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
 import { matchProject } from "./router.ts";
+import { sandboxOn } from "./sandbox.ts";
 import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, type YesRecord } from "./selfcheck.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -421,6 +422,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       .set({ agentMs: FieldValue.increment(r.ms), agentRuns: FieldValue.increment(1), ...(r.costUsd !== undefined && { costUsd: FieldValue.increment(r.costUsd) }), codeMapChars: system.length })
       .catch(() => {});
   ctx.log(`🤖 ${await claudeLabel()}`);
+  if (TASK_ID && !sandboxOn()) ctx.log("⚠ Agent sandbox is OFF: tokens are not in the agent's environment, but it can still reach the runner's files");
   const had = ctx.task.sessionId;
   // Cloud: session adhichya job ne Storage var thevla — parat ghya. Nasel tar navin session, mool command sobat.
   const resume = !!had && (await restoreSession(ctx.id, had));

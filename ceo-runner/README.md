@@ -78,6 +78,17 @@ Fakt super admin kinva Dev Tickets "assign" permission asnara he karu shakto.
 
 Ticket cha project id CEO project id peksha vegla asel tar config madhe `ticketProject` (udaharan `garage-guru`).
 
+## Agent vegla (DEV-000231)
+
+Claude, `npm ci` / setup ani checks he bubblewrap sandbox madhe chaltat (`src/sandbox.ts`): GitHub token, Google Cloud
+key ani runner che processes tyanna disat nahit; `.git` read-only. Claude chi key matra agent la lagtech.
+
+- Workflow cha "Agent sandbox" step aadhi tapasto (`src/sandbox-check.ts`). Sandbox suru nahi zala tar task
+  sandbox shivay chalto ani task log madhe "⚠ Agent sandbox is OFF" disto.
+- Band karaycha asel tar (atakla tar): repo → Settings → Actions variables → `CEO_SANDBOX=0`.
+- Ajun sandbox baher (credentials sobat): preview / backend deploy (`firebase.json` che `predeploy` hooks), rules
+  dry run ani APK build — he task branch cha code chalavtat.
+
 ## Ekda setup (zala ahe — 3 Dec 2026)
 
 1. GitHub: `multisarv14` cha fine-grained token (All repositories; Administration, Contents, Pull requests,

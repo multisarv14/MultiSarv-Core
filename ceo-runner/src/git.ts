@@ -22,11 +22,11 @@ async function setup(p: Project, dir: string, log: (l: string) => void) {
     const pkg = path.dirname(rel);
     const ci = fs.existsSync(path.join(dir, pkg, "package-lock.json")) ? "ci" : "install";
     log(`$ npm ${ci} (${pkg})`);
-    await run(`npm ${ci} --no-audit --no-fund --prefix ${q(pkg)}`, dir);
+    await run(`npm ${ci} --no-audit --no-fund --prefix ${q(pkg)}`, dir, undefined, { untrusted: true });
   }
   for (const cmd of p.setup ?? []) {
     log(`$ ${cmd}`);
-    await run(cmd, dir);
+    await run(cmd, dir, undefined, { untrusted: true });
   }
 }
 

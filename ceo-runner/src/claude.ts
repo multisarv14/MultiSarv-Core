@@ -5,6 +5,7 @@ import path from "node:path";
 import { claudeEnv } from "./auth.ts";
 
 import { db, now } from "./firebase.ts";
+import { isolated } from "./sandbox.ts";
 
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.CEO_MODEL; // nasel tar Claude Code cha default
@@ -16,8 +17,6 @@ const ALLOWED = [
   "Write",
   "Glob",
   "Grep",
-  "Bash(git fetch origin main)",
-  "Bash(git rebase origin/main)",
   "Bash(python3 -I /tmp/iconscript/gen_icons.py:*)",
   "Bash(npm run:*)",
   "Bash(npm --prefix:*)",
@@ -43,7 +42,8 @@ const pick = <T extends string>(v: unknown, list: readonly T[]): T | undefined =
 async function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void, signal?: AbortSignal) {
   const env = await claudeEnv();
   return new Promise<number>((resolve) => {
-    const p = spawn(CLAUDE, args, { cwd, env });
+    const [bin, argv] = isolated(cwd, [CLAUDE, ...args]);
+    const p = spawn(bin, argv, { cwd, env });
     // Stop button: kill the process; the caller sees `signal.aborted`.
     const stop = () => p.kill("SIGTERM");
     if (signal?.aborted) stop();

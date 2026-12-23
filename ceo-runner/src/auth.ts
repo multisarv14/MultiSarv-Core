@@ -6,6 +6,7 @@
 import { GoogleAuth } from "google-auth-library";
 
 import { db, PROJECT_ID } from "./firebase.ts";
+import { agentEnv } from "./sandbox.ts";
 
 const gauth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
 let cached: { version: string; key: string; last4: string } | null = null;
@@ -40,6 +41,7 @@ export async function claudeLabel(): Promise<string> {
  */
 export async function claudeEnv(): Promise<NodeJS.ProcessEnv> {
   const { key } = await current();
-  const { ANTHROPIC_API_KEY: _a, CLAUDE_CODE_OAUTH_TOKEN: _o, ...env } = process.env;
+  // DEV-000231: nothing else of the runner's environment (GitHub token, cloud key) reaches the agent.
+  const env = agentEnv();
   return isSubscription(key) ? { ...env, CLAUDE_CODE_OAUTH_TOKEN: key } : { ...env, ANTHROPIC_API_KEY: key };
 }
