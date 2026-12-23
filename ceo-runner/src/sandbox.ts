@@ -30,6 +30,8 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
 }
 
 export const sandboxOn = () => process.env.CEO_SANDBOX === "1";
+/** No sandbox and not turned off on purpose (`CEO_SANDBOX=0`): no task may run. */
+export const sandboxMissing = (env: NodeJS.ProcessEnv = process.env) => env.CEO_SANDBOX !== "1" && env.CEO_SANDBOX !== "0";
 
 /** `bwrap` arguments that run `cmd` with `cwd` as the only project folder it can write to. */
 export function bwrapArgs(cwd: string, cmd: string[], env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): string[] {

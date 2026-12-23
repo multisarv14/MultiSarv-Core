@@ -13,7 +13,7 @@ if (["routing", "working", "deploying", "releasing"].includes(status) || snap.ge
   await ref.update({ status: status === "releasing" ? "deployed" : "failed", progress: null, pending: null, needsRunner: false, updatedAt: now() });
   await ref.collection("events").add({
     role: "system",
-    text: `✘ Cloud job adhurach thambla.${process.env.CEO_RUN_URL ? `\n${process.env.CEO_RUN_URL}` : ""}`,
+    text: `✘ Cloud job adhurach thambla.${process.env.CEO_FAIL_REASON ? `\n${process.env.CEO_FAIL_REASON}` : ""}${process.env.CEO_RUN_URL ? `\n${process.env.CEO_RUN_URL}` : ""}`,
     error: true,
     at: now(),
   });

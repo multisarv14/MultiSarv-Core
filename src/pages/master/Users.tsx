@@ -89,6 +89,19 @@ export function Users() {
     }
   };
 
+  // DEV-000231: only Master sees and flips this switch (server `setSarviAccess` checks too).
+  const setSarvi = async (a: AdminProfile, allow: boolean) => {
+    setBusy(a.uid);
+    try {
+      await callCore("setSarviAccess", { uid: a.uid, allow });
+      toast.success(t("master.projectAccess.saved", { name: a.name }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const remove = async () => {
     if (!removing) return;
     setBusy(removing.uid);
@@ -172,6 +185,7 @@ export function Users() {
           onEdit={setEditing}
           onAccess={(a) => navigate(`/settings/access?admin=${a.uid}`)}
           onToggle={setActive}
+          onSarvi={setSarvi}
           onDelete={setRemoving}
           onReset={setResetting}
         />
@@ -205,11 +219,12 @@ interface UsersTableProps {
   onEdit: (a: AdminProfile) => void;
   onAccess: (a: AdminProfile) => void;
   onToggle: (a: AdminProfile, v: boolean) => void;
+  onSarvi: (a: AdminProfile, v: boolean) => void;
   onDelete: (a: AdminProfile) => void;
   onReset: (a: AdminProfile) => void;
 }
 
-function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDelete, onReset }: UsersTableProps) {
+function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onSarvi, onDelete, onReset }: UsersTableProps) {
   const all = useProjects();
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -312,12 +327,23 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
 
   const toggle = (a: AdminProfile) => <Toggle checked={a.active} disabled={a.uid === meUid || busy === a.uid || locked(a)} onChange={(v) => onToggle(a, v)} size="sm" />;
 
+  // May this user give Sarvi work? Master always may (switch locked on); Sarvi's own account has no switch.
+  const sarviSwitch = (a: AdminProfile) =>
+    a.uid === "ceo-agent" ? (
+      <span className="text-xs text-muted">—</span>
+    ) : (
+      <span title={t("master.projectAccess.sarviHint")} className="inline-flex">
+        <Toggle checked={a.role === "master" || a.sarviAccess} disabled={a.role === "master" || busy === a.uid} onChange={(v) => onSarvi(a, v)} size="sm" />
+      </span>
+    );
+
   const columns: Column<AdminProfile>[] = [
     { key: "name", header: "Name", cell: nameCell, className: "min-w-48" },
     { key: "role", header: "Role", cell: roleTags },
     { key: "access", header: "Access", cell: accessCell },
     { key: "last", header: "Last active", cell: lastActive, hideSm: true },
     { key: "active", header: "Active", cell: toggle },
+    ...(meIsMaster ? [{ key: "sarvi", header: t("master.projectAccess.sarvi"), cell: sarviSwitch } satisfies Column<AdminProfile>] : []),
     { key: "actions", header: <span className="block text-right">Actions</span>, cell: actions },
   ];
 
@@ -336,6 +362,11 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onDe
               {lastActive(a)}
             </div>
             {accessCell(a)}
+            {meIsMaster && (
+              <div className="flex items-center gap-2 text-xs font-medium">
+                {sarviSwitch(a)} {t("master.projectAccess.sarvi")}
+              </div>
+            )}
             <div className="flex items-center justify-between">
               {toggle(a)}
               {actions(a)}

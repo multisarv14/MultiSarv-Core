@@ -83,10 +83,17 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code firebase-tools
 
       # DEV-000231: the agent and the checks run in bubblewrap (ceo-runner/src/sandbox.ts), away from the GitHub token
-      # and the cloud key. If it cannot start, the task still runs and says so. Repo variable CEO_SANDBOX=0 turns it off.
+      # and the cloud key. If it cannot start, the job stops here and the task is marked failed ("Task fail" below).
+      # Only the repo variable CEO_SANDBOX=0 runs without it, on purpose.
       - name: Agent sandbox
-        if: vars.CEO_SANDBOX != '0'
+        env:
+          SWITCH: ${{ vars.CEO_SANDBOX }}
         run: |
+          if [ "$SWITCH" = "0" ]; then
+            echo "CEO_SANDBOX=0" >> "$GITHUB_ENV"
+            echo "::warning::Agent sandbox is turned off (CEO_SANDBOX=0)"
+            exit 0
+          fi
           command -v bwrap >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; } || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           # Flutter writes into its own SDK folder, so the sandbox must know where that is.
@@ -95,7 +102,9 @@ jobs:
           if node ceo-runner/src/sandbox-check.ts; then
             echo "CEO_SANDBOX=1" >> "$GITHUB_ENV"
           else
-            echo "::warning::Agent sandbox could not start — tasks run without it"
+            echo "CEO_FAIL_REASON=Agent sandbox could not start, so the task was not run. To run without it on purpose, set the repo variable CEO_SANDBOX=0." >> "$GITHUB_ENV"
+            echo "::error::Agent sandbox could not start — task stopped"
+            exit 1
           fi
 
       - name: Runner

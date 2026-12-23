@@ -84,10 +84,11 @@ Claude, `npm ci` / setup ani checks he bubblewrap sandbox madhe chaltat (`src/sa
 key ani runner che processes tyanna disat nahit; `.git` read-only. Claude chi key matra agent la lagtech.
 
 - Workflow cha "Agent sandbox" step aadhi tapasto (`src/sandbox-check.ts`). Sandbox suru nahi zala tar task
-  sandbox shivay chalto ani task log madhe "⚠ Agent sandbox is OFF" disto.
-- Band karaycha asel tar (atakla tar): repo → Settings → Actions variables → `CEO_SANDBOX=0`.
-- Ajun sandbox baher (credentials sobat): preview / backend deploy (`firebase.json` che `predeploy` hooks), rules
-  dry run ani APK build — he task branch cha code chalavtat.
+  thambto (failed) — sandbox shivay chalat nahi. Haatane chalavlela runner pan thambto.
+- Muddam band karaycha asel tar: repo → Settings → Actions variables → `CEO_SANDBOX=0` (local run: env madhe tech).
+- Ajun sandbox baher (credentials sobat): web preview / backend deploy (`firebase.json` che `predeploy` hooks), rules
+  check (dry run) ani APK build — he task branch cha code chalavtat. Usage probe (`ceo-usage.yml`) pan sandbox
+  shivay chalto (tyat task cha code nahi).
 
 ## Ekda setup (zala ahe — 3 Dec 2026)
 

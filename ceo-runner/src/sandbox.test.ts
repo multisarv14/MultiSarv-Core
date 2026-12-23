@@ -5,7 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { agentEnv, bwrapArgs } from "./sandbox.ts";
+import { agentEnv, bwrapArgs, sandboxMissing } from "./sandbox.ts";
+
+test("without a sandbox no task runs, unless it was turned off on purpose", () => {
+  assert.equal(sandboxMissing({}), true);
+  assert.equal(sandboxMissing({ CEO_SANDBOX: "" }), true);
+  assert.equal(sandboxMissing({ CEO_SANDBOX: "1" }), false);
+  assert.equal(sandboxMissing({ CEO_SANDBOX: "0" }), false);
+});
 
 test("tokens and cloud key variables are not passed on", () => {
   const env = agentEnv({
