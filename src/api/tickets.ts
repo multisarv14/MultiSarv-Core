@@ -126,8 +126,6 @@ export interface Ticket {
   apkUrl: string | null;
   /** What Sarvi is waiting on (its question / blocked command / answer), shown on the ticket. `null` = nothing. */
   sarviAsk: string | null;
-  /** `sarviAsk` is a yes / no question (risky step or blocked command). */
-  sarviYesNo: boolean;
   /** Sarvi's preview + automatic test result (set when the ticket reaches UAT). `null` = none. */
   uat: { previewUrl: string; tested: boolean; passed: number; failed: number } | null;
   raisedBy: Person;
@@ -210,7 +208,6 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   uat: toUat(d.uat),
   apkUrl: typeof d.apkUrl === "string" && /^https:\/\//.test(d.apkUrl) ? d.apkUrl : null,
   sarviAsk: typeof d.sarviAsk === "string" && d.sarviAsk ? d.sarviAsk : null,
-    sarviYesNo: d.sarviYesNo === true,
   raisedBy: d.raisedBy as Person,
   assignedTo: sarviLabel((d.assignedTo as Person | null) ?? null),
   createdAt: when(d.createdAt),

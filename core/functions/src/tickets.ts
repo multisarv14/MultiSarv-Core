@@ -897,9 +897,9 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   // DEV-000220: what Sarvi is waiting on (a question, a blocked command, an answer) is shown on the ticket.
   if (after.status === "done" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
     const ask = (typeof after.askCeo === "string" && after.askCeo) || (typeof after.blockedCommand === "string" && after.blockedCommand) || last("ceo") || last("system");
-    if (ask) await ref.update({ sarviAsk: ask.slice(0, 1500), sarviYesNo: !!(after.askCeo || after.blockedCommand) });
+    if (ask) await ref.update({ sarviAsk: ask.slice(0, 1500) });
   } else if (after.status === "working" || after.status === "preview" || after.status === "deployed") {
-    if (t.sarviAsk) await ref.update({ sarviAsk: FieldValue.delete(), sarviYesNo: FieldValue.delete() });
+    if (t.sarviAsk) await ref.update({ sarviAsk: FieldValue.delete() });
   }
   if (to) {
     await ref.update({ ...statusPatch(to, reason), updatedBy: CEO_PERSON, updatedAt: now() });

@@ -17,7 +17,6 @@ import { canModule, isMaster, isSuper, useAdmin, useRoleName, useVisibleProjects
 import { t, type MsgKey } from "@/i18n";
 
 import { WhatNeedsMe } from "./HomeToday";
-import { SarviAsks } from "./SarviAsks";
 import { pickLabel } from "./tickets/shared";
 import { DEFAULT_VIEW, pickCounts, saveView } from "./tickets/view";
 
@@ -139,7 +138,7 @@ const NO_COUNTS: Counts = { working: 0, pending: 0, live: 0, closed: 0, discarde
 function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid: string) {
   const { data } = useTickets(kind, scoped, enabled);
   if (!enabled) return null;
-  if (!data) return { loading: true as const, uat: [] as TicketRow[], asks: [] as TicketRow[], mine: [] as TicketRow[], counts: NO_COUNTS };
+  if (!data) return { loading: true as const, uat: [] as TicketRow[], mine: [] as TicketRow[], counts: NO_COUNTS };
   const newest = (a: TicketRow, b: TicketRow) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0);
   const live = data.filter((x) => x.status !== "closed");
   const counts = pickCounts(data, "");
@@ -147,8 +146,6 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
     loading: false as const,
     // Tickets waiting for the owner: UAT - Testing and Ready for Approval.
     uat: live.filter((x) => x.status === "uat" || x.status === "readyForApproval").sort(newest),
-    // Hold - Waiting for you: Sarvi asked and stopped.
-    asks: live.filter((x) => x.status === "hold" && x.holdReason === "waitingYou").sort(newest),
     mine: live.filter((x) => x.assignedTo?.uid === uid),
     counts,
   };
@@ -255,7 +252,6 @@ export function Dashboard() {
     (a, b) => PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority] || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0),
   );
   const uat = client || dev ? [...(client?.uat ?? []), ...(dev?.uat ?? [])].sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)) : null;
-  const asks = [...(dev?.asks ?? []), ...(client?.asks ?? [])];
   const role = sup ? t("access.role.superAdmin") : roleName || t("access.role.admin");
 
   return (
@@ -271,8 +267,6 @@ export function Dashboard() {
       />
 
       {dev && <SummaryCards counts={dev.counts} loading={dev.loading} />}
-
-      {sup && <SarviAsks tickets={asks} />}
 
       <WhatNeedsMe isSuper={sup} canRegistry={canModule(me, "projectRegistry", "view")} uat={uat} uatLoading={!!(client?.loading || dev?.loading)} />
 
