@@ -9,6 +9,7 @@ import type { CollectionReference, DocumentReference } from "firebase-admin/fire
 
 import { askJson, type AskFailure } from "./claude.ts";
 import { db, now } from "./firebase.ts";
+import { logError } from "./joblog.ts";
 
 export interface Lesson {
   id: string;
@@ -143,7 +144,7 @@ async function safeRead(what: string, read: () => Promise<string[]>): Promise<st
   try {
     return await read();
   } catch (e) {
-    console.error(`memory read (${what})`, e);
+    logError(`memory read (${what})`, e);
     return [];
   }
 }
@@ -243,7 +244,7 @@ export async function learn(task: DocumentReference, projectId: string | null, o
   }
   // Keep the lists short: merge similar lessons, remove contradicted ones (shown on the panel, CEO can undo).
   // A tidy failure never fails the learn step — it is tried again after the next task.
-  await tidyAll(task, projectId, cwd).catch((e) => console.error("tidy", e));
+  await tidyAll(task, projectId, cwd).catch((e) => logError("tidy", e));
 }
 
 // ── Tidy: merge similar lessons, drop contradicted ones, never lose anything silently ──

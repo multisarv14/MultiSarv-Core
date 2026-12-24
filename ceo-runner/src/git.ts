@@ -139,7 +139,7 @@ async function push(dir: string, cmd: string) {
   for (const wait of PUSH_RETRY_MS) {
     // Only a network failure is retried; GH007 and every other rejection stops at once.
     if (r.code === 0 || /GH007/.test(r.out) || !PUSH_NETWORK.test(r.out)) break;
-    console.log(`🔁 push network error — retrying in ${wait / 1000} s: ${tail(r.out, 200).replace(/\s+/g, " ")}`);
+    console.log(`🔁 push network error — retrying in ${wait / 1000} s`);
     await new Promise((res) => setTimeout(res, wait));
     r = await sh(cmd, dir);
   }

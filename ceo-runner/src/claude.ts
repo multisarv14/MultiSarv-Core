@@ -39,7 +39,7 @@ export const MODELS = ["sonnet", "opus", "fable"] as const;
 export const EFFORTS = ["low", "medium", "high"] as const;
 const pick = <T extends string>(v: unknown, list: readonly T[]): T | undefined => (list.includes(v as T) ? (v as T) : undefined);
 
-async function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void, signal?: AbortSignal) {
+async function spawnClaude(args: string[], cwd: string, input: string, onLine: (line: string) => void, signal?: AbortSignal, onError?: (stderr: string) => void) {
   const env = await claudeEnv();
   return new Promise<number>((resolve) => {
     const [bin, argv] = isolated(cwd, [CLAUDE, ...args]);
@@ -64,7 +64,8 @@ async function spawnClaude(args: string[], cwd: string, input: string, onLine: (
     p.on("close", (code) => {
       signal?.removeEventListener("abort", stop);
       if (buf.trim()) onLine(buf);
-      if (code && err) console.error(err);
+      // DEV-000232: stderr is not printed to the job log; the caller may keep it on the task.
+      if (code && err) onError?.(err.trim().replace(/sk-ant-[\w-]+/g, "sk-ant-…"));
       resolve(code ?? 1);
     });
     p.stdin.end(input);
@@ -151,6 +152,7 @@ export async function probeUsage(opts: { real?: boolean } = {}): Promise<{ saved
   const saves: Promise<boolean>[] = [];
   let rejected = false;
   let result: { text: string; ok: boolean } | null = null;
+  let stderr = "";
   const code = await spawnClaude(args, process.cwd(), "Reply with the single word: ok", (line) => {
     try {
       const ev = JSON.parse(line) as { type?: string; result?: string; is_error?: boolean; rate_limit_info?: RateLimitInfo };
@@ -161,13 +163,13 @@ export async function probeUsage(opts: { real?: boolean } = {}): Promise<{ saved
     } catch {
       /* not JSON */
     }
-  });
+  }, undefined, (e) => (stderr = e));
   const events = (await Promise.all(saves)).filter(Boolean).length;
   const r = result as { text: string; ok: boolean } | null;
   // Works = Claude exited 0 AND answered AND no limit signal. Limit = a rejected event, or a failed answer that says so.
   const limited = rejected || (!!r && !r.ok && LIMIT_TEXT.test(r.text));
   const works = code === 0 && !!r?.ok && !limited;
-  return { saved: plan.saved + events, code, why: plan.error, works, limited, detail: (r?.text ?? "").slice(0, 160) };
+  return { saved: plan.saved + events, code, why: plan.error, works, limited, detail: (r?.text || stderr).slice(0, 160) };
 }
 
 export interface AgentResult {
@@ -284,6 +286,7 @@ export async function runAgent(opts: {
   let result: AgentResult = { text: "", ok: false, ms: 0 };
   let rejected: RateLimitInfo | null = null;
   let seenModel: string | null = null;
+  let stderr = "";
   const code = await spawnClaude(args, opts.cwd, opts.prompt, (line) => {
     let ev: { type?: string; subtype?: string; model?: unknown; message?: { content?: unknown[] }; result?: string; is_error?: boolean; total_cost_usd?: unknown; rate_limit_info?: RateLimitInfo; permission_denials?: { tool_name?: string; tool_input?: { command?: unknown } }[] };
     try {
@@ -307,7 +310,7 @@ export async function runAgent(opts: {
       void saveUsage(ev.rate_limit_info);
       if (ev.rate_limit_info.status === "rejected") rejected = ev.rate_limit_info;
     }
-  }, opts.signal);
+  }, opts.signal, (e) => (stderr = e));
   if (code !== 0 && result.ok) result.ok = false;
   result.model = seenModel;
   result.ms = Date.now() - startedAt;
@@ -317,6 +320,8 @@ export async function runAgent(opts: {
     return result;
   }
   result.limit = limitFrom(rejected, result.text, result.ok);
+  // No answer at all: the reason goes to the task, not the job log.
+  if (!result.ok && !result.text) result.text = stderr.slice(-1000);
   return result;
 }
 

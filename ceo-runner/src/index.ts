@@ -22,6 +22,7 @@ import { codeMapPrompt, refreshCodeMap } from "./codemap.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, restoreTaskBranch, revertDeploy, SARVI_EMAIL, saveTaskBranch, taskWorktree } from "./git.ts";
 import { istDateTime } from "./ist.ts";
+import { guardJobLog, logError } from "./joblog.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, memoryPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
@@ -77,6 +78,7 @@ interface Task {
   tidyTicket?: boolean;
 }
 
+guardJobLog();
 if (!TASK_ID) {
   console.error("✘ CEO_TASK_ID nahi — runner ekach task chalavto: CEO_TASK_ID=<ceoTasks id> npm start");
   process.exit(1);
@@ -86,7 +88,7 @@ if (sandboxMissing()) {
   console.error("✘ Agent sandbox is not running — task stopped. To run without it on purpose, set CEO_SANDBOX=0.");
   process.exit(1);
 }
-console.log(`🤖 Claude: ${await claudeLabel()} · task ${TASK_ID}`);
+console.log(`🤖 task ${TASK_ID}`);
 const projects = await loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
 
@@ -144,7 +146,7 @@ class Ctx {
 
   /** Chalu kaam — shevatchya 6 oli, 3 second la ekda Firestore. */
   log = (line: string) => {
-    console.log(`  [${this.id}] ${line}`);
+    // DEV-000232: not printed — the line can be a reply or a command, and the job log may be public.
     this.lines = [...this.lines, line].slice(-6);
     this.timer ??= setTimeout(() => {
       this.timer = null;
@@ -189,7 +191,7 @@ async function handle(ref: DocumentReference) {
     ctx.checkStop();
     await dispatch(ctx);
   } catch (err) {
-    console.error(err);
+    logError("task", err);
     ctx.stopLog();
     if (err instanceof StopError) {
       // Stopped by you: back to "failed" (so "Send changes" works), no alert, nothing deployed.
@@ -276,7 +278,7 @@ async function tidyTicket(ctx: Ctx) {
     if (!title || title.length < 3 || !description) return;
     await db.collection("tickets").doc(ticketId).update({ title, description: description.slice(0, 200_000), updatedAt: now() });
   } catch (err) {
-    console.error("tidyTicket", err);
+    logError("tidyTicket", err);
   }
 }
 
@@ -340,7 +342,7 @@ async function route(ctx: Ctx): Promise<boolean> {
 async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
   ctx.log("🧠 feedback madhun shikat ahe");
   const failed = await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e): LearnFail => {
-    console.error("learn", e);
+    logError("learn", e);
     return { limit: false, retryAt: null };
   });
   if (failed) await scheduleLearnRetry(ctx, outcome, failed, 0);
@@ -377,7 +379,7 @@ async function learnRetry(ctx: Ctx) {
   const tries = retry?.tries ?? 1;
   try {
     const failed = await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e): LearnFail => {
-      console.error("learn retry", e);
+      logError("learn retry", e);
       return { limit: false, retryAt: null };
     });
     if (failed) await scheduleLearnRetry(ctx, outcome, failed, tries);
@@ -970,7 +972,7 @@ async function deployApproved(ctx: Ctx) {
   } catch (err) {
     // Unexpected error (git / push / backend deploy). Before the push nothing shipped → back to "approved" (press again).
     // After the push the code is already on production → that ticket goes to Hold; the rest return to "approved".
-    console.error(err);
+    logError("deploy queue", err);
     ctx.stopLog();
     const msg = err instanceof Error ? err.message : String(err);
     const rest = [current, ...waiting].filter((i) => i && !settled.has(i));
@@ -1187,6 +1189,6 @@ async function live(ctx: Ctx) {
 
 await ensureGlobalLesson(
   "GitHub GH007 checks only the latest commit of a pushed branch. The runner adds one empty Sarvi noreply commit before pushing if HEAD's author is not 293047400+multisarv14@users.noreply.github.com. Never add report or notes files to public repos.",
-).catch((e) => console.error("lesson seed:", e.message));
+).catch((e) => logError("lesson seed", e));
 await handle(db.collection("ceoTasks").doc(TASK_ID));
 process.exit(0);

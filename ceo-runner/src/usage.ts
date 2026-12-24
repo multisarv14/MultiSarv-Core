@@ -8,6 +8,9 @@ import { FieldValue } from "firebase-admin/firestore";
 
 import { probeUsage } from "./claude.ts";
 import { db, now } from "./firebase.ts";
+import { guardJobLog, logError } from "./joblog.ts";
+
+guardJobLog();
 
 const ref = db.collection("ceoSettings").doc("usage");
 const limitRef = db.collection("ceoSettings").doc("limitProbe");
@@ -38,6 +41,6 @@ try {
 } catch (e) {
   if (LIMIT_MODE) await limitRef.set({ running: false, lastTryAt: now(), lastResult: "error", lastMessage: (e as Error).message.slice(0, 200), resumePending: false }, { merge: true }).catch(() => {});
   await ref.set({ refreshing: false, probeAt: now(), probeError: (e as Error).message.slice(0, 200) }, { merge: true }).catch(() => {});
-  console.error(e);
+  logError("usage probe", e);
 }
 process.exit(0);
