@@ -39,6 +39,7 @@ const SKIP = new Set([
   "counters",
   "fin_counters",
   "garageguruResets",
+  "garageguruResetQueue",
   "chats",
   "calls",
   "reg_syncRuns",
