@@ -18,7 +18,7 @@ import { readClaudeKey } from "./ceoKey.js";
 import { askClaudeCode, redact, splitRules } from "./claudeCode.js";
 import { listProjects, MULTISARV_ID } from "./projects.js";
 import { CEO_UID, devVisible, listDevTickets } from "./tickets.js";
-import { claimsFor, db, hasModule, hasSarvi, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
+import { claimsFor, db, hasModule, hasSarvi, isMaster, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
 
 const MODEL = "claude-sonnet-5-5";
 const HISTORY = 10;
@@ -188,6 +188,8 @@ function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[]) {
 }
 
 async function converse(ctx: Ctx, turns: Turn[]): Promise<string> {
+  // DEV-000239 (owner's condition): only the owner's (Master's) messages may use the saved Claude token.
+  if (!isMaster(ctx.me)) return "Sarvi chat replies are available to the owner only. Please use the Dev Tickets / Client Tickets pages.";
   const key = await readClaudeKey();
   if (!key) {
     const has = (await db.collection("ceoSettings").doc("claude").get()).get("hasKey") === true;
