@@ -121,7 +121,8 @@ service firebase.storage {
       let kind = t.get('kind', '');
       let pid = t.get('projectId', '');
       let perms = me.get('modules', {}).get(kind + 'Tickets', []);
-      return (role == 'master'
+      // Master = the Master email only; any other 'master' doc counts as super admin (functions `loadAdmin`).
+      return ((role == 'master' && me.get('email', '').lower() == 'r@multisarv.com')
           || (me.get('projectAccess', null) != null
             ? pid in me.projectAccess
             : (role != 'admin' || pid == 'multisarv' || me.get('projects', {}).get(pid, []).size() > 0)))
