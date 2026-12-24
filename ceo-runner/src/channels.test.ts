@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { channelOf, channelsToDelete, hostingSite, type TaskState } from "./channels.ts";
+import { channelOf, channelsToDelete, hostingSite } from "./channels.ts";
 
-/** `n` tasks with their channels, oldest first. */
-const make = (n: number, state: (i: number) => Partial<TaskState> | null) => {
+/** `n` tasks (ticket `t<i>`) with their channels, oldest first. */
+const make = (n: number) => {
   const ids = Array.from({ length: n }, (_, i) => `task${String(i).padStart(3, "0")}`);
   return {
     all: ids.map((id, i) => ({ name: channelOf(id), updated: i })),
-    tasks: ids.flatMap((id, i) => {
-      const s = state(i);
-      return s ? [{ id, ...s }] : [];
-    }),
+    tasks: ids.map((id, i) => ({ id, ticketId: `t${i}` })),
+    tickets: ids.map((_, i) => `t${i}`),
   };
 };
 
@@ -24,36 +22,24 @@ test("site: firebase.json wins over the project config", () => {
 });
 
 test("below 40 channels nothing is deleted", () => {
-  const { all, tasks } = make(39, () => ({ status: "rejected" }));
-  assert.deepEqual(channelsToDelete(all, tasks, ""), []);
+  const { all, tasks, tickets } = make(39);
+  assert.deepEqual(channelsToDelete(all, tasks, new Set(tickets), ""), []);
 });
 
-test("oldest finished channels go, down to 35", () => {
-  const { all, tasks } = make(42, () => ({ status: "deployed" }));
-  const out = channelsToDelete(all, tasks, "");
-  assert.deepEqual(out.map((c) => c.name), all.slice(0, 7).map((c) => c.name));
+test("oldest Closed / Discarded previews go, down to 35, never the one being deployed", () => {
+  const { all, tasks, tickets } = make(42);
+  assert.deepEqual(channelsToDelete(all, tasks, new Set(tickets), all[0].name), all.slice(1, 8).map((c) => c.name));
 });
 
-test("channels of deleted tasks count as finished", () => {
-  const { all, tasks } = make(40, () => null);
-  assert.equal(channelsToDelete(all, tasks, "").length, 5);
+test("a full quota still keeps every ticket that is not Closed", () => {
+  const { all, tasks } = make(50);
+  assert.deepEqual(channelsToDelete(all, tasks, new Set(["t7", "t9"]), ""), [all[7].name, all[9].name]);
 });
 
-test("waiting and web-pending previews stay while there is room", () => {
-  const { all, tasks } = make(47, (i) => (i % 2 ? { status: "preview" } : { status: "deployed", webPending: true }));
-  assert.deepEqual(channelsToDelete(all, tasks, ""), []);
-});
-
-test("full quota: oldest waiting previews go, never a running one or the one being deployed", () => {
-  const { all, tasks } = make(50, (i) => (i === 0 ? { status: "working" } : i === 1 ? { status: "preview", needsRunner: true } : { status: "preview" }));
-  const out = channelsToDelete(all, tasks, all[2].name);
-  assert.deepEqual(out, all.slice(3, 8).map((c) => ({ name: c.name, finished: false })));
-});
-
-test("other people's channels count but are not deleted", () => {
-  const { all, tasks } = make(10, () => ({ status: "rejected" }));
-  const others = Array.from({ length: 35 }, (_, i) => ({ name: `pr-${i}`, updated: 0 }));
-  const out = channelsToDelete([...others, ...all], tasks, "");
-  assert.equal(out.length, 10);
-  assert.ok(out.every((c) => c.name.startsWith("ceo-")));
+test("no ticket, no task or not Sarvi's channel: kept", () => {
+  const { all, tickets } = make(40);
+  const others = [{ name: "pr-1", updated: 0 }];
+  const noTicket = all.map((_, i) => ({ id: `task${String(i).padStart(3, "0")}` }));
+  assert.deepEqual(channelsToDelete([...all, ...others], noTicket, new Set(tickets), ""), []);
+  assert.deepEqual(channelsToDelete([...all, ...others], [], new Set(tickets), ""), []);
 });

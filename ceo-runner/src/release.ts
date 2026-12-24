@@ -67,33 +67,23 @@ async function deleteChannel(p: Project, dir: string, channel: string) {
 async function pruneChannels(p: Project, dir: string, keep: string, log: Log) {
   try {
     const all = await listChannels(p, dir);
-    const snap = await db.collection("ceoTasks").select("status", "webPending", "needsRunner").get();
-    const old = channelsToDelete(all, snap.docs.map((d) => ({ ...d.data(), id: d.id })), keep);
+    const tasks = await db.collection("ceoTasks").select("ticketId").get();
+    const closed = await db.collection("tickets").where("status", "==", "closed").select().get();
+    const old = channelsToDelete(all, tasks.docs.map((d) => ({ id: d.id, ticketId: d.get("ticketId") })), new Set(closed.docs.map((d) => d.id)), keep);
     let left = all.length;
-    for (const c of old) {
+    for (const name of old) {
       try {
-        await deleteChannel(p, dir, c.name);
+        await deleteChannel(p, dir, name);
       } catch (e) {
-        log(`⚠ preview channel ${c.name} not deleted: ${(e as Error).message.slice(0, 300)}`);
+        log(`⚠ preview channel ${name} not deleted: ${(e as Error).message.slice(0, 300)}`);
         continue;
       }
       left--;
-      log(c.finished ? `🧹 deleted old preview channel ${c.name}` : `🧹 quota nearly full: deleted waiting preview ${c.name} (its link stops working; a change request rebuilds it)`);
+      log(`🧹 deleted preview channel ${name} (ticket Closed / Discarded)`);
     }
     log(`preview channels in use: ${left} of 50`);
   } catch (e) {
     log(`⚠ preview channel cleanup skipped: ${(e as Error).message.slice(0, 300)}`);
-  }
-}
-
-/** A task went Live or was discarded: delete its own preview channel. Best effort; a missing channel is fine. */
-export async function deletePreview(p: Project, dir: string, taskId: string, log: Log) {
-  if (!p.web) return;
-  try {
-    await deleteChannel(p, dir, channelOf(taskId));
-    log(`🧹 deleted preview channel ${channelOf(taskId)}`);
-  } catch (e) {
-    if (!/not found|404|does not exist/i.test((e as Error).message)) log(`⚠ preview channel delete failed: ${(e as Error).message.slice(0, 300)}`);
   }
 }
 

@@ -29,40 +29,25 @@ export interface Channel {
 
 export interface TaskState {
   id: string;
-  status?: string;
-  webPending?: boolean;
-  needsRunner?: boolean;
+  ticketId?: string | null;
 }
 
-/** With this many channels, delete finished ones before a new preview, down to PRUNE_TO. */
+/** With this many channels, delete old ones before a new preview, down to PRUNE_TO. */
 const PRUNE_AT = 40;
 const PRUNE_TO = 35;
-/** Still this full after that: the oldest waiting previews go too, down to FULL_TO, so a new preview can be made. */
-const FULL_AT = 48;
-const FULL_TO = 45;
-
-/** A runner is using these, or is about to. */
-const BUSY = ["routing", "working", "deploying", "releasing"];
 
 /**
- * `all` = every preview channel of the site (not `live`); all of them count, only Sarvi's `ceo-` ones are deleted.
- * `keep` = the channel about to be deployed. Result is oldest first.
- *  1. Finished: the task is Live, discarded or no longer exists (DEV-000183: its preview is not needed).
- *  2. Only when nearly full: tasks still waiting (UAT, Review, failed, limit wait) — never a running one.
+ * Only a preview whose ticket is Closed or Discarded may be deleted (CEO's rule, DEV-000236). Discarded is stored
+ * as `closed` too, so `closedTickets` covers both. Everything else is kept: Live, UAT, Review, Hold, a task without
+ * a ticket, a channel without a task, and channels Sarvi did not make.
+ * `all` = every preview channel of the site (not `live`); `keep` = the one about to be deployed. Oldest first.
  */
-export function channelsToDelete(all: Channel[], tasks: TaskState[], keep: string): { name: string; finished: boolean }[] {
+export function channelsToDelete(all: Channel[], tasks: TaskState[], closedTickets: Set<string>, keep: string): string[] {
   if (all.length < PRUNE_AT) return [];
-  const byChannel = new Map(tasks.map((t) => [channelOf(t.id), t]));
-  const ours = all.filter((c) => c.name.startsWith("ceo-") && c.name !== keep).sort((a, b) => a.updated - b.updated);
-  const finished = (t?: TaskState) => !t || t.status === "rejected" || (t.status === "deployed" && t.webPending !== true);
-  const busy = (t?: TaskState) => !!t && (t.needsRunner === true || BUSY.includes(t.status ?? ""));
-
-  const out = ours
-    .filter((c) => finished(byChannel.get(c.name)) && !busy(byChannel.get(c.name)))
+  const closed = new Set(tasks.filter((t) => t.ticketId && closedTickets.has(t.ticketId)).map((t) => channelOf(t.id)));
+  return all
+    .filter((c) => closed.has(c.name) && c.name !== keep)
+    .sort((a, b) => a.updated - b.updated)
     .slice(0, all.length - PRUNE_TO)
-    .map((c) => ({ name: c.name, finished: true }));
-  const left = all.length - out.length;
-  if (left < FULL_AT) return out;
-  const waiting = ours.filter((c) => !finished(byChannel.get(c.name)) && !busy(byChannel.get(c.name)));
-  return [...out, ...waiting.slice(0, left - FULL_TO).map((c) => ({ name: c.name, finished: false }))];
+    .map((c) => c.name);
 }
