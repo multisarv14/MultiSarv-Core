@@ -624,6 +624,11 @@ export const onSarviChatMessage = onDocumentCreated(
       if (release) await db.collection("sarviChatPending").doc(by).set({ ...release, tool: RELEASE_TOOL, at: Date.now() });
     };
     try {
+      // DEV-000239 (owner's condition): only the owner's (Master's) messages use the Claude token or change anything.
+      if (!isMaster(me)) {
+        await say("Sarvi chat replies are available to the owner only. Please use the Dev Tickets / Client Tickets pages.");
+        return;
+      }
       const ctx: Ctx = { uid: by, me, messageId: id };
       // First of all: this message uses up a waiting release question (a voice note or attachment cancels it too).
       const waiting = await takeRelease(by);
