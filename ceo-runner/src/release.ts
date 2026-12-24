@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { channelOf, channelsToDelete, hostingSite, type Channel } from "./channels.ts";
 import { bucket, BUCKET, db } from "./firebase.ts";
 import { fetchCopyFiles, isAndroidFile, requireEnvFiles, type Project } from "./projects.ts";
 import { q, run, sh, tail } from "./sh.ts";
@@ -40,55 +41,46 @@ async function withHosting<T>(p: Project, dir: string, fn: () => Promise<T>): Pr
   }
 }
 
-/** Preview channel name of a task (Firebase Hosting allows 50 channels per site). */
-export const channelOf = (taskId: string) => `ceo-${taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
-
-/** With this many `ceo-` channels, delete finished ones before a new preview, down to PRUNE_TO. */
-const PRUNE_AT = 40;
-const PRUNE_TO = 35;
-
-const siteArg = (p: Project) => (p.web?.site ? ` --site ${q(p.web.site)}` : "");
-
-async function listCeoChannels(p: Project, dir: string): Promise<{ name: string; created: number }[]> {
-  const out = await withHosting(p, dir, () => run(`firebase hosting:channel:list --project ${q(p.web!.firebaseProject)}${siteArg(p)} --json`, dir));
-  const json = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
-  const list: { name?: string; createTime?: string }[] = json?.result?.channels ?? [];
-  return list.map((c) => ({ name: (c.name ?? "").split("/").pop() ?? "", created: Date.parse(c.createTime ?? "") || 0 })).filter((c) => c.name.startsWith("ceo-"));
+/** The site previews are deployed to (DEV-000236: list / delete must look at that same site). */
+function siteOf(p: Project, dir: string) {
+  const file = path.join(dir, "firebase.json");
+  return hostingSite(p.web!, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
 }
 
-/**
- * DEV-000183: a task's preview channel may go only when its work is Live or discarded. Anything else (preview,
- * approved, changes asked, working, failed) is kept — it may still be in UAT, Review or In Process.
- */
-async function finishedChannels(): Promise<Set<string>> {
-  const snap = await db.collection("ceoTasks").select("status", "webPending").get();
-  const done = new Set<string>();
-  for (const d of snap.docs) {
-    const status = d.get("status");
-    if (status === "rejected" || (status === "deployed" && d.get("webPending") !== true)) done.add(channelOf(d.id));
-  }
-  return done;
+const siteArg = (site: string | undefined) => (site ? ` --site ${q(site)}` : "");
+
+/** Every preview channel of the site (not `live`). */
+async function listChannels(p: Project, dir: string): Promise<Channel[]> {
+  const site = siteArg(siteOf(p, dir));
+  const out = await withHosting(p, dir, () => run(`firebase hosting:channel:list --project ${q(p.web!.firebaseProject)}${site} --json`, dir));
+  const json = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+  const list: { name?: string; createTime?: string; updateTime?: string }[] = json?.result?.channels ?? [];
+  return list.map((c) => ({ name: (c.name ?? "").split("/").pop() ?? "", updated: Date.parse(c.updateTime ?? c.createTime ?? "") || 0 })).filter((c) => c.name !== "live");
 }
 
 async function deleteChannel(p: Project, dir: string, channel: string) {
-  await withHosting(p, dir, () => run(`firebase hosting:channel:delete ${q(channel)} --project ${q(p.web!.firebaseProject)}${siteArg(p)} --force`, dir));
+  const site = siteArg(siteOf(p, dir));
+  await withHosting(p, dir, () => run(`firebase hosting:channel:delete ${q(channel)} --project ${q(p.web!.firebaseProject)}${site} --force`, dir));
 }
 
-/** Before a new preview: with 40+ `ceo-` channels, delete the oldest finished ones until 35 are left. Best effort. */
-async function pruneChannels(p: Project, dir: string, log: Log) {
+/** Before a new preview: delete old channels so the 50-channel quota is not reached (rules in `channels.ts`). Best effort. */
+async function pruneChannels(p: Project, dir: string, keep: string, log: Log) {
   try {
-    const all = await listCeoChannels(p, dir);
-    if (all.length < PRUNE_AT) return;
-    const finished = await finishedChannels();
-    const old = all.filter((c) => finished.has(c.name)).sort((a, b) => a.created - b.created);
+    const all = await listChannels(p, dir);
+    const snap = await db.collection("ceoTasks").select("status", "webPending", "needsRunner").get();
+    const old = channelsToDelete(all, snap.docs.map((d) => ({ ...d.data(), id: d.id })), keep);
     let left = all.length;
     for (const c of old) {
-      if (left <= PRUNE_TO) break;
-      await deleteChannel(p, dir, c.name);
+      try {
+        await deleteChannel(p, dir, c.name);
+      } catch (e) {
+        log(`⚠ preview channel ${c.name} not deleted: ${(e as Error).message.slice(0, 300)}`);
+        continue;
+      }
       left--;
-      log(`🧹 deleted old preview channel ${c.name}`);
+      log(c.finished ? `🧹 deleted old preview channel ${c.name}` : `🧹 quota nearly full: deleted waiting preview ${c.name} (its link stops working; a change request rebuilds it)`);
     }
-    if (left > PRUNE_TO) log(`⚠ ${left} preview channels left; the rest belong to tickets still in progress`);
+    log(`preview channels in use: ${left} of 50`);
   } catch (e) {
     log(`⚠ preview channel cleanup skipped: ${(e as Error).message.slice(0, 300)}`);
   }
@@ -109,14 +101,14 @@ export async function webPreview(p: Project, dir: string, taskId: string, log: L
   const web = p.web!;
   await requireEnvFiles(p, dir, log);
   const channel = channelOf(taskId);
-  await pruneChannels(p, dir, log);
+  await pruneChannels(p, dir, channel, log);
   log(`🌐 preview channel ${channel}`);
   const only = web.only ? ` --only ${q(web.only)}` : "";
   // PROD_REF=HEAD: `scripts/build-hosting.sh` otherwise builds the site root from origin/main, so a preview
   // would show the OLD app at `/` and the task's change only under `/test/`. Other projects ignore the variable.
   const out = await withHosting(p, dir, () => run(`PROD_REF=HEAD firebase hosting:channel:deploy ${q(channel)} --project ${q(web.firebaseProject)} --expires 7d --json${only}`, dir)).catch((e: Error) => {
     if (/429|quota|too many channels|RESOURCE_EXHAUSTED/i.test(e.message)) {
-      throw new Error(`Preview quota is full: Firebase Hosting allows only 50 preview channels per site (${web.site ?? web.firebaseProject}) and none could be freed automatically. Delete old preview channels, then send the ticket again.`);
+      throw new Error(`Preview quota is full: Firebase Hosting allows only 50 preview channels per site (${siteOf(p, dir) ?? web.firebaseProject}) and none could be freed automatically. Delete old preview channels, then send the ticket again.`);
     }
     throw e;
   });

@@ -1007,8 +1007,9 @@ async function discardFile(ctx: Ctx) {
 
 async function reject(ctx: Ctx) {
   const p = ctx.task.projectId ? byId.get(ctx.task.projectId) : undefined;
-  if (p) await deletePreview(p, p.root, ctx.id, ctx.log);
   if (p) await dropTask(p, ctx.id);
+  // After dropTask: it clones the repo, whose `firebase.json` names the preview site (DEV-000236).
+  if (p) await deletePreview(p, p.root, ctx.id, ctx.log);
   await ctx.set({ status: "rejected", pending: null, progress: null });
   await ctx.say("system", "Radd kela — branch ani badal kadhle.");
   await summarize(ctx.ref, "rejected", [], process.cwd());

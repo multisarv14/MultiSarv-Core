@@ -10,7 +10,7 @@
     "start": "node --env-file-if-exists=.env src/index.ts",
     "route": "node --env-file-if-exists=.env src/route-test.ts",
     "typecheck": "tsc -p .",
-    "test": "node --test src/sandbox.test.ts",
+    "test": "node --test src/sandbox.test.ts src/channels.test.ts",
     "upload-file": "node --env-file-if-exists=.env src/upload-file.ts",
     "codemap": "node --env-file-if-exists=.env src/codemap-all.ts",
     "usage":"node --env-file-if-exists=.env src/usage.ts",
