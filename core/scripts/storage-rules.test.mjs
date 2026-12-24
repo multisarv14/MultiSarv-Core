@@ -1,5 +1,6 @@
 // DEV-000234: the Storage rule for ticket attachments must give the same answer as the server's `ticketVisibleTo`.
-// Needs Java and a functions build (`npm --prefix functions run build`). Local emulator only. Run from `core/`:
+// Also the release gate: `storage.predeploy` in `firebase.json` runs this, so a failure stops the Storage rules deploy.
+// Needs Java 25+ (the gate picks `JAVA_HOME_25_X64` when set) and a functions build (`npm --prefix functions run build`). Local emulator only. Run from `core/`:
 //   firebase emulators:exec --project demo-rules --config firebase.rulestest.json --only firestore,storage "node scripts/storage-rules.test.mjs"
 const P = "demo-rules", B = `${P}.appspot.com`;
 process.env.GCLOUD_PROJECT = P;
