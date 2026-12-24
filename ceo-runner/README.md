@@ -92,7 +92,7 @@ key ani runner che processes tyanna disat nahit; `.git` read-only. Claude chi ke
 
 ## Job logs (DEV-000232)
 
-GitHub job log madhe Sarvi chi uttare, commands, command output ani key che akshar chhapat nahit (`src/joblog.ts`);
+Nirnay (CEO): repo **public** ch rahil, paid plan nahi. Mhanun GitHub job log madhe Sarvi chi uttare, commands, command output ani key che akshar chhapat nahit (`src/joblog.ts`);
 fakt task id, step ani error type / code. Purn mahiti ticket / task var (panel) disate.
 
 ## Ekda setup (zala ahe — 3 Dec 2026)

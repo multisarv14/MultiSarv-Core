@@ -1,6 +1,6 @@
 /**
- * DEV-000232: the GitHub job log of this repo may be read by anyone, so Sarvi's replies, commands, command output and
- * key characters are never printed there. They stay on the ticket / task (Firestore), which only admins can read.
+ * DEV-000232: the repo stays public (CEO's decision), so anyone may read its GitHub job logs. Sarvi's replies, commands,
+ * command output and key characters are never printed there. They stay on the ticket / task (Firestore), which only admins can read.
  */
 
 /**
