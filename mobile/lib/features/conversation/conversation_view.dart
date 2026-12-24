@@ -25,6 +25,7 @@ import 'widgets/bubble.dart';
 import 'widgets/composer.dart';
 import 'widgets/mentions.dart';
 import 'widgets/message_sheets.dart';
+import 'widgets/sarvi_working.dart';
 import '../groups/group_info_view.dart';
 
 class ConversationViewModel extends BaseViewModel with WidgetsBindingObserver {
@@ -41,6 +42,12 @@ class ConversationViewModel extends BaseViewModel with WidgetsBindingObserver {
   final String me = locator<SessionService>().me.uid;
 
   bool get isGroup => other == null;
+
+  /// DEV-000239: my message to Sarvi that has no reply yet (null = nothing to wait for).
+  ChatMessage? get waitingForSarvi {
+    final last = messages?.isEmpty ?? true ? null : messages!.last;
+    return other?.uid == 'ceo-agent' && last != null && last.by == me && !last.deleted && !last.system && last.call == null ? last : null;
+  }
   late final String chatId = isGroup ? group!.id : chatIdOf(me, other!.uid);
   List<ChatMessage>? messages;
   ChatMessage? reply;
@@ -629,6 +636,7 @@ class _ConversationViewState extends State<ConversationView> {
                   ],
                 ),
               ),
+              if (vm.waitingForSarvi case final sent?) SarviWorking(since: sent.at ?? DateTime.now()),
               if (vm.removed)
                 const _Removed()
               else if (vm.blocked)
