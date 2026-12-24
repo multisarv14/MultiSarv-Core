@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { runnerImport } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const load = async (path) => (await runnerImport(path, { root, configFile: `${root}vite.config.ts`, logLevel: "error" })).module;
+// `runnerImport` never reads vite.config.ts (it forces `configFile: false`), so the `@` alias is passed here.
+const resolve = { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } };
+const load = async (path) => (await runnerImport(path, { root, resolve, logLevel: "error" })).module;
 
 test("web project and Sarvi access", async () => {
   const { canProject, hasSarvi, canModule, projectMenus } = await load("/src/context/session.tsx");

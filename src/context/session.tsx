@@ -202,7 +202,7 @@ export function useAdmin(): AdminProfile {
 export const isSuper = (p: AdminProfile | null | undefined) => p?.role === "superAdmin" || p?.role === "master";
 export const isMaster = (p: AdminProfile | null | undefined) => p?.role === "master";
 /** May open Sarvi and give it work (approving its work is `isMaster` only). */
-export const hasSarvi = (p: AdminProfile | null | undefined) => isMaster(p) || (!!p?.active && p.sarviAccess);
+export const hasSarvi = (p: AdminProfile | null | undefined) => isMaster(p) || (!!p?.active && p.sarviAccess === true);
 
 /**
  * May this user see this project? Master: every project. Everyone else (super admins and admins too): only the projects
