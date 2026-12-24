@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "tsc && node --test lib/ticketHold.test.js lib/releaseStage.test.js lib/ownerAlerts.test.js lib/masterCheck.test.js",
+    "test": "tsc && node --test lib/ticketHold.test.js lib/releaseStage.test.js lib/ownerAlerts.test.js lib/masterCheck.test.js lib/chatConfirm.test.js",
     "build:watch": "tsc --watch",
     "deploy": "firebase deploy --only functions,firestore:rules",
     "logs": "firebase functions:log",
