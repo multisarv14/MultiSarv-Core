@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
+    "test": "node --test test/web.test.mjs",
     "dev:emu": "vite --mode emulator",
     "deploy": "./deploy.sh"
   },

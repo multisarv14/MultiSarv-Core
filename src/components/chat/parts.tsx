@@ -257,6 +257,24 @@ export function ChatList({
 
 // ── Conversation ──────────────────────────────────────────────────────
 
+/** DEV-000239: Sarvi answers every message, so "my message is the last one" = Sarvi is working. 5 min = the server's time limit. */
+const SARVI_WAIT_MS = 5 * 60_000;
+
+function SarviWorking({ since }: { since: number }) {
+  const [over, setOver] = useState(() => Date.now() - since >= SARVI_WAIT_MS);
+  useEffect(() => {
+    const timer = setTimeout(() => setOver(true), Math.max(0, since + SARVI_WAIT_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [since]);
+  if (over) return null;
+  return (
+    <p role="status" className="flex w-fit items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-muted shadow-sm">
+      <Spinner />
+      {t("chat.sarviWorking")}
+    </p>
+  );
+}
+
 const peerChatId = (me: string, p: ChatPeer) => (p.kind === "user" ? chatIdOf(me, p.user.uid) : p.chatId);
 
 function SearchButton({ chatId }: { chatId: string }) {
@@ -614,6 +632,8 @@ export function Conversation({
   const toggleSelect = (id: string) => setSelected((s) => (s ? (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]) : [id]));
 
   const unreadCount = firstUnread && messages ? messages.slice(messages.findIndex((m) => m.id === firstUnread)).filter((m) => m.by !== me && !m.system).length : 0;
+  const lastMessage = messages?.[messages.length - 1];
+  const waitingForSarvi = peer.kind === "user" && peer.user.uid === SARVI_UID && lastMessage?.by === me && !lastMessage.deleted && !lastMessage.system;
   const infoM = infoMsg ? byId.get(infoMsg) : null;
   const reactionsM = reactionsMsg ? byId.get(reactionsMsg) : null;
 
@@ -685,6 +705,7 @@ export function Conversation({
                   </Fragment>
                 );
               })}
+              {waitingForSarvi && <SarviWorking key={lastMessage.id} since={lastMessage.at?.getTime() ?? Date.now()} />}
             </>
           )}
         </div>
