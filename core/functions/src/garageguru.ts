@@ -18,6 +18,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
+import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
 import { appForFirebaseProject, KEYS_SECRET } from "./projects.js";
@@ -25,6 +26,7 @@ import { callable, db, fail, now } from "./shared.js";
 
 import { SMTP_URL } from "./mail.js";
 import { clientIp, LIMITS, take } from "./resetLimit.js";
+import { safeError, smtpSecrets } from "./resetLog.js";
 // DEV-000222: sender display name is just "MultiSarv" (Garage Guru mails included); the address stays.
 const MAIL_FROM = "MultiSarv <no-reply@multisarv.com>";
 
@@ -69,18 +71,25 @@ export const garageguruResetLink = callable<{ phone?: unknown }>(async (req) => 
   return SAME_REPLY;
 });
 
-/** Sends the mail for one queued request. Why it was not sent goes to the log only, never to the caller. */
+/**
+ * Sends the mail for one queued request. Why it was not sent goes to the log only, never to the caller. Every unsent
+ * mail is logged as "garageguru reset: not sent" (error = the send failed; warning = the account cannot get one).
+ * A failed send is not retried: the queue entry is removed and the user asks again.
+ */
 export const onGarageguruReset = onDocumentCreated(
   { document: `${QUEUE}/{id}`, region: "asia-south1", secrets: [SMTP_URL, KEYS_SECRET] },
   async (event) => {
     const digits = String(event.data?.get("digits") ?? "");
+    const request = { request: event.params.id, number: `******${digits.slice(-4)}` };
     try {
       const app = await appForFirebaseProject(FIREBASE_PROJECT);
-      if (!app) return void logger.error("garageguru reset: project not connected", { project: FIREBASE_PROJECT });
+      if (!app) return void logger.error("garageguru reset: not sent", { ...request, message: "project not connected" });
       await mailResetLink(app, `user_${digits}@garageguru.local`, `mobile number ${digits}`);
     } catch (e) {
-      const err = e as { code?: unknown; message?: unknown };
-      logger.warn("garageguru reset: not sent", { number: `******${digits.slice(-4)}`, code: err.code, message: err.message });
+      const details = { ...request, ...safeError(e, smtpSecrets(SMTP_URL.value())) };
+      // HttpsError = an expected reason from `mailResetLink` (not registered, disabled, no email).
+      if (e instanceof HttpsError) logger.warn("garageguru reset: not sent", details);
+      else logger.error("garageguru reset: not sent", details);
     } finally {
       await event.data?.ref.delete();
     }
@@ -93,7 +102,13 @@ export const onGarageguruReset = onDocumentCreated(
  * swatah khari email aahe — mag tithech.
  */
 export async function mailResetLink(app: App, loginEmail: string, label: string): Promise<{ uid: string; email: string }> {
-  const user = await getAuth(app).getUserByEmail(loginEmail).catch(() => null);
+  // Only "no such user" means not registered; any other failure is a real error and must be logged as one.
+  const user = await getAuth(app)
+    .getUserByEmail(loginEmail)
+    .catch((e: { code?: string }) => {
+      if (e.code !== "auth/user-not-found") throw e;
+      return null;
+    });
   if (!user) fail("not-found", "notRegistered");
   if (user!.disabled) fail("failed-precondition", "disabled");
 

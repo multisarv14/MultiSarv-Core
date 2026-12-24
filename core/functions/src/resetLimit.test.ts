@@ -2,6 +2,27 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { clientIp, LIMITS, take, type Counter } from "./resetLimit.js";
+import { safeError, smtpSecrets } from "./resetLog.js";
+
+test("a failed send is logged with its code and without secrets, link, email or number", () => {
+  const url = "smtps://no-reply%40example.com:s3cr%23et@smtp.example.com:465";
+  const e = Object.assign(new Error(`Invalid login s3cr#et ${url} for a@b.com 9876543210 https://x.test/?oobCode=abc`), { code: "EAUTH", responseCode: 535 });
+  const out = safeError(e, smtpSecrets(url));
+  assert.equal(out.code, "EAUTH");
+  assert.equal(out.responseCode, 535);
+  assert.match(out.message, /^Invalid login/);
+  for (const bad of ["s3cr", "example.com", "a@b.com", "9876543210", "oobCode"]) assert.ok(!out.message.includes(bad), bad);
+});
+
+test("a key parse error does not quote the key", () => {
+  let thrown: unknown;
+  try {
+    JSON.parse("PRIVATE-KEY-DATA");
+  } catch (e) {
+    thrown = e;
+  }
+  assert.ok(!safeError(thrown).message.includes("PRIVATE"));
+});
 
 const T = 1_000_000_000_000;
 
