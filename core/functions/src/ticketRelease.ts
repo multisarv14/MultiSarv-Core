@@ -21,10 +21,10 @@ import { CEO_PERSON, ceoSay, ceoTaskOf, isSarviTicket, log, logMove, statusPatch
 export const APK_CHOICES = ["none", "now", "later"] as const;
 type ApkChoice = (typeof APK_CHOICES)[number];
 
-const manual = (v: unknown) => ((v as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim());
+export const manual = (v: unknown) => ((v as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim());
 
 /** Manual steps of everything that would deploy in this batch (the queue + this task). Same list the old confirm dialog showed. */
-async function stepsFor(pid: string, extra: string[]) {
+export async function stepsFor(pid: string, extra: string[]) {
   const snap = await db.collection("ceoTasks").where("status", "==", "approved").get();
   return [...new Set([...extra, ...snap.docs.filter((d) => d.get("projectId") === pid).flatMap((d) => manual(d.get("manualSteps")))])];
 }

@@ -15,8 +15,9 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { sarviReply, chatIdOf } from "./chat.js";
 import { readClaudeKey } from "./ceoKey.js";
 import { listProjects, MULTISARV_ID } from "./projects.js";
-import { addTicketComment, assignTicket, CEO_UID, devVisible, listDevTickets, raiseTicket, setTicketStatus, updateTicket } from "./tickets.js";
-import { audit, claimsFor, db, hasModule, hasSarvi, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
+import { manual, stepsFor, ticketMakeLive } from "./ticketRelease.js";
+import { addTicketComment, assignTicket, CEO_UID, ceoTaskOf, devVisible, isSarviTicket, listDevTickets, raiseTicket, setTicketStatus, updateTicket } from "./tickets.js";
+import { audit, claimsFor, db, hasModule, hasSarvi, isMaster, isSuperRole, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
 
 const MODEL = "claude-sonnet-5-5";
 const MAX_ROUNDS = 8;
@@ -113,6 +114,64 @@ async function gate(ctx: Ctx, tool: string, input: Record<string, unknown>, what
   }
   await ref.set({ sig, tool, what, messageId: ctx.messageId, at: Date.now() });
   return `NOT DONE — confirmation needed: ${what}. Ask the owner one clear yes/no question in chat saying exactly what will happen. Run it only after the owner clearly says yes in their NEXT message, by calling this tool again with the same arguments.`;
+}
+
+// ── Make Live ────────────────────────────────────────────────────────
+
+/**
+ * DEV-000230: "live कर" = the ticket page's Make Live (approve first if needed, merge, deploy, website, APK), after ONE
+ * yes. A plain status change to Live would merge and deploy nothing. Everything that would stop it is checked before
+ * the question, and the question carries all the yes covers (manual steps, other tickets that ship too). If any of
+ * that changed by the time of the yes, the gate asks again.
+ */
+async function makeLive(ctx: Ctx, id: string) {
+  const ref = db.collection("tickets").doc(id);
+  const t = (await ref.get()).data();
+  if (!t || !devVisible(ctx.uid, ctx.me, t)) throw new Error("Ticket not found, or you have no access to it.");
+  if (isSarviTicket(t) ? !isMaster(ctx.me) : !isSuperRole(ctx.me)) throw new Error(isSarviTicket(t) ? "Only Master can make Sarvi's work live." : "Only a super admin can make a ticket live.");
+  if (t.makeLiveRunning === true) return { id, note: "Make Live is already running for this ticket. It is not Live yet." };
+  if (t.status !== "readyForApproval" && t.status !== "approved") throw new Error(`${id} is ${statusText(t)}. Only a ticket in Review or Approved can be made live.`);
+
+  const found = await ceoTaskOf(t);
+  const task = found ? ((await db.collection("ceoTasks").doc(found.id).get()).data() ?? {}) : null;
+  let steps: string[] = [];
+  let also: string[] = [];
+  if (task) {
+    const ready = task.status === "preview" || task.status === "approved" || (task.status === "failed" && t.status === "approved");
+    if (!ready || task.pending || task.needsRunner === true) throw new Error(`Sarvi's task for ${id} is not ready to be released (${String(task.status)}). Check the ticket, then try again.`);
+    if (t.status === "readyForApproval" && t.assignedTo?.uid === CEO_UID && !t.uat) throw new Error(`${id} has no preview or report yet. Approve it on the ticket page first.`);
+    const pid = String(task.projectId ?? "");
+    steps = await stepsFor(pid, task.status === "approved" ? [] : manual(task.manualSteps));
+    // One release ships everything waiting in the project: approved tickets, and merged ones whose website is not live.
+    const waiting = await db.collection("ceoTasks").where("projectId", "==", pid).where("status", "in", ["approved", "deployed"]).get();
+    also = waiting.docs
+      .filter((d) => d.id !== found!.id && (d.get("status") === "approved" || d.get("webPending") === true))
+      .map((d) => String(d.get("ticketId") ?? d.id))
+      .sort();
+  }
+
+  const title = `${id} "${String(t.title ?? "")}"`;
+  const what = task
+    ? [
+        `make ${title} live: approve it if needed, merge, deploy the backend, release the website, and build the APK if the app changed`,
+        ...(also.length ? [`These waiting tickets of the same project are released with it (one on Hold is skipped): ${also.join(", ")}`] : []),
+        ...(steps.length ? [`The yes also confirms these manual steps (show every one in full):\n${steps.map((x) => `- ${x}`).join("\n")}\n`] : []),
+      ].join(". ")
+    : `mark ${title} Live. It has no Sarvi task, so NOTHING is merged or deployed — only the status changes`;
+  const stop = await gate(ctx, "make_live", { id, steps, also }, what);
+  if (stop) return stop;
+
+  if (t.status === "readyForApproval") {
+    await setTicketStatus.run(asUser(ctx, { id, status: "approved" }));
+    await onBehalf(id, ctx, "approved the ticket");
+  }
+  const r = (await ticketMakeLive.run(asUser(ctx, { id, apk: "now", confirmSteps: true }))) as { ok: boolean };
+  if (!r.ok) throw new Error(`Make Live did not start. ${id} is Approved; nothing was deployed.`);
+  await onBehalf(id, ctx, task ? "started Make Live" : "marked the ticket Live");
+  await record(ctx, "make_live", id);
+  return task
+    ? { id, makeLive: "started", note: "NOT live yet. Merge, checks, deploy, website and APK run in turn. The ticket shows Live when done, or the failure reason." }
+    : { id, status: "Live", note: "Nothing was merged or deployed; only the status changed." };
 }
 
 // ── Standing rules ("remember this") ─────────────────────────────────
@@ -281,7 +340,7 @@ const TOOLS: Record<string, Tool> = {
   },
   set_status: {
     description:
-      "Change a ticket's status (flow: Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold needs a reason). 'live' and 'closed' (and cancel) need the owner's yes first.",
+      "Change a ticket's status (flow: Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed; Hold needs a reason). 'live' runs the real Make Live (approve if needed, merge, deploy, website, APK). 'live' and 'closed' (and cancel) need the owner's yes first.",
     schema: {
       properties: {
         id: prop("string", "Ticket id"),
@@ -294,7 +353,8 @@ const TOOLS: Record<string, Tool> = {
     run: async (ctx, i) => {
       const id = String(i.id ?? "").trim().toUpperCase();
       const to = String(i.status);
-      if (to === "live" || to === "closed" || i.cancel === true) {
+      if (to === "live") return makeLive(ctx, id);
+      if (to === "closed" || i.cancel === true) {
         const stop = await gate(ctx, "set_status", i, `set ${id} to ${STATUS_LABEL[to] ?? to}${i.cancel === true ? " (cancel — closes it without going Live)" : ""}`);
         if (stop) return stop;
       }
@@ -396,7 +456,7 @@ function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[]) {
     "You do the work yourself with your tools (tickets, status, comments, assigning, starting Sarvi's work). Never invent ticket ids, counts or statuses — read them with a tool. If a tool fails, say so plainly.",
     "LANGUAGE: reply in the language the owner wrote (Marathi if Marathi, English if English). Ticket titles, descriptions, comments and anything stored in the app are ALWAYS English.",
     "REPLY STYLE: short. First line = the answer or result. Then a short list only if needed. Always give the ticket id for anything raised or changed. No long explanations.",
-    "No extra confirmation for simple actions the owner asked for: read, raise, comment, assign, start Sarvi's work. For risky steps — deploy, marking Live, merging code, deleting anything, closing a ticket, changing access / roles, anything that costs money — ask the owner a yes/no question in chat and wait for a clear yes in their NEXT message. You cannot deploy, merge, delete or change access from chat: send the owner to the Sarvi page for those (Deploy approved, Discard) or Users & Access.",
+    "No extra confirmation for simple actions the owner asked for: read, raise, comment, assign, start Sarvi's work. For risky steps — deploy, marking Live, merging code, deleting anything, closing a ticket, changing access / roles, anything that costs money — ask the owner a yes/no question in chat and wait for a clear yes in their NEXT message. To make a ticket live ('live कर', 'make it live'), call set_status with status 'live' straight away: it checks, and returns the one question to ask (name the ticket id in it); after the yes, make the same call again. Without a ticket id, list the Review and Approved tickets first; if more than one, ask which. Never say it is live until the ticket status is Live. You cannot delete or change access from chat: send the owner to the Sarvi page (Discard) or Users & Access.",
     "Status flow: Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed. Hold has a reason (Fix Error, Live Failed, Waiting for You). Closed only after Live (or an owner cancel).",
     "You can act only on projects this user has access to; the tools enforce it. Do not try to work around a permission error.",
     "Raising a ticket: pick the project (list_projects if unsure; ask one short question if it is really unclear), priority (default medium), assignee (me / sarvi / a person), and write a clear English title and description.",
