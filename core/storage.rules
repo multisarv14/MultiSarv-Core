@@ -108,25 +108,38 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
-    // Ticket attachments — tickets/{ticketId}/{uid}/{batch}/{file}. Active Core user, swatahchya folder madhe,
-    // ticket asel tarach, 10 MB paryant (functions `addTicketComment` path tapasto). Vachne active Core user.
-    // Project Access applies (everyone except Master): the ticket's project must be one of the user's projects.
-    // A user without `projectAccess` yet (not migrated) keeps today's access (see firestore.rules `hasProject`).
-    function hasTicketProject(ticketId) {
+    // Ticket attachments — tickets/{ticketId}/{uid}/{batch}/{file}. Upload: swatahchya folder madhe,
+    // ticket asel tarach, 10 MB paryant (functions `addTicketComment` path tapasto).
+    // DEV-000234: read / upload only for users who can view that ticket — same as functions `canSee` / `devVisible`:
+    // Project Access (everyone except Master; a user without `projectAccess` yet keeps today's access), then
+    // super admin → all; others → module "view", and for Dev tickets also "assign", assigned to me or raised by me.
+    // Storage rules may read only two Firestore docs per request (my `admins` doc and the ticket).
+    function canViewTicket(ticketId) {
       let me = firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
-      let pid = firestore.get(/databases/(default)/documents/tickets/$(ticketId)).data.get('projectId', '');
-      return me.get('role', '') == 'master'
-        || (me.get('projectAccess', null) != null
-          ? pid in me.projectAccess
-          : (me.get('role', '') != 'admin' || pid == 'multisarv' || me.get('projects', {}).get(pid, []).size() > 0));
+      let t = firestore.get(/databases/(default)/documents/tickets/$(ticketId)).data;
+      let role = me.get('role', '');
+      let kind = t.get('kind', '');
+      let pid = t.get('projectId', '');
+      let perms = me.get('modules', {}).get(kind + 'Tickets', []);
+      return (role == 'master'
+          || (me.get('projectAccess', null) != null
+            ? pid in me.projectAccess
+            : (role != 'admin' || pid == 'multisarv' || me.get('projects', {}).get(pid, []).size() > 0)))
+        && kind in ['client', 'dev']
+        && (role in ['superAdmin', 'master']
+          || (perms.hasAny(['view'])
+            && (kind == 'client'
+              || perms.hasAny(['assign'])
+              || (t.get('assignedTo', null) != null && t.assignedTo.uid == request.auth.uid)
+              || (t.get('raisedBy', null) != null && t.raisedBy.uid == request.auth.uid))));
     }
 
     match /tickets/{ticketId}/{uid}/{batch}/{fileName} {
-      allow read: if isCoreUser() && hasTicketProject(ticketId);
+      allow read: if isCoreUser() && canViewTicket(ticketId);
       allow create: if isCoreUser()
         && request.auth.uid == uid
         && firestore.exists(/databases/(default)/documents/tickets/$(ticketId))
-        && hasTicketProject(ticketId)
+        && canViewTicket(ticketId)
         && request.resource.size > 0
         && request.resource.size <= 10 * 1024 * 1024
         && request.resource.contentType.matches('image/(png|jpe?g|gif|webp)|application/pdf|text/(plain|csv)|video/(mp4|quicktime|webm)|application/(zip|x-zip-compressed)|application/(msword|vnd[.]openxmlformats-officedocument[.](wordprocessingml[.]document|spreadsheetml[.]sheet)|vnd[.]ms-excel)');
