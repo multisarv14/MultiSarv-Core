@@ -6,23 +6,35 @@
  * number pathavto; core `multisarv-mobileapps` madhe account shodhto, Firebase cha reset link banavto
  * ani to garage chya registered email (`admin/{uid}.contactEmail`) var SMTP ne pathavto.
  *
+ * DEV-000233: number registered aahe ki nahi te caller la kalu naye — sagalyanna ekach uttar; lookup ani mail
+ * nantar trigger madhe. Limits `resetLimit.ts` madhe.
+ *
  * Secret: `SMTP_URL` (e.g. `smtps://no-reply%40multisarv.com:<app-password>@smtp.gmail.com:465`).
  */
+import { createHash } from "node:crypto";
+
 import type { App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { logger } from "firebase-functions";
+import { onDocumentCreated } from "firebase-functions/v2/firestore";
+import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
 import { appForFirebaseProject, KEYS_SECRET } from "./projects.js";
 import { callable, db, fail, now } from "./shared.js";
 
 import { SMTP_URL } from "./mail.js";
+import { clientIp, LIMITS, take } from "./resetLimit.js";
+import { safeError, smtpSecrets } from "./resetLog.js";
 // DEV-000222: sender display name is just "MultiSarv" (Garage Guru mails included); the address stays.
 const MAIL_FROM = "MultiSarv <no-reply@multisarv.com>";
 
 const FIREBASE_PROJECT = "multisarv-mobileapps";
-/** Ekach number la punha link — itke seconds thamba. */
-const COOLDOWN_SECONDS = 60;
+/** Queue of accepted requests; `onGarageguruReset` sends the mail and removes the entry. */
+const QUEUE = "garageguruResetQueue";
+/** DEV-000233: the one answer every accepted request gets (the app gets `email` as before). */
+const SAME_REPLY = { email: "your registered email" };
 
 /** r***@multisarv.com — konacha email aahe te purna disu naye. */
 const mask = (email: string) => {
@@ -30,22 +42,59 @@ const mask = (email: string) => {
   return `${user.slice(0, 1)}${"*".repeat(Math.max(user.length - 1, 3))}@${domain}`;
 };
 
+/**
+ * Public (no login). It never looks the number up: it only applies the limits and queues the request, so the answer,
+ * the error and the time taken do not depend on whether the number is registered.
+ */
 export const garageguruResetLink = callable<{ phone?: unknown }>(async (req) => {
   const digits = String(req.data?.phone ?? "").replace(/\D/g, "").slice(-10);
   if (digits.length !== 10) fail("invalid-argument", "badPhone");
 
-  // Abuse rokhayla — ekach number var sathi email cha bharaav nako.
-  const throttle = db.collection("garageguruResets").doc(digits);
-  const last = (await throttle.get()).get("at")?.toMillis?.() ?? 0;
-  if (Date.now() - last < COOLDOWN_SECONDS * 1000) fail("resource-exhausted", "tooSoon");
+  const ip = clientIp(req.rawRequest.headers["x-forwarded-for"], req.rawRequest.ip);
+  const counters = db.collection("garageguruResets");
+  const checks = [
+    { ref: counters.doc(digits), limit: LIMITS.number },
+    { ref: counters.doc(`ip_${createHash("sha256").update(ip).digest("hex")}`), limit: LIMITS.ip },
+    { ref: counters.doc("all"), limit: LIMITS.all },
+  ];
 
-  const app = await appForFirebaseProject(FIREBASE_PROJECT);
-  if (!app) fail("failed-precondition", "projectNotConnected");
+  const allowed = await db.runTransaction(async (tx) => {
+    const snaps = await tx.getAll(...checks.map((c) => c.ref));
+    const at = Date.now();
+    const next = checks.map((c, i) => take(snaps[i].data(), c.limit, at));
+    if (next.includes(null)) return false;
+    checks.forEach((c, i) => tx.set(c.ref, next[i]!));
+    tx.create(db.collection(QUEUE).doc(), { digits, at: now() });
+    return true;
+  });
+  if (!allowed) fail("resource-exhausted", "tooSoon");
+  return SAME_REPLY;
+});
 
-  const sent = await mailResetLink(app!, `user_${digits}@garageguru.local`, `mobile number ${digits}`);
-  await throttle.set({ at: now(), uid: sent.uid }, { merge: true });
-  return { email: sent.email };
-}, [SMTP_URL, KEYS_SECRET]);
+/**
+ * Sends the mail for one queued request. Why it was not sent goes to the log only, never to the caller. Every unsent
+ * mail is logged as "garageguru reset: not sent" (error = the send failed; warning = the account cannot get one).
+ * A failed send is not retried: the queue entry is removed and the user asks again.
+ */
+export const onGarageguruReset = onDocumentCreated(
+  { document: `${QUEUE}/{id}`, region: "asia-south1", secrets: [SMTP_URL, KEYS_SECRET] },
+  async (event) => {
+    const digits = String(event.data?.get("digits") ?? "");
+    const request = { request: event.params.id, number: `******${digits.slice(-4)}` };
+    try {
+      const app = await appForFirebaseProject(FIREBASE_PROJECT);
+      if (!app) return void logger.error("garageguru reset: not sent", { ...request, message: "project not connected" });
+      await mailResetLink(app, `user_${digits}@garageguru.local`, `mobile number ${digits}`);
+    } catch (e) {
+      const details = { ...request, ...safeError(e, smtpSecrets(SMTP_URL.value())) };
+      // HttpsError = an expected reason from `mailResetLink` (not registered, disabled, no email).
+      if (e instanceof HttpsError) logger.warn("garageguru reset: not sent", details);
+      else logger.error("garageguru reset: not sent", details);
+    } finally {
+      await event.data?.ref.delete();
+    }
+  },
+);
 
 /**
  * Login email cha account shodhun reset link garage chya email var (app cha "Forgot password" ani
@@ -53,7 +102,13 @@ export const garageguruResetLink = callable<{ phone?: unknown }>(async (req) => 
  * swatah khari email aahe — mag tithech.
  */
 export async function mailResetLink(app: App, loginEmail: string, label: string): Promise<{ uid: string; email: string }> {
-  const user = await getAuth(app).getUserByEmail(loginEmail).catch(() => null);
+  // Only "no such user" means not registered; any other failure is a real error and must be logged as one.
+  const user = await getAuth(app)
+    .getUserByEmail(loginEmail)
+    .catch((e: { code?: string }) => {
+      if (e.code !== "auth/user-not-found") throw e;
+      return null;
+    });
   if (!user) fail("not-found", "notRegistered");
   if (user!.disabled) fail("failed-precondition", "disabled");
 
