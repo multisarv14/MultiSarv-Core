@@ -540,5 +540,12 @@ class TicketRepository {
 
   Future<void> comment(String id, String text) => callCore<Object?>('addTicketComment', {'id': id, 'text': text}).then((_) => refresh());
 
+  /// A comment that answers Sarvi (Home). false = saved, but it did not reach Sarvi.
+  Future<bool> answer(String id, String text) async {
+    final r = await callCore<Map<Object?, Object?>>('addTicketComment', {'id': id, 'text': text});
+    await refresh();
+    return r['ceo'] == true;
+  }
+
   void clear() => _projects = null;
 }

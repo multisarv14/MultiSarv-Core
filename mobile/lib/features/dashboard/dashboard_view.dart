@@ -15,6 +15,7 @@ import '../../data/ticket_repository.dart';
 import '../../services/session_service.dart';
 import '../tickets/ticket_detail_view.dart';
 import 'home_sections.dart';
+import 'sarvi_asks.dart';
 import '../tickets/tickets_view.dart';
 import '../../core/env.dart';
 
@@ -214,6 +215,7 @@ class _DashboardViewState extends State<DashboardView> with AutomaticKeepAliveCl
             ),
             ),
           ),
+          if (_me.master) SarviAsks(tickets: _all),
           if (_me.sarvi) const SarviHomeCard(),
           if (_me.can('projectRegistry', 'view')) const SyncErrorsCard(),
           if (_ticketError != null)
