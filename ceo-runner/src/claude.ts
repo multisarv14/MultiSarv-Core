@@ -30,13 +30,8 @@ const ALLOWED = [
   "Bash(git diff:*)",
   "Bash(git log:*)",
   "Bash(ls:*)",
-  // DEV-000236 (CEO approved): of the Firebase CLI only these two. The sandbox still holds no cloud key.
-  "Bash(firebase hosting:channel:list:*)",
-  "Bash(firebase hosting:channel:delete:*)",
 ];
-// A deny always beats an allow, so `firebase` cannot be denied as a whole; what is not in ALLOWED is refused anyway.
-const FIREBASE_DENIED = ["deploy", "functions", "firestore", "database", "storage", "auth", "projects", "apps", "hosting:disable", "hosting:clone", "hosting:sites", "hosting:channel:create", "hosting:channel:deploy"];
-const DENIED = ["Bash(git push:*)", "Bash(git commit:*)", "Bash(git merge:*)", "Bash(rm -rf:*)", ...FIREBASE_DENIED.map((c) => `Bash(firebase ${c}:*)`)];
+const DENIED = ["Bash(git push:*)", "Bash(git commit:*)", "Bash(git merge:*)", "Bash(firebase:*)", "Bash(rm -rf:*)"];
 
 /** Model aliases the panel may choose (`claude --help` lists the aliases fable / opus / sonnet). Anything else is ignored. */
 export const MODELS = ["sonnet", "opus", "fable"] as const;
