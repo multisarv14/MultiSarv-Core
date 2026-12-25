@@ -2192,11 +2192,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
       {task.kind === "command" && task.agentMs != null && (
         <p className="mx-auto w-full max-w-3xl px-3 pb-1 text-[11px] text-muted sm:px-4">
-          {t("ceo.jobStats", {
-            time: jobTime(task.agentMs),
-            cost: task.costUsd != null ? `$${task.costUsd.toFixed(2)}` : t("ceo.jobCostNotReported"),
-            runs: task.agentRuns ?? 1,
-          })}
+          {t("ceo.jobStats", { time: jobTime(task.agentMs), runs: task.agentRuns ?? 1 })}
         </p>
       )}
 

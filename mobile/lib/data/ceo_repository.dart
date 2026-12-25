@@ -145,10 +145,6 @@ class CeoTask {
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       model = _str(d.data()?['model']),
-      costUsd = switch (d.data()?['costUsd']) {
-        final num n => n.toDouble(),
-        _ => null,
-      },
       agentMs = switch (d.data()?['agentMs']) {
         final num n => n.toInt(),
         _ => null,
@@ -172,8 +168,7 @@ class CeoTask {
   /// The alias picked in the panel (sonnet / opus / fable); null = Default.
   final String? model;
 
-  /// DEV-000172: Claude cost (USD, as reported), Claude time (ms) and run count summed over the task's rounds. null = not recorded.
-  final double? costUsd;
+  /// DEV-000172: Claude time (ms) and run count summed over the task's rounds. null = not recorded.
   final int? agentMs;
   final int? agentRuns;
   final bool stopRequested;
