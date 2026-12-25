@@ -22,7 +22,7 @@ import { listProjects, MULTISARV_ID } from "./projects.js";
 import { CEO_UID, devVisible, listDevTickets } from "./tickets.js";
 import { db, hasModule, hasSarvi, isMaster, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
 
-const MODEL = "claude-sonnet-5-5";
+export const MODEL ="claude-sonnet-5-5";
 const HISTORY = 10;
 /** Ticket lines given to Claude per kind (the counts always cover every ticket). */
 const OPEN_ROWS = 150;
@@ -118,7 +118,7 @@ const part = (name: string, read: Promise<string>) =>
     return `${name}: could not be read just now.`;
   });
 
-async function dataFor(ctx: Ctx, turns: Turn[]) {
+export async function dataFor(ctx: Ctx, turns: Turn[]) {
   const parts = await Promise.all([
     part("PROJECTS", projectList(ctx)),
     part("DEV TICKETS", ticketList(ctx, "dev")),
@@ -131,7 +131,7 @@ async function dataFor(ctx: Ctx, turns: Turn[]) {
 
 // ── Standing rules ("remember this") ─────────────────────────────────
 
-const rulesOf = async (uid: string) => (await db.collection("sarviChatRules").where("uid", "==", uid).limit(50).get()).docs.map((d) => ({ id: d.id, text: String(d.get("text") ?? "") }));
+export const rulesOf = async (uid: string) => (await db.collection("sarviChatRules").where("uid", "==", uid).limit(50).get()).docs.map((d) => ({ id: d.id, text: String(d.get("text") ?? "") }));
 
 /** "remember this" / "forget this". */
 async function saveRules(ctx: Ctx, remember: string[], forget: string[]) {
@@ -197,7 +197,7 @@ async function converse(ctx: Ctx, turns: Turn[]): Promise<Reply> {
 
 // ── Trigger ──────────────────────────────────────────────────────────
 
-type Turn = { role: "user" | "assistant"; text: string };
+export type Turn = { role: "user" | "assistant"; text: string };
 
 /** Last messages of this chat, oldest first. */
 async function historyOf(chatId: string, current: FirebaseFirestore.DocumentSnapshot): Promise<Turn[]> {

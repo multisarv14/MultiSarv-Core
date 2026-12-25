@@ -26,7 +26,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -50,7 +50,7 @@ import {
   listCeoRepos,
   newCeoProject,
   removeCeoClaudeKey,
-  sendCeoCommand,
+  discussCeo,
   setCeoClaudeKey,
   uploadCeoFiles,
   useCeoClaude,
@@ -244,8 +244,6 @@ function UsageRows({ usage, claude, detailed }: { usage: CeoUsage | null; claude
 
 // ── Chat list: same tabs as the Dev Tickets page (DEV-000192) ──
 const NO_PROJECT = "__none";
-/** Stable empty chat for the new-chat screen (voice hook watches `events`). */
-const NO_EVENTS: CeoEvent[] = [];
 const FILTER_KEY = "sarvi.chatFilters";
 
 // The deploy sections ("Ready to deploy", "Pending deploy") and the project buttons "Deploy approved (N)" / "Web live" /
@@ -290,6 +288,8 @@ export function Ceo() {
   // Phone: the task list is the first screen; a task (or a new chat) opens on tap and "Back" returns to the list.
   const phone = usePhone();
   const [composing, setComposing] = useState(false);
+  // "New chat" starts a fresh conversation.
+  const [round, setRound] = useState(0);
   const listFirst = phone && !selectedId && !composing;
   const select = (id: string | null) => {
     setHistory(false);
@@ -360,6 +360,7 @@ export function Ceo() {
             onNew={() => {
               select(null);
               setComposing(true);
+              setRound((n) => n + 1);
             }}
             onClose={backToList}
             tasks={tasks}
@@ -385,6 +386,7 @@ export function Ceo() {
             </div>
           ) : (
             <NewChat
+              key={round}
               projects={projects ?? []}
               defaultProject={filters.project && filters.project !== NO_PROJECT ? filters.project : ""}
               noKey={noKey}
@@ -847,7 +849,10 @@ function ChatInput({
   onStop,
   stopping,
   queueMode,
+  min = 3,
 }: {
+  /** Shortest message that can be sent. */
+  min?: number;
   /** Voice conversation button + status. */
   voice?: ReactNode;
   /** Model + effort chips (second line on a phone). */
@@ -872,7 +877,7 @@ function ChatInput({
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
-  const ok = !disabled && !blocked && value.trim().length >= 3;
+  const ok = !disabled && !blocked && value.trim().length >= min;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -1025,7 +1030,10 @@ function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void
   );
 }
 
-/** Navin chat — swagat ani khali message box (project nivad kinva auto). Pathavtana lagech tumcha message disto. */
+/**
+ * Navin chat (DEV-000246): Sarvi talks first, project optional. The server asks before it creates the ticket, and only
+ * a yes starts the work (`ceoDiscuss`).
+ */
 function NewChat({
   projects,
   defaultProject,
@@ -1047,45 +1055,71 @@ function NewChat({
   const [projectId, setProjectId] = useState(defaultProject);
   // "New chat" keeps the project picked in the list filter.
   useEffect(() => setProjectId(defaultProject), [defaultProject]);
-  const [sending, setSending] = useState<string | null>(null);
+  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string }[]>([]);
+  /** Sarvi's question waiting for a yes; `ready` = it names the project. */
+  const [asked, setAsked] = useState<{ ready: boolean } | null>(null);
+  const [sending, setSending] = useState(false);
+  const chatId = useRef(crypto.randomUUID());
+  const end = useRef<HTMLLIElement>(null);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [turns, sending]);
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
+  // Sarvi's replies, for voice mode to read aloud.
+  const replies = useMemo(() => turns.filter((x) => !x.you).map((x) => ({ id: x.id, role: "ceo", text: x.text }) as CeoEvent), [turns]);
   const voice = useSarviVoice({
-    events: NO_EVENTS,
-    busy: !!sending,
-    onText: (text) => {
-      if (text.length < 3) return;
-      if (!projectId) return voice.say(t("ceo.voice.say.needProject"));
-      setCommand(text);
-      void send(text);
-    },
-    onIntent: (intent) => {
-      if (intent === "run" && command.trim().length >= 3 && projectId) {
-        void send();
-        return null;
-      }
-      return intent === "run" && !projectId ? t("ceo.voice.say.needProject") : t("ceo.voice.say.nothing");
+    events: replies,
+    busy: sending,
+    onText: (text) => send(text),
+    // The server decides what counts as a yes, so it gets the spoken words as they were.
+    onIntent: (_intent, text) => {
+      send(text);
+      return null;
     },
   });
 
   const limit = useLimitGate();
   // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
-  const send = (spoken?: string) => limit.gate((afterReset) => void start(spoken, afterReset));
-  const start = async (spoken: string | undefined, afterReset: boolean) => {
+  const send = (spoken?: string) => {
     const text = (spoken ?? command).trim();
-    setSending(text);
+    if (!text || sending) return;
+    if (asked) limit.gate((afterReset) => void say(text, afterReset));
+    else void say(text, false);
+  };
+  const say = async (text: string, afterReset: boolean) => {
+    const turn = { id: crypto.randomUUID(), you: true, text };
+    setSending(true);
+    setTurns((x) => [...x, turn]);
+    setCommand("");
     try {
-      const files = drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      // Files go to Sarvi with the yes; until then only their names are part of the talk.
+      const files = asked && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
       const viaVoice = voice.on;
-      const r = await sendCeoCommand(text, projectId || null, files, pick, viaVoice, afterReset);
-      setCommand("");
-      drafts.clear();
-      if (viaVoice) markVoiceHandoff();
-      onSent(r.id);
+      const r = await discussCeo(
+        {
+          chatId: chatId.current,
+          text,
+          projectId: projectId || null,
+          fileNames: drafts.drafts.map((d) => d.file.name),
+          ...(files.length && { files }),
+          ...(viaVoice && { voice: true }),
+          ...(afterReset && { startAfterReset: true }),
+        },
+        pick,
+      );
+      if (r.taskId) {
+        drafts.clear();
+        if (viaVoice) markVoiceHandoff();
+        onSent(r.taskId);
+        return;
+      }
+      setAsked(r.asked ? { ready: r.ready } : null);
+      setTurns((x) => [...x, { id: crypto.randomUUID(), you: false, text: r.reply }]);
     } catch (err) {
+      setTurns((x) => x.filter((y) => y.id !== turn.id));
+      setCommand(text);
       toast.error(errorMessage(err));
     } finally {
-      setSending(null);
+      setSending(false);
     }
   };
 
@@ -1095,19 +1129,38 @@ function NewChat({
       <ChatTop onHistory={onHistory} more={more}>
         <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
       </ChatTop>
-      {sending ? (
+      {turns.length ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
-            <li className="animate-rise flex flex-col items-end gap-2">
-              <FileChips files={drafts.drafts.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }))} />
-              <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">
-                {sending}
-              </div>
-            </li>
-            <li className="animate-rise flex items-center gap-3">
-              <CeoAvatar />
-              <Typing />
-            </li>
+            {turns.map((x) =>
+              x.you ? (
+                <li key={x.id} className="animate-rise flex flex-col items-end">
+                  <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{x.text}</div>
+                </li>
+              ) : (
+                <li key={x.id} className="animate-rise flex items-start gap-3">
+                  <CeoAvatar />
+                  <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words whitespace-pre-wrap">{x.text}</div>
+                </li>
+              ),
+            )}
+            {sending && (
+              <li className="animate-rise flex items-center gap-3">
+                <CeoAvatar />
+                <Typing />
+              </li>
+            )}
+            {!sending && asked && (asked.ready || projectId) && (
+              <li className="flex flex-wrap gap-2 pl-11">
+                <Button size="sm" onClick={() => send("yes")}>
+                  {t("ceo.discuss.yes")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void say("no", false)}>
+                  {t("ceo.discuss.no")}
+                </Button>
+              </li>
+            )}
+            <li ref={end} />
           </ul>
         </div>
       ) : (
@@ -1130,11 +1183,11 @@ function NewChat({
         value={command}
         onChange={setCommand}
         onSend={() => send()}
-        sending={!!sending}
+        sending={sending}
         drafts={drafts}
         autoFocus
-        voice={<VoiceControl voice={voice} disabled={!!sending} />}
-        blocked={!projectId}
+        min={1}
+        voice={<VoiceControl voice={voice} disabled={sending} />}
         placeholder={t("ceo.placeholder")}
         tools={<PickChips pick={pick} onChange={setPick} />}
         left={
@@ -1142,15 +1195,9 @@ function NewChat({
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             aria-label={t("ceo.projects.title")}
-            required
-            className={cn(
-              "h-8 max-w-full cursor-pointer truncate rounded-full border bg-surface-2/60 pr-7 pl-3 text-xs font-medium transition outline-none focus:border-accent",
-              projectId ? "border-border text-muted hover:text-text" : "border-amber-500/60 text-amber-700 dark:text-amber-300",
-            )}
+            className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
           >
-            <option value="" disabled>
-              {t("ceo.selectProject")}
-            </option>
+            <option value="">{t("ceo.selectProject")}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

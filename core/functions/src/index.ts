@@ -50,6 +50,7 @@ export * from "./calls.js";
 export * from "./garageguru.js";
 export * from "./garageAdmin.js";
 export * from "./ceo.js";
+export * from "./ceoDiscuss.js";
 export * from "./deployQueue.js";
 export * from "./ticketRelease.js";
 export * from "./ceoKey.js";
