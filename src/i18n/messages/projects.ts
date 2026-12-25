@@ -227,6 +227,38 @@ export const projectsMsgs = defineMessages({
   "projects.field.manager": { en: "Project manager", hi: "प्रोजेक्ट मैनेजर", mr: "प्रोजेक्ट मॅनेजर", gu: "પ્રોજેક્ટ મૅનેજર" },
   "projects.field.team": { en: "Team members", hi: "टीम सदस्य", mr: "टीम सदस्य", gu: "ટીમ સભ્યો" },
 
+  "projects.field.chatGroup": {
+    en: "Create chat group for this project",
+    hi: "इस प्रोजेक्ट के लिए चैट ग्रुप बनाएँ",
+    mr: "या प्रोजेक्टसाठी चॅट ग्रुप बनवा",
+    gu: "આ પ્રોજેક્ટ માટે ચૅટ ગ્રુપ બનાવો",
+  },
+  "projects.field.chatGroupHint": {
+    en: "With the project's name and logo: you, the project manager and the team members",
+    hi: "प्रोजेक्ट के नाम और लोगो के साथ: आप, प्रोजेक्ट मैनेजर और टीम सदस्य",
+    mr: "प्रोजेक्टच्या नाव आणि लोगोसह: तुम्ही, प्रोजेक्ट मॅनेजर आणि टीम सदस्य",
+    gu: "પ્રોજેક્ટના નામ અને લોગો સાથે: તમે, પ્રોજેક્ટ મૅનેજર અને ટીમ સભ્યો",
+  },
+  "projects.chatGroup.created": { en: "Chat group {name} created", hi: "चैट ग्रुप {name} बन गया", mr: "चॅट ग्रुप {name} बनला", gu: "ચૅટ ગ્રુપ {name} બન્યું" },
+  "projects.chatGroup.createdNoLogo": {
+    en: "Chat group {name} created, but the logo could not be added",
+    hi: "चैट ग्रुप {name} बन गया, पर लोगो नहीं लग सका",
+    mr: "चॅट ग्रुप {name} बनला, पण लोगो लागला नाही",
+    gu: "ચૅટ ગ્રુપ {name} બન્યું, પણ લોગો ઉમેરી ન શકાયો",
+  },
+  "projects.chatGroup.exists": {
+    en: "A chat group named {name} already exists — no new group made",
+    hi: "{name} नाम का चैट ग्रुप पहले से है — नया ग्रुप नहीं बनाया",
+    mr: "{name} नावाचा चॅट ग्रुप आधीच आहे — नवीन ग्रुप बनवला नाही",
+    gu: "{name} નામનું ચૅટ ગ્રુપ પહેલેથી છે — નવું ગ્રુપ બનાવ્યું નથી",
+  },
+  "projects.chatGroup.failed": {
+    en: "The project is saved, but the chat group for {name} was not created. Make it from Chat.",
+    hi: "प्रोजेक्ट सेव हो गया, पर {name} का चैट ग्रुप नहीं बना। Chat से बनाएँ।",
+    mr: "प्रोजेक्ट सेव्ह झाला, पण {name} चा चॅट ग्रुप बनला नाही. Chat मधून बनवा.",
+    gu: "પ્રોજેક્ટ સેવ થયો, પણ {name} નું ચૅટ ગ્રુપ બન્યું નથી. Chat માંથી બનાવો.",
+  },
+
   "projects.status.planning": { en: "Planning", hi: "प्लानिंग", mr: "नियोजन", gu: "આયોજન" },
   "projects.status.rnd": { en: "R&D", hi: "R&D", mr: "R&D", gu: "R&D" },
   "projects.status.development": { en: "Development", hi: "डेवलपमेंट", mr: "डेव्हलपमेंट", gu: "ડેવલપમેન્ટ" },

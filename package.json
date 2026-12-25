@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
     "test": "node --test test/web.test.mjs",
+    "test:project-chat-client": "npm --prefix core/functions run build && npx --yes firebase-tools@14 emulators:exec --only auth,firestore,storage,functions --project demo-sarvi --config core/firebase.e2etest.json \"node --test test/project-chat.e2e.mjs\"",
     "dev:emu": "vite --mode emulator",
     "deploy": "./deploy.sh"
   },

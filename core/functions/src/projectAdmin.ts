@@ -4,7 +4,9 @@
  * Firestore rules madhe client la kahich access nahi.
  */
 import { deleteApp, getApps } from "firebase-admin/app";
+import { logger } from "firebase-functions";
 
+import { createProjectGroup } from "./chat.js";
 import { authFromKey, encryptKey, isBuiltIn, KEYS_SECRET, MULTISARV_ID, TEMPLATES, type ProjectTemplate } from "./projects.js";
 import { audit, callable, db, FieldValue, fail, now, requireSuper, requireSuperForProject, str } from "./shared.js";
 
@@ -98,7 +100,7 @@ async function dynamicProject(id: unknown) {
   return { id: pid, data: snap.data()! };
 }
 
-export const createProject = callable<Details & { id?: string; template?: string }>(
+export const createProject = callable<Details & { id?: string; template?: string; chatGroup?: boolean }>(
   async (req) => {
     const by = await requireSuper(req);
     const id = str(req.data.id, "badProjectId", 2, 30).toLowerCase();
@@ -107,7 +109,7 @@ export const createProject = callable<Details & { id?: string; template?: string
     if (req.data.template !== undefined && !TEMPLATES.includes(req.data.template as ProjectTemplate)) {
       fail("invalid-argument", "badTemplate");
     }
-    const { template, ...rest } = req.data;
+    const { template, chatGroup: wantsGroup, ...rest } = req.data;
     const m = await details(rest, true);
     await ref(id).set({
       ...m,
@@ -125,7 +127,18 @@ export const createProject = callable<Details & { id?: string; template?: string
       await db.collection("admins").doc(by.uid).set({ projectAccess: FieldValue.arrayUnion(id) }, { merge: true });
       await audit(by, "projectAccessUpdate", { uid: by.uid, email: by.me.email }, { added: [id], reason: "created project" });
     }
-    return { id };
+    if (wantsGroup !== true) return { id };
+
+    // The project is saved: a group failure is reported, not thrown (a retry would say "project exists").
+    let chatGroup: Awaited<ReturnType<typeof createProjectGroup>> | "failed";
+    try {
+      const people = [m.manager as Person | null, ...(m.team as Person[])].filter((p): p is Person => !!p);
+      chatGroup = await createProjectGroup({ uid: by.uid, name: by.me.name }, String(m.name), m.logo as string | null, people);
+    } catch (err) {
+      logger.error("project group failed", { projectId: id, code: (err as { code?: unknown }).code, message: (err as Error).message });
+      chatGroup = "failed";
+    }
+    return { id, chatGroup };
   },
 );
 

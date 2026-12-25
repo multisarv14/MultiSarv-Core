@@ -53,6 +53,8 @@ interface Form {
   region: string;
   vapidKey: string;
   logo: string | null;
+  /** Add only (DEV-000243): also make a chat group with the project's name and logo. */
+  chatGroup: boolean;
 }
 
 const fromProject = (p?: ProjectDef | null): Form => ({
@@ -73,6 +75,7 @@ const fromProject = (p?: ProjectDef | null): Form => ({
   vapidKey: p?.vapidKey ?? "",
   apiUrl: p?.apiUrl ?? "",
   logo: p?.logo ?? null,
+  chatGroup: false,
 });
 
 function Section({ title, hint, children, i }: { title: string; hint?: string; children: ReactNode; i: number }) {
@@ -163,9 +166,16 @@ export function ProjectDetailsDrawer({
         ...(!editing || (!project?.builtIn && f.template !== templateOf(project)) ? { template: f.template } : {}),
         ...(f.template === "evermind" || project?.apiUrl ? { apiUrl: f.apiUrl.trim() } : {}),
         ...(f.logo !== (project?.logo ?? null) ? { logo: f.logo } : {}),
+        ...(!editing && f.chatGroup ? { chatGroup: true } : {}),
       };
-      await callCore(editing ? "updateProject" : "createProject", body);
+      const res = await callCore<{ chatGroup?: "created" | "createdNoLogo" | "exists" | "failed" }>(editing ? "updateProject" : "createProject", body);
       toast.success(editing ? t("projects.toast.saved", { name: body.name }) : t("projects.toast.created", { name: body.name }));
+      if (body.chatGroup) {
+        // No answer about the group = not created.
+        const group = res.chatGroup ?? "failed";
+        const show = group === "created" ? toast.success : group === "failed" ? toast.error : toast.warning;
+        show(t(`projects.chatGroup.${group}`, { name: body.name }));
+      }
       onSaved?.(f.id, !editing);
       onClose();
     } catch (err) {
@@ -338,6 +348,15 @@ export function ProjectDetailsDrawer({
                 );
               })}
             </ul>
+            {!editing && (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3 py-2.5 text-sm hover:bg-surface-2/60">
+                <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={f.chatGroup} onChange={(e) => set("chatGroup", e.target.checked)} disabled={busy} />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{t("projects.field.chatGroup")}</span>
+                  <span className="block text-[11px] text-muted">{t("projects.field.chatGroupHint")}</span>
+                </span>
+              </label>
+            )}
           </Section>
 
           <Section title={t("projects.section.appearance")} i={4}>
