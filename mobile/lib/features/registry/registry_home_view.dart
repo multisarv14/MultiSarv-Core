@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
+import '../../core/backend.dart';
 import '../../core/ist.dart';
 import '../../data/registry_repository.dart';
+import '../../services/session_service.dart';
+import 'registry_checklist.dart';
 import 'registry_history_view.dart';
 import 'registry_integrations_view.dart';
 import 'registry_pending_view.dart';
@@ -25,8 +29,14 @@ class RegistryHomeView extends StatelessWidget {
       backgroundColor: Wa.bg(context),
       appBar: subBar(context, 'Project Registry'),
       body: RegLoader<Map<String, dynamic>>(
-        load: repo.overview,
+        // The checklist fails on its own: its error is shown in its section, the rest of the page stays.
+        load: () async {
+          final overview = repo.overview();
+          final checklist = repo.checklist().catchError((Object e) => <String, dynamic>{'error': errorText(e)});
+          return {...await overview, 'checklist': await checklist};
+        },
         builder: (context, data, reload) {
+          final checklist = asMap(data['checklist']);
           final c = asMap(data['counts']);
           final ints = asList(data['integrations']).map(asMap).toList();
           final none = ints.isNotEmpty && ints.every((i) => i['status'] == 'notConnected');
@@ -43,6 +53,12 @@ class RegistryHomeView extends StatelessWidget {
                   onTap: () => _go(context, const RegistryIntegrationsView()),
                   child: Text('No integration is connected yet, so nothing is shown as verified. Tap to connect Google Cloud and GitHub →', style: Ty.caption.copyWith(color: Wa.text(context))),
                 ),
+              const RegSectionLabel('Setup checklist'),
+              if (str(checklist['error']) != null)
+                Text('${checklist['error']}', style: Ty.caption.copyWith(color: Colors.red))
+              else
+                SetupChecklist(projects: asList(checklist['projects']).map(asMap).toList(), canEdit: locator<SessionService>().me.superAdmin, reload: reload),
+              const SizedBox(height: Sp.md),
               GridView.count(
                 crossAxisCount: 2,
                 shrinkWrap: true,

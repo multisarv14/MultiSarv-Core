@@ -21,6 +21,9 @@ import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
+import { isBuiltIn } from "./projects.js";
+import { buildChecklist, CHECKLIST_KEYS, type ChecklistKey, type ManualEntry } from "./registryChecklist.js";
+
 import {
   apexOf,
   parseGcpKey,
@@ -41,7 +44,7 @@ import {
   type ResourceType,
   type SyncResult,
 } from "./registryProviders.js";
-import { audit, callable, db, fail, hasModule, loadAdmin, now, requireSuper } from "./shared.js";
+import { audit, callable, db, fail, FieldValue, hasModule, isSuperRole, loadAdmin,now, projectAllowed, requireSuper, requireSuperForProject } from "./shared.js";
 
 export const PROVIDERS = ["gcp", "github", "play", "asc"] as const;
 type Provider = (typeof PROVIDERS)[number];
@@ -54,6 +57,8 @@ const C = {
   activities: db.collection("reg_activities"),
   runs: db.collection("reg_syncRuns"),
   webhooks: db.collection("reg_webhooks"),
+  /** DEV-000244: hand-entered checklist items, one doc per Core project. */
+  checklist: db.collection("reg_checklist"),
 };
 
 // ── Access ───────────────────────────────────────────────────────────
@@ -845,6 +850,101 @@ export const regHistory = callable<{ projectId?: string; type?: string; provider
         (!req.data.actor || String(r.actor).toLowerCase().includes(req.data.actor.toLowerCase())),
     );
   return { rows: rows.slice(0, 200), more: snap.size === 500, last: snap.docs[snap.size - 1] ? iso(snap.docs[snap.size - 1].get("at")) : null };
+});
+
+// ── Setup checklist (DEV-000244) ─────────────────────────────────────
+
+/** Core projects of the checklist: the registry list plus NOAI (built into the panel, it may have no `projects` doc). */
+async function checklistProjects(): Promise<CoreProject[]> {
+  const projects = await coreProjects();
+  const noai = projects.find((p) => p.id === "noai");
+  if (!noai) projects.push({ id: "noai", name: "NOAI", firebaseProjectId: "noai-17bdc" });
+  else noai.firebaseProjectId ??= "noai-17bdc";
+  return projects;
+}
+
+/** A group named like the project (case and extra spaces ignored): a hint to link it, never a link by itself. */
+const groupName = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+/** A super admin may link a group they are in, or one named like the project — other private chats are not listed. */
+const linkable = (g: FirebaseFirestore.DocumentSnapshot, uid: string, projectName: string) =>
+  ((g.get("members") ?? []) as string[]).includes(uid) || groupName(g.get("name")) === groupName(projectName);
+
+export const regChecklist = callable(async (req) => {
+  const { uid, me } = await requireView(req);
+  const canLink = req.auth?.token.superAdmin === true && isSuperRole(me);
+  const [{ resources, integrations }, all, integ, docs, groups, manual] = await Promise.all([
+    loadAll(),
+    checklistProjects(),
+    C.integrations.get(),
+    db.collection("projects").get(),
+    db.collection("chats").where("type", "==", "group").select("name", "members", "names").get(),
+    C.checklist.get(),
+  ]);
+  const synced = (p: Provider) => integrations[p] === "connected" && !!integ.docs.find((d) => d.id === p)?.get("lastSuccessAt");
+  const read = { gcp: synced("gcp"), github: synced("github"), play: synced("play"), asc: synced("asc") };
+  // Member names are shown, so only projects this user has access to.
+  const projects = all.filter((p) => projectAllowed(me, p.id));
+  return {
+    projects: projects
+      .map((p) => {
+        const own = manual.docs.find((d) => d.id === p.id);
+        const chatId = (own?.get("chatId") as string | undefined) || null;
+        const group = chatId ? groups.docs.find((g) => g.id === chatId) : undefined;
+        const names = (group?.get("names") ?? {}) as Record<string, string>;
+        const entries = (own?.get("items") ?? {}) as Record<string, ManualEntry & { at: unknown }>;
+        return {
+          id: p.id,
+          name: p.name,
+          chatId: group ? chatId : null,
+          linkable: canLink ? groups.docs.filter((g) => linkable(g, uid, p.name)).map((g) => ({ id: g.id, name: String(g.get("name")), members: (g.get("members") ?? []).length as number })) : [],
+          items: buildChecklist({
+            project: p,
+            resources,
+            read,
+            chat: {
+              linked: group ? { name: String(group.get("name")), members: ((group.get("members") ?? []) as string[]).map((m) => names[m] ?? "Unknown user") } : chatId ? "gone" : null,
+              sameName: (groups.docs.find((g) => groupName(g.get("name")) === groupName(p.name))?.get("name") as string | undefined) ?? null,
+            },
+            panel: { builtIn: isBuiltIn(p.id), connected: docs.docs.find((d) => d.id === p.id)?.get("connected") === true },
+            mismatches: mismatches(p.id, resources),
+            manual: Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, { ...v, at: iso(v.at) }])),
+            now: new Date(),
+          }),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+});
+
+/** Hand entry for one item; `status: ""` clears it. "Done" needs a note — never done without data. */
+export const regChecklistSet = callable<{ projectId?: string; key?: string; status?: string; note?: string }>(async (req) => {
+  const projectId = typeof req.data.projectId === "string" && /^[\w-]{1,60}$/.test(req.data.projectId) ? req.data.projectId : fail("invalid-argument", "regBadProject");
+  const by = await requireSuperForProject(req, projectId);
+  if (!(await checklistProjects()).some((p) => p.id === projectId)) fail("invalid-argument", "regBadProject");
+  const key = CHECKLIST_KEYS.includes(req.data.key as ChecklistKey) ? (req.data.key as ChecklistKey) : fail("invalid-argument", "regBadAction");
+  const status = ["done", "missing", "na", ""].includes(String(req.data.status)) ? String(req.data.status) : fail("invalid-argument", "regBadAction");
+  const note = typeof req.data.note === "string" ? req.data.note.trim().slice(0, 300) : "";
+  if (key === "chat" && (status === "done" || status === "missing")) fail("invalid-argument", "regBadAction");
+  if (status === "done" && !note) fail("invalid-argument", "regNoteNeeded");
+  await C.checklist.doc(projectId).set({ items: { [key]: status ? { status, note, by: by.uid, byName: by.me.name || by.me.email, at: now() } : FieldValue.delete() } }, { merge: true });
+  await audit(by, "regChecklist", { uid: projectId }, { item: key, status: status || "cleared" });
+  return { ok: true };
+});
+
+/** Link an existing chat group to a project; `chatId: ""` removes the link. */
+export const regChatLink = callable<{ projectId?: string; chatId?: string }>(async (req) => {
+  const projectId = typeof req.data.projectId === "string" && /^[\w-]{1,60}$/.test(req.data.projectId) ? req.data.projectId : fail("invalid-argument", "regBadProject");
+  const by = await requireSuperForProject(req, projectId);
+  const project = (await checklistProjects()).find((p) => p.id === projectId) ?? fail("invalid-argument", "regBadProject");
+  const chatId = typeof req.data.chatId === "string" && /^[\w-]{0,120}$/.test(req.data.chatId) ? req.data.chatId : fail("invalid-argument", "regBadGroup");
+  if (chatId) {
+    const g = await db.collection("chats").doc(chatId).get();
+    if (g.get("type") !== "group" || !linkable(g, by.uid, project.name)) fail("invalid-argument", "regBadGroup");
+  }
+  await C.checklist.doc(projectId).set({ chatId: chatId || FieldValue.delete() }, { merge: true });
+  await audit(by, "regChatLink", { uid: projectId }, { chatId: chatId || null });
+  return { ok: true };
 });
 
 // ── GitHub webhook ───────────────────────────────────────────────────

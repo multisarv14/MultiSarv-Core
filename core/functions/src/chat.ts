@@ -643,6 +643,7 @@ async function logoAsGroupPhoto(chatId: string, uid: string, logo: string) {
  * `createdNoLogo` = the group is there, but its photo could not be saved.
  */
 export async function createProjectGroup(
+  projectId: string,
   by: { uid: string; name: string },
   name: string,
   logo: string | null,
@@ -654,6 +655,8 @@ export async function createProjectGroup(
     const groups = await tx.get(db.collection("chats").where("type", "==", "group").select("name"));
     if (groups.docs.some((d) => sameName(d.get("name")) === sameName(name))) return false;
     writeGroup(tx, chat, by.uid, by.name, name, "", others);
+    // DEV-000244: the project's linked group (setup checklist). An existing same-named group is never linked by itself.
+    tx.set(db.collection("reg_checklist").doc(projectId), { chatId: chat.id }, { merge: true });
     return true;
   });
   if (!created) return "exists";

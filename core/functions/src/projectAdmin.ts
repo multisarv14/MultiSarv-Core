@@ -133,7 +133,7 @@ export const createProject = callable<Details & { id?: string; template?: string
     let chatGroup: Awaited<ReturnType<typeof createProjectGroup>> | "failed";
     try {
       const people = [m.manager as Person | null, ...(m.team as Person[])].filter((p): p is Person => !!p);
-      chatGroup = await createProjectGroup({ uid: by.uid, name: by.me.name }, String(m.name), m.logo as string | null, people);
+      chatGroup = await createProjectGroup(id, { uid: by.uid,name: by.me.name }, String(m.name), m.logo as string | null, people);
     } catch (err) {
       logger.error("project group failed", { projectId: id, code: (err as { code?: unknown }).code, message: (err as Error).message });
       chatGroup = "failed";

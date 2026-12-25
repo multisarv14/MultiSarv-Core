@@ -119,6 +119,8 @@ export const finance = defineMessages({
   "core.err.regBadResource": { en: "Resource not found — run a sync", hi: "रिसोर्स नहीं मिला — सिंक चलाएँ", mr: "रिसोर्स सापडला नाही — सिंक चालवा", gu: "રિસોર્સ મળ્યો નથી — સિંક ચલાવો" },
   "core.err.regBadAction": { en: "Unknown action", hi: "अज्ञात क्रिया", mr: "अज्ञात कृती", gu: "અજાણી ક્રિયા" },
   "core.err.regBadProject": { en: "Pick an existing Core project", hi: "मौजूदा Core प्रोजेक्ट चुनें", mr: "अस्तित्वातील Core प्रोजेक्ट निवडा", gu: "હાલનો Core પ્રોજેક્ટ પસંદ કરો" },
+  "core.err.regBadGroup": { en: "Pick an existing chat group you are in", hi: "वह मौजूदा चैट ग्रुप चुनें जिसमें आप हैं", mr: "तुम्ही सदस्य असलेला चॅट ग्रुप निवडा", gu: "તમે સભ્ય હો તે ચેટ ગ્રૂપ પસંદ કરો" },
+  "core.err.regNoteNeeded": { en: "Write what was done before marking it Done", hi: "Done करने से पहले लिखें कि क्या किया गया", mr: "Done करण्याआधी काय केले ते लिहा", gu: "Done કરતા પહેલા શું કર્યું તે લખો" },
   "core.err.regNoSuggestion": { en: "There is no suggestion to accept", hi: "स्वीकार करने को कोई सुझाव नहीं", mr: "स्वीकारायला सूचना नाही", gu: "સ્વીકારવા કોઈ સૂચન નથી" },
 
   // ── Test mode ──

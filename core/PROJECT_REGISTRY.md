@@ -45,6 +45,16 @@ Clients cannot read or write any of these collections directly: the Firestore ru
 
 Every ID is derived from the provider's own ID, so repeated syncs update the same document and never create duplicates. A resource that a provider stops returning is marked `removed`; it is not deleted.
 
+### Setup checklist (DEV-000244)
+
+The first Registry tab lists every Core project with 14 setup items, each **Done**, **Missing**, **Not applicable** or **Not checked**. The rules are in `functions/src/registryChecklist.ts`:
+
+- *Done* needs data. *Missing* needs a source that was really read. Anything else is *Not checked*.
+- The chat group is a stored link (`reg_checklist/{projectId}.chatId`): set when a new project gets its group, or by a super admin with `regChatLink`. A same-named group is only a hint.
+- *Firebase apps in one project* needs web, Android and iOS (mark *Not applicable* for a project that has no such app).
+- A super admin can enter an item by hand (`regChecklistSet`, stored in `reg_checklist/{projectId}`). A hand entry never replaces a *Done* found automatically, except *Not applicable*. *Done* needs a note.
+- Database, web, domain and app items show *Not checked* until Google Cloud has been synced once with this version.
+
 ## 3. Mapping rules (PR-15 to PR-17)
 
 1. A GCP project whose ID equals a Core project's `firebase.projectId` (or its slug) is **mapped automatically**.

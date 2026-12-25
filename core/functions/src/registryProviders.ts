@@ -203,6 +203,8 @@ export async function syncGcp(key: GcpKey): Promise<SyncResult> {
     const functions = await part(warnings, `${pid} functions`, () =>
       g.list<{ name: string; updateTime?: string; state?: string; environment?: string }>("Cloud Functions", `https://cloudfunctions.googleapis.com/v2/projects/${pid}/locations/-/functions`, "functions"),
     );
+    // DEV-000244: which lists were really read, so the checklist never calls an unread thing "missing".
+    const reads: Record<string, DataStatus> = {};
     resources.push({
       type: "gcpProject",
       externalId: p.projectNumber,
@@ -220,11 +222,13 @@ export async function syncGcp(key: GcpKey): Promise<SyncResult> {
           : null,
         functionsStatus: functions.ok ? "verified" : functions.err.status,
         functionsError: functions.ok ? null : functions.err.message,
+        reads,
       },
     });
     if (!isFirebase) {
       // Firebase nasel tar apps / hosting / RTDB nahit — Firestore / SQL tari tapasa.
-      await databases(g, pid, resources, warnings);
+      if (isFirebase === false) Object.assign(reads, { web: "notAvailable", android: "notAvailable", ios: "notAvailable", hosting: "notAvailable", rtdb: "notAvailable" });
+      Object.assign(reads, await databases(g, pid, resources, warnings));
       continue;
     }
 
@@ -237,6 +241,7 @@ export async function syncGcp(key: GcpKey): Promise<SyncResult> {
       const apps = await part(warnings, `${pid} ${kind} apps`, () =>
         g.list<{ appId: string; displayName?: string; packageName?: string; bundleId?: string; state?: string }>("Firebase Management", `https://firebase.googleapis.com/v1beta1/projects/${pid}/${path}`, "apps"),
       );
+      reads[kind] = apps.ok ? "verified" : apps.err.status;
       if (!apps.ok) continue;
       for (const a of apps.value) {
         if (a.state === "DELETED") continue;
@@ -254,6 +259,7 @@ export async function syncGcp(key: GcpKey): Promise<SyncResult> {
     const sites = await part(warnings, `${pid} hosting`, () =>
       g.list<{ name: string; defaultUrl?: string; type?: string; appId?: string }>("Firebase Hosting", `https://firebasehosting.googleapis.com/v1beta1/projects/${pid}/sites`, "sites"),
     );
+    reads.hosting = sites.ok ? "verified" : sites.err.status;
     if (sites.ok) {
       for (const s of sites.value) {
         const siteId = s.name.split("/").pop()!;
@@ -298,10 +304,11 @@ export async function syncGcp(key: GcpKey): Promise<SyncResult> {
       }
     }
 
-    await databases(g, pid, resources, warnings);
+    Object.assign(reads, await databases(g, pid, resources, warnings));
     const rtdb = await part(warnings, `${pid} realtime database`, () =>
       g.list<{ name: string; databaseUrl?: string; type?: string; state?: string }>("Realtime Database Management", `https://firebasedatabase.googleapis.com/v1beta/projects/${p.projectNumber}/locations/-/instances`, "instances"),
     );
+    reads.rtdb = rtdb.ok ? "verified" : rtdb.err.status;
     if (rtdb.ok) {
       for (const i of rtdb.value) {
         const id = i.name.split("/").pop()!;
@@ -328,6 +335,7 @@ async function databases(g: Google, pid: string, resources: Found[], warnings: s
       resources.push({ type: "database", externalId: `${pid}/sql/${i.name}`, name: i.name, parent: pid, metadata: { kind: "cloudSql", location: i.region ?? null, version: i.databaseVersion ?? null, state: i.state ?? null, projectId: pid } });
     }
   }
+  return { firestore: fs.ok ? ("verified" as const) : fs.err.status, sql: sql.ok ? ("verified" as const) : sql.err.status };
 }
 
 // ── Google Play (same service account) ───────────────────────────────

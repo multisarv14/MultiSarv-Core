@@ -111,6 +111,28 @@ export const useRegResources = () =>
   useQuery(q<{ integrations: Record<string, string>; projects: { id: string; name: string }[]; resources: Resource[]; mismatches: { projectId: string; name: string; issues: string[] }[] }>(["resources"], "regResources"));
 export const useRegHistory = (f: Record<string, string>) => useQuery(q<{ rows: Activity[]; more: boolean; last: string | null }>(["history", f], "regHistory", f));
 
+export type ChecklistStatus = "done" | "missing" | "na" | "notChecked";
+export interface ChecklistItem {
+  key: string;
+  label: string;
+  status: ChecklistStatus;
+  detail: string;
+  manual: { status: "done" | "missing" | "na"; note: string; byName: string; at: string | null } | null;
+}
+export interface ChecklistProject {
+  id: string;
+  name: string;
+  /** Linked chat group, and the groups a super admin may link (empty for others). */
+  chatId: string | null;
+  linkable: { id: string; name: string; members: number }[];
+  items: ChecklistItem[];
+}
+export const useRegChecklist = () => useQuery(q<{ projects: ChecklistProject[] }>(["checklist"], "regChecklist"));
+/** Super admin. `chatId: ""` removes the link. */
+export const linkChatGroup = (projectId: string, chatId: string) => callCore<{ ok: boolean }>("regChatLink", { projectId, chatId });
+/** Hand entry (super admin). `status: ""` clears it. */
+export const setChecklistItem = (projectId: string, key: string, status: "done" | "missing" | "na" | "", note: string) => callCore<{ ok: boolean }>("regChecklistSet", { projectId, key, status, note });
+
 export function useRegRefresh() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: [KEY] });
