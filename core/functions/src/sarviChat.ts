@@ -22,7 +22,7 @@ import { listProjects, MULTISARV_ID } from "./projects.js";
 import { CEO_UID, devVisible, listDevTickets } from "./tickets.js";
 import { db, hasModule, hasSarvi, isMaster, loadAdmin, now, projectAllowed, type AdminDoc } from "./shared.js";
 
-export const MODEL ="claude-sonnet-5-5";
+export const MODEL = "claude-sonnet-5-5";
 const HISTORY = 10;
 /** Ticket lines given to Claude per kind (the counts always cover every ticket). */
 const OPEN_ROWS = 150;

@@ -764,7 +764,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     return;
   }
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
-  const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text"))?.get("text") ?? "").trim();
+  const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text") && d.get("discuss") !== true)?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
   // "Waiting for limit reset · time": the ticket stays In Process (never Hold) and carries the reset time.
   if (after.status === "waitingLimit" || before.status === "waitingLimit") {

@@ -1808,34 +1808,44 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
   // Next message typed while Sarvi works — kept here (this tab) and sent when the run finishes.
-  const [queued, setQueued] = useState<{ text: string; files: File[]; voice?: boolean; afterReset?: boolean } | null>(null);
+  const [queued, setQueued] = useState<{ text: string; voice?: boolean } | null>(null);
   const limit = useLimitGate();
+  // DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
+  const asked = events?.at(-1)?.ask === true;
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [events?.length, task.progress]);
 
-  const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}, queuedFiles?: File[]) => {
-    // A change message starts work: with the 5-hour limit nearly full, ask first (unless already decided when it was queued).
-    if (action === "changes" && extra.startAfterReset === undefined) {
-      limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }, queuedFiles));
+  const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
+    // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
+    // 5-hour limit warning is asked then.
+    if (action === "changes" && asked && extra.text !== "no" && extra.startAfterReset === undefined) {
+      limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }));
       return;
     }
     setActing(action);
     try {
-      const picked = queuedFiles ?? drafts.drafts.map((d) => d.file);
-      const files = action === "changes" && picked.length ? await uploadCeoFiles(picked) : [];
-      await ceoAction(task.id, action, {
-        ...extra,
-        ...(files.length && { files }),
-        ...(action === "changes" && { ...(pick.model && { model: pick.model }), ...(pick.effort && { effort: pick.effort }) }),
-      });
+      if (action === "changes") {
+        const text = extra.text ?? "";
+        // Files go to Sarvi with the yes; until then only their names are part of the talk.
+        const files = asked && text !== "no" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+        const r = await discussCeo(
+          {
+            taskId: task.id,
+            text,
+            fileNames: drafts.drafts.map((d) => d.file.name),
+            ...(files.length && { files }),
+            ...(extra.voice && { voice: true }),
+            ...(extra.startAfterReset && { startAfterReset: true }),
+          },
+          pick,
+        );
+        setChanges((v) => (v.trim() === text ? "" : v));
+        if (r.started) drafts.clear();
+      } else await ceoAction(task.id, action, extra);
       setConfirm(null);
-      if (action === "changes" && !queuedFiles) {
-        setChanges("");
-        drafts.clear();
-      }
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -1857,13 +1867,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     }
     void act("changes", { text: changes.trim(), startAfterReset: false });
   };
-  // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
-  const queue = () =>
-    limit.gate((afterReset) => {
-      setQueued({ text: changes.trim(), files: drafts.drafts.map((d) => d.file), afterReset });
-      setChanges("");
-      drafts.clear();
-    });
+  // Sent when the run finishes, and talked over then like any message. Attached files stay in the box for the yes.
+  const queue = () => {
+    setQueued({ text: changes.trim() });
+    setChanges("");
+  };
 
   const canChange = !masterOnlyAnswer && !busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
@@ -1874,7 +1882,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     if (!queued || !canChange || acting) return;
     const q = queued;
     setQueued(null);
-    void act("changes", { text: q.text, ...(q.voice && { voice: true }), startAfterReset: q.afterReset ?? false }, q.files);
+    void act("changes", { text: q.text, ...(q.voice && { voice: true }) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, canChange, acting]);
 
@@ -1883,14 +1891,19 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     events: events ?? undefined,
     busy,
     onText: (text) => {
-      if (text.length < 3) return;
+      if (text.length < (asked ? 1 : 3)) return;
       if (canChange && !acting) void act("changes", { text, voice: true });
       else if (stoppable) {
-        setQueued({ text, files: [], voice: true });
+        setQueued({ text, voice: true });
         voice.say(t("ceo.voice.say.queued"));
       } else voice.say(t("ceo.voice.say.nothing"));
     },
-    onIntent: (intent: VoiceIntent) => {
+    onIntent: (intent: VoiceIntent, text: string) => {
+      // The answer to Sarvi's "shall I start?": the server gets the words as spoken and decides what is a yes.
+      if (!confirm && asked && canChange && !acting && (intent === "yes" || intent === "no")) {
+        void act("changes", { text, voice: true });
+        return null;
+      }
       // Destructive actions: the spoken command only opens the confirm dialog; "yes" (or a tap) confirms.
       if (confirm === "approve" || confirm === "reject") {
         if (intent === "yes") {
@@ -2013,7 +2026,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               <CeoAvatar busy />
               <div className="min-w-0 flex-1 pt-1.5">
                 <p className="flex items-center gap-2 text-sm font-medium">
-                  <span className="text-shine">{statusText(busy ? task.status : "working", null, task.deployCurrent)}</span>
+                  {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
                   <Typing />
                 </p>
                 {(task.progress || task.waiting) && busy && (
@@ -2032,6 +2045,16 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           {!busy && ["preview", "approved", "failed", "deployed"].includes(task.status) && (
             <li id="sarvi-changes">
               <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} />
+            </li>
+          )}
+          {asked && !acting && (canChange || waiting) && (
+            <li className="flex flex-wrap gap-2 pl-11">
+              <Button size="sm" onClick={() => act("changes", { text: "yes" })}>
+                {t("ceo.discuss.start")}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => act("changes", { text: "no" })}>
+                {t("ceo.discuss.no")}
+              </Button>
             </li>
           )}
           <div ref={end} />
@@ -2193,6 +2216,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         onChange={setChanges}
         onSend={() => (waiting ? sendWhileWaiting() : canChange ? act("changes", { text: changes.trim() }) : queue())}
         sending={acting === "changes"}
+        min={asked ? 1 : 3}
         drafts={drafts}
         autoFocus
         voice={<VoiceControl voice={voice} />}

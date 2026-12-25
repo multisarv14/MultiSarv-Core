@@ -62,4 +62,33 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     await say("yes", "multisarv");
     assert.equal(await count("ceoTasks"), 1);
   });
+
+  await t.test("an existing task's chat: nothing starts until the yes", async () => {
+    const task = (await db.collection("ceoTasks").get()).docs[0].ref;
+    await task.update({ status: "preview", needsRunner: false, pending: null });
+    const talk = (text: string) =>
+      ceoDiscuss.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { taskId: task.id, text, startAfterReset: true }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<{ asked: boolean; started: boolean }>;
+    const idle = async () => assert.deepEqual([(await task.get()).get("status"), (await task.get()).get("pending")], ["preview", null]);
+
+    assert.equal((await talk("thanks")).asked, false);
+    assert.equal((await talk("why is the box grey?")).asked, false);
+    assert.equal((await talk("Make the search box wider")).asked, true);
+    await idle();
+    await talk("ok");
+    await idle();
+    assert.equal((await talk("yes")).started, false);
+    await idle();
+
+    // A yes after something else was posted does not start the old question.
+    await talk("Make the search box wider");
+    await task.collection("events").add({ role: "system", text: "something else", at: new Date() });
+    assert.equal((await talk("yes")).started, false);
+    await idle();
+
+    await talk("Make the search box wider");
+    assert.equal((await talk("yes")).started, true);
+    const after = (await task.get()).data()!;
+    assert.deepEqual([after.status, after.pending.action, after.pending.text], ["waitingLimit", "changes", "Make the search box wider"]);
+    assert.equal(await count("tickets"), 1);
+  });
 });
