@@ -1560,7 +1560,7 @@ class _TaskChatState extends State<_TaskChat> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
-              'Sarvi time ${_jobTime(task.agentMs!)} · Claude cost ${task.costUsd != null ? '\$${task.costUsd!.toStringAsFixed(2)}' : 'not reported'} · ${task.agentRuns ?? 1} run(s)',
+              'Sarvi time ${_jobTime(task.agentMs!)} · ${task.agentRuns ?? 1} run(s)',
               style: Ty.caption,
             ),
           ),
