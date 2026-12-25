@@ -7,15 +7,17 @@
  * no conversation — their message is read back to them and starts only on a yes.
  */
 import { logger } from "firebase-functions";
-import { onCall } from "firebase-functions/v2/https";
+import { onCall, type CallableRequest } from "firebase-functions/v2/https";
 
-import { prepareCommand } from "./ceo.js";
+import { ceoAction, CHECK_LIMIT, prepareCommand, requireCeoTask } from "./ceo.js";
 import { answerIn } from "./chatActions.js";
 import { readClaudeKey } from "./ceoKey.js";
 import { askClaudeCode, redact } from "./claudeCode.js";
 import { isGreeting, splitProposal, type Proposal } from "./discuss.js";
 import { dataFor, MODEL, rulesOf, type Turn } from "./sarviChat.js";
 import { db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
+import { mayMessage, questionOpen } from "./ticketHold.js";
+import { isAck } from "./tickets.js";
 
 const TURNS = 20;
 
@@ -55,26 +57,118 @@ function systemPrompt(me: AdminDoc, rules: { text: string }[], projects: SarviPr
     .join("\n");
 }
 
-async function converse(uid: string, me: AdminDoc, turns: Turn[], projects: SarviProject[], selected: string | null, files: string[]) {
+async function converse(uid: string, me: AdminDoc, turns: Turn[], projects: SarviProject[], selected: string | null, files: string[], about = "") {
   const key = await readClaudeKey();
   if (!key) fail("failed-precondition", "ceoKeyMissing");
   const [rules, data] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns)]);
   const prompt = ["DATA (read just now):", data, "", "CHAT (oldest first):", ...turns.map((t) => `${t.role === "user" ? "User" : "Sarvi"}: ${t.text}`), "", "Write Sarvi's reply to the user's latest message."].join("\n");
   try {
     // Under the app's 70 s callable limit.
-    return splitProposal(await askClaudeCode({ key: key!, model: MODEL, system: systemPrompt(me, rules, projects, selected, files), prompt, timeoutMs: 55_000 }));
+    return splitProposal(await askClaudeCode({ key: key!, model: MODEL, system: [systemPrompt(me, rules, projects, selected, files), about].filter(Boolean).join("\n"), prompt, timeoutMs: 55_000 }));
   } catch (err) {
     logger.error("sarvi discuss failed", { error: redact(String((err as Error)?.message ?? err)) });
     return fail("unavailable", "ceoDiscuss");
   }
 }
 
-export const ceoDiscuss = onCall<{ chatId?: string; text?: string; projectId?: string | null; files?: unknown; fileNames?: unknown; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean }>(
+interface Data {
+  /** New chat: the conversation id. */
+  chatId?: string;
+  /** Chat of an existing Sarvi task. */
+  taskId?: string;
+  text?: string;
+  projectId?: string | null;
+  files?: unknown;
+  fileNames?: unknown;
+  model?: string;
+  effort?: string;
+  voice?: boolean;
+  startAfterReset?: boolean;
+}
+
+const fileNames = (v: unknown) => (Array.isArray(v) ? v.slice(0, 10).map((f) => String(f).slice(0, 200)) : []);
+/** Without Claude: anything that is not a greeting or a question is read back as the work. */
+const asWork = (text: string) => !isGreeting(text) && !text.endsWith("?") && text.length >= 3;
+
+/**
+ * The chat of an existing task: the same "talk first, start on a yes". The talk is saved as the task's own events, and
+ * a yes sends the agreed text through `ceoAction` ("changes"), so its checks and status rules apply.
+ */
+async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<typeof requireSarvi>>, text: string, taskId: string) {
+  await requireCeoTask(by, taskId);
+  const taskRef = db.collection("ceoTasks").doc(taskId);
+  const task = (await taskRef.get()).data()!;
+  const master = isMaster(by.me);
+  if (!mayMessage(task as never, master)) fail("permission-denied", "sarviMasterApproves");
+
+  const { files, model, effort, voice, startAfterReset } = req.data;
+  const forward = (send: string, extra: object) => ceoAction.run({ ...req, data: { taskId, action: "changes", text: send, ...extra } });
+  const ref = db.collection("ceoDiscuss").doc(`${by.uid}_task-${taskId}`);
+  const pending = ((await ref.get()).get("pending") ?? null) as { id: string; task: string; eventId: string } | null;
+  const events = (await taskRef.collection("events").orderBy("at", "desc").limit(TURNS).get()).docs;
+  // A yes counts only while the question is still the last message of the chat.
+  const waiting = pending && events[0]?.id === pending.eventId ? pending : null;
+  const said = waiting ? answerIn(text) : null;
+
+  if (waiting && said === "yes") {
+    // One yes, one start.
+    await db.runTransaction(async (tx) => {
+      if ((await tx.get(ref)).get("pending.id") !== waiting.id) fail("failed-precondition", "ceoBusy");
+      tx.update(ref, { pending: null, updatedAt: now() });
+    });
+    try {
+      await forward(waiting.task, { files, model, effort, voice, startAfterReset });
+    } catch (err) {
+      // Nothing started (Sarvi busy, status changed…): the question stays open.
+      await ref.update({ pending: waiting });
+      throw err;
+    }
+    return { reply: "", asked: false, ready: false, started: true };
+  }
+  // Nothing new to agree on: the answer to Sarvi's own yes / no question, a plain "ok / done", or "check limit".
+  if (!said && text.length >= 3 && (isAck(text) || (questionOpen(task as never) && answerIn(text)) || (task.status === "waitingLimit" && CHECK_LIMIT.test(text)))) {
+    await forward(text, {});
+    return { reply: "", asked: false, ready: false, started: false };
+  }
+
+  const askedAt = new Date();
+  let found: { text: string; proposal: Proposal | null };
+  if (said === "no") {
+    found = { text: "Okay, nothing was started.", proposal: null };
+  } else if (master && task.status !== "waitingLimit") {
+    const turns: Turn[] = [...events]
+      .reverse()
+      .filter((e) => (e.get("role") === "you" || e.get("role") === "ceo") && e.get("text"))
+      .map((e) => ({ role: e.get("role") === "you" ? "user" : "assistant", text: String(e.get("text")).slice(0, 1500) }));
+    const projects = await sarviProjects(by.me);
+    const about = `This chat is about an existing Sarvi task${task.ticketId ? ` of ticket ${task.ticketId}` : ""} (task status: ${task.status}). Original request:\n${String(task.command ?? "").slice(0, 2000)}\nA yes continues this task; no new ticket is created. Set projectId to null and put only the new work in "task".`;
+    found = await converse(by.uid, by.me, [...turns, { role: "user", text }], projects, String(task.projectId ?? "") || null, fileNames(req.data.fileNames), about);
+  } else {
+    // Another user, or Claude is at its limit: read the message back instead of a conversation.
+    const work = asWork(text);
+    found = { text: work ? "" : "Write the change you want made. I start only after your yes.", proposal: work ? { projectId: null, task: text } : null };
+  }
+  const proposal = isGreeting(text) ? null : found.proposal;
+  const reply = [found.text, proposal ? `Work: ${proposal.task}\n\nShall I start this${task.ticketId ? ` on ${task.ticketId}` : ""}? Reply "yes" or "no".` : ""].filter(Boolean).join("\n\n") || "Tell me a little more about what you need.";
+
+  const mine = taskRef.collection("events").doc();
+  const answer = taskRef.collection("events").doc();
+  const batch = db.batch();
+  batch.set(mine, { role: "you", text, byName: by.me.name, discuss: true, at: askedAt });
+  // `ask`: the app shows Yes / No under this message. `discuss`: talk only, never a work report (tickets.ts).
+  batch.set(answer, { role: "ceo", text: reply, discuss: true, ask: !!proposal, at: new Date(Math.max(Date.now(), askedAt.getTime() + 1)) });
+  batch.set(ref, { uid: by.uid, pending: proposal ? { id: answer.id, eventId: answer.id, task: proposal.task } : null, updatedAt: now() });
+  await batch.commit();
+  return { reply, asked: !!proposal, ready: !!proposal, started: false };
+}
+
+export const ceoDiscuss = onCall<Data>(
   // Claude Code is a program of its own inside the function (see onSarviChatMessage).
   { invoker: "public", timeoutSeconds: 120, memory: "1GiB" },
   async (req) => {
     const by = await requireSarvi(req);
     const text = str(req.data.text, "ceoBadCommand", 1, 4000);
+    if (req.data.taskId) return discussTask(req, by, text, str(req.data.taskId, "ceoBadTask", 1, 64));
     const chatId = str(req.data.chatId, "ceoBadAction", 8, 64);
     if (!/^[A-Za-z0-9-]+$/.test(chatId)) fail("invalid-argument", "ceoBadAction");
     const projects = await sarviProjects(by.me);
@@ -120,10 +214,9 @@ export const ceoDiscuss = onCall<{ chatId?: string; text?: string; projectId?: s
 
     let found: { text: string; proposal: Proposal | null };
     if (isMaster(by.me)) {
-      const files = Array.isArray(req.data.fileNames) ? req.data.fileNames.slice(0, 10).map((f) => String(f).slice(0, 200)) : [];
-      found = await converse(by.uid, by.me, turns, projects, selected, files);
+      found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames));
     } else {
-      const work = !isGreeting(text) && !text.endsWith("?") && text.length >= 3;
+      const work = asWork(text);
       found = { text: work ? "" : "Sarvi's conversation is for the owner only. Write the change you want made; I start only after your yes.", proposal: work ? { projectId: selected, task: text } : null };
     }
     let proposal = isGreeting(text) ? null : found.proposal;

@@ -803,7 +803,7 @@ async function resumeNow(taskId: string, byName: string) {
   if (!(await resumeWaitingTask(db.collection("ceoTasks").doc(taskId), `${byName} pressed Try now`, true))) fail("failed-precondition", "ceoBusy");
 }
 
-const CHECK_LIMIT = /^\s*(please\s+)?(check|status|recheck)\s*(the\s*)?(claude\s*)?(usage\s*)?limit\s*[.!?]*\s*$/i;
+export const CHECK_LIMIT = /^\s*(please\s+)?(check|status|recheck)\s*(the\s*)?(claude\s*)?(usage\s*)?limit\s*[.!?]*\s*$/i;
 
 /** A message sent while the task waits for the limit: "Check limit" is answered with the status, anything else is queued. */
 async function handleWaitMessage(taskId: string, text: string, by: { uid: string; name: string }) {

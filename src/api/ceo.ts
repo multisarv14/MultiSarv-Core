@@ -177,6 +177,8 @@ export interface CeoEvent {
   /** Who sent it (set on messages from a ticket comment or an action); older messages fall back to the task owner. */
   byName: string | null;
   at: Date | null;
+  /** DEV-000246: Sarvi asks "shall I start this?" — Yes / No show while it is the last message. */
+  ask?: boolean;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
@@ -385,6 +387,7 @@ export const useCeoEvents = (taskId: string) =>
               link: str(e.link),
               files: Array.isArray(e.files) ? (e.files as CeoFile[]) : [],
               error: e.error === true,
+              ask: e.ask === true,
               byName: str(e.byName),
               at: toDate(e.at),
             };
@@ -446,9 +449,12 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-/** DEV-000246: one message of the new-chat conversation. `taskId` is set when a yes created the ticket and started Sarvi. */
-export const discussCeo = (data: { chatId: string; text: string; projectId: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean }, pick?: CeoPick) =>
-  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string }>("ceoDiscuss", { ...data, ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+/**
+ * DEV-000246: one message to Sarvi — new chat (`chatId`; `taskId` in the answer = a yes created the ticket) or the chat
+ * of an existing task (`taskId` in; `started` = a yes sent the work to Sarvi).
+ */
+export const discussCeo = (data: { chatId?: string; taskId?: string; text: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean }, pick?: CeoPick) =>
+  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean }>("ceoDiscuss", { ...data, ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;

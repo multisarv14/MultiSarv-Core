@@ -499,6 +499,7 @@ export const ceoMsgs = defineMessages({
     gu: "પહેલાં Sarvi સાથે વાત કરો. તમે હા કહો પછી જ ટિકિટ બને છે અને કામ શરૂ થાય છે, અને તમારી મંજૂરી વિના કંઈ ડિપ્લોય થતું નથી.",
   },
   "ceo.discuss.yes": { en: "Yes, create ticket and start", hi: "हाँ, टिकट बनाओ और शुरू करो", mr: "हो, टिकट बनवा आणि सुरू करा", gu: "હા, ટિકિટ બનાવો અને શરૂ કરો" },
+  "ceo.discuss.start": { en: "Yes, start", hi: "हाँ, शुरू करो", mr: "हो, सुरू करा", gu: "હા, શરૂ કરો" },
   "ceo.discuss.no": { en: "No", hi: "नहीं", mr: "नाही", gu: "ના" },
   "core.err.ceoDiscuss": { en: "Sarvi could not reply just now. Please send it again.", hi: "Sarvi अभी जवाब नहीं दे पाई। दोबारा भेजें।", mr: "Sarvi आत्ता उत्तर देऊ शकली नाही. पुन्हा पाठवा.", gu: "Sarvi હમણાં જવાબ આપી શકી નહીં. ફરી મોકલો." },
   "ceo.needKeyShort": { en: "Add a Claude key in Settings to start.", hi: "शुरू करने के लिए Settings में Claude key जोड़ें।", mr: "सुरू करायला Settings मध्ये Claude key टाका.", gu: "શરૂ કરવા Settings માં Claude key ઉમેરો." },

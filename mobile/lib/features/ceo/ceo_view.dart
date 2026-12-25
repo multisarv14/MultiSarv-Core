@@ -1180,8 +1180,9 @@ class _TaskChatState extends State<_TaskChat> {
 
   /// Message typed while Sarvi works. Held on this screen only; it goes out when the run ends.
   String? _queued;
-  bool _queuedAfter = false;
-  List<CeoDraft> _queuedDrafts = const [];
+
+  /// DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
+  bool get _asked => _events?.lastOrNull?.ask ?? false;
 
   @override
   void initState() {
@@ -1220,9 +1221,7 @@ class _TaskChatState extends State<_TaskChat> {
     final q = _queued;
     if (q == null || _acting != null || !_canChange) return;
     _queued = null;
-    _drafts = _queuedDrafts;
-    _queuedDrafts = const [];
-    _act('changes', text: q, afterReset: _queuedAfter);
+    _act('changes', text: q);
   }
 
   /// Waiting for the Claude limit: the server saves the message (or answers "Check limit"); the box is never locked.
@@ -1234,18 +1233,11 @@ class _TaskChatState extends State<_TaskChat> {
     _act('changes', text: _text.text.trim(), afterReset: false);
   }
 
-  Future<void> _queueMessage() async {
-    // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
-    final after = await askLimit(context, widget.usage);
-    if (after == null || !mounted) return;
-    setState(() {
-      _queuedAfter = after;
-      _queued = _text.text.trim();
-      _queuedDrafts = _drafts;
-      _text.clear();
-      _drafts = const [];
-    });
-  }
+  // Sent when the run finishes, and talked over then like any message. Attached files stay in the box for the yes.
+  void _queueMessage() => setState(() {
+    _queued = _text.text.trim();
+    _text.clear();
+  });
 
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
@@ -1264,27 +1256,31 @@ class _TaskChatState extends State<_TaskChat> {
   CeoProject? get _project => widget.projects.where((p) => p.id == widget.task.projectId).firstOrNull;
 
   Future<void> _act(String action, {String? text, String? projectId, bool? afterReset}) async {
-    // A change message starts work: with the 5-hour limit nearly full, ask first (unless already decided when it was queued).
-    if (action == 'changes' && afterReset == null) {
+    // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
+    // 5-hour limit warning is asked then.
+    final asked = _asked;
+    if (action == 'changes' && asked && text != 'no' && afterReset == null) {
       afterReset = await askLimit(context, widget.usage);
       if (afterReset == null || !mounted) return;
     }
     setState(() => _acting = action);
     try {
-      final files = action == 'changes' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
-      await widget.repo.action(
-        widget.task.id,
-        action,
-        text: text,
-        projectId: projectId,
-        files: files,
-        model: action == 'changes' ? _pick.model : null,
-        effort: action == 'changes' ? _pick.effort : null,
-        startAfterReset: afterReset ?? false,
-      );
       if (action == 'changes') {
-        _text.clear();
-        _drafts = const [];
+        // Files go to Sarvi with the yes; until then only their names are part of the talk.
+        final files = asked && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+        final started = await widget.repo.discussTask(
+          widget.task.id,
+          text ?? '',
+          files: files,
+          fileNames: [for (final d in _drafts) d.name],
+          model: _pick.model,
+          effort: _pick.effort,
+          startAfterReset: afterReset ?? false,
+        );
+        if (_text.text.trim() == text) _text.clear();
+        if (started) _drafts = const [];
+      } else {
+        await widget.repo.action(widget.task.id, action, text: text, projectId: projectId);
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
@@ -1461,9 +1457,21 @@ class _TaskChatState extends State<_TaskChat> {
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
                     for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
-                    if (task.busy || _acting == 'changes')
+                    if (_asked && _acting == null && (_canChange || task.status == 'waitingLimit'))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          spacing: Sp.sm,
+                          children: [
+                            FilledButton(onPressed: () => _act('changes', text: 'yes'), child: const Text('Yes, start')),
+                            OutlinedButton(onPressed: () => _act('changes', text: 'no'), child: const Text('No')),
+                          ],
+                        ),
+                      ),
+                    if (!task.busy && _acting == 'changes') const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+                    if (task.busy)
                       _Thinking(
-                        label: ceoStatusText(task.busy ? task.status : 'working', null, task.deployCurrent),
+                        label: ceoStatusText(task.status, null, task.deployCurrent),
                         text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
@@ -1568,9 +1576,7 @@ class _TaskChatState extends State<_TaskChat> {
                   tooltip: 'Remove queued message',
                   onPressed: () => setState(() {
                     _text.text = _queued ?? '';
-                    _drafts = _queuedDrafts;
                     _queued = null;
-                    _queuedDrafts = const [];
                   }),
                   icon: const Icon(Icons.close, size: 16),
                 ),
@@ -1584,6 +1590,7 @@ class _TaskChatState extends State<_TaskChat> {
           enabled: !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
           queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
+          min: _asked ? 1 : 3,
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,

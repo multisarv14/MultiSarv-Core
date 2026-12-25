@@ -317,6 +317,7 @@ class CeoEvent {
       link = _str(d.data()?['link']),
       files = [for (final f in (d.data()?['files'] as List? ?? const [])) CeoFile.fromMap(f as Map)],
       error = d.data()?['error'] == true,
+      ask = d.data()?['ask'] == true,
       byName = _str(d.data()?['byName']),
       at = _when(d.data()?['at']);
 
@@ -332,6 +333,9 @@ class CeoEvent {
   final String? link;
   final List<CeoFile> files;
   final bool error;
+
+  /// DEV-000246: Sarvi asks "shall I start this?" — Yes / No show while it is the last message.
+  final bool ask;
 }
 
 /// One changed file of a task (`ceoTasks/{id}/changes`). `live` rows come from the agent's edits while it
@@ -562,6 +566,20 @@ class CeoRepository {
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
     });
     return (reply: '${r['reply'] ?? ''}', asked: r['asked'] == true, ready: r['ready'] == true, taskId: r['taskId'] as String?);
+  }
+
+  /// DEV-000246: one message in the chat of an existing task. `true` = it was a yes and the work went to Sarvi.
+  Future<bool> discussTask(String taskId, String text, {List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+    final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
+      'taskId': taskId,
+      'text': text,
+      'fileNames': fileNames,
+      if (startAfterReset) 'startAfterReset': true,
+      'model': ?model,
+      'effort': ?effort,
+      if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
+    });
+    return r['started'] == true;
   }
 
   /// The owner moves a waiting ticket to position [to] (1-based) in the project's deploy queue.
