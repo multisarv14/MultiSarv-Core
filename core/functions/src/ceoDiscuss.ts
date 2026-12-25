@@ -1,10 +1,10 @@
 /**
  * DEV-000246: Sarvi page new chat — Sarvi talks first. A Dev ticket and Sarvi's work start only when the user says yes
- * to the question the server asked (`startCommand`, the same start `ceoCommand` uses).
+ * to the question the server asked (`prepareCommand`, the same start `ceoCommand` uses).
  *
  * The conversation lives in `ceoDiscuss/{uid}_{chatId}` (server only). Claude runs with no tools (claudeCode.ts).
- * DEV-000239 (owner's condition): only Master's chat messages use the Claude token. Another user with Sarvi access gets
- * no conversation — their message is read back to them and starts only on a yes.
+ * DEV-000246 (owner's yes): on the Sarvi page every user with Sarvi access talks with Claude on the saved Claude key,
+ * and sees only the data their own access allows. Sarvi in Core Chat stays Master only (sarviChat.ts).
  */
 import { logger } from "firebase-functions";
 import { onCall, type CallableRequest } from "firebase-functions/v2/https";
@@ -57,14 +57,17 @@ function systemPrompt(me: AdminDoc, rules: { text: string }[], projects: SarviPr
     .join("\n");
 }
 
+/** The saved key and Claude itself; the emulator test puts stand-ins here (no secret read, no paid call). */
+export const claude = { readKey: readClaudeKey, ask: askClaudeCode };
+
 async function converse(uid: string, me: AdminDoc, turns: Turn[], projects: SarviProject[], selected: string | null, files: string[], about = "") {
-  const key = await readClaudeKey();
+  const key = await claude.readKey();
   if (!key) fail("failed-precondition", "ceoKeyMissing");
   const [rules, data] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns)]);
   const prompt = ["DATA (read just now):", data, "", "CHAT (oldest first):", ...turns.map((t) => `${t.role === "user" ? "User" : "Sarvi"}: ${t.text}`), "", "Write Sarvi's reply to the user's latest message."].join("\n");
   try {
     // Under the app's 70 s callable limit.
-    return splitProposal(await askClaudeCode({ key: key!, model: MODEL, system: [systemPrompt(me, rules, projects, selected, files), about].filter(Boolean).join("\n"), prompt, timeoutMs: 55_000 }));
+    return splitProposal(await claude.ask({ key: key!, model: MODEL, system: [systemPrompt(me, rules, projects, selected, files), about].filter(Boolean).join("\n"), prompt, timeoutMs: 55_000 }));
   } catch (err) {
     logger.error("sarvi discuss failed", { error: redact(String((err as Error)?.message ?? err)) });
     return fail("unavailable", "ceoDiscuss");
@@ -98,8 +101,7 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
   await requireCeoTask(by, taskId);
   const taskRef = db.collection("ceoTasks").doc(taskId);
   const task = (await taskRef.get()).data()!;
-  const master = isMaster(by.me);
-  if (!mayMessage(task as never, master)) fail("permission-denied", "sarviMasterApproves");
+  if (!mayMessage(task as never, isMaster(by.me))) fail("permission-denied", "sarviMasterApproves");
 
   const { files, model, effort, voice, startAfterReset } = req.data;
   const forward = (send: string, extra: object) => ceoAction.run({ ...req, data: { taskId, action: "changes", text: send, ...extra } });
@@ -135,7 +137,7 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
   let found: { text: string; proposal: Proposal | null };
   if (said === "no") {
     found = { text: "Okay, nothing was started.", proposal: null };
-  } else if (master && task.status !== "waitingLimit") {
+  } else if (task.status !== "waitingLimit") {
     const turns: Turn[] = [...events]
       .reverse()
       .filter((e) => (e.get("role") === "you" || e.get("role") === "ceo") && e.get("text"))
@@ -144,7 +146,7 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
     const about = `This chat is about an existing Sarvi task${task.ticketId ? ` of ticket ${task.ticketId}` : ""} (task status: ${task.status}). Original request:\n${String(task.command ?? "").slice(0, 2000)}\nA yes continues this task; no new ticket is created. Set projectId to null and put only the new work in "task".`;
     found = await converse(by.uid, by.me, [...turns, { role: "user", text }], projects, String(task.projectId ?? "") || null, fileNames(req.data.fileNames), about);
   } else {
-    // Another user, or Claude is at its limit: read the message back instead of a conversation.
+    // Claude is at its limit: read the message back instead of a conversation.
     const work = asWork(text);
     found = { text: work ? "" : "Write the change you want made. I start only after your yes.", proposal: work ? { projectId: null, task: text } : null };
   }
@@ -212,13 +214,7 @@ export const ceoDiscuss = onCall<Data>(
       return answer(question(next, projects), next);
     }
 
-    let found: { text: string; proposal: Proposal | null };
-    if (isMaster(by.me)) {
-      found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames));
-    } else {
-      const work = asWork(text);
-      found = { text: work ? "" : "Sarvi's conversation is for the owner only. Write the change you want made; I start only after your yes.", proposal: work ? { projectId: selected, task: text } : null };
-    }
+    const found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames));
     let proposal = isGreeting(text) ? null : found.proposal;
     // Only a project this user may work in.
     if (proposal && !projects.some((p) => p.id === proposal!.projectId)) proposal = { ...proposal, projectId: selected };

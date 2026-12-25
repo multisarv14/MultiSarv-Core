@@ -1,6 +1,7 @@
 /**
  * DEV-000246: talk → yes → ticket against the Firestore EMULATOR, with the real callable. Claude and GitHub are not
- * called: the user is not Master (no conversation) and the task starts "after reset". Run: `npm run test:discuss`.
+ * called: Claude is a stand-in and the task starts "after reset". The user has Sarvi access but is not Master.
+ * Run: `npm run test:discuss`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -9,7 +10,17 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsW
 delete process.env.SMTP_URL;
 
 const { db, now } = await import("./shared.js");
-const { ceoDiscuss } = await import("./ceoDiscuss.js");
+const { ceoDiscuss, claude } = await import("./ceoDiscuss.js");
+
+/** What Claude was asked. The stand-in proposes work for "Add …" / "Make …" and only talks otherwise. */
+const asked: { system: string; prompt: string }[] = [];
+claude.readKey = async () => ({ key: "test-key", subscription: false });
+claude.ask = async ({ system, prompt }) => {
+  asked.push({ system, prompt });
+  const said = [...prompt.matchAll(/^User: (.*)$/gm)].at(-1)?.[1] ?? "";
+  const projectId = /selected the project "([^"]+)"/.exec(system)?.[1] ?? null;
+  return /^(Add|Make) /.test(said) ? `PROPOSAL: ${JSON.stringify({ projectId, task: said })}` : "Happy to talk it through.";
+};
 
 const UID = "dev-uid";
 const chatId = "chat-0001-test";
@@ -32,6 +43,31 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       await nothingMade();
     }
     await say("no");
+  });
+
+  await t.test("a user who is not Master gets the conversation, with only their own data", async () => {
+    // Project Access: this user has MultiSarv only, so another project's ticket never reaches Claude, even by id.
+    const me = db.collection("admins").doc(UID);
+    const hidden = db.collection("tickets").doc("DEV-000900");
+    await me.update({ projectAccess: ["multisarv"] });
+    await hidden.set({ kind: "dev", projectId: "other", title: "HIDDEN-TITLE", status: "open", createdAt: now() });
+    asked.length = 0;
+    assert.equal((await say("how is DEV-000900 going?")).reply, "Happy to talk it through.");
+    assert.equal(asked.length, 1);
+    assert.match(asked[0].system, /talking with Dev Person/);
+    assert.match(asked[0].prompt, /TICKET DEV-000900: not found, or this user has no access/);
+    assert.doesNotMatch(asked[0].prompt, /HIDDEN-TITLE/);
+    await hidden.delete();
+  });
+
+  await t.test("without Sarvi access there is no conversation and no Claude call", async () => {
+    await db.collection("admins").doc("plain-uid").set({ name: "Plain", email: "plain@example.com", role: "admin", active: true, projects: {} });
+    asked.length = 0;
+    await assert.rejects(
+      ceoDiscuss.run({ auth: { uid: "plain-uid", token: {} }, data: { chatId, text: "hi" }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<unknown>,
+      { code: "permission-denied" },
+    );
+    assert.equal(asked.length, 0);
   });
 
   await t.test("a request is only asked about; 'ok' is not a yes; 'no' drops it", async () => {
