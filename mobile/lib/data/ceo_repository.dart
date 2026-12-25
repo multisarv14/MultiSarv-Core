@@ -549,16 +549,19 @@ class CeoRepository {
 
   Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
 
-  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) async {
-    final r = await callCore<Map<Object?, Object?>>('ceoCommand', {
-      'command': command,
+  /// DEV-000246: one message of the new-chat conversation. `taskId` is set when a yes created the ticket and started Sarvi.
+  Future<({String reply, bool asked, bool ready, String? taskId})> discuss(String chatId, String text, String? projectId, {List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+    final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
+      'chatId': chatId,
+      'text': text,
       'projectId': projectId,
+      'fileNames': fileNames,
       if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
       'effort': ?effort,
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
     });
-    return '${r['id']}';
+    return (reply: '${r['reply'] ?? ''}', asked: r['asked'] == true, ready: r['ready'] == true, taskId: r['taskId'] as String?);
   }
 
   /// The owner moves a waiting ticket to position [to] (1-based) in the project's deploy queue.

@@ -446,8 +446,9 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick, voice = false, startAfterReset = false) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(voice && { voice: true }), ...(startAfterReset && { startAfterReset: true }),...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+/** DEV-000246: one message of the new-chat conversation. `taskId` is set when a yes created the ticket and started Sarvi. */
+export const discussCeo = (data: { chatId: string; text: string; projectId: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean }, pick?: CeoPick) =>
+  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string }>("ceoDiscuss", { ...data, ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;

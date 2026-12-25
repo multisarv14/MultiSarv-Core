@@ -48,6 +48,9 @@ class _CeoViewState extends State<CeoView> {
   CeoUsage? _usage;
   String? _selected;
 
+  /// "New chat" starts a fresh conversation.
+  int _round = 0;
+
   @override
   void initState() {
     super.initState();
@@ -97,7 +100,14 @@ class _CeoViewState extends State<CeoView> {
         leading: Row(
           children: [
             const SizedBox(width: Sp.xs),
-            IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null)),
+            IconButton(
+              tooltip: 'New chat',
+              icon: const Icon(Icons.edit_square),
+              onPressed: () => setState(() {
+                _selected = null;
+                _round++;
+              }),
+            ),
           ],
         ),
         title: Text(
@@ -130,7 +140,7 @@ class _CeoViewState extends State<CeoView> {
       body: SafeArea(
         top: false,
         child: task == null
-            ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
+            ? _NewChat(key: ValueKey(_round), repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
             : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
       ),
     );
@@ -619,13 +629,16 @@ class _Composer extends StatefulWidget {
     required this.drafts,
     required this.onDrafts,
     this.enabled = true,
-    this.blocked = false,
     this.leading,
     this.tools,
     this.onStop,
     this.stopping = false,
     this.queueMode = false,
+    this.min = 3,
   });
+
+  /// Shortest message that can be sent.
+  final int min;
 
   /// Model + effort chips, shown on their own row under the text so a phone never overlaps.
   final Widget? tools;
@@ -637,8 +650,6 @@ class _Composer extends StatefulWidget {
   /// Sarvi is busy: the send arrow queues the message and it goes out when the run ends.
   final bool queueMode;
 
-  /// Cannot send yet (e.g. no project chosen).
-  final bool blocked;
   final TextEditingController controller;
   final VoidCallback onSend;
   final bool sending;
@@ -767,7 +778,7 @@ class _ComposerState extends State<_Composer> {
                 ValueListenableBuilder(
                   valueListenable: widget.controller,
                   builder: (_, v, _) {
-                    final ok = widget.enabled && !widget.blocked && !widget.sending && v.text.trim().length >= 3;
+                    final ok = widget.enabled && !widget.sending && v.text.trim().length >= widget.min;
                     return AnimatedScale(
                       scale: ok || widget.sending ? 1 : .92,
                       duration: const Duration(milliseconds: 180),
@@ -934,8 +945,10 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
   );
 }
 
+/// DEV-000246: Sarvi talks first, project optional. The server asks before it creates the ticket, and only a yes
+/// starts the work (`ceoDiscuss`).
 class _NewChat extends StatefulWidget {
-  const _NewChat({required this.repo, required this.projects, required this.hasKey, required this.usage, required this.onSent});
+  const _NewChat({super.key, required this.repo, required this.projects, required this.hasKey, required this.usage, required this.onSent});
   final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoProject> projects;
@@ -950,8 +963,13 @@ class _NewChatState extends State<_NewChat> {
   final _text = TextEditingController();
   final _pick = CeoPick();
   String? _project;
-  String? _sending;
+  bool _sending = false;
   List<CeoDraft> _drafts = const [];
+  final _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+  final _turns = <({bool you, String text})>[];
+
+  /// Sarvi's question waiting for a yes; `ready` = it names the project.
+  ({bool ready})? _asked;
 
   @override
   void dispose() {
@@ -960,48 +978,84 @@ class _NewChatState extends State<_NewChat> {
     super.dispose();
   }
 
-  Future<void> _send() async {
+  Future<void> _send([String? tapped]) async {
+    final text = (tapped ?? _text.text).trim();
+    if (text.isEmpty || _sending) return;
+    var after = false;
     // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
-    final after = await askLimit(context, widget.usage);
-    if (after == null || !mounted) return;
-    setState(() => _sending = _text.text.trim());
-    try {
-      final files = await widget.repo.upload(_drafts);
-      final id = await widget.repo.send(_text.text.trim(), _project, files: files, model: _pick.model, effort: _pick.effort, startAfterReset: after);
+    if (_asked != null && text != 'no') {
+      final choice = await askLimit(context, widget.usage);
+      if (choice == null || !mounted) return;
+      after = choice;
+    }
+    final turn = (you: true, text: text);
+    setState(() {
+      _sending = true;
+      _turns.add(turn);
       _text.clear();
-      _drafts = const [];
-      widget.onSent(id);
+    });
+    try {
+      // Files go to Sarvi with the yes; until then only their names are part of the talk.
+      final files = _asked != null && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+      final r = await widget.repo.discuss(_chatId, text, _project, files: files, fileNames: [for (final d in _drafts) d.name], model: _pick.model, effort: _pick.effort, startAfterReset: after);
+      if (!mounted) return;
+      if (r.taskId != null) {
+        widget.onSent(r.taskId!);
+        return;
+      }
+      setState(() {
+        _asked = r.asked ? (ready: r.ready) : null;
+        _turns.add((you: false, text: r.reply));
+      });
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+      if (!mounted) return;
+      setState(() => _turns.remove(turn));
+      _text.text = text;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
-      if (mounted) setState(() => _sending = null);
+      if (mounted) setState(() => _sending = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final sending = _sending;
+    final asked = _asked;
     return Column(
       children: [
-        if (sending != null)
+        if (_turns.isNotEmpty)
           Expanded(
+            // Reversed: the newest message stays in view.
             child: ListView(
+              reverse: true,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               children: [
-                if (_drafts.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: _FileChips(
-                        files: [
-                          for (final d in _drafts) (name: d.name, size: d.size, image: lookupMimeType(d.name)?.startsWith('image/') == true, file: d.file),
+                if (_sending) const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+                if (!_sending && asked != null && (asked.ready || _project != null))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Wrap(
+                      spacing: Sp.sm,
+                      children: [
+                        FilledButton(onPressed: () => _send('yes'), child: const Text('Yes, create ticket and start')),
+                        OutlinedButton(onPressed: () => _send('no'), child: const Text('No')),
+                      ],
+                    ),
+                  ),
+                for (final x in _turns.reversed)
+                  if (x.you)
+                    _Bubble(text: x.text)
+                  else
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const _Avatar(),
+                          const SizedBox(width: 12),
+                          Expanded(child: SelectableText.rich(_inline(x.text, Ty.body.copyWith(color: Wa.text(context))))),
                         ],
                       ),
                     ),
-                  ),
-                _Bubble(text: sending),
-                const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
               ],
             ),
           )
@@ -1022,7 +1076,7 @@ class _NewChatState extends State<_NewChat> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Describe the change. Sarvi works on a separate branch, shows a preview and deploys only after you approve.',
+                      'Talk it over with Sarvi first. A ticket is created and work starts only after you say yes, and nothing is deployed without your approval.',
                       textAlign: TextAlign.center,
                       style: Ty.body.copyWith(color: Wa.muted(context)),
                     ),
@@ -1042,12 +1096,12 @@ class _NewChatState extends State<_NewChat> {
         _Composer(
           controller: _text,
           onSend: _send,
-          blocked: _project == null,
-          sending: sending != null,
+          min: 1,
+          sending: _sending,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
-          tools: PickChips(pick: _pick, enabled: sending == null),
+          tools: PickChips(pick: _pick, enabled: !_sending),
           leading: Container(
               constraints: const BoxConstraints(minHeight: 36),
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
@@ -1056,18 +1110,18 @@ class _NewChatState extends State<_NewChat> {
                 child: DropdownButton<String?>(
                   value: _project,
                   isDense: true,
-                  // The chip takes the width its label needs: 'Project (required)' is always shown in full.
+                  // The chip takes the width its label needs: 'Select project' is always shown in full.
                   hint: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
                       const SizedBox(width: 6),
-                      Text('Project (required)', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
+                      Text('Select project', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
                     ],
                   ),
                   style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
                   items: [
-                    const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
+                    const DropdownMenuItem(value: null, child: Text('No project')),
                     for (final p in widget.projects)
                       DropdownMenuItem(
                         value: p.id,
@@ -1075,7 +1129,7 @@ class _NewChatState extends State<_NewChat> {
                       ),
                   ],
                   selectedItemBuilder: (ctx) => [
-                    const SizedBox.shrink(),
+                    const Center(child: Text('No project')),
                     for (final p in widget.projects)
                       Row(
                         mainAxisSize: MainAxisSize.min,

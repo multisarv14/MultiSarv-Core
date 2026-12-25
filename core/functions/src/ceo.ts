@@ -234,29 +234,47 @@ async function fiveHourResetOrFail(): Promise<Date> {
   return at!;
 }
 
-export const ceoCommand = callable<{ command?: string; projectId?: string | null; files?: unknown; model?: string; effort?: string; voice?: boolean; startAfterReset?: boolean }>(async (req) => {
-  const by = await requireSarvi(req);
-  const command = str(req.data.command, "ceoBadCommand", 3, 4000);
-  const files = ceoFiles(req.data.files, by.uid);
+export interface CommandData {
+  command?: string;
+  projectId?: string | null;
+  files?: unknown;
+  model?: string;
+  effort?: string;
+  voice?: boolean;
+  startAfterReset?: boolean;
+}
+
+/** Older app builds send the first message straight here; newer ones go through `ceoDiscuss` (DEV-000246). */
+export const ceoCommand = callable<CommandData>(async (req) => {
+  const start = await prepareCommand(await requireSarvi(req), req.data);
+  return { id: await start() };
+});
+
+/** Checks a new Sarvi command; the returned function creates the task and its Dev ticket and starts the job. */
+export async function prepareCommand(by: Awaited<ReturnType<typeof requireSarvi>>, data: CommandData): Promise<() => Promise<string>> {
+  const command = str(data.command, "ceoBadCommand", 3, 4000);
+  const files = ceoFiles(data.files, by.uid);
   // Project nivadla nasel tar runner command cha context baghun olkhto.
-  const pid = req.data.projectId ? projectId(req.data.projectId) : null;
+  const pid = data.projectId ? projectId(data.projectId) : null;
   if (!pid) fail("failed-precondition", "ceoNeedProject");
   if (!(await db.collection("ceoProjects").doc(pid!).get()).exists) fail("not-found", "ceoBadProject");
   await requireCeoProject(by, pid!);
   await requireKey();
   const owner = who(by);
-  const startAt = req.data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
-  const id = await createTask(owner, command, { projectId: pid, files, model: choice(req.data.model, CEO_MODELS), effort: choice(req.data.effort, CEO_EFFORTS), voice: req.data.voice === true, startAt });
-  // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
-  try {
-    const { raiseTicketForCommand } = await import("./tickets.js");
-    await raiseTicketForCommand(owner, command, pid!, id);
-  } catch (err) {
-    logger.warn("auto dev ticket failed", { id, err });
-  }
-  if (!startAt) await dispatchCloud(id, true);
-  return { id };
-});
+  const startAt = data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
+  return async () => {
+    const id = await createTask(owner, command, { projectId: pid, files, model: choice(data.model, CEO_MODELS), effort: choice(data.effort, CEO_EFFORTS), voice: data.voice === true, startAt });
+    // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
+    try {
+      const { raiseTicketForCommand } = await import("./tickets.js");
+      await raiseTicketForCommand(owner, command, pid!, id);
+    } catch (err) {
+      logger.warn("auto dev ticket failed", { id, err });
+    }
+    if (!startAt) await dispatchCloud(id, true);
+    return id;
+  };
+}
 
 /** Task kona sathi (push) — super admin kinva ticket CEO la denara. */
 export interface TaskBy {
