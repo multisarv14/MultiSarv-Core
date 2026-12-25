@@ -14,6 +14,7 @@ import { getStorage } from "firebase-admin/storage";
 import { logger } from "firebase-functions";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
+import { isBuiltIn } from "./projects.js";
 import { pushTo } from "./push.js";
 import { CEO_UID } from "./tickets.js";
 import { callable, db, FieldValue, fail, hasSarvi, loadAdmin, now, str, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
@@ -597,6 +598,7 @@ function writeGroup(
   name: string,
   description: string,
   others: Map<string, string>,
+  extra: object = {},
 ) {
   const text = `${myName} created group "${name}"`;
   // A batch and a transaction have the same `set`.
@@ -615,6 +617,7 @@ function writeGroup(
     createdAt: now(),
     updatedAt: now(),
     reads: { [uid]: now() },
+    ...extra,
   });
   systemMessage(w, chat, uid, myName, text);
 }
@@ -638,25 +641,41 @@ async function logoAsGroupPhoto(chatId: string, uid: string, logo: string) {
 }
 
 /**
- * DEV-000243: the chat group of a new project. No group when one with the same name already exists (`exists`).
- * The creator is the group admin; `people` must already be checked as active Core Users.
- * `createdNoLogo` = the group is there, but its photo could not be saved.
+ * DEV-000245: the project side of the project ↔ group link (`projects/{id}.chatGroupId`; the group has `projectId`).
+ * `null` removes the link only. A built-in project has an overlay doc, so it is merged.
+ */
+export function writeProjectChatGroup(tx: FirebaseFirestore.Transaction, projectId: string, chatId: string | null, by: string) {
+  tx.set(
+    db.collection("projects").doc(projectId),
+    { chatGroupId: chatId ?? FieldValue.delete(), ...(isBuiltIn(projectId) ? { builtIn: true } : {}), updatedAt: now(), updatedBy: by },
+    { merge: true },
+  );
+}
+
+/**
+ * DEV-000243: the chat group of a project, linked to it (DEV-000245). No group when one with the same name already
+ * exists (`exists`) or the project already has one (`linked`). The creator is the group admin; `people` must already
+ * be checked as active Core Users. `createdNoLogo` = the group is there, but its photo could not be saved.
  */
 export async function createProjectGroup(
   by: { uid: string; name: string },
   name: string,
   logo: string | null,
   people: { uid: string; name: string }[],
-): Promise<"created" | "createdNoLogo" | "exists"> {
+  projectId: string,
+): Promise<"created" | "createdNoLogo" | "exists" | "linked"> {
   const others = new Map(people.filter((p) => p.uid !== by.uid).map((p) => [p.uid, p.name]));
   const chat = db.collection("chats").doc();
-  const created = await db.runTransaction(async (tx) => {
+  const refused = await db.runTransaction(async (tx) => {
+    const current = (await tx.get(db.collection("projects").doc(projectId))).get("chatGroupId") as string | undefined;
+    if (current && (await tx.get(db.collection("chats").doc(current))).get("projectId") === projectId) return "linked" as const;
     const groups = await tx.get(db.collection("chats").where("type", "==", "group").select("name"));
-    if (groups.docs.some((d) => sameName(d.get("name")) === sameName(name))) return false;
-    writeGroup(tx, chat, by.uid, by.name, name, "", others);
-    return true;
+    if (groups.docs.some((d) => sameName(d.get("name")) === sameName(name))) return "exists" as const;
+    writeGroup(tx, chat, by.uid, by.name, name, "", others, { projectId });
+    writeProjectChatGroup(tx, projectId, chat.id, by.uid);
+    return null;
   });
-  if (!created) return "exists";
+  if (refused) return refused;
 
   let result: "created" | "createdNoLogo" = "created";
   if (logo) {

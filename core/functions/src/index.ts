@@ -38,6 +38,7 @@ import {
 } from "./shared.js";
 
 export * from "./projectAdmin.js";
+export * from "./projectChat.js";
 export * from "./tickets.js";
 export * from "./roles.js";
 export * from "./notices.js";

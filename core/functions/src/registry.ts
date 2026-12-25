@@ -41,6 +41,7 @@ import {
   type ResourceType,
   type SyncResult,
 } from "./registryProviders.js";
+import { chatGroupChecks } from "./projectChat.js";
 import { audit, callable, db, fail, hasModule, loadAdmin, now, requireSuper } from "./shared.js";
 
 export const PROVIDERS = ["gcp", "github", "play", "asc"] as const;
@@ -786,7 +787,10 @@ export const regOverview = callable(async (req) => {
   const soon = new Date(Date.now() + 30 * 86_400_000).toISOString();
   const apps = resources.filter((r) => r.type === "firebaseApp");
   const failedRuns = runs.docs.filter((r) => r.get("status") === "failed" && Date.now() - (r.get("createdAt")?.toMillis?.() ?? 0) < 7 * 86_400_000);
+  const chatGroups = await chatGroupChecks(projects.map((p) => p.id));
   return {
+    // DEV-000245: per-project setup checklist (first tab). The group's name is not sent: done / not done only.
+    checklist: projects.map((p) => ({ id: p.id, name: p.name, chatGroup: chatGroups.get(p.id) ?? null })).sort((a, b) => a.name.localeCompare(b.name)),
     counts: {
       coreProjects: projects.length,
       cloudProjects: resources.filter((r) => r.type === "gcpProject").length,
