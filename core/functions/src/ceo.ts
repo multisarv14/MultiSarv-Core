@@ -9,6 +9,7 @@
 import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { getStorage } from "firebase-admin/storage";
 
 import { moveInQueue } from "./deployQueue.js";
 import { githubHeaders } from "./githubToken.js";
@@ -313,8 +314,12 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean; startAt?: Date; chat?: ChatLine[] },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean; startAt?: Date; chat?: ChatLine[]; masterChat?: boolean },
 ) {
+  // A Sarvi chat, and later work on the ticket raised from it: its thread and attachments are Master only.
+  const masterChat = !!extra.chat?.length || extra.masterChat === true;
+  // Marked before anything is written: if this fails there is no task, never a readable attachment (storage.rules).
+  if (masterChat) await Promise.all((extra.files ?? []).map((f) => getStorage().bucket().file(f.path).setMetadata({ metadata: { masterOnly: "true" } })));
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
   // "Start after reset": created already waiting (so the runner cannot pick it up early); `ceoResumeWaiting` starts it.
@@ -329,6 +334,7 @@ export async function createTask(
     model: extra.model ?? null,
     effort: extra.effort ?? null,
     ...(extra.voice && { voice: true }),
+    ...(masterChat && { masterChat: true }),
     stopRequested: false,
     runner: "cloud",
     status: (extra.kind && extra.kind !== "command" ? "working" : "routing") satisfies CeoStatus,
@@ -577,7 +583,11 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
   if (MASTER_ACTIONS.includes(action) && !isMaster(by.me)) fail("permission-denied", "sarviMasterApproves");
   await requireCeoTask(by, taskId);
   if (pid) await requireCeoProject(by, pid);
-  if (action === "changes" && !isMaster(by.me) && questionOpen((await db.collection("ceoTasks").doc(taskId).get()).data() as never)) fail("permission-denied", "sarviMasterApproves");
+  if (action === "changes" && !isMaster(by.me)) {
+    const cur = (await db.collection("ceoTasks").doc(taskId).get()).data();
+    if (cur?.masterChat === true) fail("permission-denied", "sarviChatMaster");
+    if (questionOpen(cur as never)) fail("permission-denied", "sarviMasterApproves");
+  }
   const files = action === "changes" ? ceoFiles(req.data.files, by.uid) : [];
   if (action === "cancel") {
     await cancelWait(taskId, by.me.name);

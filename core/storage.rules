@@ -99,7 +99,9 @@ service firebase.storage {
     // CEO agent — command sobat jodleli files: ceo/{uid}/{batch}/{file}. Fakt Sarvi access, swatahchya
     // folder madhe, 25 MB paryant (functions `ceoFiles` path tapasto; runner Admin SDK ne vachto).
     match /ceo/{uid}/{batch}/{fileName} {
-      allow read: if isMaster() || (hasSarvi() && request.auth.uid == uid);
+      // `masterOnly`: sent in a Sarvi chat kept for Master only; the server marks it (functions `createTask`).
+      allow read: if isMaster() || (hasSarvi() && request.auth.uid == uid
+        && (resource.metadata == null || !('masterOnly' in resource.metadata)));
       allow create: if hasSarvi()
         && request.auth.uid == uid
         && request.resource.size > 0

@@ -107,6 +107,8 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
   await requireCeoTask(by, taskId);
   const taskRef = db.collection("ceoTasks").doc(taskId);
   const task = (await taskRef.get()).data()!;
+  // The reply is made from the thread, so a Master-only chat is not talked over by anyone else.
+  if (task.masterChat === true && !isMaster(by.me)) fail("permission-denied", "sarviChatMaster");
   if (!mayMessage(task as never, isMaster(by.me))) fail("permission-denied", "sarviMasterApproves");
 
   const { files, model, effort, voice, startAfterReset } = req.data;

@@ -106,6 +106,8 @@ export interface CeoTask {
   projectId: string | null;
   /** Dev ticket raised for this command (e.g. DEV-000045). `null` = none. */
   ticketId: string | null;
+  /** The thread holds a Sarvi chat kept for Master: nobody else may read it (firestore.rules) or write in it. */
+  masterChat: boolean;
   /** Name of the admin who started the task (author of the first message). */
   byName: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
@@ -187,6 +189,7 @@ const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string =>
 const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
   command: String(d.command ?? ""),
+  masterChat: d.masterChat === true,
   projectId: str(d.projectId),
   ticketId: str(d.ticketId),
   byName: str(d.byName),
@@ -371,10 +374,15 @@ export const useCeoTasks = (max = 200) => {
   );
 };
 
-export const useCeoEvents = (taskId: string) =>
+/** `hidden`: a Master-only thread and the reader is not Master — nothing is asked for (the rules would refuse). */
+export const useCeoEvents = (taskId: string, hidden = false) =>
   useLive<CeoEvent[]>(
-    (set) =>
-      onSnapshot(query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "asc")), (snap) =>
+    (set) => {
+      if (hidden) {
+        set([]);
+        return () => {};
+      }
+      return onSnapshot(query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "asc")), (snap) =>
         set(
           snap.docs.map((d) => {
             const e = d.data();
@@ -394,20 +402,23 @@ export const useCeoEvents = (taskId: string) =>
           }),
         ),
         showError,
-      ),
-    [taskId],
+      );
+    },
+    [taskId, hidden],
   );
 
 /** The newest error line in a task's thread (what Sarvi wrote when it failed). `""` = none recorded, `null` = still loading. */
-export const useCeoLastError = (taskId: string) =>
+export const useCeoLastError = (taskId: string, hidden = false) =>
   useLive<string>(
-    (set) =>
-      onSnapshot(
+    (set) => {
+      if (hidden) return () => {};
+      return onSnapshot(
         query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "desc"), limit(10)),
         (snap) => set(str(snap.docs.find((d) => d.get("error") === true)?.get("text")) ?? ""),
         showError,
-      ),
-    [taskId],
+      );
+    },
+    [taskId, hidden],
   );
 
 /** One changed file of a task. `live` = from the agent's edits while it works; `final` = real git diff (review). */

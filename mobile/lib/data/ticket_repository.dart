@@ -474,8 +474,16 @@ class TicketRepository {
 
   Stream<Ticket?> ticket(String id) => _db.collection('tickets').doc(id).snapshots().map((d) => d.exists ? Ticket.fromMap(d.id, d.data()!) : null);
 
-  Stream<List<TicketComment>> comments(String id) =>
-      _db.collection('tickets').doc(id).collection('comments').orderBy('at').limit(500).snapshots().map((s) => s.docs.map(TicketComment.fromDoc).toList());
+  Stream<List<TicketComment>> comments(String id) => _thread(id, 'comments');
+
+  /// The Sarvi chat of a ticket raised from it — Master only (Firestore rules). Shown merged in with [comments].
+  Stream<List<TicketComment>> chat(String id) => _thread(id, 'chat');
+
+  Stream<List<TicketComment>> _thread(String id, String name) =>
+      _db.collection('tickets').doc(id).collection(name).orderBy('at').limit(500).snapshots().map((s) => s.docs.map(TicketComment.fromDoc).toList());
+
+  static List<TicketComment> merged(List<TicketComment> a, List<TicketComment> b) =>
+      [...a, ...b]..sort((x, y) => (x.at ?? DateTime(0)).compareTo(y.at ?? DateTime(0)));
 
   /// Projects — Multisarv + NOAI (built-in) + core `projects` (naav sathi / raise).
   Future<List<ProjectOption>>? _projects;

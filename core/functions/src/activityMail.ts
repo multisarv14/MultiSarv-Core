@@ -370,8 +370,7 @@ export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}" }, as
 /** New ticket comment (status / assign / edit entries in the thread are already covered by the ticket diff). */
 export const mailTicketComment = onDocumentCreated({ document: "tickets/{tid}/comments/{cid}" }, async (event) => {
   const c = event.data?.data() as Doc | undefined;
-  // `fromChat`: the Sarvi chat copied into the ticket — one mail per old message would only be noise.
-  if (!c || c.type !== "comment" || c.fromChat === true) return;
+  if (!c || c.type !== "comment") return;
   const { tid } = event.params;
   const t = (await db.collection("tickets").doc(tid).get()).data() as Doc | undefined;
   const by = (c.by as Doc | undefined)?.name;

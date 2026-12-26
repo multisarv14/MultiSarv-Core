@@ -9,6 +9,7 @@ import { SarviLogo } from "@/components/BrandLogos";
 import { LimitProbeLine } from "@/components/LimitProbeLine";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { Badge, Skeleton, type Tone } from "@/components/ui/primitives";
+import { useSession } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { clockIst, clockOrDayIst } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -91,11 +92,16 @@ export function taskLabel(task: Pick<CeoTask, "command" | "ticketId">): { number
 
 /** The short reason Sarvi wrote when it failed (first line, no "✘"), or what we know when it wrote none. */
 function ErrorLine({ task, projectName }: { task: CeoTask; projectName: string }) {
-  const reason = useCeoLastError(task.id);
+  const session = useSession();
+  // A Master-only Sarvi chat: its error line is not read by anyone else (firestore.rules).
+  const hidden = task.masterChat && !(session.status === "ready" && session.profile.role === "master");
+  const reason = useCeoLastError(task.id, hidden);
   const { number, title } = taskLabel(task);
   const why =
     task.status === "needsProject"
       ? "Needs a project — pick one in Sarvi"
+      : hidden
+        ? t("core.err.sarviChatMaster" as MsgKey)
       : reason === null
         ? "…"
         : ((reason.split("\n")[0] ?? "").replace(/^[✘✗x]\s*/i, "").trim().slice(0, 110) || "Failed — no reason recorded");
