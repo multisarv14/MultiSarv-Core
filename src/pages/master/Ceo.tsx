@@ -1061,7 +1061,9 @@ function NewChat({
   const [sending, setSending] = useState(false);
   const chatId = useRef(crypto.randomUUID());
   const end = useRef<HTMLLIElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [turns, sending]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [turns, sending]);
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
   // Sarvi's replies, for voice mode to read aloud.
