@@ -24,7 +24,7 @@ import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
 import '../tickets/make_live_bar.dart';
-import '../tickets/ticket_detail_view.dart' show TicketDetailView;
+import '../tickets/ticket_detail_view.dart' show CommentTile, TicketDetailView;
 import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -1173,6 +1173,10 @@ class _TaskChatState extends State<_TaskChat> {
   StreamSubscription<List<CeoEvent>>? _sub;
   StreamSubscription<List<CeoChange>>? _changesSub;
   List<CeoEvent>? _events;
+
+  /// A ticket raised from a Sarvi chat: its thread is the chat, drawn here exactly as on the ticket screen.
+  StreamSubscription<List<TicketComment>>? _threadSub;
+  List<TicketComment> _thread = const [];
   List<CeoChange> _changes = const [];
   String? _acting;
   List<CeoDraft> _drafts = const [];
@@ -1194,11 +1198,24 @@ class _TaskChatState extends State<_TaskChat> {
     _changesSub = widget.repo.changes(widget.task.id).listen((v) {
       if (mounted) setState(() => _changes = v);
     }, onError: (_) {});
+    _watchThread();
+  }
+
+  /// The ticket list may arrive after the chat opens, so this is also tried on every update.
+  void _watchThread() {
+    final ticket = widget.ticket;
+    if (_threadSub != null || ticket == null || !ticket.sarviChat) return;
+    _threadSub = locator<TicketRepository>().comments(ticket.id).listen((v) {
+      if (!mounted) return;
+      setState(() => _thread = v);
+      _toEnd();
+    }, onError: (_) {});
   }
 
   @override
   void didUpdateWidget(_TaskChat old) {
     super.didUpdateWidget(old);
+    _watchThread();
     if (old.task.progress != widget.task.progress) _toEnd();
     _flushQueue();
   }
@@ -1247,6 +1264,7 @@ class _TaskChatState extends State<_TaskChat> {
   void dispose() {
     _sub?.cancel();
     _changesSub?.cancel();
+    _threadSub?.cancel();
     _text.dispose();
     _scroll.dispose();
     _pick.dispose();
@@ -1456,7 +1474,10 @@ class _TaskChatState extends State<_TaskChat> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
-                    for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    if (_thread.isNotEmpty)
+                      for (final c in _thread) CommentTile(c)
+                    else
+                      for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
                     if (_asked && _acting == null && (_canChange || task.status == 'waitingLimit'))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),

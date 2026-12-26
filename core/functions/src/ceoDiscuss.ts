@@ -3,13 +3,15 @@
  * to the question the server asked (`prepareCommand`, the same start `ceoCommand` uses).
  *
  * The conversation lives in `ceoDiscuss/{uid}_{chatId}` (server only). Claude runs with no tools (claudeCode.ts).
+ * `turns` is the part Claude reads; `messages` under it keeps the whole chat, which the yes copies into the new task
+ * and its Dev ticket.
  * DEV-000246 (owner's yes): on the Sarvi page every user with Sarvi access talks with Claude on the saved Claude key,
  * and sees only the data their own access allows. Sarvi in Core Chat stays Master only (sarviChat.ts).
  */
 import { logger } from "firebase-functions";
 import { onCall, type CallableRequest } from "firebase-functions/v2/https";
 
-import { ceoAction, CHECK_LIMIT, prepareCommand, requireCeoTask } from "./ceo.js";
+import { ceoAction, CHECK_LIMIT, prepareCommand, requireCeoTask, type ChatLine } from "./ceo.js";
 import { answerIn } from "./chatActions.js";
 import { readClaudeKey } from "./ceoKey.js";
 import { askClaudeCode, redact } from "./claudeCode.js";
@@ -93,6 +95,9 @@ const fileNames = (v: unknown) => (Array.isArray(v) ? v.slice(0, 10).map((f) => 
 /** Without Claude: anything that is not a greeting or a question is read back as the work. */
 const asWork = (text: string) => !isGreeting(text) && !text.endsWith("?") && text.length >= 3;
 
+/** Sarvi's answer is timed after the message it answers, also within the same millisecond. */
+const after = (at: Date) => new Date(Math.max(Date.now(), at.getTime() + 1));
+
 /**
  * The chat of an existing task: the same "talk first, start on a yes". The talk is saved as the task's own events, and
  * a yes sends the agreed text through `ceoAction` ("changes"), so its checks and status rules apply.
@@ -113,6 +118,7 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
   const said = waiting ? answerIn(text) : null;
 
   if (waiting && said === "yes") {
+    const saidAt = new Date();
     // One yes, one start.
     await db.runTransaction(async (tx) => {
       if ((await tx.get(ref)).get("pending.id") !== waiting.id) fail("failed-precondition", "ceoBusy");
@@ -125,6 +131,8 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
       await ref.update({ pending: waiting });
       throw err;
     }
+    // The yes itself is part of the chat (timed before what it started).
+    await taskRef.collection("events").add({ role: "you", text, byName: by.me.name, discuss: true, at: saidAt });
     return { reply: "", asked: false, ready: false, started: true };
   }
   // Nothing new to agree on: the answer to Sarvi's own yes / no question, a plain "ok / done", or "check limit".
@@ -158,7 +166,8 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
   const batch = db.batch();
   batch.set(mine, { role: "you", text, byName: by.me.name, discuss: true, at: askedAt });
   // `ask`: the app shows Yes / No under this message. `discuss`: talk only, never a work report (tickets.ts).
-  batch.set(answer, { role: "ceo", text: reply, discuss: true, ask: !!proposal, at: new Date(Math.max(Date.now(), askedAt.getTime() + 1)) });
+  const repliedAt = after(askedAt);
+  batch.set(answer, { role: "ceo", text: reply, discuss: true, ask: !!proposal, at: repliedAt });
   batch.set(ref, { uid: by.uid, pending: proposal ? { id: answer.id, eventId: answer.id, task: proposal.task } : null, updatedAt: now() });
   await batch.commit();
   return { reply, asked: !!proposal, ready: !!proposal, started: false };
@@ -181,10 +190,16 @@ export const ceoDiscuss = onCall<Data>(
     const doc = (await ref.get()).data() as { turns?: Turn[]; pending?: Pending | null } | undefined;
     const turns: Turn[] = [...(doc?.turns ?? []), { role: "user", text }];
     const pending = doc?.pending ?? null;
+    const messages = ref.collection("messages");
+    const saidAt = new Date();
 
     /** Saves the reply; `next` = the question now waiting for a yes (null = none). */
     const answer = async (reply: string, next: Proposal | null) => {
-      await ref.set({ uid: by.uid, turns: [...turns, { role: "assistant", text: reply }].slice(-TURNS), pending: next ? { projectId: next.projectId, task: next.task, id: db.collection("ceoDiscuss").doc().id } : null, updatedAt: now() });
+      const batch = db.batch();
+      batch.set(ref, { uid: by.uid, turns: [...turns, { role: "assistant", text: reply }].slice(-TURNS), pending: next ? { projectId: next.projectId, task: next.task, id: db.collection("ceoDiscuss").doc().id } : null, updatedAt: now() });
+      batch.set(messages.doc(), { you: true, text, at: saidAt });
+      batch.set(messages.doc(), { you: false, text: reply, at: after(saidAt) });
+      await batch.commit();
       return { reply, asked: !!next, ready: !!next?.projectId };
     };
 
@@ -204,7 +219,8 @@ export const ceoDiscuss = onCall<Data>(
         if ((await tx.get(ref)).get("pending.id") !== pending.id) fail("failed-precondition", "ceoBusy");
         tx.update(ref, { pending: null, updatedAt: now() });
       });
-      return { taskId: await start(), reply: "", asked: false, ready: false };
+      const chat = (await messages.orderBy("at").get()).docs.map((d): ChatLine => ({ you: d.get("you") === true, text: String(d.get("text")), at: d.get("at").toDate() }));
+      return { taskId: await start([...chat, { you: true, text, at: saidAt }]), reply: "", asked: false, ready: false };
     }
 
     // Just the project's name, in answer to "which project?".

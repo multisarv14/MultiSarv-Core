@@ -52,7 +52,7 @@ const SKIP = new Set([
 ]);
 
 /** Fields that change by themselves (device tokens, timestamps) — alone they are not an activity. */
-const NOISE = new Set(["updatedAt", "pushTokens", "pushDevices", "lastSeen", "lastSeenAt", "lastLoginAt", "presence", "fcmToken"]);
+const NOISE = new Set(["updatedAt", "pushTokens", "pushDevices", "lastSeen", "lastSeenAt", "lastLoginAt", "presence", "fcmToken", "sarviChat"]);
 
 const KIND_LABEL: Record<string, string> = {
   tickets: "Ticket",
@@ -370,7 +370,8 @@ export const mailCoreActivity = onDocumentWritten({ document: "{col}/{id}" }, as
 /** New ticket comment (status / assign / edit entries in the thread are already covered by the ticket diff). */
 export const mailTicketComment = onDocumentCreated({ document: "tickets/{tid}/comments/{cid}" }, async (event) => {
   const c = event.data?.data() as Doc | undefined;
-  if (!c || c.type !== "comment") return;
+  // `fromChat`: the Sarvi chat copied into the ticket — one mail per old message would only be noise.
+  if (!c || c.type !== "comment" || c.fromChat === true) return;
   const { tid } = event.params;
   const t = (await db.collection("tickets").doc(tid).get()).data() as Doc | undefined;
   const by = (c.by as Doc | undefined)?.name;
