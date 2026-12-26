@@ -115,6 +115,7 @@ class CeoTask {
       command = '${d.data()?['command'] ?? ''}',
       projectId = _str(d.data()?['projectId']),
       ticketId = _str(d.data()?['ticketId']),
+      masterChat = d.data()?['masterChat'] == true,
       byName = _str(d.data()?['byName']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
@@ -179,6 +180,9 @@ class CeoTask {
 
   /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
   final String? ticketId;
+
+  /// The thread holds a Sarvi chat kept for Master: nobody else may read it (firestore.rules) or write in it.
+  final bool masterChat;
 
   /// Name of the admin who started the task (author of its first message).
   final String? byName;

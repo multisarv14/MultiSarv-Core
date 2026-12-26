@@ -444,7 +444,7 @@ async function startCeo(ref: FirebaseFirestore.DocumentReference, by: Person, co
     String(t.description ?? "").slice(0, 12000),
     ...(comment ? ["", `Latest comment from ${by.name} (reply to it and act on it):`, comment] : []),
   ].join("\n");
-  const taskId = await createTask({ uid: by.uid, name: by.name }, command, { projectId: pid, ticketId: ref.id });
+  const taskId = await createTask({ uid: by.uid, name: by.name }, command, { projectId: pid, ticketId: ref.id, masterChat: (t as { sarviChat?: boolean }).sarviChat === true });
   const from = await db.runTransaction(async (tx) => {
     const st = (await tx.get(ref)).get("status") as Status;
     const move = st === "open" || st === "hold";
@@ -493,7 +493,7 @@ export async function raiseTicketForCommand(
       raisedBy: raiser,
       assignedTo: CEO_PERSON,
       ceoTaskId: taskId,
-      // Raised from a Sarvi chat: this thread is that chat, on the Sarvi page too (ticketChat.ts).
+      // Raised from a Sarvi chat: it keeps that chat for Master, shown on the Sarvi page too (ticketChat.ts).
       ...(fromChat && { sarviChat: true }),
       createdAt: now(),
       updatedAt: now(),
@@ -550,12 +550,14 @@ export async function reopenFromChat(taskId: string, me: AdminDoc, by: Person, t
   // The ticket's current Sarvi task must be over (or missing); a running one is answered through its own chat.
   if (!ceoEnded(await ceoTaskOf(t))) fail("failed-precondition", "ceoBusy");
   await requireKey();
-  await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
+  // A chat-raised ticket takes it into its Master-only chat (ticketChat.ts), not into the comments.
+  const inChat = (t as { sarviChat?: boolean }).sarviChat === true;
+  if (!inChat) await ref.collection("comments").add({ type: "comment", text: text.slice(0, 6000), mentions: [], by, at: now() });
   await startCeo(ref, by, text.slice(0, 4000));
   await moveToInProcess(ref, by);
   // The old chat keeps what was said and where the work went on (the ticket now follows the new task).
   const events = db.collection("ceoTasks").doc(taskId).collection("events");
-  await events.add({ role: "you", text: text.slice(0, 4000), byName: by.name, mirrored: true, at: now() });
+  await events.add({ role: "you", text: text.slice(0, 4000), byName: by.name, ...(!inChat && { mirrored: true }), at: now() });
   await events.add({ role: "system", text: `New work started on ${ref.id}; the ticket now follows the new Sarvi chat.`, at: now() });
   return true;
 }
@@ -773,8 +775,9 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   const events = await event.data!.after.ref.collection("events").orderBy("at", "desc").limit(15).get();
   const last = (role: string) => String(events.docs.find((d) => d.get("role") === role && d.get("text") && d.get("discuss") !== true)?.get("text") ?? "").trim();
   const link = `Sarvi task: /ceo?task=${event.params.id}`;
-  // A ticket raised from a Sarvi chat already shows Sarvi's own words (ticketChat.ts): the status note does not repeat them.
-  const quoted = (role: string) => ((t as { sarviChat?: boolean }).sarviChat === true ? "" : last(role));
+  // A ticket raised from a Sarvi chat keeps Sarvi's words in its Master-only chat (ticketChat.ts): never quoted here.
+  const fromChat = (t as { sarviChat?: boolean }).sarviChat === true;
+  const quoted = (role: string) => (fromChat ? "" : last(role));
   // "Waiting for limit reset · time": the ticket stays In Process (never Hold) and carries the reset time.
   if (after.status === "waitingLimit" || before.status === "waitingLimit") {
     await ref.update({ limitWait: after.status === "waitingLimit" ? { at: after.limitResetAt ?? null } : FieldValue.delete() });
@@ -890,7 +893,9 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       if (typeof after.blockedCommand === "string" && after.blockedCommand && (t.status === "open" || t.status === "uat")) to = "hold";
       headline = after.blockedCommand ? "Sarvi Needs Your Approval" : "Sarvi Replied";
       text = [
-        after.blockedCommand ? `⛔ Waiting for you — a command needs your approval:\n${String(after.blockedCommand).slice(0, 600)}` : "🤖 Sarvi replied (no code change).",
+        after.blockedCommand
+          ? `⛔ Waiting for you — a command needs your approval${fromChat ? ". Master can see it in the Sarvi chat." : `:\n${String(after.blockedCommand).slice(0, 600)}`}`
+          : "🤖 Sarvi replied (no code change).",
         quoted("ceo").slice(0, 3000),
         after.blockedCommand
           ? "Press Answer and reply (for example “approved, run it”), and Sarvi continues here."
@@ -916,7 +921,10 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   }
   // DEV-000220: what Sarvi is waiting on (a question, a blocked command, an answer) is shown on the ticket.
   if (after.status === "done" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
-    const ask = (typeof after.askCeo === "string" && after.askCeo) || (typeof after.blockedCommand === "string" && after.blockedCommand) || last("ceo") || last("system");
+    // `sarviAsk` is on the ticket itself, which others read: from a chat it only says where to look.
+    const ask = fromChat
+      ? "Sarvi is waiting for Master. Master can see the question in the Sarvi chat."
+      : (typeof after.askCeo === "string" && after.askCeo) || (typeof after.blockedCommand === "string" && after.blockedCommand) || quoted("ceo") || quoted("system");
     if (ask) await ref.update({ sarviAsk: ask.slice(0, 1500) });
   } else if (after.status === "working" || after.status === "preview" || after.status === "deployed") {
     if (t.sarviAsk) await ref.update({ sarviAsk: FieldValue.delete() });

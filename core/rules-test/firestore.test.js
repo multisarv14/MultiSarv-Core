@@ -20,6 +20,7 @@ before(async () => {
   await seed(env, {
     "tickets/DEV-1": { kind: "dev", projectId: "noai", raisedBy: { uid: "boss" }, assignedTo: null },
     "tickets/DEV-1/comments/c1": { text: "x" },
+    "tickets/DEV-1/chat/e1": { text: "x" },
     "tickets/DEV-2": { kind: "dev", projectId: "noai", raisedBy: { uid: "dev" }, assignedTo: null },
     "tickets/CLT-1": { kind: "client", projectId: "noai" },
     "ceoProjects/noai": { name: "NOAI" },
@@ -39,6 +40,14 @@ test("Dev ticket and its comments: only with permission for that ticket", async 
     await cannot([null, "dev", "sarvi", "other", "gone"], path);
   }
   await can(["dev"], "tickets/DEV-2"); // raised it
+});
+
+test("the Sarvi chat of a ticket: Master only, also for those who may see the ticket", async () => {
+  await can(["master"], "tickets/DEV-1/chat/e1");
+  await assertSucceeds(getDocs(collection(db("master"), "tickets/DEV-1/chat")));
+  await cannot([null, "fake", "boss", "lead", "dev", "sarvi", "other", "gone"], "tickets/DEV-1/chat/e1");
+  for (const uid of ["boss", "lead", "sarvi"]) await assertFails(getDocs(collection(db(uid), "tickets/DEV-1/chat")));
+  await assertFails(setDoc(doc(db("master"), "tickets/DEV-1/chat/e2"), { text: "y" }));
 });
 
 test("Client ticket: module view and the ticket's project", async () => {

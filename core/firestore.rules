@@ -181,6 +181,12 @@ service cloud.firestore {
         allow read: if canReadTicket(get(/databases/$(database)/documents/tickets/$(ticketId)).data);
         allow write: if false;
       }
+
+      // The Sarvi chat of a ticket raised from it (functions `ticketChat.ts`): Master only, whoever may see the ticket.
+      match /chat/{entryId} {
+        allow read: if isMaster();
+        allow write: if false;
+      }
     }
 
     // Projects registry — sagle admins vachtat (web config public aste).
@@ -202,8 +208,10 @@ service cloud.firestore {
       allow read: if ceoTaskOk(resource.data);
       allow write: if false;
 
+      // `masterChat`: the thread holds a Sarvi chat kept for Master only (functions `createTask`).
       match /events/{eventId} {
-        allow read: if ceoTaskOk(get(/databases/$(database)/documents/ceoTasks/$(taskId)).data);
+        allow read: if ceoTaskOk(get(/databases/$(database)/documents/ceoTasks/$(taskId)).data)
+          && (get(/databases/$(database)/documents/ceoTasks/$(taskId)).data.get('masterChat', false) != true || isMaster());
         allow write: if false;
       }
       // File-wise changes (live while working, real diff for review) — runner writes (Admin SDK).

@@ -89,7 +89,7 @@ import { t, tMaybe, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, setTicketStatus, tabOfTicket, useTicket, useTicketComments, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, setTicketStatus, tabOfTicket, useTicket, useTicketThread, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
 import { Entry as ThreadEntry } from "@/pages/master/tickets/TicketDetail";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
@@ -1795,14 +1795,17 @@ function TaskSummary({ task }: { task: CeoTask }) {
 }
 
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
-  const events = useCeoEvents(task.id);
+  const admin = useAdmin();
+  // A Sarvi chat is Master's: others see the task's status here, not its thread or attachments.
+  const hidden = task.masterChat && !isMaster(admin);
+  const events = useCeoEvents(task.id, hidden);
   const project = projects.find((p) => p.id === task.projectId) ?? null;
   // The header status is the ticket's own (same as the list and the Dev Tickets page).
   const headTicket = useTicket(task.ticketId ?? undefined).data;
-  // A ticket raised from a Sarvi chat: its thread is the chat, drawn here exactly as on the ticket page.
-  const thread = useTicketComments(headTicket?.sarviChat ? headTicket.id : undefined);
+  // A ticket raised from a Sarvi chat: Master sees its thread here, drawn exactly as on the ticket page.
+  const chatOn = isMaster(admin) && headTicket?.sarviChat === true;
+  const thread = useTicketThread(chatOn ? headTicket.id : undefined, chatOn);
   const latestId = thread?.filter((c) => c.type === "comment").at(-1)?.id;
-  const admin = useAdmin();
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
   const [holding, setHolding] = useState(false);
@@ -1866,7 +1869,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const reopenable = !busy && !!headTicket && !["closed", "live"].includes(headTicket.status) && ["rejected", "done"].includes(task.status);
   // Waiting for the Claude limit: the box stays usable; the server saves the message (or answers "Check limit").
   const waiting = task.status === "waitingLimit";
-  const typing = !masterOnlyAnswer && (stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable);
+  const typing = !hidden && !masterOnlyAnswer && (stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable);
   const sendWhileWaiting = () => {
     if (drafts.drafts.length) {
       toast.error(t("ceo.waitLimit.noFiles"));
@@ -1880,7 +1883,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     setChanges("");
   };
 
-  const canChange = !masterOnlyAnswer && !busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
+  const canChange = !hidden && !masterOnlyAnswer &&!busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
   const deployHold = (events ?? []).findLast((e) => e.error)?.text?.includes("Not deployed — Hold") === true;
 
@@ -1898,7 +1901,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     events: events ?? undefined,
     busy,
     onText: (text) => {
-      if (text.length < (asked ? 1 : 3)) return;
+      if (hidden || text.length < (asked ? 1 : 3)) return;
       if (canChange && !acting) void act("changes", { text, voice: true });
       else if (stoppable) {
         setQueued({ text, voice: true });
@@ -2025,7 +2028,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 </div>
               </li>
             </>
-          ) : thread?.length ? (
+          ) : chatOn && thread?.length ? (
             <li>
               <ol className="space-y-4">
                 {thread.map((c) => (
@@ -2033,6 +2036,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 ))}
               </ol>
             </li>
+          ) : hidden ? (
+            <li className="text-center text-sm text-muted-foreground">{t("core.err.sarviChatMaster" as MsgKey)}</li>
           ) : (
             events.map((e) => <EventItem key={e.id} e={e} projects={projects} owner={task.byName} />)
           )}
@@ -2044,7 +2049,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
                   <Typing />
                 </p>
-                {(task.progress || task.waiting) && busy && (
+                {!hidden && (task.progress || task.waiting) && busy && (
                   <pre className="mt-2 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
                     {task.progress ?? t("ceo.waitingCloud")}
                   </pre>
@@ -2237,7 +2242,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         onStop={stoppable ? () => act("stop") : undefined}
         stopping={acting === "stop" || task.stopRequested}
         placeholder={
-          masterOnlyAnswer
+          hidden
+            ? t("core.err.sarviChatMaster" as MsgKey)
+            : masterOnlyAnswer
             ? t("core.err.sarviMasterApproves" as MsgKey)
             : waiting
             ? t("ceo.waitLimit.hint")
