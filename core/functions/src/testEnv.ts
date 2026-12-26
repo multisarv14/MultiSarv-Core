@@ -59,6 +59,12 @@ export const LIVE_ONLY = new Set([
   "regConnect",
   "regDisconnect",
   "regGithubWebhookSecret",
+  // Real Google Cloud resources and billing.
+  "cloudCostStatus",
+  "cloudPause",
+  "cloudResume",
+  "cloudBillingDisable",
+  "cloudBillingEnable",
 ]);
 
 type Callable = { run: (req: CallableRequest<unknown>) => Promise<unknown>; __endpoint?: { callableTrigger?: unknown } };

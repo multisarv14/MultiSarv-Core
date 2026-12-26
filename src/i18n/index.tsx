@@ -5,6 +5,7 @@ import { access } from "./messages/access";
 import { chatGroups } from "./messages/chatGroups";
 import { common } from "./messages/common";
 import { ceoMsgs } from "./messages/ceo";
+import { cloudCostMsgs } from "./messages/cloudCost";
 import { coreAdmin } from "./messages/coreAdmin";
 import { corporateMsgs } from "./messages/corporate";
 import { driveMsgs } from "./messages/drive";
@@ -24,7 +25,7 @@ import { users } from "./messages/users";
 
 export type { Lang } from "./define";
 
-const messages = { ...common, ...access, ...master, ...ticketsMsgs, ...projectsMsgs, ...shell, ...dashboard, ...users, ...tasks, ...finance, ...notifications, ...coreAdmin, ...society, ...societyAdmin, ...evermind, ...garage, ...chatGroups, ...ceoMsgs, ...corporateMsgs, ...driveMsgs };
+const messages = { ...common, ...access, ...master, ...ticketsMsgs, ...projectsMsgs, ...shell, ...dashboard, ...users, ...tasks, ...finance, ...notifications, ...coreAdmin, ...society, ...societyAdmin, ...evermind, ...garage, ...chatGroups, ...ceoMsgs, ...corporateMsgs, ...driveMsgs, ...cloudCostMsgs };
 export type MsgKey = keyof typeof messages;
 export type Params = Record<string, string | number>;
 

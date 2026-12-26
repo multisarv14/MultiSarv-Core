@@ -1,0 +1,43 @@
+import { defineMessages, type Tr } from "../define";
+
+/** Cloud cost control is English only, in every panel language (the owner's wording for it). */
+const en = (text: string): Tr => ({ en: text, hi: text, mr: text, gu: text });
+
+export const cloudCostMsgs = defineMessages({
+  "cloud.title": en("Cloud cost control"),
+  "cloud.project": en("Google Cloud project: {id}"),
+  "cloud.shared": en("This Google Cloud project is also used by: {names}. They are affected too."),
+  "cloud.coreWeb": en("The MultiSarv Core web app is hosted in this Google Cloud project."),
+  "cloud.resources": en("Resources"),
+  "cloud.running": en("Not paused by Core"),
+  "cloud.paused": en("Paused by Core: {n} saved"),
+  "cloud.billing": en("Billing"),
+  "cloud.billing.on": en("Enabled"),
+  "cloud.billing.off": en("Disabled"),
+  "cloud.billing.unknown": en("Could not be read"),
+  "cloud.billing.noSaved": en("Core did not disable it, so it has no billing account to link. Use the Google Cloud console."),
+  "cloud.busy": en("An action is running on this project…"),
+  "cloud.pause": en("Pause"),
+  "cloud.resume": en("Resume"),
+  "cloud.billingDisable": en("Disable billing"),
+  "cloud.billingEnable": en("Enable billing"),
+  "cloud.pause.warn": en("Stops VMs and managed instance groups, sets GKE node pools to 0 nodes, disables App Engine and Cloud Run services (including 2nd gen functions), pauses Cloud Scheduler jobs and stops Cloud SQL. 1st gen functions cannot be stopped: their idle instances and public HTTP access are switched off, but events still run them. Redis and GKE Autopilot keep running. Disks and databases are kept, but temporary data on GKE nodes is lost. The apps stop working until Resume.Events and requests sent meanwhile can be lost, temporary VM IP addresses can change, and a new deploy can start services again. Storage, Firestore, disks and reserved IPs keep costing."),
+  "cloud.resume.warn": en("Puts every saved resource back to the state it had before Pause."),
+  "cloud.billingDisable.warn": en("All services in this Google Cloud project will stop. Some resources may be lost permanently. Linking billing again can fail because of the billing account's project limit."),
+  "cloud.billingEnable.warn": en("Links the billing account that was saved when billing was disabled. It can fail because of the account's project limit. Services that stopped may need to be started or deployed again."),
+  "cloud.scan": en("Will be stopped"),
+  "cloud.scanning": en("Checking what is running…"),
+  "cloud.scanNone": en("Nothing is running that Pause can stop."),
+  "cloud.typeName": en("Type the project name to confirm: {name}"),
+  "cloud.result.success": en("Done"),
+  "cloud.result.partial": en("Partly done"),
+  "cloud.result.failed": en("Failed"),
+  "cloud.result.started": en("Started, no result recorded"),
+  "cloud.log": en("History"),
+  "cloud.logEmpty": en("No actions yet."),
+  "core.err.cloudCoreProtected": en("This is not allowed for MultiSarv Core's own project."),
+  "core.err.cloudNotConnected": en("Connect this project to Firebase first."),
+  "core.err.cloudSharedDenied": en("This Google Cloud project is shared with a project you do not have access to."),
+  "core.err.cloudConfirmName": en("The typed name does not match the project name."),
+  "core.err.cloudBusy": en("Another action is running on this project. Try again in a few minutes."),
+});

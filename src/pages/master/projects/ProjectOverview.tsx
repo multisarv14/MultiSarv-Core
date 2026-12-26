@@ -23,13 +23,14 @@ import { rise } from "@/components/ui/motion";
 import { Modal } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Card, CardHeader, EmptyState, KV } from "@/components/ui/primitives";
 import { projectBase, templateOf, type ProjectDef, type ProjectTemplate } from "@/config/projects";
-import { useProjects } from "@/context/projects";
+import { MULTISARV_PROJECT, useProjects } from "@/context/projects";
 import { isSuper, projectMenus, useAdmin } from "@/context/session";
 import { t, type MsgKey } from "@/i18n";
 import { date, dateTime } from "@/lib/format";
 import { callCore, errorMessage } from "@/lib/firebase";
 import { copyText } from "@/lib/utils";
 
+import { CloudCostCard } from "./CloudCostCard";
 import { LogoPicker } from "./LogoPicker";
 import { ConnectDrawer } from "./ProjectForms";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
@@ -281,6 +282,11 @@ export function ProjectOverview() {
               )}
             </div>
           </Card>
+
+          {/* Super admin only; the server checks again. MultiSarv Core's own project never gets the card. */}
+          {sup && (connected || project.builtIn) && project.id !== MULTISARV_PROJECT.id && project.firebase?.projectId !== "multisarv-core" && (
+            <CloudCostCard key={project.id} project={project} />
+          )}
         </div>
 
         <div className="space-y-4 lg:sticky lg:top-20">

@@ -58,6 +58,7 @@ export * from "./ceoKey.js";
 export * from "./githubToken.js";
 export * from "./corporate.js";
 export * from "./drive.js";
+export { cloudBillingDisable, cloudBillingEnable, cloudCostStatus, cloudPause, cloudResume } from "./cloudCost.js";
 
 /** Admin / project callables — project keys (custom token, revoke) lagtat. */
 const callable = <T>(handler: (req: CallableRequest<T>) => Promise<unknown>) => baseCallable<T>(handler, PROJECT_SECRETS);
