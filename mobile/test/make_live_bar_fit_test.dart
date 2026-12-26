@@ -33,7 +33,7 @@ Ticket _ticket(TicketStatus status) => Ticket(
   updatedAt: null,
 );
 
-// DEV-000227: Make Live, the APK drop-down ("Next APK" selected) and Back to work stay on one row, without overflow.
+// DEV-000227 / 252: the one main button and ⋮ stay on one row, without overflow; no APK drop-down, Back to work is in ⋮.
 void main() {
   setUp(() {
     locator.registerSingleton<TicketRepository>(_Repo());
@@ -56,14 +56,18 @@ void main() {
           ),
         );
         expect(t.takeException(), isNull);
-        final make = t.getRect(find.text('Make Live'));
-        final apk = t.getRect(find.text('Next APK').first);
-        final back = t.getRect(find.text('Back to work'));
-        expect(apk.center.dy, closeTo(make.center.dy, 4));
-        expect(back.center.dy, closeTo(make.center.dy, 4));
-        expect(make.right, lessThanOrEqualTo(apk.left));
-        expect(apk.right, lessThanOrEqualTo(back.left));
-        expect(back.right, lessThanOrEqualTo(320));
+        final label = status == TicketStatus.approved ? 'Make Live' : 'Approve';
+        final main = t.getRect(find.text(label));
+        final more = t.getRect(find.byIcon(Icons.more_vert_rounded));
+        expect(more.center.dy, closeTo(main.center.dy, 4));
+        expect(main.right, lessThanOrEqualTo(more.left));
+        expect(more.right, lessThanOrEqualTo(320));
+        expect(find.byType(FilledButton), findsOneWidget);
+        expect(find.text('Next APK'), findsNothing);
+        expect(find.text('Back to work'), findsNothing);
+        await t.tap(find.byIcon(Icons.more_vert_rounded));
+        await t.pumpAndSettle();
+        expect(find.text('Back to work'), findsOneWidget);
       });
     }
   }

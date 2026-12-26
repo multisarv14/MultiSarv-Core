@@ -199,6 +199,9 @@ String _shortTitle(CeoTask t, [Ticket? ticket]) {
 
 const _noProject = '__none';
 
+/// DEV-000252: rows whose status has a button (web `BAR_TABS`); Live keeps Build APK in ⋮.
+const _barTabs = {TicketTab.readyForApproval, TicketTab.approved, TicketTab.live, TicketTab.hold, TicketTab.waitingYou};
+
 class _ChatList extends StatefulWidget {
   const _ChatList({required this.repo, required this.tasks, required this.tickets, required this.projects, required this.selected, required this.usage, required this.onSelect});
   final CeoUsage? usage;
@@ -265,7 +268,7 @@ class _ChatListState extends State<_ChatList> {
                   overflow: TextOverflow.ellipsis,
                   style: Ty.caption.copyWith(color: muted),
                 ),
-                if (k.tab == TicketTab.readyForApproval || k.tab == TicketTab.approved || k.tab == TicketTab.live) MakeLiveBar(ticket: k),
+                if (_barTabs.contains(k.tab)) MakeLiveBar(ticket: k),
               ],
             ),
           ),
@@ -429,7 +432,7 @@ class _ChatListState extends State<_ChatList> {
                         overflow: TextOverflow.ellipsis,
                         style: Ty.caption.copyWith(color: muted),
                       ),
-                      if (ticket != null) MakeLiveBar(ticket: ticket),
+                      if (ticket != null && _barTabs.contains(ticket.tab)) MakeLiveBar(ticket: ticket),
                     ],
                   ),
                 ),
@@ -1301,18 +1304,6 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
-  Future<void> _holdTicket() async {
-    setState(() => _acting = 'hold');
-    try {
-      await locator<TicketRepository>().setStatus(widget.task.ticketId!, TicketStatus.hold, holdReason: HoldReason.waitingYou);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('On Hold — taken out of the deploy queue. The work is kept.')));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    } finally {
-      if (mounted) setState(() => _acting = null);
-    }
-  }
-
   /// Review: put one file back to the live version (the runner only acts on files the task really changed).
   Future<void> _discardFile(String path) async {
     final ok = await showDialog<bool>(
@@ -1393,9 +1384,20 @@ class _TaskChatState extends State<_TaskChat> {
           icon: const Icon(Icons.download, size: 16),
           label: const Text('Download APK'),
         ),
-      if (_master && !task.busy && task.status == 'preview') ...[
+      // DEV-000252: a task with a ticket has the ticket's own buttons (one main button + ⋮), same as the Tickets screens.
+      if (!task.busy && widget.ticket != null)
+        MakeLiveBar(
+          ticket: widget.ticket!,
+          extra: [
+            if (_master && task.status == 'failed' && _deployHold) (label: 'Retry deploy', run: _acting != null ? null : () => _act('retryDeploy')),
+            // The ticket's own Discard covers Testing / Review / Approved / Hold; a failed run elsewhere keeps this one.
+            if (task.status == 'failed' && const {TicketStatus.open, TicketStatus.inProcess}.contains(widget.ticket!.status))
+              (label: 'Discard', run: () => _confirm('reject', 'Discard', "This deletes Sarvi's branch and all its changes. It cannot be undone. Nothing is deployed.", danger: true)),
+          ],
+        ),
+      if (widget.ticket == null && _master && !task.busy && task.status == 'preview') ...[
         FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: Colors.green),
+          style: FilledButton.styleFrom(backgroundColor: TicketPick.live.color),
           onPressed: _acting != null
               ? null
               : () => _confirm(
@@ -1421,23 +1423,16 @@ class _TaskChatState extends State<_TaskChat> {
           items: [for (var n = 1; n <= widget.queueTotal!; n++) DropdownMenuItem(value: n, child: Text('Deploy #$n'))],
           onChanged: _acting != null ? null : (n) => n == null || n == task.queuePos ? null : _moveInQueue(n),
         ),
-      // DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — out of the deploy queue, work kept.
-      if (!task.busy && task.status == 'approved' && task.ticketId != null)
-        OutlinedButton.icon(
-          onPressed: _acting != null ? null : _holdTicket,
-          icon: const Icon(Icons.pause_circle_outline, size: 16),
-          label: const Text('Hold'),
-        ),
       if (!task.busy && task.status == 'deployed' && ((task.webReleasePending && project?.web == true) || (task.apkReleasePending && project?.mobile == true)))
         const Chip(label: Text('Web live / APK: use the project\'s button under Pending deploy')),
-      if (_master && !task.busy && task.status == 'failed' && _deployHold)
+      if (widget.ticket == null && _master && !task.busy && task.status == 'failed' && _deployHold)
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: Colors.green),
           onPressed: _acting != null ? null : () => _act('retryDeploy'),
           icon: const Icon(Icons.rocket_launch_outlined, size: 16),
           label: const Text('Retry deploy'),
         ),
-      if (!task.busy && const {'preview', 'approved', 'failed'}.contains(task.status))
+      if (widget.ticket == null && !task.busy && const {'preview', 'approved', 'failed'}.contains(task.status))
         TextButton.icon(
           onPressed: _acting != null
               ? null
@@ -1476,7 +1471,7 @@ class _TaskChatState extends State<_TaskChat> {
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
-                      ChangesCard(changes: _changes, live: false, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
+                      ChangesCard(changes: _changes, live: false, summary: task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
                   ],
                 ),
         ),

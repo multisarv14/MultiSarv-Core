@@ -9,6 +9,26 @@ export type ReleaseStage = "pending" | "live" | "none" | null;
 
 const stage = (pending: unknown, at: unknown, merged: boolean): ReleaseStage => (pending === true ? "pending" : at ? "live" : merged && pending === false ? "none" : null);
 
+/**
+ * DEV-000252: the task is merged and nothing of it waits for the website — e.g. another ticket's "Web live" run shipped
+ * it too. Make Live then has nothing to deploy.
+ */
+export function webIsOut(task: Record<string, unknown>): boolean {
+  const web = releaseOf(task).web;
+  return ["deployed", "releasing"].includes(String(task.status)) && (web === "live" || web === "none");
+}
+
+/**
+ * DEV-000252: what a Live ticket still waits for before it closes by itself. `apk` = a new APK is needed and not built yet
+ * (an older ticket where the owner chose "APK not needed" does not wait); `release` = its task is still on the way out;
+ * null = close it now. `task` null = a developer's ticket, nothing to wait for.
+ */
+export function closeWaitsFor(task: Record<string, unknown> | null, apkChoice: unknown): "apk" | "release" | null {
+  if (!task) return null;
+  if (task.webPending === true || ["routing", "working", "preview", "approved", "deploying"].includes(String(task.status))) return "release";
+  return task.apkPending === true && apkChoice !== "none" ? "apk" : null;
+}
+
 export function releaseOf(task: Record<string, unknown>): { web: ReleaseStage; apk: ReleaseStage; apkUrl: string | null } {
   const merged = ["deployed", "releasing"].includes(String(task.status)) || !!task.deployedAt;
   return {

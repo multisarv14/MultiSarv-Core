@@ -13,7 +13,6 @@ import '../../services/push_service.dart';
 import '../../services/session_service.dart';
 import '../conversation/widgets/avatar.dart';
 import 'make_live_bar.dart';
-import 'raise_ticket_view.dart';
 import 'tickets_view.dart';
 
 /// Ek ticket (web TicketDetail) — mahiti, status badal, assign, comments / updates.
@@ -30,10 +29,8 @@ class _TicketDetailViewState extends State<TicketDetailView> {
   final _push = locator<PushService>();
   final Me _me = locator<SessionService>().me;
 
-  // DEV-000231: on Sarvi's ticket actions need Sarvi access, Approve / Close need Master (the server checks the same).
+  // DEV-000231: on Sarvi's ticket actions need Sarvi access (the server checks the same).
   bool _canMove(Ticket t) => _me.can(t.kind.module, 'status') && (!t.sarviWork || _me.sarvi);
-  bool _canApprove(Ticket t) => !t.sarviWork || _me.master;
-  bool _canAssign(Ticket t) => _me.can(t.kind.module, 'assign') && (t.assignedTo?.uid != 'ceo-agent' || _me.sarvi);
   final _comment = TextEditingController();
   final _commentFocus = FocusNode();
   final _scroll = ScrollController();
@@ -101,197 +98,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     }
   }
 
-  /// One-line hint under each status option (same words as the web menu).
-  static String _hint(TicketStatus s) => switch (s) {
-    TicketStatus.open => 'Not started yet.',
-    TicketStatus.inProcess => 'Being worked on. Sarvi starts by itself.',
-    TicketStatus.uat => 'A preview exists and is being tested.',
-    TicketStatus.readyForApproval => 'Waiting for the owner to look and approve.',
-    TicketStatus.approved => 'Approved, waiting for Make Live.',
-    TicketStatus.live => 'Released. Status is now read-only.',
-    TicketStatus.closed => 'Finished. No more changes.',
-    TicketStatus.hold => 'Paused. Work is kept. Pick a reason.',
-  };
-
-  Future<void> _followUp() async {
-    final t = _t!;
-    final id = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => RaiseTicketView(kind: t.kind, followUpOf: t)));
-    if (id != null && mounted) {
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: id)));
-    }
-  }
-
   Future<void> _startSarvi() => _run(() => _repo.startSarvi(_t!.id), 'Sarvi started');
-
-  Future<void> _changeStatus() async {
-    final t = _t!;
-    // Hold is offered once per reason ("Hold - Fix Error"); super admins can also Cancel (close without Live).
-    final canCancel = _me.superAdmin && t.status != TicketStatus.closed && t.status != TicketStatus.live;
-    final pick = await showModalBottomSheet<({TicketStatus to, HoldReason? reason, bool cancel})>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SheetHeader('Move to'),
-              // DEV-000220: only the allowed next statuses, one word each, each once, with a one-line hint. Hold is one
-              // row; its reason is picked next.
-              // DEV-000231: on Sarvi's ticket, Approved / Live / Closed are Master only.
-              for (final s in t.status.next.where((s) => !t.sarviWork || _me.master || !const {TicketStatus.approved, TicketStatus.live, TicketStatus.closed}.contains(s)))
-                SheetOption(
-                  icon: Icons.circle,
-                  label: s.label,
-                  subtitle: _hint(s),
-                  onTap: () async {
-                    if (s != TicketStatus.hold) return Navigator.pop(ctx, (to: s, reason: null, cancel: false));
-                    final r = await showModalBottomSheet<HoldReason>(
-                      context: ctx,
-                      builder: (c2) => SafeArea(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SheetHeader('Hold: reason'),
-                            for (final r in HoldReason.values) SheetOption(icon: Icons.circle, label: r.label, onTap: () => Navigator.pop(c2, r)),
-                            const SizedBox(height: Sp.sm),
-                          ],
-                        ),
-                      ),
-                    );
-                    if (r != null && ctx.mounted) Navigator.pop(ctx, (to: s, reason: r, cancel: false));
-                  },
-                ),
-              if (canCancel)
-                SheetOption(
-                  icon: Icons.cancel_outlined,
-                  label: 'Cancel ticket',
-                  subtitle: 'Closes it without going Live',
-                  danger: true,
-                  onTap: () => Navigator.pop(ctx, (to: TicketStatus.closed, reason: null, cancel: true)),
-                ),
-              const SizedBox(height: Sp.sm),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (pick == null) return;
-    final to = pick.to;
-    final sarviHold = to == TicketStatus.hold && t.assignedTo?.uid == 'ceo-agent';
-    // DEV-000220: Review by hand while Sarvi has made no change / posted no preview needs a confirm.
-    var confirmNoChanges = false;
-    if ((to == TicketStatus.readyForApproval || to == TicketStatus.approved) && t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null) {
-      if (!mounted) return;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('No code changes yet'),
-          content: Text('Sarvi has not made a change or posted a preview for ${t.id}. ${to == TicketStatus.approved ? 'Approve' : 'Move it to Review'} anyway?'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(to == TicketStatus.approved ? 'Approve anyway' : 'Move to Review')),
-          ],
-        ),
-      );
-      if (ok != true) return;
-      confirmNoChanges = true;
-    }
-    await _run(
-      () => _repo.setStatus(t.id, to, holdReason: pick.reason, cancel: pick.cancel, confirmNoChanges: confirmNoChanges),
-      sarviHold ? "On Hold. Sarvi's work is kept (branch and preview stay)." : 'Moved to ${ticketStatusText(to.name, pick.reason)}',
-    );
-  }
-
-  /// Ready for Approval / UAT - Testing → Approved (the owner's approval) or back to In Process (changes requested).
-  Future<void> _review(bool approve) async {
-    final t = _t!;
-    // DEV-000221: Approve with no preview / code change yet shows the same "No code changes yet" warning as Review.
-    final noPreview = approve && t.assignedTo?.uid == 'ceo-agent' && t.previewUrl == null;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(noPreview ? 'No code changes yet' : (approve ? 'Approve ${t.id}?' : 'Request changes on ${t.id}?')),
-        content: Text(
-          noPreview
-              ? 'Sarvi has not made a change or posted a preview for ${t.id}. Approve anyway?'
-              : approve
-              ? "Approved tickets are deployed by the project's Deploy approved button. The ticket becomes Live after the release and can then be closed."
-              : 'The ticket goes back to In Process with your comment. Add the comment first so Sarvi or the developer knows what to change.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(noPreview ? 'Approve anyway' : (approve ? 'Approve' : 'Request changes'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final to = approve ? TicketStatus.approved : TicketStatus.inProcess;
-    await _run(() => _repo.setStatus(t.id, to, confirmNoChanges: noPreview), approve ? 'Approved' : 'Changes requested');
-  }
-
-  /// Discard deletes Sarvi's branch — separate from Hold, with its own confirmation.
-  Future<void> _discard() async {
-    final t = _t!;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text("Discard Sarvi's work on ${t.id}?"),
-        content: const Text("This deletes Sarvi's branch and all its changes. It cannot be undone. Use Hold instead to pause and keep the work."),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Discard work')),
-        ],
-      ),
-    );
-    if (ok == true) await _run(() => _repo.discardWork(t.id), "Discarded Sarvi's work");
-  }
-
-  Future<void> _assign() async {
-    final t = _t!;
-    final list = _repo.assignees(t.kind, t.projectId);
-    final picked = await showModalBottomSheet<({Person? p})>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .7),
-          child: FutureBuilder<List<Person>>(
-            future: list,
-            builder: (ctx, snap) {
-              if (snap.hasError) return ErrorCard(title: "Couldn't load people", message: errorText(snap.error!));
-              if (!snap.hasData) return const LoadingState();
-              return ListView(
-                shrinkWrap: true,
-                children: [
-                  const SheetHeader('Assign to'),
-                  if (t.assignedTo?.uid == 'ceo-agent')
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
-                      child: Text(
-                        'Sarvi stops, but its branch and preview are kept. Use Discard on the ticket to delete the work.',
-                        style: Ty.small.copyWith(color: Wa.muted(ctx)),
-                      ),
-                    ),
-                  SheetOption(icon: Icons.person_off_outlined, label: 'Unassigned', onTap: () => Navigator.pop(ctx, (p: null))),
-                  for (final p in snap.data!)
-                    ListTile(
-                      leading: Avatar(name: p.label, seed: p.uid, radius: 22),
-                      title: Text(p.label, style: Ty.title.copyWith(fontWeight: FontWeight.w500, color: Wa.text(ctx))),
-                      subtitle: Text(p.email, style: Ty.caption.copyWith(color: Wa.muted(ctx))),
-                      trailing: p.uid == t.assignedTo?.uid ? const Icon(Icons.check_rounded, color: Wa.accent) : null,
-                      onTap: () => Navigator.pop(ctx, (p: p)),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-    if (picked == null || picked.p?.uid == t.assignedTo?.uid) return;
-    await _run(() => _repo.assign(t.id, picked.p?.uid), picked.p == null ? 'Unassigned' : 'Assigned to ${picked.p!.label}');
-  }
 
   Future<void> _send() async {
     final text = _comment.text.trim();
@@ -351,9 +158,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                       // Live / Closed: read-only. A comment gets a reply but starts no work; new work = a follow-up ticket.
                       if (t.readOnly) ...[
                         const SizedBox(height: Sp.sm),
-                        Text('This ticket is ${t.status.label}: status is read-only. A comment gets a reply but starts no work. Use Follow-up ticket for new work.', style: Ty.small.copyWith(color: Wa.muted(context))),
-                        if (_me.can(t.kind.module, 'raise'))
-                          TextButton.icon(onPressed: _busy ? null : _followUp, icon: const Icon(Icons.add_circle_outline_rounded, size: 18), label: const Text('Follow-up ticket')),
+                        Text('This ticket is ${t.status.label}: status is read-only. A comment gets a reply but starts no work. Use Follow-up ticket (⋮) for new work.', style: Ty.small.copyWith(color: Wa.muted(context))),
                       ],
                       if (t.sarviNotStarted && _canMove(t)) ...[
                         const SizedBox(height: Sp.sm),
@@ -373,70 +178,6 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                       const SizedBox(height: Sp.md),
                       Text(t.title, style: Ty.screenTitle.copyWith(color: Wa.text(context))),
                       const SizedBox(height: Sp.md),
-                      // Status and Assign sit right under the title.
-                      Row(
-                        children: [
-                          if (_canMove(t) && t.status.next.isNotEmpty)
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: _busy ? null : _changeStatus,
-                                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                                label: const Text('Change status'),
-                              ),
-                            ),
-                          if (_canMove(t) && t.status.next.isNotEmpty && _canAssign(t)) const SizedBox(width: Sp.md),
-                          if (_canAssign(t))
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _busy ? null : _assign,
-                                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                                label: const Text('Assign'),
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (_canMove(t) && (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval)) ...[
-                        const SizedBox(height: Sp.md),
-                        Row(
-                          children: [
-                            if (_canApprove(t)) ...[
-                              Expanded(
-                                child: FilledButton.icon(
-                                  onPressed: _busy ? null : () => _review(true),
-                                  icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                                  label: const Text('Approve'),
-                                ),
-                              ),
-                              const SizedBox(width: Sp.md),
-                            ],
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _busy ? null : () => _review(false),
-                                icon: const Icon(Icons.undo_rounded, size: 18),
-                                label: const Text('Request changes'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (_canMove(t) && _canApprove(t) && t.status == TicketStatus.live) ...[
-                        const SizedBox(height: Sp.md),
-                        FilledButton.icon(
-                          onPressed: _busy ? null : () => _run(() => _repo.setStatus(t.id, TicketStatus.closed), 'Closed'),
-                          icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                          label: const Text('Close ticket'),
-                        ),
-                      ],
-                      if (_canMove(t) &&
-                          t.assignedTo?.uid == 'ceo-agent' &&
-                          (t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval || t.status == TicketStatus.hold)) ...[
-                        const SizedBox(height: Sp.md),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _discard,
-                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                          label: const Text('Discard work'),
-                        ),
-                      ],
                       if ((t.status == TicketStatus.uat || t.status == TicketStatus.readyForApproval) && t.previewUrl != null) ...[
                         const SizedBox(height: Sp.md),
                         if (t.testSummary != null) Text(t.testSummary!, style: Ty.small.copyWith(color: Wa.muted(context))),

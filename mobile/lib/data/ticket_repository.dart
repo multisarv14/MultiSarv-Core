@@ -62,21 +62,30 @@ enum TicketTab {
   live('Live', Color(0xFF10B981)),
   closed('Closed', Color(0xFF64748B)),
   discarded('Discarded', Color(0xFF64748B)),
-  hold('Hold', Color(0xFF94A3B8));
+  hold('Hold', Color(0xFF94A3B8)),
+  waitingYou('Hold - Waiting for you', Color(0xFF7C3AED));
 
   const TicketTab(this.label, this.color);
   final String label;
   final Color color;
 
-  static TicketTab ofStatus(TicketStatus s, {bool cancelled = false}) =>
-      s == TicketStatus.closed && cancelled ? discarded : values.firstWhere((t) => t.name == s.name);
+  /// Same rule as the web `tabOfTicket`: cancelled = Discarded, Hold while Sarvi waits for the owner = Waiting for you,
+  /// an unassigned ticket in Working / Testing = Open.
+  static TicketTab ofStatus(TicketStatus s, {bool cancelled = false, HoldReason? holdReason, bool unassigned = false}) {
+    if (s == TicketStatus.closed && cancelled) return discarded;
+    if (s == TicketStatus.hold && holdReason == HoldReason.waitingYou) return waitingYou;
+    if (unassigned && (s == TicketStatus.inProcess || s == TicketStatus.uat)) return open;
+    return values.firstWhere((t) => t.name == s.name);
+  }
 }
 
-/// The list buttons: Working (Open + In Process + UAT - Testing), Pending (Ready for Approval + Approved — waiting for the
-/// owner), Live, and a small More (Closed, Discarded, Hold — picked in a second row). Rows still show their real status. Same as `TicketPick` in
-/// src/api/tickets.ts.
+/// The list buttons: Open (open + unassigned), Working (In Process + UAT - Testing), Waiting for you, Pending (Ready for
+/// Approval + Approved — waiting for the owner), Live, and a small More (Closed, Discarded, other Holds — picked in a
+/// second row). Rows still show their real status. Same as `TicketPick` in src/api/tickets.ts.
 enum TicketPick {
-  working('Working', [TicketTab.open, TicketTab.inProcess, TicketTab.uat]),
+  open('Open', [TicketTab.open]),
+  working('Working', [TicketTab.inProcess, TicketTab.uat]),
+  waiting('Waiting for you', [TicketTab.waitingYou]),
   pending('Review', [TicketTab.readyForApproval, TicketTab.approved]),
   live('Live', [TicketTab.live]),
   closed('Closed', [TicketTab.closed]),
@@ -87,9 +96,12 @@ enum TicketPick {
   final String label;
   final List<TicketTab> tabs;
 
-  /// Own colour of the button — same on web (`COLOR` in PickTabs.tsx): Working blue, Pending orange, Live green, the More ones gray.
+  /// Own colour of the button — same on web (`COLOR` in PickTabs.tsx): Open sky, Working blue, Waiting for you violet,
+  /// Pending orange, Live green, the More ones gray.
   Color get color => switch (this) {
+    open => const Color(0xFF0284C7),
     working => const Color(0xFF2563EB),
+    waiting => const Color(0xFF7C3AED),
     pending => const Color(0xFFEA580C),
     live => const Color(0xFF16A34A),
     closed || discarded || hold => moreColor,
@@ -98,14 +110,15 @@ enum TicketPick {
   /// The "More" button itself.
   static const moreColor = Color(0xFF475569);
 
-  static const main = [working, pending, live];
+  static const main = [open, working, waiting, pending, live];
   static const more = [closed, discarded, hold];
 
   static TicketPick ofTab(TicketTab t) => values.firstWhere((p) => p.tabs.contains(t), orElse: () => working);
 
-  /// The first button (left to right) that has tickets, then the More ones; never an empty one if any has tickets.
+  /// The button a list opens on: the first of these with tickets (same order as the web `firstPick`); never an empty one
+  /// if any has tickets.
   static TicketPick first(int Function(TicketPick) count) =>
-      [...main, ...more].firstWhere((p) => count(p) > 0, orElse: () => working);
+      [working, waiting, pending, open, live, ...more].firstWhere((p) => count(p) > 0, orElse: () => working);
 }
 
 /// Why a ticket is on Hold — shown as "Hold - Fix Error".
@@ -308,7 +321,7 @@ class Ticket {
   final bool cancelled;
 
   /// The tab this ticket is counted in (same rule as the web `tabOfTicket`).
-  TicketTab get tab => TicketTab.ofStatus(status, cancelled: cancelled);
+  TicketTab get tab => TicketTab.ofStatus(status, cancelled: cancelled, holdReason: holdReason, unassigned: assignedTo == null);
   final Person? raisedBy;
   final Person? assignedTo;
   final DateTime? createdAt;
@@ -326,7 +339,7 @@ class TicketComment {
     return TicketComment(
       id: d.id,
       type: '${x['type'] ?? 'comment'}',
-      text: x['text'] as String?,
+      text: _trueTestText(x['text'] as String?),
       from: x['from'] as String?,
       to: x['to'] as String?,
       reason: x['reason'] as String?,
@@ -334,6 +347,12 @@ class TicketComment {
       at: _when(x['at']),
     );
   }
+
+  /// DEV-000252: comments written before this rule could say "Testing done" under a report that said it was not tested
+  /// (web `trueTestText`).
+  static String? _trueTestText(String? text) => text != null && RegExp('NOT tested automatically', caseSensitive: false).hasMatch(text)
+      ? text.replaceAll(RegExp(r'\n*Testing done, please approve\.'), '')
+      : text;
 
   /// created / comment / status / assign / edit.
   final String type;
@@ -347,6 +366,9 @@ class TicketComment {
   final Person? by;
   final DateTime? at;
 }
+
+/// DEV-000252: the product is "WaitAsk" everywhere, also where an old record still stores "PauseAsk" (display only).
+String brandName(String name) => name.replaceAll(RegExp(r'pause[\s-]?ask', caseSensitive: false), 'WaitAsk');
 
 /// "Multisarv" (master panel) — Firebase project nahi, tickets sathi.
 const multisarvId = 'multisarv';
@@ -476,7 +498,7 @@ class TicketRepository {
         (s) => [
           const ProjectOption(multisarvId, 'MultiSarv Core'),
           const ProjectOption('noai', 'NOAI'),
-          ...s.docs.where((d) => d.id != 'noai').map((d) => ProjectOption(d.id, '${d.data()['name'] ?? d.id}')),
+          ...s.docs.where((d) => d.id != 'noai').map((d) => ProjectOption(d.id, brandName('${d.data()['name'] ?? d.id}'))),
         ],
       )
       .catchError((Object _) {
@@ -526,8 +548,8 @@ class TicketRepository {
   Future<void> discardWork(String id) => callCore<Object?>('discardTicketWork', {'id': id, 'confirm': true}).then((_) => refresh());
 
   /// Make Live. Returns the manual steps when Sarvi listed some and nothing was started yet (show them, call again with [confirmSteps]).
-  Future<List<String>> makeLive(String id, String apk, {bool confirmSteps = false}) async {
-    final r = await callCore<Map<Object?, Object?>>('ticketMakeLive', {'id': id, 'apk': apk, if (confirmSteps) 'confirmSteps': true});
+  Future<List<String>> makeLive(String id, {bool confirmSteps = false}) async {
+    final r = await callCore<Map<Object?, Object?>>('ticketMakeLive', {'id': id, if (confirmSteps) 'confirmSteps': true});
     await refresh();
     return r['ok'] == false && r['steps'] is List ? (r['steps'] as List).map((e) => '$e').toList() : const [];
   }

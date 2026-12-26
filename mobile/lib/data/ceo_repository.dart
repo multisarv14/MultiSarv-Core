@@ -10,7 +10,7 @@ import 'package:mime/mime.dart';
 import '../core/backend.dart';
 import '../core/env.dart';
 import '../core/ist.dart';
-import 'ticket_repository.dart' show Ticket, TicketTab;
+import 'ticket_repository.dart' show Ticket, TicketTab, brandName;
 
 /// CEO agent — web `src/api/ceo.ts` sarkhech. Reads Firestore (`ceoTasks`, `ceoProjects`),
 /// writes `ceoCommand` / `ceoAction` callables. Fakt super admin (rules ani server tapastat).
@@ -89,7 +89,7 @@ String? _str(Object? v) => v is String && v.isNotEmpty ? v : null;
 class CeoProject {
   CeoProject.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
     : id = d.id,
-      name = '${d.data()?['name'] ?? d.id}',
+      name = brandName('${d.data()?['name'] ?? d.id}'),
       branch = '${d.data()?['branch'] ?? 'main'}',
       web = d.data()?['web'] == true,
       mobile = d.data()?['mobile'] == true;
@@ -97,7 +97,7 @@ class CeoProject {
   /// A row of the server-filtered `ceoProjectList` (everyone except Master).
   CeoProject.fromMap(Map<Object?, Object?> m)
     : id = '${m['id']}',
-      name = '${m['name'] ?? m['id']}',
+      name = brandName('${m['name'] ?? m['id']}'),
       branch = '${m['branch'] ?? 'main'}',
       web = m['web'] == true,
       mobile = m['mobile'] == true;
@@ -135,6 +135,7 @@ class CeoTask {
       },
       deployedAt = _when(d.data()?['deployedAt']),
       manualSteps = [for (final x in (d.data()?['manualSteps'] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x],
+      changeSummary = _str(d.data()?['changeSummary']) ?? _str(d.data()?['summary']),
       queuePos = switch (d.data()?['queuePos']) {
         final num n => n.toInt(),
         _ => null,
@@ -203,6 +204,9 @@ class CeoTask {
 
   /// Manual steps Sarvi listed at preview; "Deploy approved" asks to confirm them (DEV-000168).
   final List<String> manualSteps;
+
+  /// DEV-000252: plain-language "What changed" (older tasks: the finished-task summary). null = not written.
+  final String? changeSummary;
 
   /// Deploy queue (approved / deploying): stored number, Sarvi's one-line reason, and "its turn is now".
   final int? queuePos;

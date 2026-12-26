@@ -88,6 +88,8 @@ const _errors = {
   'sarviProjectDenied': 'Sarvi has no Project Access to this project. Master can tick it in Project Access.',
   'badStatusMove': "This status change isn't allowed.",
   'makeLiveNeedsApproval': 'Approve this ticket first — Make Live only works on an Approved ticket.',
+  'makeLiveNotReady': "Make Live can't start: Sarvi has no finished change ready to release on this ticket. Use Back to work, or check the ticket's last comment.",
+  'ceoBusy': 'Sarvi is still working on this — wait for it to finish.',
   'ticketNotFound': 'Ticket not found.',
   'badComment': 'Comment must be 1–2000 characters.',
   'superOnly': 'Only a super admin can do this.',

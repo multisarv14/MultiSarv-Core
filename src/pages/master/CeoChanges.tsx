@@ -6,7 +6,7 @@ import { ceoAction, useCeoChanges, type CeoChange } from "@/api/ceo";
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { Badge, Button, type Tone } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/firebase";
-import { t } from "@/i18n";
+import { t, type MsgKey } from "@/i18n";
 
 const TONE: Record<CeoChange["status"], Tone> = { added: "green", modified: "accent", deleted: "red" };
 
@@ -29,13 +29,25 @@ function Patch({ patch }: { patch: string }) {
   );
 }
 
+/** Which parts changed, when the run wrote no summary (older tasks). */
+function areas(rows: CeoChange[]) {
+  const count = new Map<MsgKey, number>();
+  for (const { path } of rows) {
+    const key: MsgKey = path.startsWith("mobile/") ? "ceo.changes.area.mobile" : /(^|\/)functions\//.test(path) ? "ceo.changes.area.server" : /^(src|web)\//.test(path) ? "ceo.changes.area.web" : "ceo.changes.area.other";
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return [...count].map(([key, n]) => t(key, { n })).join(", ");
+}
+
 /**
  * Changed files of a task, in the chat.
  *  - `live`   (Sarvi is working): file + lines added / removed, last edit — updates by itself.
  *  - `review` (preview ready): real diff per file; "Keep" marks it checked, "Discard file" puts it back to the live version.
+ * DEV-000252: the file list starts collapsed; a finished run shows a plain-language "What changed" (`summary`, or the areas).
  */
-export function ChangesPanel({ taskId, live, canDiscard }: { taskId: string; live: boolean; canDiscard: boolean }) {
+export function ChangesPanel({ taskId, live, canDiscard, summary }: { taskId: string; live: boolean; canDiscard: boolean; summary?: string | null }) {
   const changes = useCeoChanges(taskId);
+  const [show, setShow] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [kept, setKept] = useState<Set<string>>(new Set());
   const [discard, setDiscard] = useState<string | null>(null);
@@ -62,14 +74,21 @@ export function ChangesPanel({ taskId, live, canDiscard }: { taskId: string; liv
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+      {!live && (
+        <div className="border-b border-border px-3 py-2">
+          <p className="text-sm font-semibold">{t("ceo.changes.what")}</p>
+          <p className="mt-0.5 text-sm break-words whitespace-pre-line">{summary || areas(rows)}</p>
+        </div>
+      )}
+      <button type="button" onClick={() => setShow((s) => !s)} aria-expanded={show} className="flex w-full flex-wrap items-center gap-2 px-3 py-2 text-left hover:bg-surface-2/60">
+        {show ? <ChevronDown className="size-4 text-muted" /> : <ChevronRight className="size-4 text-muted" />}
         <FileDiff className="size-4 text-accent" />
-        <p className="text-sm font-semibold">{live ? t("ceo.changes.liveTitle") : t("ceo.changes.title")}</p>
+        <span className="text-sm font-semibold">{live ? t("ceo.changes.liveTitle") : t("ceo.changes.title")}</span>
         <span className="ml-auto text-xs text-muted">{t("ceo.changes.count", { n: rows.length, add, del })}</span>
-      </div>
-      {live && <p className="px-3 pt-2 text-xs text-muted">{t("ceo.changes.liveHint")}</p>}
-      <ul className="divide-y divide-border">
-        {rows.map((c) => {
+      </button>
+      {show && live && <p className="px-3 pt-2 text-xs text-muted">{t("ceo.changes.liveHint")}</p>}
+      <ul className="divide-y divide-border border-t border-border empty:hidden">
+        {show && rows.map((c) => {
           const isOpen = open === c.path;
           const isKept = kept.has(c.path);
           return (

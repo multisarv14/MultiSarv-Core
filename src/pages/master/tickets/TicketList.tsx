@@ -1,8 +1,8 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Pencil, Plus, Search, UserPlus } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, isSarviPerson, isSarviTicket, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
+import { KIND_META, TICKET_PICKS, TICKET_PRIORITIES, firstPick, isSarviPerson, useTickets, type Ticket, type TicketKind } from "@/api/tickets";
 import { DataTable, ErrorState, PageHeader, type Column } from "@/components/ui/data";
 import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Button, EmptyState, Input, Select } from "@/components/ui/primitives";
@@ -12,16 +12,13 @@ import { t } from "@/i18n";
 import { date, dateTime } from "@/lib/format";
 
 import {
-  AssignModal,
   KIND_LABEL,
   ModuleName,
   PersonCell,
   PriorityBadge,
   ProjectName,
   pickLabel,
-  sarviRights,
   StatusBadge,
-  StatusMenu,
   TicketFormModal,
   useTicketPerms,
 } from "./shared";
@@ -44,8 +41,6 @@ function TicketList({ kind }: { kind: TicketKind }) {
   const [q, setQ] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [raising, setRaising] = useState(false);
-  const [editing, setEditing] = useState<Ticket | null>(null);
-  const [assigning, setAssigning] = useState<Ticket | null>(null);
   const base = KIND_META[kind].path;
 
   const change = (patch: Partial<TicketView>) => {
@@ -103,13 +98,21 @@ function TicketList({ kind }: { kind: TicketKind }) {
               </>
             ) : null}
           </span>
-          <MakeLiveBar ticket={tk} className="mt-1" />
         </div>
       ),
     },
     { key: "priority", header: t("tickets.col.priority"), cell: (tk) => <PriorityBadge priority={tk.priority} /> },
-    { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true },
-      { key: "status", header: t("tickets.col.status"), cell: (tk) => <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} apkBuild={tk.apkBuild} hasTask={!!tk.ceoTaskId} apkChoice={tk.apkChoice} /> },
+    // DEV-000252: on laptop widths Assigned / Updated give way and Status wraps, so Status and Action are never cut off.
+    { key: "assignedTo", header: t("tickets.col.assignedTo"), cell: (tk) => <PersonCell person={tk.assignedTo} />, hideSm: true, hideMd: true },
+    {
+      key: "status",
+      header: t("tickets.col.status"),
+      cell: (tk) => (
+        <div className="max-w-48 min-w-28">
+          <StatusBadge status={tk.status} cancelled={tk.cancelled} release={tk.release} queue={tk.deployQueue} limitWait={tk.limitWait} holdReason={tk.holdReason} apkLater={tk.apkLater} apkBuild={tk.apkBuild} hasTask={!!tk.ceoTaskId} apkChoice={tk.apkChoice} />
+        </div>
+      ),
+    },
     {
       key: "updated",
       header: t("tickets.col.updated"),
@@ -119,33 +122,14 @@ function TicketList({ kind }: { kind: TicketKind }) {
         </span>
       ),
       hideSm: true,
-      hideMd: true,
+      hideXl: true,
     },
     {
       key: "action",
       header: t("tickets.col.action"),
       className: "text-right",
-      cell: (tk) => (
-        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          {perms.edit && sarviRights(me, tk).work && (
-            <Button size="icon" variant="ghost" className="size-8" title={t("tickets.edit")} onClick={() => setEditing(tk)}>
-              <Pencil className="size-4" />
-            </Button>
-          )}
-          {perms.assign && (!isSarviTicket(tk) || hasSarvi(me)) && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-8"
-              title={tk.assignedTo ? t("tickets.reassign") : t("tickets.assign")}
-              onClick={() => setAssigning(tk)}
-            >
-              <UserPlus className="size-4" />
-            </Button>
-          )}
-          {perms.status && <StatusMenu ticket={tk} />}
-        </div>
-      ),
+      stickyEnd: true,
+      cell: (tk) => <MakeLiveBar ticket={tk} className="flex flex-col items-end" />,
     },
   ];
 
@@ -295,8 +279,6 @@ function TicketList({ kind }: { kind: TicketKind }) {
       {hasSarvi(me) && <UsageLine className="mt-4 border-t border-border pt-2" />}
 
       <TicketFormModal kind={kind} open={raising} onClose={() => setRaising(false)} onRaised={(id) => navigate(`${base}/${id}`)} />
-      <TicketFormModal kind={kind} ticket={editing} open={!!editing} onClose={() => setEditing(null)} />
-      <AssignModal ticket={assigning} onClose={() => setAssigning(null)} />
     </>
   );
 }

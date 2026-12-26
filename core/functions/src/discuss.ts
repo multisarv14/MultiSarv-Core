@@ -32,3 +32,22 @@ const GREETING =
 
 /** A message that is only a greeting or thanks never becomes work, whatever the model says. */
 export const isGreeting = (text: string) => GREETING.test(text.trim().replace(/[\s.!,?।]+$/u, "").replace(/\s+/g, " "));
+
+/** A whole word in any script (`\b` does not work for Devanagari). */
+const word = (list: string) => new RegExp(`(?<![\\p{L}\\p{M}])(?:${list})(?![\\p{L}\\p{M}])`, "iu");
+/** Words that ask for information, in English, Hindi and Marathi (both scripts). */
+const ASKS = word("what|which|when|where|who|why|how|tell me|sang|sanga|saang|batao|bata|kay|kya|konta|kontya|konti|kon|kaun|kaunsa|kadhi|kab|kuthe|kahan|kasa|kashi|kaise|kyu|kyun|kiti|kitne|सांग|सांगा|बताओ|काय|क्या|कोण|कौन|कोणता|कोणती|कोणत्या|कधी|कब|कुठे|कहाँ|कसा|कशी|कैसे|क्यों|किती|कितने");
+/** Words that ask for a change. */
+const DOES = word("add|fix|change|create|make|remove|delete|update|implement|rename|move|hide|set|send|write|improve|redesign|enable|disable|replace|correct|convert|merge|start|run|kar|karo|kara|karun|banav|banao|badal|badlo|kadh|taak|lav|jod|dakhav|कर|करा|करो|करून|बनव|बनाओ|बदल|बदलो|काढ|टाक|लाव|जोड|दाखव");
+const OPENS = /^(what|which|when|where|who|why|how|any|is|are|was|were|did|does|has|have)\b/i;
+const PLEASE = word("please|fix it|kar|karo|kara|कर|करा|करो");
+
+/**
+ * DEV-000252 (DEV-000238): a plain question never becomes a ticket, whatever the model says. A request worded as a
+ * question ("can you add …?") is still work.
+ */
+export function isPlainQuestion(text: string): boolean {
+  const s = text.trim().replace(/^(?:(?:hi+|hello|hey|namaste|नमस्कार)[\s,!]+)?(?:sarvi[\s,!:]+)?/iu, "");
+  if (OPENS.test(s)) return !PLEASE.test(s);
+  return (/[?？]\s*$/.test(s) || ASKS.test(s)) && !DOES.test(s);
+}

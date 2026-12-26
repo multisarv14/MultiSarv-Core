@@ -132,7 +132,7 @@ function ProjectRow({ project, index, canConnect }: { project: ProjectDef; index
 // DEV-000221: the Home cards are the Tickets page buttons (Working / Pending / Live / Hold) with the SAME count function
 // (`pickCounts`), so a card always shows the number its button shows. Project filter: none (all projects).
 type Counts = Record<TicketPick, number>;
-const NO_COUNTS: Counts = { working: 0, pending: 0, live: 0, closed: 0, discarded: 0, hold: 0 };
+const NO_COUNTS: Counts = { open: 0, working: 0, waiting: 0, pending: 0, live: 0, closed: 0, discarded: 0, hold: 0 };
 
 /** Tickets of one kind — only if the module is visible (otherwise no query). Newest first. */
 function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid: string) {
@@ -152,7 +152,9 @@ function useTicketStats(kind: TicketKind, enabled: boolean, scoped: boolean, uid
 }
 
 const CARDS: { status: TicketPick; tone: string }[] = [
+  { status: "open", tone: "text-blue-600 dark:text-blue-400" },
   { status: "working", tone: "text-amber-600 dark:text-amber-400" },
+  { status: "waiting", tone: "text-violet-600 dark:text-violet-400" },
   { status: "pending", tone: "text-accent" },
   { status: "live", tone: "text-emerald-600 dark:text-emerald-400" },
   { status: "hold", tone: "text-violet-600 dark:text-violet-400" },
@@ -166,7 +168,7 @@ function SummaryCards({ counts, loading }: { counts: Counts; loading: boolean })
     navigate("/dev-tickets");
   };
   return (
-    <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Dev ticket summary">
+    <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6" aria-label="Dev ticket summary">
       {CARDS.map((c, i) => (
         <button
           key={c.status}

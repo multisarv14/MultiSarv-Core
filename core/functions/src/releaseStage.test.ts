@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { releaseOf } from "./releaseStage.js";
+import { closeWaitsFor, releaseOf, webIsOut } from "./releaseStage.js";
+
+test("DEV-000252: a Live ticket closes unless the release or a needed APK is still missing", () => {
+  assert.equal(closeWaitsFor(null, undefined), null);
+  assert.equal(closeWaitsFor({ status: "deployed", webPending: false, apkPending: false }, undefined), null);
+  assert.equal(closeWaitsFor({ status: "deployed", webPending: false, apkPending: true }, "now"), "apk");
+  assert.equal(closeWaitsFor({ status: "deployed", webPending: false, apkPending: true }, "none"), null);
+  assert.equal(closeWaitsFor({ status: "deployed", webPending: true }, "now"), "release");
+  assert.equal(closeWaitsFor({ status: "preview" }, undefined), "release");
+});
+
+test("webIsOut: merged with nothing waiting for the website = Make Live has nothing to deploy", () => {
+  assert.equal(webIsOut({ status: "deployed", webPending: false, liveAt: new Date() }), true);
+  assert.equal(webIsOut({ status: "deployed", webPending: false, apkPending: true }), true);
+  assert.equal(webIsOut({ status: "deployed", webPending: true }), false);
+  assert.equal(webIsOut({ status: "preview" }), false);
+});
 
 test("merged and waiting for the website / APK = pending", () => {
   assert.deepEqual(releaseOf({ status: "deployed", webPending: true, apkPending: true }), { web: "pending", apk: "pending", apkUrl: null });

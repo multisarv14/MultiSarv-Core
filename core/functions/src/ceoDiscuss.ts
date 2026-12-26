@@ -13,9 +13,9 @@ import { ceoAction, CHECK_LIMIT, prepareCommand, requireCeoTask } from "./ceo.js
 import { answerIn } from "./chatActions.js";
 import { readClaudeKey } from "./ceoKey.js";
 import { askClaudeCode, redact } from "./claudeCode.js";
-import { isGreeting, splitProposal, type Proposal } from "./discuss.js";
+import { isGreeting, isPlainQuestion, splitProposal, type Proposal } from "./discuss.js";
 import { dataFor, LANGUAGE, MODEL, rulesOf, type Turn } from "./sarviChat.js";
-import { db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
+import { brandName, db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
 import { mayMessage, questionOpen } from "./ticketHold.js";
 import { isAck } from "./tickets.js";
 
@@ -30,7 +30,7 @@ type SarviProject = { id: string; name: string };
 
 async function sarviProjects(me: AdminDoc): Promise<SarviProject[]> {
   const snap = await db.collection("ceoProjects").get();
-  return snap.docs.filter((d) => projectAllowed(me, String(d.get("ticketProjectId") || d.id))).map((d) => ({ id: d.id, name: String(d.get("name") ?? d.id) }));
+  return snap.docs.filter((d) => projectAllowed(me, String(d.get("ticketProjectId") || d.id))).map((d) => ({ id: d.id, name: brandName(String(d.get("name") ?? d.id)) }));
 }
 
 function question(p: Proposal, projects: SarviProject[]) {
@@ -151,7 +151,7 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
     const work = asWork(text);
     found = { text: work ? "" : "Write the change you want made. I start only after your yes.", proposal: work ? { projectId: null, task: text } : null };
   }
-  const proposal = isGreeting(text) ? null : found.proposal;
+  const proposal = isGreeting(text) || isPlainQuestion(text) ? null : found.proposal;
   const reply = [found.text, proposal ? `Work: ${proposal.task}\n\nShall I start this${task.ticketId ? ` on ${task.ticketId}` : ""}? Reply "yes" or "no".` : ""].filter(Boolean).join("\n\n") || "Tell me a little more about what you need.";
 
   const mine = taskRef.collection("events").doc();
@@ -216,7 +216,7 @@ export const ceoDiscuss = onCall<Data>(
     }
 
     const found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames));
-    let proposal = isGreeting(text) ? null : found.proposal;
+    let proposal = isGreeting(text) || isPlainQuestion(text) ? null : found.proposal;
     // Only a project this user may work in.
     if (proposal && !projects.some((p) => p.id === proposal!.projectId)) proposal = { ...proposal, projectId: selected };
     const reply = [found.text, proposal ? question(proposal, projects) : ""].filter(Boolean).join("\n\n") || "Tell me a little more about what you need.";

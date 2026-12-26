@@ -21,19 +21,22 @@ export const TICKET_STATUSES: TicketStatus[] = ["open", "inProcess", "uat", "rea
  * (`TicketTab` in mobile/lib/data/ticket_repository.dart). "Discarded" = a ticket the owner cancelled (closed without
  * going Live). Display only — the stored status is unchanged.
  */
-export type TicketTab = TicketStatus | "discarded";
-export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold"];
+export type TicketTab = TicketStatus | "discarded" | "waitingYou";
+export const TICKET_TABS: TicketTab[] = ["open", "inProcess", "uat", "readyForApproval", "approved", "live", "closed", "discarded", "hold", "waitingYou"];
 /**
- * The three buttons the lists show: Working (Open + In Process + UAT - Testing), Pending (Ready for Approval + Approved —
- * waiting for the owner) and Live, plus a small More (Closed, Discarded, Hold). Each row still shows its real status.
- * Defined ONCE here; the phone has its twin (`TicketPick` in ticket_repository.dart).
+ * The buttons the lists show: Open (open + unassigned), Working (In Process + UAT - Testing), Waiting for you (Hold while
+ * Sarvi waits for the owner's answer), Pending (Ready for Approval + Approved) and Live, plus a small More (Closed,
+ * Discarded, the other Holds). Each row still shows its real status. Defined ONCE here; the phone has its twin
+ * (`TicketPick` in ticket_repository.dart).
  */
-export type TicketPick = "working" | "pending" | "live" | "closed" | "discarded" | "hold";
-export const TICKET_PICKS: TicketPick[] = ["working", "pending", "live", "closed", "discarded", "hold"];
-export const MAIN_PICKS: TicketPick[] = ["working", "pending", "live"];
+export type TicketPick = "open" | "working" | "waiting" | "pending" | "live" | "closed" | "discarded" | "hold";
+export const TICKET_PICKS: TicketPick[] = ["open", "working", "waiting", "pending", "live", "closed", "discarded", "hold"];
+export const MAIN_PICKS: TicketPick[] = ["open", "working", "waiting", "pending", "live"];
 export const MORE_PICKS: TicketPick[] = ["closed", "discarded", "hold"];
 export const PICK_TABS: Record<TicketPick, TicketTab[]> = {
-  working: ["open", "inProcess", "uat"],
+  open: ["open"],
+  working: ["inProcess", "uat"],
+  waiting: ["waitingYou"],
   pending: ["readyForApproval", "approved"],
   live: ["live"],
   closed: ["closed"],
@@ -41,12 +44,19 @@ export const PICK_TABS: Record<TicketPick, TicketTab[]> = {
   hold: ["hold"],
 };
 export const pickOfTab = (tab: TicketTab): TicketPick => TICKET_PICKS.find((p) => PICK_TABS[p].includes(tab)) ?? "working";
-/** The first button (left to right) that has tickets, then the More ones; never an empty one if any has tickets. */
+/** The button a list opens on: the first of these with tickets; never an empty one if any has tickets. */
 export const firstPick = (count: (p: TicketPick) => number): TicketPick =>
-  ([...MAIN_PICKS, ...MORE_PICKS] as TicketPick[]).find((p) => count(p) > 0) ?? "working";
-/** The tab a ticket is counted in. */
-export const tabOfTicket = (tk: { status: TicketStatus; cancelled?: boolean }): TicketTab =>
-  tk.status === "closed" && tk.cancelled ? "discarded" : tk.status;
+  (["working", "waiting", "pending", "open", "live", ...MORE_PICKS] as TicketPick[]).find((p) => count(p) > 0) ?? "working";
+/** The tab a ticket is counted in. An unassigned ticket counts as Open, not Working. */
+export const tabOfTicket = (tk: { status: TicketStatus; cancelled?: boolean; holdReason?: HoldReason | null; assignedTo?: Person | null }): TicketTab => {
+  if (tk.status === "closed" && tk.cancelled) return "discarded";
+  if (tk.status === "hold" && tk.holdReason === "waitingYou") return "waitingYou";
+  if ((tk.status === "inProcess" || tk.status === "uat") && tk.assignedTo === null) return "open";
+  return tk.status;
+};
+
+/** DEV-000252: comments written before this rule could say "Testing done" under a report that said it was not tested. */
+export const trueTestText = (text: string) => (/NOT tested automatically/i.test(text) ? text.replace(/\n*Testing done, please approve\./g, "") : text);
 
 /**
  * Open → In Process → UAT - Testing → Ready for Approval → Approved → Live → Closed.
@@ -317,7 +327,7 @@ export function useTicketComments(id: string | undefined): TicketComment[] | nul
             return {
               id: d.id,
               type: x.type,
-              text: x.text,
+              text: typeof x.text === "string" && x.by?.uid === "ceo-agent" ? trueTestText(x.text) : x.text,
               from: x.from,
               to: x.to,
               reason: x.reason,
@@ -382,8 +392,8 @@ export const isReadOnlyTicket = (t: Pick<Ticket, "status">) => t.status === "liv
  * Make Live: merge, checks, backend deploy, website and live check in queue order (the existing release steps).
  * `steps` comes back (nothing started) when Sarvi listed manual steps — show them, then call again with `confirmSteps`.
  */
-export const makeTicketLive = (id: string, apk: ApkChoice, confirmSteps = false) =>
-  andBump(callCore<{ ok: boolean; steps?: string[] }>("ticketMakeLive", { id, apk, ...(confirmSteps && { confirmSteps: true }) }));
+export const makeTicketLive = (id: string, confirmSteps = false) =>
+  andBump(callCore<{ ok: boolean; steps?: string[] }>("ticketMakeLive", { id, ...(confirmSteps && { confirmSteps: true }) }));
 /** Send back: the ticket returns to Working and Sarvi gets the text as the change request. */
 export const sendTicketBack = (id: string, text: string) => andBump(callCore<{ ok: boolean }>("ticketSendBack", { id, text }));
 /** Build APK on a Live ticket: the existing production APK build of its Sarvi task. */

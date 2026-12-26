@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import '../core/env.dart';
 
-import 'ticket_repository.dart' show Person;
+import 'ticket_repository.dart' show Person, brandName;
 
 /// Core `projects/{id}` — web `src/context/projects.ts` sarkha: built-in (NOAI, code madhe) + super admin
 /// ne add kelele. `builtIn: true` doc = built-in project chi overview mahiti (overlay).
@@ -53,7 +53,7 @@ class Project {
     final logo = d['logo'] is String ? d['logo'] as String : null;
     return Project(
       id: id,
-      name: (d['name'] as String?)?.isNotEmpty == true ? d['name'] as String : (base?.name ?? id),
+      name: brandName((d['name'] as String?)?.isNotEmpty == true ? d['name'] as String : (base?.name ?? id)),
       tagline: (d['tagline'] as String?) ?? base?.tagline ?? '',
       accent: _color(d['accent']) ?? base?.accent ?? const Color(0xFF6366F1),
       logo: logo != null && logo.contains(',') ? _bytes(logo) : null,

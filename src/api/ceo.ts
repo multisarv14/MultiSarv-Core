@@ -6,6 +6,7 @@ import { toDate, useSession } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
 
 import { tabOfTicket, type Ticket, type TicketStatus, type TicketTab } from "./tickets";
+import { brandName } from "@/lib/brandName";
 
 /** Core `ceoTasks` — CEO agent la dilele commands. Writes `ceoCommand` / `ceoAction` ani cloud job (GitHub Actions). */
 export type CeoStatus =
@@ -145,6 +146,8 @@ export interface CeoTask {
   /** DEV-000171: 2-line summary of a finished task (what was done, files, outcome). The CEO can correct it. */
   summary: string | null;
   summaryEdited: boolean;
+  /** DEV-000252: plain-language "What changed" of the preview. `null` = not written. */
+  changeSummary?: string | null;
   /** Deploy queue (approved / deploying): number in the project's current queue (1..N), Sarvi's one-line reason, and the ticket being deployed now. */
   queuePos: number | null;
   queueReason: string | null;
@@ -213,6 +216,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   heldDeploy: strList(d.heldDeploy),
   summary: str(d.summary),
   summaryEdited: d.summaryEdited === true,
+  changeSummary: str(d.changeSummary),
   queuePos: typeof d.queuePos === "number" ? d.queuePos : null,
   queueReason: str(d.queueReason),
   // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
@@ -267,7 +271,7 @@ const useIsMaster = () => {
 
 const toCeoProject = (id: string, x: Record<string, unknown>): CeoProject => ({
   id,
-  name: String(x.name ?? id),
+  name: brandName(String(x.name ?? id)),
   type: x.type as CeoProject["type"],
   context: String(x.context ?? ""),
   branch: String(x.branch ?? "main"),

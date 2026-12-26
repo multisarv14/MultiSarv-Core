@@ -410,6 +410,7 @@ function systemPrompt(p: Project, mine: ProjectHistory[], lessons: string, codeM
     RISKY_RULE,
     "- Your work is re-checked against every point of the ticket. Do every point; if you could not test something, say so plainly instead of claiming it works.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
+    "- Start that summary with the line `What changed:` followed by 1-4 short lines in everyday words (no file names, no code terms), then a blank line.",
     codeMap ? "- A code map of this repo is below. Start from it: open only the files you need and use Grep / Glob to find the rest. Do not read the whole repo." : "",
     lessons,
     codeMap ? `\n${codeMap}` : "",
@@ -576,7 +577,7 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   ctx.checkStop();
   const uat = await testPreview(p, dir, previewUrl, res.text, ctx.log);
   ctx.stopLog();
-  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps, requirementChecklist: review, ...uatFields(uat) });
+  await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps, requirementChecklist: review, changeSummary: plainChange(res.text), ...uatFields(uat) });
   await ctx.say(
     "ceo",
     [
@@ -591,6 +592,9 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
       .join("\n\n"),
   );
 }
+
+/** DEV-000252: the "What changed:" lines of the agent's reply — the Sarvi page shows them over the changed files. `null` = not written. */
+const plainChange = (text: string) => /(?:^|\n)\W*What changed\W*([\s\S]*?)(?:\n\s*\n|$)/i.exec(text)?.[1]?.trim().slice(0, 600) || null;
 
 // ── Ask the CEO before a risky step (DEV-000173) ──────────────────────
 

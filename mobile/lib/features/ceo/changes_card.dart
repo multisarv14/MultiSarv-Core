@@ -7,9 +7,12 @@ import '../../data/ceo_repository.dart';
 ///  - [live] (Sarvi is working): file + lines added / removed, last edit.
 ///  - review: real diff per file; "Keep" marks it checked, "Discard file" puts it back to the live version.
 class ChangesCard extends StatefulWidget {
-  const ChangesCard({super.key, required this.changes, required this.live, this.onDiscard});
+  const ChangesCard({super.key, required this.changes, required this.live, this.onDiscard, this.summary});
   final List<CeoChange> changes;
   final bool live;
+
+  /// DEV-000252: plain-language "What changed" of a finished run (null = the changed areas are listed).
+  final String? summary;
 
   /// null = discarding not possible (only in review, status `preview`).
   final void Function(String path)? onDiscard;
@@ -21,6 +24,23 @@ class ChangesCard extends StatefulWidget {
 class _ChangesCardState extends State<ChangesCard> {
   String? _open;
   final _kept = <String>{};
+  // DEV-000252: the file list starts collapsed.
+  bool _show = false;
+
+  static String _areas(List<CeoChange> rows) {
+    final count = <String, int>{};
+    for (final c in rows) {
+      final area = c.path.startsWith('mobile/')
+          ? 'Mobile app'
+          : RegExp(r'(^|/)functions/').hasMatch(c.path)
+          ? 'Server'
+          : RegExp(r'^(src|web)/').hasMatch(c.path)
+          ? 'Website'
+          : 'Other';
+      count[area] = (count[area] ?? 0) + 1;
+    }
+    return count.entries.map((e) => '${e.key} (${e.value} files)').join(', ');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,28 +60,43 @@ class _ChangesCardState extends State<ChangesCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-            child: Row(
-              children: [
-                const Icon(Icons.difference_outlined, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    widget.live ? 'Files Sarvi is changing' : 'Changed files',
-                    style: Ty.title,
+          if (!widget.live)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('What changed', style: Ty.title),
+                  const SizedBox(height: 4),
+                  Text(widget.summary ?? _areas(rows), style: Ty.small),
+                ],
+              ),
+            ),
+          InkWell(
+            onTap: () => setState(() => _show = !_show),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Row(
+                children: [
+                  Icon(_show ? Icons.expand_more : Icons.chevron_right, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.live ? 'Files Sarvi is changing' : 'Changed files',
+                      style: Ty.title,
+                    ),
                   ),
-                ),
-                Text('${rows.length} files · +$add −$del', style: Ty.caption.copyWith(color: Wa.muted(context))),
-              ],
+                  Text('${rows.length} files · +$add −$del', style: Ty.caption.copyWith(color: Wa.muted(context))),
+                ],
+              ),
             ),
           ),
-          if (widget.live)
+          if (_show && widget.live)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               child: Text('Last edit shown. The full diff appears when Sarvi finishes.', style: Ty.caption.copyWith(color: Wa.muted(context))),
             ),
-          for (final c in rows) ...[
+          for (final c in _show ? rows : const <CeoChange>[]) ...[
             Divider(height: 1, color: Wa.border(context)),
             InkWell(
               onTap: () => setState(() => _open = _open == c.path ? null : c.path),

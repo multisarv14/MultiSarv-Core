@@ -89,7 +89,7 @@ import { t, tMaybe, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, setTicketStatus, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
@@ -1378,7 +1378,7 @@ function ChatListBody({
             <span className="shrink-0 text-muted">· {ticket.assignedTo ? ticket.assignedTo.name : t("ceo.row.noAssignee")}</span>
           </p>
         </button>
-        {(tab === "readyForApproval" || tab === "approved" || tab === "live") && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
+        {BAR_TABS.includes(tab) && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
       </li>
     );
   };
@@ -1454,7 +1454,7 @@ function ChatListBody({
           </select>
         )}
        </div>
-        {ticket && (tab === "readyForApproval" || tab === "approved" || tab === "live") && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
+        {ticket && BAR_TABS.includes(tab) && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
       </li>
     );
   };
@@ -1621,6 +1621,9 @@ const TEXT: Record<Tone, string> = {
   violet: "text-violet-600",
   cyan: "text-cyan-600",
 };
+
+/** DEV-000252: rows whose status has a button (Review = Approve, Approved = Make Live, Hold = Resume); Live keeps Build APK in ⋮. */
+const BAR_TABS: TicketTab[] = ["readyForApproval", "approved", "live", "hold", "waitingYou"];
 
 const DOT: Record<Tone, string> = {
   neutral: "bg-muted",
@@ -1800,7 +1803,6 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const headTicket = useTicket(task.ticketId ?? undefined).data;
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
-  const [holding, setHolding] = useState(false);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   // DEV-000231: Approve / deploy, and the answer to Sarvi's yes / no question, are Master only.
   const master = isMaster(useAdmin());
@@ -1970,7 +1972,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const apkReadyAt = deployed && project?.mobile && !apkPending ? task.apkAt : null;
   const hasActions =
     !busy &&
-    (task.status === "needsProject" ||
+    (!!headTicket ||
+      task.status === "needsProject" ||
       task.status === "waitingLimit" ||
       showLinks ||
       task.status === "preview" ||
@@ -2046,7 +2049,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           )}
           {!busy && ["preview", "approved", "failed", "deployed"].includes(task.status) && (
             <li id="sarvi-changes">
-              <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} />
+              <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} summary={task.changeSummary ?? task.summary} />
             </li>
           )}
           {asked && !acting && (canChange || waiting) && (
@@ -2125,7 +2128,18 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </LinkButton>
             )}
             {/* Live / Closed tickets are read-only: no Approve / Discard, whatever state the Sarvi task is in. */}
-            {task.status === "preview" && !(headTicket && ["live", "closed"].includes(headTicket.status)) && (
+            {/* DEV-000252: a task with a ticket has the ticket's own buttons (one main button + ⋮), same as the Tickets pages. */}
+            {headTicket && (
+              <MakeLiveBar
+                ticket={headTicket}
+                extra={[
+                  ...(master && task.status === "failed" && deployHold ? [{ key: "retryDeploy", label: t("ceo.retryDeploy"), disabled: !!acting, run: () => void act("retryDeploy") }] : []),
+                  // The ticket's own Discard covers Testing / Review / Approved / Hold; a failed run elsewhere keeps this one.
+                  ...(task.status === "failed" && ["open", "inProcess"].includes(headTicket.status) ? [{ key: "reject", label: t("ceo.reject"), danger: true, run: () => setConfirm("reject") }] : []),
+                ]}
+              />
+            )}
+            {!headTicket && task.status === "preview" && (
               <>
                 {master && (
                   <Button variant="success" icon={<Rocket className="size-4" />} onClick={() => setConfirm("approve")}>
@@ -2137,12 +2151,12 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 </Button>
               </>
             )}
-            {master && task.status === "failed" && deployHold && !busy && (
+            {!headTicket && master && task.status === "failed" && deployHold && !busy && (
               <Button variant="success" icon={<Rocket className="size-4" />} loading={acting === "retryDeploy"} onClick={() => act("retryDeploy")}>
                 {t("ceo.retryDeploy")}
               </Button>
             )}
-            {task.status === "failed" && (
+            {!headTicket && task.status === "failed" && (
               <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
                 {t("ceo.reject")}
               </Button>
@@ -2152,29 +2166,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 <Badge tone="green">
                   <Rocket className="mr-1 size-3.5" /> {t("ceo.approvedNote")}
                 </Badge>
-                {/* DEV-000206 (5): Hold here is the same call as Hold on the Tickets page — it leaves the deploy queue, the work is kept. */}
-                {headTicket && !["live", "closed", "hold"].includes(headTicket.status) && (
-                  <Button
-                    variant="ghost"
-                    loading={holding}
-                    onClick={async () => {
-                      setHolding(true);
-                      try {
-                        await setTicketStatus(headTicket.id, "hold");
-                        toast.success(t("ceo.holdKept"));
-                      } catch (err) {
-                        toast.error(errorMessage(err));
-                      } finally {
-                        setHolding(false);
-                      }
-                    }}
-                  >
-                    {t("ceo.hold")}
+                {!headTicket && (
+                  <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
+                    {t("ceo.reject")}
                   </Button>
                 )}
-                <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
-                  {t("ceo.reject")}
-                </Button>
               </>
             )}
             {waitsForProject && <Badge tone="neutral">{t("ceo.releaseByProject")}</Badge>}

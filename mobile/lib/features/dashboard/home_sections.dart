@@ -10,7 +10,7 @@ import '../ceo/ceo_view.dart';
 import '../ceo/usage_panel.dart';
 import '../registry/registry_integrations_view.dart';
 
-/// Home: Open / In Process / UAT - Testing / Ready for Approval / Hold counts of Dev tickets. A tap opens the Dev list filtered to that status.
+/// Home: Open / Working / Waiting for you / Review / Live / Hold counts of Dev tickets. A tap opens the Dev list filtered to that status.
 class StatusCards extends StatelessWidget {
   const StatusCards({super.key, required this.tickets});
 
@@ -19,54 +19,57 @@ class StatusCards extends StatelessWidget {
 
   /// DEV-000222: the same buttons and the same rule as the Tickets list (`TicketPick`: t.tab in pick.tabs), so a Home
   /// number always equals the Tickets number for the same button (Dev tickets, all projects).
-  static const _shown = [TicketPick.working, TicketPick.pending, TicketPick.live, TicketPick.hold];
+  static const _shown = [TicketPick.open, TicketPick.working, TicketPick.waiting, TicketPick.pending, TicketPick.live, TicketPick.hold];
 
+  /// DEV-000252: two even rows of three.
   @override
   Widget build(BuildContext context) => Padding(
     padding: Sp.pageH,
-    child: IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < _shown.length; i++) ...[
-            if (i > 0) const SizedBox(width: Sp.sm),
-            Expanded(
-              child: Rise(
-                index: i,
-                child: Pressable(
-                  onTap: () {
-                    devStatusRequest.value = _shown[i].tabs.first.name;
-                    homeTab.value = tabTickets;
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: Sp.sm, vertical: Sp.md),
-                    decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.md)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            tickets == null ? '—' : '${tickets!.where((t) => _shown[i].tabs.contains(t.tab)).length}',
-                            style: Ty.hero.copyWith(fontSize: 26, color: _shown[i].color),
-                          ),
+    child: Column(children: [_line(context, 0), const SizedBox(height: Sp.sm), _line(context, 3)]),
+  );
+
+  Widget _line(BuildContext context, int from) => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = from; i < from + 3; i++) ...[
+          if (i > from) const SizedBox(width: Sp.sm),
+          Expanded(
+            child: Rise(
+              index: i,
+              child: Pressable(
+                onTap: () {
+                  devStatusRequest.value = _shown[i].tabs.first.name;
+                  homeTab.value = tabTickets;
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: Sp.sm, vertical: Sp.md),
+                  decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.md)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          tickets == null ? '—' : '${tickets!.where((t) => _shown[i].tabs.contains(t.tab)).length}',
+                          style: Ty.hero.copyWith(fontSize: 26, color: _shown[i].color),
                         ),
-                        const SizedBox(height: 2),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(_shown[i].label, maxLines: 1, style: Ty.small.copyWith(color: Wa.muted(context))),
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(_shown[i].label, maxLines: 1, style: Ty.small.copyWith(color: Wa.muted(context))),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     ),
   );
 }

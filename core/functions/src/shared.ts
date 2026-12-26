@@ -195,6 +195,9 @@ export async function requireSuperForProject(req: CallableRequest<unknown>, proj
   return by;
 }
 
+/** DEV-000252: the app is called WaitAsk. Display only — ids, repo names and stored data keep "pause-ask". */
+export const brandName = (name: string) => name.replace(/pause[\s-]?ask/gi, "WaitAsk");
+
 /** Kon kay badalla — Users → Activity. */
 export function audit(by: { uid: string; me: AdminDoc }, action: string, target: { uid: string; email?: string }, extra: object = {}) {
   return db.collection("auditLogs").add({

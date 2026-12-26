@@ -8,22 +8,18 @@ import {
   ChevronRight,
   CircleDot,
   Pencil,
-  Trash2,
   PlusCircle,
-  RotateCcw,
   Send,
-  CheckCircle2,
   Download,
   ExternalLink,
   UserPlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
   addTicketComment,
-  discardTicketWork,
   isReadOnlyTicket,
   isSarviTicket,
   sarviNotStarted,
@@ -34,7 +30,6 @@ import {
   TICKET_MAX_FILES,
   type TicketFile,
   KIND_META,
-  setTicketStatus,
   useTicket,
   useTicketComments,
   useTicketPeople,
@@ -47,31 +42,17 @@ import {
 } from "@/api/tickets";
 import { MentionText, MentionTextarea, mentionsIn } from "@/components/MentionTextarea";
 import { ErrorState } from "@/components/ui/data";
-import { ConfirmDialog } from "@/components/ui/overlay";
 import { applyView, loadView } from "./view";
 import { MakeLiveBar } from "./MakeLiveBar";
 import { Avatar, Badge, Button, Card, EmptyState, Skeleton, Spinner, type Tone } from "@/components/ui/primitives";
-import { hasSarvi, isMaster, useAdmin } from "@/context/session";
+import { isMaster, useAdmin } from "@/context/session";
 import { t } from "@/i18n";
 import { dateTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 import { SaveToDrive } from "@/components/SaveToDrive";
 
-import {
-  AssignModal,
-  KIND_LABEL,
-  ModuleName,
-  PersonCell,
-  PriorityBadge,
-  ProjectName,
-  sarviRights,
-  StatusBadge,
-  StatusMenu,
-  statusLabel,
-  TicketFormModal,
-  useTicketPerms,
-} from "./shared";
+import { KIND_LABEL, ModuleName, PersonCell, PriorityBadge, ProjectName, sarviRights, StatusBadge, statusLabel, useTicketPerms } from "./shared";
 
 // ── Small helpers ────────────────────────────────────────────────────
 
@@ -281,17 +262,11 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const picker = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<number[] | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [assigning, setAssigning] = useState(false);
-  const [confirm, setConfirm] = useState<"close" | "approve" | "back" | "discard" | null>(null);
-  const [moving, setMoving] = useState(false);
   const [tab, setTab] = useState<"details" | "discussion">("details");
-  const [followUp, setFollowUp] = useState(false);
   const [starting, setStarting] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const base = KIND_META[kind].path;
-  const navigate = useNavigate();
 
   const { prev, next } = useMemo(() => {
     // Same filters + sort as the list the user came from (saved view).
@@ -340,38 +315,6 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     setFiles((cur) => [...cur, ...ok].slice(0, TICKET_MAX_FILES));
   };
 
-  // DEV-000221: a Sarvi ticket with no preview / code change yet shows the "No code changes yet" warning on Approve too.
-  const noPreview = !!tk && isSarviTicket(tk) && !tk.uat;
-  const move = async (status: TicketStatus, note = "", confirmNoChanges = false) => {
-    if (!tk) return;
-    setMoving(true);
-    try {
-      if (note) await addTicketComment(tk.id, `Test note: ${note}`);
-      await setTicketStatus(tk.id, status, confirmNoChanges ? { confirmNoChanges: true } : {});
-      toast.success(t("tickets.toast.status", { id: tk.id, status: statusLabel(status) }));
-      if (status === "hold" && isSarviTicket(tk)) toast.info(t("tickets.holdKept"));
-      setConfirm(null);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setMoving(false);
-    }
-  };
-
-  const discard = async () => {
-    if (!tk) return;
-    setMoving(true);
-    try {
-      await discardTicketWork(tk.id);
-      toast.success(t("tickets.d.discardTitle", { id: tk.id }));
-      setConfirm(null);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setMoving(false);
-    }
-  };
-
   const crumbs = (
     <nav className="mb-4 flex items-center gap-1.5 text-xs text-muted">
       <Link to={base} className="hover:text-text">
@@ -409,19 +352,13 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
     );
   }
 
-  const result = latestResult(tk.status, comments);
+  // DEV-000252: a Sarvi ticket shows only its real automatic test result — an approval is not a passed test.
+  const tested = tk.uat?.tested ? (tk.uat.failed === 0 ? "passed" : "failed") : "none";
+  const result: Result = tk.ceoTaskId ? tested : latestResult(tk.status, comments);
   const actor = nextActor(tk);
-  // DEV-000231: Sarvi ticket = actions need Sarvi access; Approve / Close need Master.
-  const rights = sarviRights(me, tk);
-  const canMove = perms.status && rights.work;
+  // DEV-000231: Sarvi ticket = actions need Sarvi access.
+  const canMove = perms.status && sarviRights(me, tk).work;
   const inReview = tk.status === "uat" || tk.status === "readyForApproval";
-  // Closed is allowed only after Live; a ticket that will never go Live is cancelled from the Status menu instead.
-  const canClose = canMove && rights.approve && tk.status === "live";
-  // Pending (Ready for Approval + Approved) uses Make Live / Send back (MakeLiveBar); the plain Approve / Request changes stay for UAT.
-  const canSendBack = canMove && tk.status === "uat";
-  const canApprove = canSendBack && rights.approve;
-  // Discard deletes Sarvi's branch — shown only where Sarvi has work to delete (review or Hold).
-  const canDiscard = canMove && isSarviTicket(tk) && (inReview || tk.status === "hold");
   const latestId = comments?.filter((c) => c.type === "comment").at(-1)?.id;
   const readOnly = isReadOnlyTicket(tk);
   const notStarted = canMove && sarviNotStarted(tk);
@@ -547,44 +484,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
                   </Button>
                 </a>
               )}
-              {readOnly && perms.raise && (
-                <Button icon={<PlusCircle className="size-3.5" />} onClick={() => setFollowUp(true)}>
-                  {t("tickets.followUp")}
-                </Button>
-              )}
-              {canMove && <MakeLiveBar ticket={tk} />}
-              {canSendBack && (
-                <Button icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm("back")}>
-                  {t("tickets.d.requestChanges")}
-                </Button>
-              )}
-              {canDiscard && (
-                <Button icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm("discard")}>
-                  {t("tickets.d.discard")}
-                </Button>
-              )}
-              {canApprove && (
-                <Button variant="primary" icon={<CheckCircle2 className="size-3.5" />} onClick={() => setConfirm("approve")}>
-                  {t("tickets.d.approve")}
-                </Button>
-              )}
-              {canClose && (
-                <Button variant="primary" icon={<CheckCircle2 className="size-3.5" />} onClick={() => setConfirm("close")}>
-                  {t("tickets.d.close")}
-                </Button>
-              )}
-              {perms.assign && (!isSarviTicket(tk) || hasSarvi(me)) && (
-                <Button icon={<UserPlus className="size-3.5" />} onClick={() => setAssigning(true)}>
-                  {tk.assignedTo ? t("tickets.reassign") : t("tickets.assign")}
-                </Button>
-              )}
-              {/* Other transitions (Start, Hold with a reason, Resume, Cancel) — only the ones that are valid now. */}
-              {canMove && <StatusMenu ticket={tk} size="md" />}
-              {perms.edit && rights.work && (
-                <Button variant="ghost" size="icon" title={t("tickets.edit")} aria-label={t("tickets.edit")} onClick={() => setEditing(true)}>
-                  <Pencil className="size-4" />
-                </Button>
-              )}
+              {/* DEV-000252: one main button for the status; everything else is in its ⋮ menu. */}
+              <MakeLiveBar ticket={tk} />
             </div>
           </div>
 
@@ -765,50 +666,6 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
         </div>
       </div>
 
-      <TicketFormModal kind={kind} ticket={tk} open={editing} onClose={() => setEditing(false)} />
-      <TicketFormModal kind={kind} followUpOf={tk} open={followUp} onClose={() => setFollowUp(false)} onRaised={(id) => navigate(`${base}/${id}`)} />
-      <AssignModal ticket={assigning ? tk : null} onClose={() => setAssigning(false)} />
-      <ConfirmDialog
-        open={confirm === "close"}
-        onClose={() => setConfirm(null)}
-        onConfirm={(note) => move("closed", note)}
-        loading={moving}
-        withReason
-        reasonPlaceholder={t("tickets.d.testNote")}
-        tone="success"
-        title={t("tickets.d.closeTitle", { id: tk.id })}
-        description={t("tickets.d.closeBody")}
-        confirmLabel={t("tickets.d.close")}
-      />
-      <ConfirmDialog
-        open={confirm === "approve"}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => move("approved", "", noPreview)}
-        loading={moving}
-        tone={noPreview ? "danger" : "success"}
-        title={noPreview ? t("tickets.noChanges.title") : t("tickets.d.approveTitle", { id: tk.id })}
-        description={noPreview ? t("tickets.noChanges.approveBody", { id: tk.id }) : t("tickets.d.approveBody")}
-        confirmLabel={noPreview ? t("tickets.noChanges.approveConfirm") : t("tickets.d.approve")}
-      />
-      <ConfirmDialog
-        open={confirm === "discard"}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => discard()}
-        loading={moving}
-        tone="danger"
-        title={t("tickets.d.discardTitle", { id: tk.id })}
-        description={t("tickets.d.discardBody")}
-        confirmLabel={t("tickets.d.discard")}
-      />
-      <ConfirmDialog
-        open={confirm === "back"}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => move("inProcess")}
-        loading={moving}
-        title={t("tickets.d.sendBackTitle", { id: tk.id })}
-        description={t("tickets.d.sendBackBody")}
-        confirmLabel={t("tickets.d.sendBack")}
-      />
     </>
   );
 }

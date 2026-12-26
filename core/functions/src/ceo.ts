@@ -11,9 +11,10 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
 import { moveInQueue } from "./deployQueue.js";
+import { isPlainQuestion } from "./discuss.js";
 import { githubHeaders } from "./githubToken.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
+import { brandName, callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
 import { questionOpen } from "./ticketHold.js";
 
 export type CeoStatus =
@@ -264,12 +265,15 @@ export async function prepareCommand(by: Awaited<ReturnType<typeof requireSarvi>
   const startAt = data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
   return async () => {
     const id = await createTask(owner, command, { projectId: pid, files, model: choice(data.model, CEO_MODELS), effort: choice(data.effort, CEO_EFFORTS), voice: data.voice === true, startAt });
-    // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
-    try {
-      const { raiseTicketForCommand } = await import("./tickets.js");
-      await raiseTicketForCommand(owner, command, pid!, id);
-    } catch (err) {
-      logger.warn("auto dev ticket failed", { id, err });
+    // Every Sarvi task gets a Dev ticket, except a plain question (DEV-000252): it stays a chat. A ticket failure never
+    // blocks the task.
+    if (!isPlainQuestion(command)) {
+      try {
+        const { raiseTicketForCommand } = await import("./tickets.js");
+        await raiseTicketForCommand(owner, command, pid!, id);
+      } catch (err) {
+        logger.warn("auto dev ticket failed", { id, err });
+      }
     }
     if (!startAt) await dispatchCloud(id, true);
     return id;
@@ -370,7 +374,7 @@ export const ceoProjectList = callable(async (req) => {
     .filter((d) => projectAllowed(by.me, String(d.get("ticketProjectId") || d.id)))
     .map((d) => ({
       id: d.id,
-      name: String(d.get("name") ?? d.id),
+      name: brandName(String(d.get("name") ?? d.id)),
       type: d.get("type") ?? null,
       context: String(d.get("context") ?? ""),
       branch: String(d.get("branch") ?? "main"),

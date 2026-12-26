@@ -2,7 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { answerIn } from "./chatActions.js";
-import { isGreeting, splitProposal } from "./discuss.js";
+import { isGreeting, isPlainQuestion, splitProposal } from "./discuss.js";
+
+test("DEV-000252: a plain question never becomes a ticket; a request still does", () => {
+  for (const q of [
+    "Hi sarvi mala na last apk Kontya ticket madhe build zala ahe te sang",
+    "Which ticket was the last APK built in?",
+    "When was the last release?",
+    "आज किती तिकीट बंद झाली?",
+    "Login kyu nahi ho raha?",
+  ])
+    assert.equal(isPlainQuestion(q), true, q);
+  for (const w of [
+    "Can you add a Clear button to the filter?",
+    "Fix the login crash",
+    "Home page var count card add kar",
+    "Why is this still red, please fix it",
+    "Ticket list madhe status column badal",
+  ])
+    assert.equal(isPlainQuestion(w), false, w);
+});
 
 test("a PROPOSAL line is taken out of the reply", () => {
   const r = splitProposal('Understood.\nPROPOSAL: {"projectId":"multisarv","task":"Add a search box"}');

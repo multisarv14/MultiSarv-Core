@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../data/ticket_repository.dart';
 
-/// Working / Pending / Live / More buttons shared by the Tickets and Sarvi screens (same names and colours as the web).
+/// Open / Working / Waiting for you / Review / Live / More buttons shared by the Tickets and Sarvi screens (same names and colours as the web).
 /// More (down arrow + count) opens a second row of the same buttons: Closed, Discarded and Hold.
 class TicketPickBar extends StatefulWidget {
   const TicketPickBar({super.key, required this.selected, required this.counts, required this.onChanged, this.leading = const []});
@@ -40,33 +40,38 @@ class _TicketPickBarState extends State<TicketPickBar> {
               padding: const EdgeInsets.only(left: Sp.side, right: Sp.side, bottom: Sp.xs),
               child: Row(children: [for (final w in widget.leading) Flexible(child: w)]),
             ),
-          // DEV-000222: Working, Review, Live and More share the width equally (never cut off at the right edge); a long label
-          // or a large font shrinks to fit instead of clipping.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Sp.side),
-            child: Row(
-              children: [
-                for (final p in TicketPick.main) ...[Expanded(child: pick(p)), const SizedBox(width: Sp.xs)],
-                Expanded(
-                  child: _PickButton(
-                    label: 'More $moreTotal',
-                    color: TicketPick.moreColor,
-                    selected: moreActive,
-                    trailing: moreShown ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                    onTap: () {
-                      if (moreActive) {
-                        setState(() => _moreOpen = !_moreOpen);
-                        return;
-                      }
-                      // More must list its own tickets: switch to the first More button that has tickets (else Closed).
-                      setState(() => _moreOpen = true);
-                      widget.onChanged(TicketPick.more.firstWhere((p) => _n(p) > 0, orElse: () => TicketPick.closed));
-                    },
-                  ),
-                ),
-              ],
+          // DEV-000222: the buttons share the width equally (never cut off at the right edge); a long label or a large font
+          // shrinks to fit instead of clipping. DEV-000252: two even rows of three.
+          for (var row = 0; row < 2; row++)
+            Padding(
+              padding: EdgeInsets.only(top: row == 0 ? 0 : Sp.xs, left: Sp.side, right: Sp.side),
+              child: Row(
+                children: [
+                  for (var i = row * 3; i < row * 3 + 3; i++) ...[
+                    if (i % 3 > 0) const SizedBox(width: Sp.xs),
+                    Expanded(
+                      child: i < TicketPick.main.length
+                          ? pick(TicketPick.main[i])
+                          : _PickButton(
+                              label: 'More $moreTotal',
+                              color: TicketPick.moreColor,
+                              selected: moreActive,
+                              trailing: moreShown ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                              onTap: () {
+                                if (moreActive) {
+                                  setState(() => _moreOpen = !_moreOpen);
+                                  return;
+                                }
+                                // More must list its own tickets: switch to the first More button that has tickets (else Closed).
+                                setState(() => _moreOpen = true);
+                                widget.onChanged(TicketPick.more.firstWhere((p) => _n(p) > 0, orElse: () => TicketPick.closed));
+                              },
+                            ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
           if (moreShown)
             Padding(
               padding: const EdgeInsets.only(top: Sp.xs, left: Sp.side, right: Sp.side),

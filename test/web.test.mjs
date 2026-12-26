@@ -30,6 +30,11 @@ test("every ticket tab is under exactly one button", async () => {
   assert.equal(tabOfTicket({ status: "closed", cancelled: true }), "discarded");
   assert.equal(tabOfTicket({ status: "closed" }), "closed");
   assert.equal(firstPick((p) => (p === "hold" ? 1 : 0)), "hold");
+  // DEV-000252: "Waiting for you" is its own button; an unassigned ticket is Open, not Working.
+  assert.equal(tabOfTicket({ status: "hold", holdReason: "waitingYou" }), "waitingYou");
+  assert.equal(tabOfTicket({ status: "hold", holdReason: "fixError" }), "hold");
+  assert.equal(tabOfTicket({ status: "inProcess", assignedTo: null }), "open");
+  assert.equal(tabOfTicket({ status: "inProcess", assignedTo: { uid: "u1", name: "A" } }), "inProcess");
 });
 
 // PR #11: React calls whatever an effect returns as its cleanup. Newer Chrome returns a Promise from the scroll
