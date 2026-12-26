@@ -114,6 +114,8 @@ export interface Ticket {
   limitWait: Date | null;
   /** The ticket's Sarvi task (Make Live / Send back / Build APK act on it). `null` = not a Sarvi ticket. */
   ceoTaskId: string | null;
+  /** Raised from a Sarvi chat: the comment thread is that chat, and the Sarvi page draws it too. */
+  sarviChat: boolean;
   /** APK choice set at Make Live. `null` = older ticket. */
   apkChoice: ApkChoice | null;
   /** APK choice "Later" and not built yet — shown as a small "APK later" label. */
@@ -200,6 +202,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   apkBuild: toApkBuild(d.apkBuild),
   deployQueue: toQueue(d.deployQueue),
   ceoTaskId: typeof d.ceoTaskId === "string" && d.ceoTaskId ? d.ceoTaskId : null,
+  sarviChat: d.sarviChat === true,
   apkChoice: APK_CHOICES.find((c) => c === d.apkChoice) ?? null,
   apkLater: d.apkLater === true,
   makeLiveRunning: d.makeLiveRunning === true,

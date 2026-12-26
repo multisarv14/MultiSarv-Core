@@ -10,7 +10,7 @@
     "build": "tsc",
     "test": "tsc && node --test lib/ticketHold.test.js lib/releaseStage.test.js lib/ownerAlerts.test.js lib/masterCheck.test.js lib/resetLimit.test.js lib/shared.test.js lib/claudeCode.test.js lib/claudeCodeSafety.test.js lib/chatActions.test.js lib/discuss.test.js",
     "test:chat-flow": "tsc && npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-sarvi --config ../firebase.json \"node --test lib/chatFlow.itest.js\"",
-    "test:discuss": "tsc && npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-sarvi --config ../firebase.json \"node --test lib/ceoDiscuss.itest.js\"",
+    "test:discuss": "tsc && npx --yes firebase-tools@14 emulators:exec --only firestore,storage --project demo-sarvi --config ../firebase.json \"node --test lib/ceoDiscuss.itest.js\"",
     "test:project-chat":"tsc && npx --yes firebase-tools@14 emulators:exec --only firestore,storage --project demo-sarvi --config ../firebase.json \"node --test lib/projectChat.itest.js\"",
     "build:watch": "tsc --watch",
     "deploy": "firebase deploy --only functions,firestore:rules",

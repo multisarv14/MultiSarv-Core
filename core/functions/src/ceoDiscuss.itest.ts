@@ -8,9 +8,17 @@ import { test } from "node:test";
 
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsWith("demo-")) throw new Error("Emulator only (demo- project).");
 delete process.env.SMTP_URL;
+process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: process.env.GCLOUD_PROJECT, storageBucket: `${process.env.GCLOUD_PROJECT}.appspot.com` });
 
 const { db, now } = await import("./shared.js");
 const { ceoDiscuss, claude } = await import("./ceoDiscuss.js");
+const { onTaskEvent } = await import("./ticketChat.js");
+const { getStorage } = await import("firebase-admin/storage");
+
+/** What the `onCeoEventTicketChat` trigger does (triggers do not run in this emulator). */
+const fire = async (task: FirebaseFirestore.DocumentReference) => {
+  for (const e of (await task.collection("events").get()).docs) await onTaskEvent(task.id, e);
+};
 
 /** What Claude was asked. The stand-in proposes work for "Add …" / "Make …" and only talks otherwise. */
 const asked: { system: string; prompt: string }[] = [];
@@ -95,6 +103,26 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.deepEqual([await count("tickets"), await count("ceoTasks")], [1, 1]);
     const ticket = (await db.collection("tickets").get()).docs[0];
     assert.equal(ticket.get("description"), "Add a search box on the projects page");
+
+    // The whole chat is in the new ticket: every message of the task, in order, with sender and time.
+    assert.equal(ticket.get("sarviChat"), true);
+    const taskRef = db.collection("ceoTasks").doc(ticket.get("ceoTaskId"));
+    const events = (await taskRef.collection("events").orderBy("at").get()).docs;
+    const thread = (await ticket.ref.collection("comments").orderBy("at").get()).docs;
+    const copied = thread.filter((c) => c.id.startsWith("ev-"));
+    assert.deepEqual(
+      copied.map((c) => [c.id, c.get("text"), c.get("by.name") === "Dev Person" ? "you" : "other", c.get("at").toMillis()]),
+      events.map((e) => [`ev-${e.id}`, e.get("text"), e.get("role") === "you" ? "you" : "other", e.get("at").toMillis()]),
+    );
+    const talk = copied.map((c) => String(c.get("text"))).slice(0, copied.findIndex((c) => c.get("text") === "yes" && c.get("by.uid") === UID && /Shall I create/.test(copied[copied.indexOf(c) - 1].get("text"))) + 1);
+    assert.equal(talk[0], "hi");
+    assert.equal(talk.at(-1), "yes");
+    // More than the part Claude reads is kept, and the work updates come after the chat.
+    assert.ok(talk.length > 20, `only ${talk.length} messages`);
+    assert.ok(thread.length > copied.length);
+    // Running the trigger over the same events again adds nothing.
+    await fire(taskRef);
+    assert.equal((await ticket.ref.collection("comments").get()).size, thread.length);
     await say("yes", "multisarv");
     assert.equal(await count("ceoTasks"), 1);
   });
@@ -126,5 +154,40 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     const after = (await task.get()).data()!;
     assert.deepEqual([after.status, after.pending.action, after.pending.text], ["waitingLimit", "changes", "Make the search box wider"]);
     assert.equal(await count("tickets"), 1);
+
+    // Later talk and work updates are on the ticket too, each once.
+    const ticket = (await db.collection("tickets").get()).docs[0].ref;
+    await task.collection("events").add({ role: "ceo", text: "Done: the search box is wider.", at: new Date() });
+    await task.collection("events").add({ role: "you", action: "approve", text: null, byName: "Dev Person", at: new Date() });
+    await fire(task);
+    const said = (await ticket.collection("comments").get()).docs.map((d) => String(d.get("text")));
+    for (const text of ["why is the box grey?", "Make the search box wider", "yes", "something else", "Done: the search box is wider.", "Approved — deploy"]) assert.ok(said.includes(text), text);
+    assert.equal(said.filter((x) => x === "thanks").length, 1);
+  });
+
+  await t.test("an attachment becomes a ticket attachment; a text already on the ticket is not copied back", async () => {
+    const task = (await db.collection("ceoTasks").get()).docs[0].ref;
+    const ticket = (await db.collection("tickets").get()).docs[0].ref;
+    const path = `ceo/${UID}/batch123/note.txt`;
+    await getStorage().bucket().file(path).save("hello");
+    const event = await task.collection("events").add({ role: "you", text: "see file", byName: "Dev Person", files: [{ path, name: "note.txt", type: "text/plain", size: 5 }], at: new Date() });
+    const own = await task.collection("events").add({ role: "you", text: "from the ticket", mirrored: true, at: new Date() });
+    await fire(task);
+    const comment = await ticket.collection("comments").doc(`ev-${event.id}`).get();
+    const copy = `tickets/${ticket.id}/${UID}/batch123/note.txt`;
+    assert.deepEqual(comment.get("files"), [{ path: copy, name: "note.txt", type: "text/plain", size: 5 }]);
+    assert.equal((await getStorage().bucket().file(copy).download())[0].toString(), "hello");
+    assert.equal((await ticket.collection("comments").doc(`ev-${own.id}`).get()).exists, false);
+  });
+
+  await t.test("a ticket that was not raised from a chat gets no talk copied", async () => {
+    const task = (await db.collection("ceoTasks").get()).docs[0].ref;
+    const ticket = (await db.collection("tickets").get()).docs[0].ref;
+    await ticket.update({ sarviChat: false });
+    await task.update({ status: "preview", needsRunner: false, pending: null });
+    const before = (await ticket.collection("comments").get()).size;
+    await ceoDiscuss.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { taskId: task.id, text: "is this old one done?" }, rawRequest: {}, acceptsStreaming: false } as never);
+    await fire(task);
+    assert.equal((await ticket.collection("comments").get()).size, before);
   });
 });

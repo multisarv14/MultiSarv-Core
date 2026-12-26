@@ -200,8 +200,11 @@ function nextActor(tk: Ticket): { label: string; person: Ticket["assignedTo"] } 
 
 // ── Timeline ─────────────────────────────────────────────────────────
 
-/** One entry: a chat bubble for comments, a small line for everything else. */
-function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolean }) {
+/**
+ * One entry: a chat bubble for comments, a small line for everything else. The Sarvi page draws a chat-raised ticket's
+ * thread with it too.
+ */
+export function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolean }) {
   if (c.type === "comment") {
     const mine = c.by?.uid === me;
     return (

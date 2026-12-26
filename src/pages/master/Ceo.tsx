@@ -89,7 +89,8 @@ import { t, tMaybe, type MsgKey } from "@/i18n";
 import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
-import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, setTicketStatus, tabOfTicket, useTicket, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, setTicketStatus, tabOfTicket, useTicket, useTicketComments, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
+import { Entry as ThreadEntry } from "@/pages/master/tickets/TicketDetail";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
 
@@ -1798,12 +1799,16 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const project = projects.find((p) => p.id === task.projectId) ?? null;
   // The header status is the ticket's own (same as the list and the Dev Tickets page).
   const headTicket = useTicket(task.ticketId ?? undefined).data;
+  // A ticket raised from a Sarvi chat: its thread is the chat, drawn here exactly as on the ticket page.
+  const thread = useTicketComments(headTicket?.sarviChat ? headTicket.id : undefined);
+  const latestId = thread?.filter((c) => c.type === "comment").at(-1)?.id;
+  const admin = useAdmin();
   const busy = isBusy(task);
   const [acting, setActing] = useState<CeoAction | null>(null);
   const [holding, setHolding] = useState(false);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   // DEV-000231: Approve / deploy, and the answer to Sarvi's yes / no question, are Master only.
-  const master = isMaster(useAdmin());
+  const master = isMaster(admin);
   const masterOnlyAnswer = task.asking && !master;
   const [changes, setChanges] = useState("");
   const [other, setOther] = useState("");
@@ -1818,7 +1823,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [events?.length, task.progress]);
+  }, [events?.length, thread?.length, task.progress]);
 
   const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
     // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
@@ -2020,6 +2025,14 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 </div>
               </li>
             </>
+          ) : thread?.length ? (
+            <li>
+              <ol className="space-y-4">
+                {thread.map((c) => (
+                  <ThreadEntry key={c.id} c={c} me={admin.uid} latest={c.id === latestId} />
+                ))}
+              </ol>
+            </li>
           ) : (
             events.map((e) => <EventItem key={e.id} e={e} projects={projects} owner={task.byName} />)
           )}

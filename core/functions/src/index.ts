@@ -40,6 +40,7 @@ import {
 export * from "./projectAdmin.js";
 export * from "./projectChat.js";
 export * from "./tickets.js";
+export { onCeoEventTicketChat } from "./ticketChat.js";
 export * from "./roles.js";
 export * from "./notices.js";
 export * from "./chat.js";

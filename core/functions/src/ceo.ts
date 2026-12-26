@@ -250,8 +250,24 @@ export const ceoCommand = callable<CommandData>(async (req) => {
   return { id: await start() };
 });
 
+/** One message of a Sarvi chat held before its task existed: the user (`you`) or Sarvi, and when it was said. */
+export interface ChatLine {
+  you: boolean;
+  text: string;
+  at: Date;
+}
+
+/** Writes any number of new documents (a Firestore batch takes at most 500). */
+async function addAll(col: FirebaseFirestore.CollectionReference, rows: object[]) {
+  for (let i = 0; i < rows.length; i += 400) {
+    const batch = db.batch();
+    for (const row of rows.slice(i, i + 400)) batch.set(col.doc(), row);
+    await batch.commit();
+  }
+}
+
 /** Checks a new Sarvi command; the returned function creates the task and its Dev ticket and starts the job. */
-export async function prepareCommand(by: Awaited<ReturnType<typeof requireSarvi>>, data: CommandData): Promise<() => Promise<string>> {
+export async function prepareCommand(by: Awaited<ReturnType<typeof requireSarvi>>, data: CommandData): Promise<(chat?: ChatLine[]) => Promise<string>> {
   const command = str(data.command, "ceoBadCommand", 3, 4000);
   const files = ceoFiles(data.files, by.uid);
   // Project nivadla nasel tar runner command cha context baghun olkhto.
@@ -262,12 +278,12 @@ export async function prepareCommand(by: Awaited<ReturnType<typeof requireSarvi>
   await requireKey();
   const owner = who(by);
   const startAt = data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
-  return async () => {
-    const id = await createTask(owner, command, { projectId: pid, files, model: choice(data.model, CEO_MODELS), effort: choice(data.effort, CEO_EFFORTS), voice: data.voice === true, startAt });
+  return async (chat) => {
+    const id = await createTask(owner, command, { chat, projectId: pid, files, model: choice(data.model, CEO_MODELS), effort: choice(data.effort, CEO_EFFORTS), voice: data.voice === true, startAt });
     // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
     try {
       const { raiseTicketForCommand } = await import("./tickets.js");
-      await raiseTicketForCommand(owner, command, pid!, id);
+      await raiseTicketForCommand(owner, command, pid!, id, !!chat?.length);
     } catch (err) {
       logger.warn("auto dev ticket failed", { id, err });
     }
@@ -297,7 +313,7 @@ async function newTask(by: TaskBy, command: string, extra: Parameters<typeof cre
 export async function createTask(
   by: TaskBy,
   command: string,
-  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean; startAt?: Date },
+  extra: { projectId?: string | null; kind?: "command" | "addProject" | "newProject" | "learn"; spec?: object; ticketId?: string; files?: CeoFile[]; model?: string | null; effort?: string | null; voice?: boolean; startAt?: Date; chat?: ChatLine[] },
 ) {
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
@@ -328,7 +344,14 @@ export async function createTask(
     updatedAt: now(),
     ...wait,
   });
-  batch.set(task.collection("events").doc(), { role: "you", text: command, ...(extra.files?.length && { files: extra.files }), at: now() });
+  const files = extra.files?.length ? { files: extra.files } : {};
+  if (extra.chat?.length) {
+    // The talk before the task is its history; the files went with the last message (the yes).
+    // `discuss`: talk only, never read as a work report (tickets.ts).
+    const last = extra.chat.length - 1;
+    await addAll(task.collection("events"), extra.chat.map((m, i) => ({ role: m.you ? "you" : "ceo", text: m.text, ...(m.you && { byName: by.name }), ...(i === last && files), discuss: true, at: m.at })));
+    // `command`: a task started from a ticket repeats the ticket's own text here (not part of its chat).
+  } else batch.set(task.collection("events").doc(), { role: "you", text: command, ...files, ...(extra.ticketId && { command: true }), at: now() });
   if (extra.startAt) batch.set(task.collection("events").doc(), { role: "system", text: `⏳ The 5-hour Claude limit is almost used up. Sarvi will start this task after the reset at ${extra.startAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" })} IST. Nothing is deployed without your approval.`, at: now() });
   await batch.commit();
   return task.id;
@@ -880,6 +903,8 @@ export async function taskAction(
   files: CeoFile[] = [],
   pick?: { model: string | null; effort: string | null; voice?: boolean },
   startAt?: Date,
+  /** The text is already a ticket comment: ticketChat.ts must not copy the event back. */
+  onTicket = false,
 ) {
   const ref = db.collection("ceoTasks").doc(taskId);
   if (action === "approve") return approveTask(taskId, byName);
@@ -907,7 +932,7 @@ export async function taskAction(
       ...(startAt && { status: "waitingLimit", limitResetAt: startAt, resumeAfterLimit: true, deferredStart: true }),
       updatedAt: now(),
     });
-    tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, ...(files.length && { files }), ...(byName && { byName }), at: now() });
+    tx.set(ref.collection("events").doc(), { role: "you", action, text: text ?? null, projectId: pid, ...(files.length && { files }), ...(byName && { byName }), ...(onTicket && { mirrored: true }), at: now() });
   });
   if (!startAt) await dispatchCloud(taskId, false);
 }
