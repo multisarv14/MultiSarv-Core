@@ -15,7 +15,7 @@ import { copyTaskChat } from "./ticketChat.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan, questionOpen, mayMessage } from "./ticketHold.js";
 import { pushTo } from "./push.js";
-import { releaseOf } from "./releaseStage.js";
+import { releaseOf, webIsOut } from "./releaseStage.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, hasSarvi, isMaster, isSuperRole, loadAdmin, now, projectAllowed, requireMaster, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
@@ -992,6 +992,18 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
   return { dryRun: dry, changed: out };
 });
 
+/** DEV-000233: the release is out — Approved → Live. */
+async function goLive(ref: FirebaseFirestore.DocumentReference) {
+  const moved = await db.runTransaction(async (tx) => {
+    if ((await tx.get(ref)).get("status") !== "approved") return false;
+    tx.update(ref, { ...statusPatch("live"), makeLiveRunning: false, makeLiveError: FieldValue.delete(), updatedBy: CEO_PERSON, updatedAt: now() });
+    return true;
+  });
+  if (!moved) return;
+  await logMove(ref, CEO_PERSON, "approved", "live");
+  await ceoSay(ref, "🚀 Live — the release is out.");
+}
+
 /**
  * Copies the release stage (Web live / APK) of a ticket's Sarvi task onto the ticket (`release`), so the ticket
  * list and detail can show it to everyone who sees the ticket (ceoTasks are readable by super admins only).
@@ -1010,6 +1022,9 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   const ref = db.collection("tickets").doc(String(after.ticketId));
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
+  // DEV-000233: one "Web live" run ships every merged task but changes the status of only one of them, so the others'
+  // tickets stayed Approved. A status change is `onCeoTaskTicket`'s job, not this one's.
+  if (before.status === after.status && t.status === "approved" && webIsOut(after)) await goLive(ref);
   // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
   await ref.update({
     release: { web: a.web, apk: a.apk },

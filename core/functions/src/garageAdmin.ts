@@ -11,11 +11,13 @@ import { createHash } from "node:crypto";
 
 import type { Auth } from "firebase-admin/auth";
 import { getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
-import type { CallableRequest } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
 
 import { mailResetLink } from "./garageguru.js";
 import { SMTP_URL } from "./mail.js";
 import { getProject, KEYS_SECRET, projectAuth } from "./projects.js";
+import { safeError, smtpSecrets } from "./resetLog.js";
 import { audit, callable, fail, isSuperRole, loadAdmin, projectAllowed, str, type AdminDoc } from "./shared.js";
 
 type Menu = "dashboard" | "garages" | "users";
@@ -342,7 +344,16 @@ export const ggSendReset = callable<{ projectId?: string; uid?: string }>(
     if (!user?.email) fail("not-found", "notRegistered");
     const phone = digitsOf((await fs.collection("admin").doc(uid).get()).get("phone"));
     const label = user!.email!.endsWith("@garageguru.local") ? `mobile number ${digitsOf(user!.email)}` : user!.email!;
-    const sent = await mailResetLink(auth.app, user!.email!, label);
+    // DEV-000233: a failed send from the panel is logged like the app's (`onGarageguruReset`), never as the raw error.
+    const sent = await mailResetLink(auth.app, user!.email!, label).catch((e: unknown) => {
+      const details = { uid, by: by.uid, ...safeError(e, smtpSecrets(SMTP_URL.value())) };
+      if (e instanceof HttpsError) {
+        logger.warn("garageguru reset: not sent", details);
+        throw e;
+      }
+      logger.error("garageguru reset: not sent", details);
+      throw new HttpsError("internal", "INTERNAL");
+    });
     await audit(by, "ggResetLink", { uid, email: user!.email! }, { phone, sentTo: sent.email });
     return { email: sent.email };
   },
