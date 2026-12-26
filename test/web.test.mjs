@@ -1,8 +1,9 @@
 // DEV-000235: web access checks and ticket tabs (`npm test`). Vite loads the app's TypeScript, so no extra test package.
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runnerImport } from "vite";
+import { parseSync, runnerImport } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // `runnerImport` never reads vite.config.ts (it forces `configFile: false`), so the `@` alias is passed here.
@@ -29,4 +30,46 @@ test("every ticket tab is under exactly one button", async () => {
   assert.equal(tabOfTicket({ status: "closed", cancelled: true }), "discarded");
   assert.equal(tabOfTicket({ status: "closed" }), "closed");
   assert.equal(firstPick((p) => (p === "hold" ? 1 : 0)), "hold");
+});
+
+// PR #11: React calls whatever an effect returns as its cleanup. Newer Chrome returns a Promise from the scroll
+// methods, so an effect that returns one crashes the page ("… is not a function"). No DOM here: the source is checked.
+const SCROLL = ["scroll", "scrollBy", "scrollTo", "scrollIntoView"];
+const isFunction = (n) => /Function/.test(n.type);
+const children = (n) => Object.values(n).flat().filter((c) => typeof c?.type === "string");
+const hasScroll = (n) =>
+  !isFunction(n) && n.operator !== "void" &&
+  ((n.type === "CallExpression" && SCROLL.includes(n.callee.property?.name)) || children(n).some(hasScroll));
+// What an effect's own `return`s give back; nested functions (the cleanup, handlers) are not the effect's return.
+const returned = (n) =>
+  isFunction(n) ? [] : n.type === "ReturnStatement" ? [n.argument].filter(Boolean) : children(n).flatMap(returned);
+
+function scrollReturningEffects(file, code) {
+  const { program, errors } = parseSync(file, code);
+  assert.deepEqual(errors, [], file);
+  const found = [];
+  const visit = (n) => {
+    const effect = n.type === "CallExpression" && /^use(Layout|Insertion)?Effect$/.test(n.callee.name) && n.arguments[0];
+    if (effect && isFunction(effect)) {
+      const body = effect.body;
+      if ((body.type === "BlockStatement" ? returned(body) : [body]).some(hasScroll))
+        found.push(`${file}:${code.slice(0, n.start).split("\n").length}`);
+    }
+    children(n).forEach(visit);
+  };
+  visit(program);
+  return found;
+}
+
+test("no effect returns the result of a scroll call", () => {
+  const check = (effect) => scrollReturningEffects("sample.tsx", `useEffect(${effect}, []);`).length;
+  // The line that crashed a new Sarvi chat, then the fixed one.
+  assert.equal(check(`() => end.current?.scrollIntoView({ block: "end" })`), 1);
+  assert.equal(check(`() => { end.current?.scrollIntoView({ block: "end" }); }`), 0);
+  assert.equal(check(`() => { return el.scrollTo(0, 0); }`), 1);
+  assert.equal(check(`() => { return () => el.scrollTo(0, 0); }`), 0);
+
+  const files = globSync("src/**/*.{ts,tsx}", { cwd: root });
+  assert.ok(files.includes("src/pages/master/Ceo.tsx"));
+  assert.deepEqual(files.flatMap((f) => scrollReturningEffects(f, readFileSync(`${root}/${f}`, "utf8"))), []);
 });
