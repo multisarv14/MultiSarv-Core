@@ -957,7 +957,9 @@ async function deployApproved(ctx: Ctx) {
           ran.length ? `Backend deploy:\n${ran.map((x) => `• ${x}`).join("\n")}` : "No backend deploy was needed.",
           held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((x) => `• ${x}`).join("\n")}` : "",
           ...plan.notes.map((x) => `⚠ ${x}`),
-          "The ticket is closed. Web live / APK stay manual — one button per project.",
+          // The ticket is not closed here: it stays Approved until the website is released (`onCeoTaskTicket`).
+          webPending ? 'The ticket stays Approved until "Web live" is done.' : "Nothing waits for the website — the ticket goes Live (not Closed).",
+          apkPending ? "A new APK is still to be built." : "",
         ]
           .filter(Boolean)
           .join("\n\n"),
