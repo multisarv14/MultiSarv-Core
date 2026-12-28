@@ -98,9 +98,7 @@ function fakeMore() {
     app: "SERVING",
     flex: "SERVING",
     fn: { minInstances: 2, ingressSettings: "ALLOW_ALL" } as Record<string, unknown>,
-    nodes: 3,
-    autoscaling: { enabled: true, minNodeCount: 1, maxNodeCount: 5 } as unknown,
-    ssdPoolTouched: false,
+    gkeWrites: 0,
     mig: { [`${C}/instances/a`]: "RUNNING", [`${C}/instances/b`]: "TERMINATED" } as Record<string, string>,
     scaler: "ON",
   };
@@ -126,12 +124,9 @@ function fakeMore() {
       return done();
     }
     if (url.includes("container")) {
-      if (path.includes("/nodePools/ssd")) state.ssdPoolTouched = true;
-      if (path.endsWith(":setSize")) state.nodes = b.nodeCount;
-      if (path.endsWith(":setAutoscaling")) state.autoscaling = b.autoscaling;
-      if (!path.endsWith("/clusters")) return done();
-      const main = { name: "main", autoscaling: state.autoscaling, instanceGroupUrls: [`${C}/instanceGroupManagers/gke-main`] };
-      return ok({ clusters: [{ name: "c1", location: "z-a", nodePools: [main, { name: "ssd", config: { localSsdCount: 1 } }] }] });
+      if (method !== "GET") state.gkeWrites++;
+      const main = { name: "main", instanceGroupUrls: [`${C}/instanceGroupManagers/gke-main`] };
+      return ok({ clusters: [{ name: "c1", location: "z-a", nodePools: [main] }] });
     }
     if (path.endsWith("/aggregated/instanceGroupManagers")) return ok({ items: { "zones/z-a": { instanceGroupManagers: [{ name: "web" }, { name: "gke-main" }] } } });
     if (path.endsWith("/aggregated/autoscalers")) {
@@ -139,7 +134,6 @@ function fakeMore() {
       return ok({ items: { "zones/z-a": { autoscalers: [scaler] } } });
     }
     if (path.endsWith("/aggregated/instances")) return ok({ items: {} });
-    if (path.endsWith("/instanceGroupManagers/gke-main")) return ok({ targetSize: state.nodes });
     if (path.endsWith("/listManagedInstances")) return ok({ managedInstances: Object.entries(state.mig).map(([instance, instanceStatus]) => ({ instance, instanceStatus })) });
     if (path.endsWith("/stopInstances")) for (const i of b.instances) state.mig[i] = "TERMINATED";
     if (path.endsWith("/startInstances")) for (const i of b.instances) state.mig[i] = "RUNNING";
@@ -149,22 +143,19 @@ function fakeMore() {
   return { gcp, state };
 }
 
-test("App Engine, 1st gen functions, GKE and instance groups are paused and restored exactly", async () => {
+test("App Engine, 1st gen functions and instance groups are restored exactly; GKE and flexible versions are left alone", async () => {
   const { gcp, state } = fakeMore();
   const before = structuredClone(state);
   const { resources, skipped } = await scanProject(gcp, "demo-proj");
-  assert.deepEqual(resources.map((r) => r.kind), ["fn1", "aeflex", "appengine", "gke", "mig"]);
-  assert.ok(skipped.some((x) => x.includes("Redis")));
-  assert.ok(skipped.some((x) => x.includes("local SSD")));
+  assert.deepEqual(resources.map((r) => r.kind), ["fn1", "appengine", "mig"]);
+  for (const what of ["Redis", "GKE cluster c1", "flexible version default/v1"]) assert.ok(skipped.some((x) => x.includes(what)), what);
   assert.deepEqual(await pauseAll(gcp, resources, waits()), []);
   assert.deepEqual(state.fn, { minInstances: 0, ingressSettings: "ALLOW_INTERNAL_ONLY" });
   assert.equal(state.app, "USER_DISABLED");
-  assert.equal(state.flex, "STOPPED");
-  assert.equal(state.nodes, 0);
-  assert.deepEqual(state.autoscaling, { enabled: false });
+  assert.equal(state.flex, "SERVING");
+  assert.equal(state.gkeWrites, 0);
   assert.deepEqual(Object.values(state.mig), ["TERMINATED", "TERMINATED"]);
   assert.equal(state.scaler, "OFF");
-  assert.equal(state.ssdPoolTouched, false);
   assert.deepEqual(await resumeAll(gcp, resources, waits()), { failures: [], gone: [], left: [] });
   assert.deepEqual(state, before);
 });

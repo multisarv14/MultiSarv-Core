@@ -3,16 +3,17 @@
  * Pause deletes no disk or database. Pure (the HTTP call is passed in), so it is unit-tested.
  *
  * Covered: Cloud Scheduler jobs (paused), Cloud Run services incl. 2nd gen functions (manual scaling 0 = disabled),
- * 1st gen functions (no minimum instances, HTTP internal only), App Engine (app disabled, flexible versions stopped),
- * GKE Standard node pools (0 nodes), managed instance groups and other Compute Engine VMs (stopped), Cloud SQL
- * instances (activation policy NEVER). Memorystore (Redis) and GKE Autopilot have no stop and are only reported.
+ * 1st gen functions (no minimum instances, HTTP internal only), App Engine (app disabled), managed instance groups and
+ * other Compute Engine VMs (stopped), Cloud SQL instances (activation policy NEVER).
+ * Only reported, never changed: GKE and App Engine flexible versions (stopping them removes their VMs, with the data on
+ * them) and Memorystore (Redis), which has no stop.
  */
 
 export type Method = "GET" | "POST" | "PATCH" | "PUT";
 /** One authenticated Google API call. `status` 0 = no answer. */
 export type Gcp = (method: Method, url: string, body?: unknown) => Promise<{ status: number; data: unknown }>;
 
-export type Kind = "scheduler" | "fn1" | "run" | "aeflex" | "appengine" | "gke" | "mig" | "vm" | "sql";
+export type Kind = "scheduler" | "fn1" | "run" | "appengine" | "mig" | "vm" | "sql";
 
 /** A resource Pause changes, with the state it had before. Stored in Firestore before anything is stopped. */
 export interface Saved {
@@ -23,14 +24,13 @@ export interface Saved {
   location: string;
   /**
    * vm: `{status}`, scheduler: `{state}`, run: `{scaling}` (null = not set), sql: `{activationPolicy}`, fn1: only the
-   * fields Pause changes, appengine / aeflex: `{servingStatus}`, gke: `{nodeCount, autoscaling}`,
-   * mig: `{instances, autoscaler}`.
+   * fields Pause changes, appengine: `{servingStatus}`, mig: `{instances, autoscaler}`.
    */
   prev: Record<string, unknown>;
 }
 
 /** Pause order; Resume goes the other way (databases and VMs first, schedules last). */
-const ORDER: Kind[] = ["scheduler", "fn1", "run", "aeflex", "appengine", "gke", "mig", "vm", "sql"];
+const ORDER: Kind[] = ["scheduler", "fn1", "run", "appengine", "mig", "vm", "sql"];
 
 const RUN_OFF = { scalingMode: "MANUAL", manualInstanceCount: 0 };
 const VM_ON = ["RUNNING", "STAGING", "PROVISIONING"];
@@ -121,10 +121,10 @@ export async function scanProject(gcp: Gcp, projectId: string): Promise<{ resour
   }
 
   if (enabled.has("cloudfunctions.googleapis.com")) await scanFunctions(gcp, projectId, resources, skipped);
-  if (enabled.has("appengine.googleapis.com")) await scanAppEngine(gcp, projectId, resources);
-  /** Instance groups that belong to GKE: they are resized through their node pool only. */
+  if (enabled.has("appengine.googleapis.com")) await scanAppEngine(gcp, projectId, resources, skipped);
+  /** Instance groups that belong to GKE: never touched. */
   const gkeGroups = new Set<string>();
-  if (enabled.has("container.googleapis.com")) await scanGke(gcp, projectId, resources, skipped, gkeGroups);
+  if (enabled.has("container.googleapis.com")) await scanGke(gcp, projectId, skipped, gkeGroups);
 
   if (enabled.has("compute.googleapis.com")) {
     const base = `https://compute.googleapis.com/compute/v1/projects/${projectId}`;
@@ -133,7 +133,7 @@ export async function scanProject(gcp: Gcp, projectId: string): Promise<{ resour
       for (const [scope, group] of Object.entries((page.items ?? {}) as Record<string, Json>)) {
         for (const vm of (group.instances ?? []) as Json[]) {
           if (!VM_ON.includes(vm.status)) continue;
-          // Stopped through its instance group (or GKE node pool); stopped on its own it would be recreated.
+          // Stopped through its instance group (GKE nodes not at all); stopped on its own it would be recreated.
           const managed = (vm.metadata?.items as Json[] | undefined)?.some((m) => m.key === "created-by" && String(m.value).includes("instanceGroupManagers"));
           if (managed) continue;
           resources.push({ kind: "vm", url: `${base}/${scope}/instances/${vm.name}`, name: vm.name, location: tail(scope), prev: { status: vm.status } });
@@ -172,7 +172,7 @@ async function scanFunctions(gcp: Gcp, projectId: string, resources: Saved[], sk
   }
 }
 
-async function scanAppEngine(gcp: Gcp, projectId: string, resources: Saved[]) {
+async function scanAppEngine(gcp: Gcp, projectId: string, resources: Saved[], skipped: string[]) {
   const url = `${APP_ENGINE}/apps/${projectId}`;
   let app: Json;
   try {
@@ -186,7 +186,7 @@ async function scanAppEngine(gcp: Gcp, projectId: string, resources: Saved[]) {
   for (const service of await list(gcp, `${url}/services`, "services")) {
     for (const v of await list(gcp, `${url}/services/${service.id}/versions`, "versions")) {
       if (!String(v.env ?? "").startsWith("flex") || v.servingStatus !== "SERVING") continue;
-      resources.push({ kind: "aeflex", url: `${APP_ENGINE}/${v.name}`, name: `${service.id}/${v.id}`, location, prev: { servingStatus: v.servingStatus } });
+      skipped.push(`App Engine flexible version ${service.id}/${v.id}: stopping it removes its VMs and their data, left running`);
     }
   }
   if (app.servingStatus === "SERVING") resources.push({ kind: "appengine", url, name: projectId, location, prev: { servingStatus: app.servingStatus } });
@@ -195,38 +195,12 @@ async function scanAppEngine(gcp: Gcp, projectId: string, resources: Saved[]) {
 /** Same instance group, whichever URL form Google used. */
 const groupKey = (url: string) => url.replace("/instanceGroups/", "/instanceGroupManagers/").split("/projects/")[1];
 
-async function scanGke(gcp: Gcp, projectId: string, resources: Saved[], skipped: string[], groups: Set<string>) {
+/** GKE is only read: shrinking a node pool removes its nodes and the data on them. */
+async function scanGke(gcp: Gcp, projectId: string, skipped: string[], groups: Set<string>) {
   const { clusters = [] } = await call(gcp, "GET", `${GKE}/projects/${projectId}/locations/-/clusters`);
   for (const c of clusters as Json[]) {
-    const pools = (c.nodePools ?? []) as Json[];
-    for (const pool of pools) for (const g of (pool.instanceGroupUrls ?? []) as string[]) groups.add(groupKey(g));
-    if (c.autopilot?.enabled) {
-      skipped.push(`GKE Autopilot cluster ${c.name}: its nodes cannot be set to zero, left running`);
-      continue;
-    }
-    skipped.push(`GKE cluster ${c.name}: nodes are removed, but the cluster's own management fee continues`);
-    for (const pool of pools) {
-      const config = (pool.config ?? {}) as Json;
-      // Removing a node wipes its local SSD, and Pause must not delete data.
-      if (config.localSsdCount > 0 || config.ephemeralStorageLocalSsdConfig || config.localNvmeSsdBlockConfig) {
-        skipped.push(`GKE node pool ${c.name}/${pool.name}: has local SSD data, left running`);
-        continue;
-      }
-      const sizes = await inBatches((pool.instanceGroupUrls ?? []) as string[], async (g) =>
-        Number((await call(gcp, "GET", g.replace("/instanceGroups/", "/instanceGroupManagers/"))).targetSize ?? 0),
-      );
-      // setSize takes one number per zone.
-      const nodeCount = Math.max(0, ...sizes);
-      const autoscaling = pool.autoscaling?.enabled ? pool.autoscaling : null;
-      if (!nodeCount && !autoscaling) continue;
-      resources.push({
-        kind: "gke",
-        url: `${GKE}/projects/${projectId}/locations/${c.location}/clusters/${c.name}/nodePools/${pool.name}`,
-        name: `${c.name}/${pool.name}`,
-        location: String(c.location),
-        prev: { nodeCount, autoscaling },
-      });
-    }
+    for (const pool of (c.nodePools ?? []) as Json[]) for (const g of (pool.instanceGroupUrls ?? []) as string[]) groups.add(groupKey(g));
+    skipped.push(`GKE cluster ${c.name}: stopping it would remove its nodes and their data, left running`);
   }
 }
 
@@ -241,7 +215,7 @@ async function scanGroups(gcp: Gcp, base: string, resources: Saved[], skipped: s
   const autoscalers = await scoped("autoscalers");
   for (const { scope, item } of groups) {
     const url = `${base}/${scope}/instanceGroupManagers/${item.name}`;
-    // GKE groups are handled by their node pool, App Engine flexible ones by their version.
+    // GKE and App Engine flexible groups stay running (reported above).
     if (gkeGroups.has(groupKey(url)) || String(item.name).startsWith("aef-")) continue;
     if (/^gk(e|3)-/.test(item.name)) {
       skipped.push(`Instance group ${item.name}: belongs to GKE, left running`);
@@ -267,7 +241,7 @@ export interface Waits {
   sleep?: (ms: number) => Promise<unknown>;
 }
 
-type Async = "fn1" | "run" | "appengine" | "gke" | "compute" | "sql";
+type Async = "fn1" | "run" | "appengine" | "compute" | "sql";
 
 /** Waits for a long-running operation; its error, or running out of time, throws. */
 async function finish(gcp: Gcp, kind: Async, resource: string, op: Json, waits: Waits) {
@@ -276,13 +250,12 @@ async function finish(gcp: Gcp, kind: Async, resource: string, op: Json, waits: 
     fn1: `${FUNCTIONS}/${op.name}`,
     run: `https://run.googleapis.com/v2/${op.name}`,
     appengine: `${APP_ENGINE}/${op.name}`,
-    gke: String(op.selfLink ?? ""),
     compute: String(op.selfLink ?? ""),
     sql: `${resource.split("/instances/")[0]}/operations/${op.name}`,
   }[kind];
   let cur = op;
   for (;;) {
-    const done = kind === "gke" || kind === "compute" || kind === "sql" ? cur.status === "DONE" : cur.done === true;
+    const done = kind === "compute" || kind === "sql" ? cur.status === "DONE" : cur.done === true;
     const error = cur.error?.message ?? cur.error?.errors?.[0]?.message;
     if (error) throw new Error(String(error).slice(0, 400));
     if (done) return;
@@ -316,14 +289,8 @@ export async function pauseOne(gcp: Gcp, r: Saved, waits: Waits): Promise<void> 
     }
     case "run":
       return change(gcp, "run", r.url, "PATCH", `${r.url}?updateMask=scaling`, { scaling: RUN_OFF }, waits);
-    case "aeflex":
-      return patchFields(gcp, "appengine", r.url, { servingStatus: "STOPPED" }, waits);
     case "appengine":
       return patchFields(gcp, "appengine", r.url, { servingStatus: "USER_DISABLED" }, waits);
-    case "gke":
-      // The autoscaler goes off first, or it adds nodes back.
-      if (r.prev.autoscaling) await change(gcp, "gke", r.url, "POST", `${r.url}:setAutoscaling`, { autoscaling: { enabled: false } }, waits);
-      return change(gcp, "gke", r.url, "POST", `${r.url}:setSize`, { nodeCount: 0 }, waits);
     case "mig": {
       if (r.prev.autoscaler) await setAutoscaler(gcp, r.prev.autoscaler as Json, "OFF", waits);
       const instances = r.prev.instances as string[];
@@ -337,8 +304,11 @@ export async function pauseOne(gcp: Gcp, r: Saved, waits: Waits): Promise<void> 
   }
 }
 
-/** Puts one resource back to its saved state. `gone` = it was deleted while paused; there is nothing to restore. */
-export async function resumeOne(gcp: Gcp, r: Saved, waits: Waits): Promise<"restored" | "gone"> {
+/**
+ * Puts one resource back to its saved state. `gone` = it was deleted while paused; there is nothing to restore.
+ * `incomplete` = an instance group no longer has some of the saved VMs; the rest is restored.
+ */
+export async function resumeOne(gcp: Gcp, r: Saved, waits: Waits): Promise<"restored" | "gone" | "incomplete"> {
   let now: Json;
   try {
     now = await call(gcp, "GET", r.url);
@@ -359,13 +329,8 @@ export async function resumeOne(gcp: Gcp, r: Saved, waits: Waits): Promise<"rest
       await change(gcp, "run", r.url, "PATCH", `${r.url}?updateMask=scaling`, scaling ? { scaling } : {}, waits);
       break;
     }
-    case "aeflex":
     case "appengine":
       if (now.servingStatus !== r.prev.servingStatus) await patchFields(gcp, "appengine", r.url, r.prev, waits);
-      break;
-    case "gke":
-      await change(gcp, "gke", r.url, "POST", `${r.url}:setSize`, { nodeCount: r.prev.nodeCount }, waits);
-      if (r.prev.autoscaling) await change(gcp, "gke", r.url, "POST", `${r.url}:setAutoscaling`, { autoscaling: r.prev.autoscaling }, waits);
       break;
     case "mig": {
       const status = new Map((await managedInstances(gcp, r.url)).map((i) => [String(i.instance), String(i.instanceStatus)]));
@@ -375,6 +340,7 @@ export async function resumeOne(gcp: Gcp, r: Saved, waits: Waits): Promise<"rest
       if (instances.length) await change(gcp, "compute", r.url, "POST", `${r.url}/startInstances`, { instances }, waits);
       const a = r.prev.autoscaler as Json | null;
       if (a) await setAutoscaler(gcp, a, a.mode, waits);
+      if (saved.some((i) => !status.has(i))) return "incomplete";
       break;
     }
     case "vm":
@@ -394,9 +360,7 @@ const KIND_NAME: Record<Kind, string> = {
   scheduler: "Scheduler job",
   fn1: "1st gen function",
   run: "Cloud Run service",
-  aeflex: "App Engine flexible version",
   appengine: "App Engine app",
-  gke: "GKE node pool",
   mig: "Instance group",
   vm: "VM",
   sql: "Cloud SQL",
@@ -404,18 +368,14 @@ const KIND_NAME: Record<Kind, string> = {
 
 export const label = (r: Saved) => `${KIND_NAME[r.kind]} ${r.name}${r.location ? ` (${r.location})` : ""}`;
 
-/** GKE allows one operation on a cluster at a time, so node pools go one by one. */
-async function ofKind(resources: Saved[], kind: Kind, fn: (r: Saved) => Promise<unknown>) {
-  const mine = resources.filter((r) => r.kind === kind);
-  if (kind !== "gke") await inBatches(mine, fn);
-  else for (const r of mine) await fn(r);
-}
-
 /** Pauses all, one kind after another; a failure does not stop the rest. */
 export async function pauseAll(gcp: Gcp, resources: Saved[], waits: Waits) {
   const failures: string[] = [];
   for (const kind of ORDER) {
-    await ofKind(resources, kind, (r) => pauseOne(gcp, r, waits).catch((err: Error) => void failures.push(`${label(r)}: ${err.message}`)));
+    await inBatches(
+      resources.filter((r) => r.kind === kind),
+      (r) => pauseOne(gcp, r, waits).catch((err: Error) => void failures.push(`${label(r)}: ${err.message}`)),
+    );
   }
   return failures;
 }
@@ -426,14 +386,19 @@ export async function resumeAll(gcp: Gcp, resources: Saved[], waits: Waits) {
   const gone: string[] = [];
   const left: Saved[] = [];
   for (const kind of [...ORDER].reverse()) {
-    await ofKind(resources, kind, async (r) => {
-      try {
-        if ((await resumeOne(gcp, r, waits)) === "gone") gone.push(`${label(r)}: no longer exists, nothing to restore`);
-      } catch (err) {
-        left.push(r);
-        failures.push(`${label(r)}: ${(err as Error).message}`);
-      }
-    });
+    await inBatches(
+      resources.filter((r) => r.kind === kind),
+      async (r) => {
+        try {
+          const out = await resumeOne(gcp, r, waits);
+          if (out === "gone") gone.push(`${label(r)}: no longer exists, nothing to restore`);
+          if (out === "incomplete") gone.push(`${label(r)}: some saved VMs no longer exist; the others are restored`);
+        } catch (err) {
+          left.push(r);
+          failures.push(`${label(r)}: ${(err as Error).message}`);
+        }
+      },
+    );
   }
   return { failures, gone, left };
 }
