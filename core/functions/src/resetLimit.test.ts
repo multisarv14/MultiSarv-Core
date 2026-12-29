@@ -10,8 +10,8 @@ test("a failed send is logged with its code and without secrets, link, email or 
   const out = safeError(e, smtpSecrets(url));
   assert.equal(out.code, "EAUTH");
   assert.equal(out.responseCode, 535);
-  assert.match(out.message, /^Invalid login/);
-  for (const bad of ["s3cr", "example.com", "a@b.com", "9876543210", "oobCode"]) assert.ok(!out.message.includes(bad), bad);
+  assert.match(out.reason, /^Invalid login/);
+  for (const bad of ["s3cr", "example.com", "a@b.com", "9876543210", "oobCode"]) assert.ok(!out.reason.includes(bad), bad);
 });
 
 test("a key parse error does not quote the key", () => {
@@ -21,7 +21,7 @@ test("a key parse error does not quote the key", () => {
   } catch (e) {
     thrown = e;
   }
-  assert.ok(!safeError(thrown).message.includes("PRIVATE"));
+  assert.ok(!safeError(thrown).reason.includes("PRIVATE"));
 });
 
 const T = 1_000_000_000_000;

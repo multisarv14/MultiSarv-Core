@@ -24,6 +24,7 @@ import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, d
 import { istDateTime } from "./ist.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, memoryPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
+import { releaseLines } from "./releaseLine.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { sandboxMissing, sandboxOn } from "./sandbox.ts";
@@ -993,9 +994,7 @@ async function deployApproved(ctx: Ctx) {
           ran.length ? `Backend deploy:\n${ran.map((x) => `• ${x}`).join("\n")}` : "No backend deploy was needed.",
           held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((x) => `• ${x}`).join("\n")}` : "",
           ...plan.notes.map((x) => `⚠ ${x}`),
-          // The ticket is not closed here: it stays Approved until the website is released (`onCeoTaskTicket`).
-          webPending ? 'The ticket stays Approved until "Web live" is done.' : "Nothing waits for the website — the ticket goes Live (not Closed).",
-          apkPending ? "A new APK is still to be built." : "",
+          ...releaseLines(webPending, apkPending),
         ]
           .filter(Boolean)
           .join("\n\n"),

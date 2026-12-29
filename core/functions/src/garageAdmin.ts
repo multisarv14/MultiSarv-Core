@@ -338,7 +338,12 @@ export const ggFindLogin = callable<{ projectId?: string; login?: string }>(
 
 export const ggSendReset = callable<{ projectId?: string; uid?: string }>(
   async (req) => {
-    const { fs, auth, by } = await access(req, "users");
+    // DEV-000233: a damaged project key throws a JSON error that quotes the key — never let that reach the log.
+    const { fs, auth, by } = await access(req, "users").catch((e: unknown) => {
+      if (!(e instanceof SyntaxError)) throw e;
+      logger.error("garageguru reset: not sent", safeError(e));
+      throw new HttpsError("internal", "INTERNAL");
+    });
     const uid = str(req.data.uid, "ggBadUser", 1, 128);
     const user = await auth.getUser(uid).catch(() => null);
     if (!user?.email) fail("not-found", "notRegistered");
