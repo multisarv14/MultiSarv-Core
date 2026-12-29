@@ -126,7 +126,9 @@ export async function mailResetLink(app: App, loginEmail: string, label: string)
   const name = String(admin.name || "there");
 
   // DEV-000233: a hanging mail server must fail before the function's 60 s limit, or the failed send is never logged.
-  const smtp = { url: SMTP_URL.value(), connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 };
+  // nodemailer reads these from the URL's query only: with `{ url, ... }` it drops every other key.
+  const url = SMTP_URL.value();
+  const smtp = `${url}${url.includes("?") ? "&" : "?"}connectionTimeout=10000&greetingTimeout=10000&socketTimeout=20000`;
   await nodemailer.createTransport(smtp).sendMail({
     from: MAIL_FROM,
     to,
