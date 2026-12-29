@@ -88,7 +88,7 @@ globalThis.fetch = (async (url: unknown) => {
 }) as typeof fetch;
 
 const { ticketMakeLive, onTicketMadeLive } = await import("./ticketRelease.js");
-const { onCeoTaskRelease, onCeoTaskTicket, repairDev000233 } = await import("./tickets.js");
+const { onCeoTaskRelease, onCeoTaskTicket, repairDev000233, sweepStuckSarviTickets } = await import("./tickets.js");
 const { ggSendReset } = await import("./garageAdmin.js");
 const { garageguruResetLink, onGarageguruReset } = await import("./garageguru.js");
 const { encryptKey } = await import("./projects.js");
@@ -188,6 +188,24 @@ test("repair: DEV-000233 goes Live only when its task shows the website released
   assert.equal(ticket().status, "approved");
   seed({ status: "deployed", webPending: false, liveAt: new Date() });
   await repairDev000233();
+  assert.equal(ticket().status, "live");
+  assert.deepEqual(dispatched, []);
+});
+
+/** DEV-000233 and its task as read from production on 29 Dec (status fields only). */
+function seedAsInProduction() {
+  seed(
+    { status: "deployed", webPending: false, apkPending: false, pending: null, needsRunner: false, deployedAt: new Date("2026-12-24T17:58:00+05:30"), rulesLiveAt: new Date("2026-12-24T18:01:42+05:30"), liveAt: new Date("2026-12-24T18:01:43+05:30") },
+    { release: { web: "live", apk: "none" } },
+  );
+}
+
+test("production data: Make Live moves DEV-000233 to Live, and the scheduled sweep does it without a press", async () => {
+  seedAsInProduction();
+  assert.deepEqual(await makeLive(), { ok: true });
+  assert.equal(ticket().status, "live");
+  seedAsInProduction();
+  await sweepStuckSarviTickets.run({} as never);
   assert.equal(ticket().status, "live");
   assert.deepEqual(dispatched, []);
 });
