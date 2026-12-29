@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:intl/intl.dart';
+import 'package:multisarv_core/core/ist.dart';
 import 'package:multisarv_core/data/models.dart';
 import 'package:multisarv_core/features/conversation/widgets/bubble.dart';
 
@@ -28,9 +28,9 @@ Future<void> _pump(WidgetTester t, String text, {double width = 360}) => t.pumpW
   ),
 );
 
-/// Disnari vel (ghost `Opacity` madhli nahi).
+/// Disnari vel (ghost `Opacity` madhli nahi). Bubble IST dakhavto, mhanun test pan — machine cha time zone nahi.
 Rect _stamp(WidgetTester t) {
-  final all = find.text(DateFormat.jm().format(_at));
+  final all = find.text(istTime(_at));
   final visible = all.evaluate().where((e) => e.findAncestorWidgetOfExactType<Opacity>() == null).single;
   final box = visible.renderObject! as RenderBox;
   return box.localToGlobal(Offset.zero) & box.size;

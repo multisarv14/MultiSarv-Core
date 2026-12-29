@@ -20,11 +20,13 @@ import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from
 import { askJson, runAgent, type AgentResult } from "./claude.ts";
 import { codeMapPrompt, refreshCodeMap } from "./codemap.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
-import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, restoreTaskBranch, revertDeploy, SARVI_EMAIL, saveTaskBranch, taskWorktree } from "./git.ts";
+import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, restoreTaskBranch, revertDeploy, SARVI_EMAIL, saveTaskBranch, taskWorktree, type ConflictResolver } from "./git.ts";
 import { istDateTime } from "./ist.ts";
+import { guardJobLog, logError } from "./joblog.ts";
 import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, memoryPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
-import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview, deletePreview } from "./release.ts";
+import { releaseLines } from "./releaseLine.ts";
+import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { sandboxMissing, sandboxOn } from "./sandbox.ts";
 import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, type YesRecord } from "./selfcheck.ts";
@@ -77,6 +79,7 @@ interface Task {
   tidyTicket?: boolean;
 }
 
+guardJobLog();
 if (!TASK_ID) {
   console.error("✘ CEO_TASK_ID nahi — runner ekach task chalavto: CEO_TASK_ID=<ceoTasks id> npm start");
   process.exit(1);
@@ -86,7 +89,7 @@ if (sandboxMissing()) {
   console.error("✘ Agent sandbox is not running — task stopped. To run without it on purpose, set CEO_SANDBOX=0.");
   process.exit(1);
 }
-console.log(`🤖 Claude: ${await claudeLabel()} · task ${TASK_ID}`);
+console.log(`🤖 task ${TASK_ID}`);
 const projects = await loadProjects();
 const byId = new Map(projects.map((p) => [p.id, p]));
 
@@ -117,6 +120,8 @@ class Ctx {
   resumed = false;
   /** The "continue where you stopped" note was already sent to the agent. */
   continued = false;
+  /** What the start-of-job merge had to resolve — told to the agent with its next prompt. */
+  mergeNote = "";
   private lines: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** File-wise changes shown live in the chat. */
@@ -144,7 +149,7 @@ class Ctx {
 
   /** Chalu kaam — shevatchya 6 oli, 3 second la ekda Firestore. */
   log = (line: string) => {
-    console.log(`  [${this.id}] ${line}`);
+    // DEV-000232: not printed — the line can be a reply or a command, and the job log may be public.
     this.lines = [...this.lines, line].slice(-6);
     this.timer ??= setTimeout(() => {
       this.timer = null;
@@ -189,7 +194,7 @@ async function handle(ref: DocumentReference) {
     ctx.checkStop();
     await dispatch(ctx);
   } catch (err) {
-    console.error(err);
+    logError("task", err);
     ctx.stopLog();
     if (err instanceof StopError) {
       // Stopped by you: back to "failed" (so "Send changes" works), no alert, nothing deployed.
@@ -276,7 +281,7 @@ async function tidyTicket(ctx: Ctx) {
     if (!title || title.length < 3 || !description) return;
     await db.collection("tickets").doc(ticketId).update({ title, description: description.slice(0, 200_000), updatedAt: now() });
   } catch (err) {
-    console.error("tidyTicket", err);
+    logError("tidyTicket", err);
   }
 }
 
@@ -340,7 +345,7 @@ async function route(ctx: Ctx): Promise<boolean> {
 async function study(ctx: Ctx, outcome: "changes" | "approved" | "rejected") {
   ctx.log("🧠 feedback madhun shikat ahe");
   const failed = await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e): LearnFail => {
-    console.error("learn", e);
+    logError("learn", e);
     return { limit: false, retryAt: null };
   });
   if (failed) await scheduleLearnRetry(ctx, outcome, failed, 0);
@@ -377,7 +382,7 @@ async function learnRetry(ctx: Ctx) {
   const tries = retry?.tries ?? 1;
   try {
     const failed = await learn(ctx.ref, ctx.task.projectId, outcome, process.cwd()).catch((e): LearnFail => {
-      console.error("learn retry", e);
+      logError("learn retry", e);
       return { limit: false, retryAt: null };
     });
     if (failed) await scheduleLearnRetry(ctx, outcome, failed, tries);
@@ -439,7 +444,9 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   const spoken = (ctx.task.pending ? ctx.task.pending.voice : ctx.task.voice)
     ? "VOICE MODE: your final reply will be read aloud. Answer in 1-3 short plain sentences, no markdown, no code, no file paths. Put any code, diffs or lists in a fenced block and say only that the details are on screen.\n\n"
     : "";
-  const input = spoken + cont + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
+  const merged = ctx.mergeNote;
+  ctx.mergeNote = "";
+  const input = spoken + cont + merged + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
@@ -458,7 +465,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     await ctx.set({ sessionId: fresh });
     res = await runAgent({
       cwd: dir,
-      prompt: `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}`,
+      prompt: `${merged}Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}`,
       system,
       sessionId: fresh,
       resume: false,
@@ -486,12 +493,44 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   return res;
 }
 
+/**
+ * DEV-000256: Sarvi resolves the conflicts of the start-of-job merge, keeping production's code. A Claude limit or
+ * Stop throws (the merge is aborted), so a half-resolved file is never committed.
+ */
+function startResolver(ctx: Ctx, p: Project): ConflictResolver {
+  return async (dir, files, fromMain) => {
+    await ctx.say("ceo", `Conflict with the latest ${p.branch} in: ${files.join(", ")}. Sarvi is resolving it first (keeping the code on ${p.branch}), then continues the ticket.`);
+    const res = await runAgent({
+      cwd: dir,
+      sessionId: randomUUID(),
+      resume: false,
+      system: [
+        `You are Sarvi, the coding agent of project ${p.name} (${p.type}). Context: ${p.context}`,
+        `A git merge of the latest ${p.branch} into an unfinished ticket branch is stopped on conflicts. Resolve them.`,
+        `Rules: edit only the conflicted files. Keep the code from ${p.branch}: never remove or revert anything that is on ${p.branch}. Add the ticket's change on top of it. Remove every conflict marker (<<<<<<<, =======, >>>>>>>).`,
+        "Never run git commit / push / merge / checkout or any deploy: the runner commits after you. If you cannot resolve a file without removing something production has, do NOT guess: leave its markers and say why.",
+      ].join("\n"),
+      prompt: `Ticket:\n${ctx.task.command.slice(0, 8000)}\n\nConflicted files: ${files.join(", ")}.\nResolve them and remove all conflict markers. Do not commit.`,
+      onProgress: ctx.log,
+      signal: ctx.abort.signal,
+    });
+    if (res.stopped) throw new StopError();
+    if (res.limit) throw new LimitError(res.limit.resetsAt);
+    if (!res.ok) return `Sarvi could not finish the resolution (${(res.text || "no answer").slice(0, 300)}).`;
+    ctx.mergeNote =
+      `The latest ${p.branch} was just merged into this branch and the conflicts in ${files.join(", ")} were resolved. Keep the code from ${p.branch} while you continue.` +
+      (fromMain.length ? ` These files now have the ${p.branch} version, so redo the ticket's change in them if it is still needed: ${fromMain.join(", ")}.` : "") +
+      "\n\n";
+    return null;
+  };
+}
+
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
   await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null, rolledBack: null });
   // New round → the live list starts empty (the final diff of the earlier round is replaced below).
   await clearChanges(ctx.ref).catch(() => {});
-  const dir = await taskWorktree(p, ctx.id, ctx.log);
+  const dir = await taskWorktree(p, ctx.id, ctx.log, startResolver(ctx, p));
   const attached = await attachFiles(dir, attachments, ctx.log);
   let res = await agent(ctx, p, dir, instruction + attached);
 
@@ -707,7 +746,7 @@ async function rulesPlan(ctx: Ctx, p: Project, dir: string, files: string[], ref
 async function approve(ctx: Ctx) {
   const p = ctx.project();
   await ctx.set({ status: "deploying", pending: null, progress: null });
-  const dir = await taskWorktree(p, ctx.id, ctx.log);
+  const dir = await taskWorktree(p, ctx.id, ctx.log, startResolver(ctx, p));
 
   ctx.log(`⤵ ${p.remotes[0]}/${p.branch} pull + merge`);
   const conflicts = await mergeBase(p, dir);
@@ -957,7 +996,7 @@ async function deployApproved(ctx: Ctx) {
           ran.length ? `Backend deploy:\n${ran.map((x) => `• ${x}`).join("\n")}` : "No backend deploy was needed.",
           held.length ? `Waiting for "Web live" (goes live with the website):\n${held.map((x) => `• ${x}`).join("\n")}` : "",
           ...plan.notes.map((x) => `⚠ ${x}`),
-          "The ticket is closed. Web live / APK stay manual — one button per project.",
+          ...releaseLines(webPending, apkPending),
         ]
           .filter(Boolean)
           .join("\n\n"),
@@ -970,7 +1009,7 @@ async function deployApproved(ctx: Ctx) {
   } catch (err) {
     // Unexpected error (git / push / backend deploy). Before the push nothing shipped → back to "approved" (press again).
     // After the push the code is already on production → that ticket goes to Hold; the rest return to "approved".
-    console.error(err);
+    logError("deploy queue", err);
     ctx.stopLog();
     const msg = err instanceof Error ? err.message : String(err);
     const rest = [current, ...waiting].filter((i) => i && !settled.has(i));
@@ -990,7 +1029,7 @@ async function discardFile(ctx: Ctx) {
   const p = ctx.project();
   const file = ctx.task.pending?.text ?? "";
   await ctx.set({ status: "working", pending: null, progress: null });
-  const dir = await taskWorktree(p, ctx.id, ctx.log);
+  const dir = await taskWorktree(p, ctx.id, ctx.log, startResolver(ctx, p));
   const had = await discardPath(p, dir, file);
   if (had && (await commitAll(dir, `ceo: discard ${file}`.slice(0, 72)))) await saveTaskBranch(p, dir, ctx.id, ctx.log);
   await publishChanges(p, dir, ctx.ref);
@@ -1007,7 +1046,6 @@ async function discardFile(ctx: Ctx) {
 
 async function reject(ctx: Ctx) {
   const p = ctx.task.projectId ? byId.get(ctx.task.projectId) : undefined;
-  if (p) await deletePreview(p, p.root, ctx.id, ctx.log);
   if (p) await dropTask(p, ctx.id);
   await ctx.set({ status: "rejected", pending: null, progress: null });
   await ctx.say("system", "Radd kela — branch ani badal kadhle.");
@@ -1106,7 +1144,7 @@ async function learnNow(ctx: Ctx) {
  * Clear the pending flag on all of this project's deployed tasks, not only the one that was clicked —
  * otherwise "Web live" / "APK" keeps showing for tasks that are already live.
  */
-async function clearPending(projectId: string, flag: "webPending" | "apkPending", startedAt: number): Promise<string[]> {
+async function clearPending(projectId: string, flag: "webPending" | "apkPending", startedAt: number) {
   const snap = await db.collection("ceoTasks").where("projectId", "==", projectId).where("status", "==", "deployed").where(flag, "==", true).get();
   // A task merged while this release was running is not in it — leave that one pending.
   const shipped = snap.docs.filter((d) => {
@@ -1116,7 +1154,6 @@ async function clearPending(projectId: string, flag: "webPending" | "apkPending"
   // Also stamp the release time, so these tasks (and their tickets) read "released", not just "not pending".
   const at = flag === "webPending" ? "liveAt" : "apkAt";
   await Promise.all(shipped.map((d) => d.ref.update({ [flag]: false, [at]: d.get(at) ?? now() })));
-  return shipped.map((d) => d.id);
 }
 
 async function apk(ctx: Ctx) {
@@ -1166,9 +1203,7 @@ async function live(ctx: Ctx) {
   await webLive(p, dir, ctx.log);
   ctx.stopLog();
   await Promise.all(waiting.map((d) => d.ref.update({ heldDeploy: [], rulesLiveAt: now() })));
-  const shipped = await clearPending(p.id, "webPending", startedAt);
-  // DEV-000183: their work is Live now, so their preview channels are not needed any more (frees the 50-channel quota).
-  for (const id of shipped) await deletePreview(p, dir, id, ctx.log);
+  await clearPending(p.id, "webPending", startedAt);
   await ctx.set({ status: "deployed", progress: null, liveAt: now(), webPending: false });
   const drift = held.length ? [] : await rulesDrift(p, dir, "HEAD", ctx.log);
   await ctx.say(
@@ -1187,6 +1222,6 @@ async function live(ctx: Ctx) {
 
 await ensureGlobalLesson(
   "GitHub GH007 checks only the latest commit of a pushed branch. The runner adds one empty Sarvi noreply commit before pushing if HEAD's author is not 293047400+multisarv14@users.noreply.github.com. Never add report or notes files to public repos.",
-).catch((e) => console.error("lesson seed:", e.message));
+).catch((e) => logError("lesson seed", e));
 await handle(db.collection("ceoTasks").doc(TASK_ID));
 process.exit(0);

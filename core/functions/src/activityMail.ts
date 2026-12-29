@@ -39,6 +39,7 @@ const SKIP = new Set([
   "counters",
   "fin_counters",
   "garageguruResets",
+  "garageguruResetQueue",
   "chats",
   "calls",
   "reg_syncRuns",
@@ -51,7 +52,7 @@ const SKIP = new Set([
 ]);
 
 /** Fields that change by themselves (device tokens, timestamps) — alone they are not an activity. */
-const NOISE = new Set(["updatedAt", "pushTokens", "pushDevices", "lastSeen", "lastSeenAt", "lastLoginAt", "presence", "fcmToken"]);
+const NOISE = new Set(["updatedAt", "pushTokens", "pushDevices", "lastSeen", "lastSeenAt", "lastLoginAt", "presence", "fcmToken", "sarviChat"]);
 
 const KIND_LABEL: Record<string, string> = {
   tickets: "Ticket",

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { releaseOf } from "./releaseStage.js";
+import { releaseOf, webIsOut } from "./releaseStage.js";
+
+test("DEV-000233: a released task has nothing left for Make Live; an unreleased one does", () => {
+  assert.equal(webIsOut({ status: "deployed", webPending: false, liveAt: new Date() }), true);
+  assert.equal(webIsOut({ status: "releasing", webPending: false }), true);
+  assert.equal(webIsOut({ status: "deployed", webPending: true }), false);
+  assert.equal(webIsOut({ status: "approved", webPending: false }), false);
+  assert.equal(webIsOut({ status: "deployed" }), false);
+});
 
 test("merged and waiting for the website / APK = pending", () => {
   assert.deepEqual(releaseOf({ status: "deployed", webPending: true, apkPending: true }), { web: "pending", apk: "pending", apkUrl: null });

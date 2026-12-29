@@ -23,6 +23,10 @@
     }
   ],
   "storage": {
-    "rules": "storage.rules"
+    "rules": "storage.rules",
+    "predeploy": [
+      "npm --prefix \"$PROJECT_DIR/functions\" run build",
+      "cd \"$PROJECT_DIR\" && PATH=\"${JAVA_HOME_25_X64:+$JAVA_HOME_25_X64/bin:}$PATH\" firebase emulators:exec --project demo-rules --config firebase.rulestest.json --only firestore,storage \"node scripts/storage-rules.test.mjs\""
+    ]
   }
 }
