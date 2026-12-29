@@ -50,7 +50,7 @@ Every ID is derived from the provider's own ID, so repeated syncs update the sam
 The first Registry tab lists every Core project with 14 setup items, each **Done**, **Missing**, **Not applicable** or **Not checked**. The rules are in `functions/src/registryChecklist.ts`:
 
 - *Done* needs data. *Missing* needs a source that was really read. Anything else is *Not checked*.
-- The chat group is a stored link (`reg_checklist/{projectId}.chatId`): set when a new project gets its group, or by a super admin with `regChatLink`. A same-named group is only a hint.
+- The chat group is the DEV-000245 link (`projects/{id}.chatGroupId`), made in Projects → Edit or with a new project. A same-named group is only a hint.
 - *Firebase apps in one project* needs web, Android and iOS (mark *Not applicable* for a project that has no such app).
 - A super admin can enter an item by hand (`regChecklistSet`, stored in `reg_checklist/{projectId}`). A hand entry never replaces a *Done* found automatically, except *Not applicable*. *Done* needs a note.
 - Database, web, domain and app items show *Not checked* until Google Cloud has been synced once with this version.

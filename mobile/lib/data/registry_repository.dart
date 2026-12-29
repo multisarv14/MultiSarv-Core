@@ -21,9 +21,6 @@ class RegistryRepository {
   /// Hand entry (super admin). `status: ''` clears it.
   Future<void> setChecklistItem(String projectId, String key, String status, String note) => _call('regChecklistSet', {'projectId': projectId, 'key': key, 'status': status, 'note': note});
 
-  /// Super admin. `chatId: ''` removes the link.
-  Future<void> linkChatGroup(String projectId, String chatId) => _call('regChatLink', {'projectId': projectId, 'chatId': chatId});
-
   /// `regIntegrations` returns a list.
   Future<List<Map<String, dynamic>>> integrations() async => asList(await callCore<Object?>('regIntegrations')).map(asMap).toList();
 

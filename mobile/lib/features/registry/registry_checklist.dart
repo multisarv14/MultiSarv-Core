@@ -41,15 +41,15 @@ class SetupChecklist extends StatelessWidget {
         '${count('done')} done · ${count('missing')} missing · ${count('notChecked')} not checked${na > 0 ? ' · $na not applicable' : ''}',
         style: Ty.small.copyWith(color: Wa.muted(context)),
       ),
-      children: [for (final i in items) _item(context, p, i)],
+      children: [for (final i in items) _item(context, '${p['id']}', i)],
     );
   }
 
-  Widget _item(BuildContext context, Map<String, dynamic> p, Map<String, dynamic> i) {
+  Widget _item(BuildContext context, String projectId, Map<String, dynamic> i) {
     final s = _status[i['status']] ?? _status['notChecked']!;
     final manual = i['manual'] == null ? null : asMap(i['manual']);
     return InkWell(
-      onTap: !canEdit ? null : () => i['key'] == 'chat' ? _link(context, p, i) : _edit(context, '${p['id']}', i),
+      onTap: canEdit ? () => _edit(context, projectId, i) : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Sp.sm),
         child: Column(
@@ -72,43 +72,12 @@ class SetupChecklist extends StatelessWidget {
     );
   }
 
-  /// The chat item: link an existing group, remove the link, or "Not applicable".
-  Future<void> _link(BuildContext context, Map<String, dynamic> p, Map<String, dynamic> item) async {
-    final current = str(p['chatId']) ?? '';
-    final groups = asList(p['linkable']).map(asMap).toList();
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        Widget option(String value, String label) => SimpleDialogOption(onPressed: () => Navigator.of(ctx).pop(value), child: Text(label));
-        return SimpleDialog(
-          title: const Text('Chat group'),
-          children: [
-            for (final g in groups) option('${g['id']}', '${g['name']} (${g['members']})${g['id'] == current ? ' · linked' : ''}'),
-            if (current.isNotEmpty || item['manual'] != null) option('', 'No linked group'),
-            option('na', 'Not applicable'),
-          ],
-        );
-      },
-    );
-    if (choice == null) return;
-    final id = '${p['id']}';
-    try {
-      final repo = RegistryRepository();
-      if (choice == 'na') {
-        await repo.setChecklistItem(id, 'chat', 'na', '');
-      } else {
-        if (item['manual'] != null) await repo.setChecklistItem(id, 'chat', '', '');
-        if (choice != current) await repo.linkChatGroup(id, choice);
-      }
-      await reload();
-    } catch (e) {
-      if (context.mounted) regToast(context, errorText(e));
-    }
-  }
-
   Future<void> _edit(BuildContext context, String projectId, Map<String, dynamic> item) async {
     final manual = item['manual'] == null ? null : asMap(item['manual']);
-    final entry = await showDialog<(String, String)>(context: context, builder: (_) => _EntryDialog(label: '${item['label']}', status: str(manual?['status']), note: str(manual?['note'])));
+    final entry = await showDialog<(String, String)>(
+      context: context,
+      builder: (_) => _EntryDialog(label: '${item['label']}', chat: item['key'] == 'chat', status: str(manual?['status']), note: str(manual?['note'])),
+    );
     if (entry == null) return;
     try {
       await RegistryRepository().setChecklistItem(projectId, '${item['key']}', entry.$1, entry.$2);
@@ -121,8 +90,11 @@ class SetupChecklist extends StatelessWidget {
 
 /// Returns (status, note); status "" removes the hand entry.
 class _EntryDialog extends StatefulWidget {
-  const _EntryDialog({required this.label, this.status, this.note});
+  const _EntryDialog({required this.label, required this.chat, this.status, this.note});
   final String label;
+
+  /// The chat group is linked in Projects → Edit (web); here it can only be "Not applicable".
+  final bool chat;
   final String? status;
   final String? note;
 
@@ -131,7 +103,7 @@ class _EntryDialog extends StatefulWidget {
 }
 
 class _EntryDialogState extends State<_EntryDialog> {
-  late String _value = widget.status ?? 'done';
+  late String _value = widget.status ?? (widget.chat ? 'na' : 'done');
   late final _note = TextEditingController(text: widget.note);
 
   @override
@@ -147,12 +119,12 @@ class _EntryDialogState extends State<_EntryDialog> {
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Enter by hand what Core cannot read. It does not replace a Done found automatically, except “Not applicable”.'),
+        Text(widget.chat ? 'The chat group is linked in Projects → Edit on the web. Here it can only be marked “Not applicable”.' : 'Enter by hand what Core cannot read. It does not replace a Done found automatically, except “Not applicable”.'),
         const SizedBox(height: Sp.md),
         RegFilter(
           label: 'Status',
           value: _value,
-          options: {'done': 'Done', 'missing': 'Missing', 'na': 'Not applicable', if (widget.status != null) '': 'Remove hand entry'},
+          options: {if (!widget.chat) 'done': 'Done', if (!widget.chat) 'missing': 'Missing', 'na': 'Not applicable', if (widget.status != null) '': 'Remove hand entry'},
           onChanged: (v) => setState(() => _value = v),
         ),
         if (_value.isNotEmpty)

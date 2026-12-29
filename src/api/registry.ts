@@ -124,15 +124,9 @@ export interface ChecklistItem {
 export interface ChecklistProject {
   id: string;
   name: string;
-  /** Linked chat group, and the groups a super admin may link (empty for others). */
-  chatId: string | null;
-  linkable: { id: string; name: string; members: number }[];
   items: ChecklistItem[];
 }
-export const useRegChecklist = () => useQuery(q<{ projects: ChecklistProject[] }>(["checklist"], "regChecklist"));
-/** Super admin. `chatId: ""` removes the link. */
-export const linkChatGroup = (projectId: string, chatId: string) => callCore<{ ok: boolean }>("regChatLink", { projectId, chatId });
-/** Hand entry (super admin). `status: ""` clears it. */
+export const useRegChecklist = () => useQuery(q<{ projects: ChecklistProject[] }>(["checklist"], "regChecklist"));/** Hand entry (super admin). `status: ""` clears it. */
 export const setChecklistItem = (projectId: string, key: string, status: "done" | "missing" | "na" | "", note: string) => callCore<{ ok: boolean }>("regChecklistSet", { projectId, key, status, note });
 
 export function useRegRefresh() {

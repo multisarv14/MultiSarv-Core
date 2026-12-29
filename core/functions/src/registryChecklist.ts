@@ -99,7 +99,7 @@ export function buildChecklist(x: ChecklistInput): ChecklistItem[] {
   const chat = (): Auto => {
     const { linked, sameName } = x.chat;
     if (linked === "gone") return ["missing", "The linked chat group no longer exists"];
-    if (!linked) return sameName ? ["notChecked", `A group named “${sameName}” exists but is not linked to this project`] : ["missing", "No chat group linked"];
+    if (!linked) return sameName ? ["notChecked", `A group named “${sameName}” exists but is not linked to this project`] : ["missing", "No chat group linked (link it in Projects → Edit)"];
     const n = linked.members.length;
     if (n < 2) return ["missing", `Group “${linked.name}” has no other members`];
     return ["done", `“${linked.name}” · ${n} members: ${linked.members.join(", ")}`];

@@ -7,10 +7,6 @@ const _projects = [
   {
     'id': 'demo',
     'name': 'A project with a rather long name',
-    'chatId': null,
-    'linkable': [
-      {'id': 'g1', 'name': 'A group with another and very long name', 'members': 4},
-    ],
     'items': [
       {'key': 'chat', 'label': 'Chat group (linked group and members)', 'status': 'missing', 'detail': 'No chat group linked', 'manual': null},
       {'key': 'gcpConnection', 'label': 'Google Cloud connection', 'status': 'na', 'detail': 'A long explanation of what the automatic check found for this item', 'manual': null},
@@ -48,12 +44,12 @@ void main() {
       expect(find.text('Not applicable'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // The chat item offers existing groups to link.
+      // The chat item cannot be typed in as done: only "Not applicable".
       await tester.tap(find.text('Chat group (linked group and members)'));
       await tester.pumpAndSettle();
-      expect(find.text('A group with another and very long name (4)'), findsOneWidget);
+      expect(find.textContaining('linked in Projects'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
       await tester.pumpAndSettle();
 
       // Hand entry: "Done" cannot be saved without saying what it is.

@@ -1,8 +1,9 @@
 import { ChevronDown, ChevronRight, Pencil } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
-import { dayDate, linkChatGroup, setChecklistItem, useRegChecklist, useRegRefresh, type ChecklistItem, type ChecklistProject, type ChecklistStatus } from "@/api/registry";
+import { dayDate, setChecklistItem, useRegChecklist, useRegRefresh, type ChecklistItem, type ChecklistStatus } from "@/api/registry";
 import { ProjectLogo } from "@/components/ProjectMark";
 import { ErrorState } from "@/components/ui/data";
 import { Modal } from "@/components/ui/overlay";
@@ -27,29 +28,19 @@ export function SetupChecklist() {
   const [status, setStatus] = useState<"done" | "missing" | "na" | "">("done");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  /** Chat item only: a group id, "" (no link) or "na". */
-  const [group, setGroup] = useState("");
-
-  const project: ChecklistProject | undefined = data?.projects.find((p) => p.id === edit?.projectId);
+  /** The chat group is linked in Projects → Edit; here it can only be marked "not applicable". */
   const isChat = edit?.item.key === "chat";
 
   const startEdit = (projectId: string, item: ChecklistItem) => {
-    setStatus(item.manual?.status ?? "done");
+    setStatus(item.manual?.status ?? (item.key === "chat" ? "na" : "done"));
     setNote(item.manual?.note ?? "");
-    setGroup(item.manual?.status === "na" ? "na" : (data?.projects.find((p) => p.id === projectId)?.chatId ?? ""));
     setEdit({ projectId, item });
   };
   const save = async () => {
     if (!edit) return;
     setBusy(true);
     try {
-      if (!isChat) await setChecklistItem(edit.projectId, edit.item.key, status, note);
-      else if (group === "na") await setChecklistItem(edit.projectId, "chat", "na", note);
-      else {
-        if (edit.item.manual) await setChecklistItem(edit.projectId, "chat", "", "");
-        // A link to a group this admin cannot list stays as it is unless another choice is made.
-        if (group !== (project?.chatId ?? "")) await linkChatGroup(edit.projectId, group);
-      }
+      await setChecklistItem(edit.projectId, edit.item.key, status, note);
       setEdit(null);
       refresh();
     } catch (e) {
@@ -61,7 +52,7 @@ export function SetupChecklist() {
 
   return (
     <Card className="mb-4">
-      <CardHeader title="Setup checklist" subtitle="What is done and what is missing, per project" />
+      <CardHeader title="Full setup checklist"subtitle="What is done and what is missing, per project" />
       {error ? (
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : isLoading ? (
@@ -116,35 +107,27 @@ export function SetupChecklist() {
         open={!!edit}
         onClose={() => setEdit(null)}
         title={edit?.item.label ?? ""}
-        description={isChat ? "Link this project's chat group. Groups you are in, or named like the project, are listed." : "Enter by hand what Core cannot read. It does not replace a Done found automatically, except “Not applicable”."}
+        description={isChat ? "The chat group is linked in Projects → Edit. Here it can only be marked “Not applicable”." : "Enter by hand what Core cannot read. It does not replace a Done found automatically, except “Not applicable”."}
         footer={
           <Button variant="primary" loading={busy} disabled={!isChat && status === "done" && !note.trim()} onClick={save}>
             Save
           </Button>
         }
       >
-        {isChat ? (
-          <Select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Chat group">
-            <option value="">No linked group</option>
-            {project?.chatId && !project.linkable.some((g) => g.id === project.chatId) && <option value={project.chatId}>Current linked group</option>}
-            {project?.linkable.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name} ({g.members})
-              </option>
-            ))}
-            <option value="na">Not applicable</option>
-          </Select>
-        ) : (
         <div className="space-y-3">
           <Select value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Status">
-            <option value="done">Done</option>
-            <option value="missing">Missing</option>
+            {!isChat && <option value="done">Done</option>}
+            {!isChat && <option value="missing">Missing</option>}
             <option value="na">Not applicable</option>
             {edit?.item.manual && <option value="">Remove hand entry (automatic only)</option>}
           </Select>
           {status !== "" && <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder={status === "done" ? "What is it? e.g. page link (required)" : "Note (optional)"} />}
+          {isChat && edit && (
+            <Link to={`/projects/${edit.projectId}`} className="block text-sm font-medium text-accent hover:underline">
+              Open the project to link its group
+            </Link>
+          )}
         </div>
-        )}
       </Modal>
     </Card>
   );
