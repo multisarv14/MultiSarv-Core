@@ -16,7 +16,7 @@ import { logger } from "firebase-functions";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 import { sarviReply, chatIdOf } from "./chat.js";
-import { splitAction, statusText } from "./chatActions.js";
+import { splitAction, statusText, type ChatAction } from "./chatActions.js";
 import { asUser, confirmation, propose, send, type Ctx, type Reply } from "./chatChanges.js";
 import { isClearNo, isClearYes } from "./chatConfirm.js";
 import { readClaudeKey } from "./ceoKey.js";
@@ -182,7 +182,7 @@ async function releasePlan(ctx: Ctx, id: string) {
   let steps: string[] = [];
   if (task) {
     // Merged already, website still to release: Make Live finishes the job (as on the ticket page).
-    const merged = task.status === "deployed" && task.webPending === true;
+    const merged = task.status === "deployed" && task.webPending === true && t.status === "approved";
     const ready = merged || task.status === "preview" || task.status === "approved" || (task.status === "failed" && t.status === "approved");
     if (!ready || task.pending || task.needsRunner === true) throw new Error(`Sarvi's task for ${id} is not ready to be released (${String(task.status)}). Check the ticket, then try again.`);
     if (t.status === "readyForApproval" && t.assignedTo?.uid === CEO_UID && !t.uat) throw new Error(`${id} has no preview or report yet. Approve it on the ticket page first.`);
@@ -230,6 +230,17 @@ async function proposeRelease(ctx: Ctx, id: string): Promise<ReleaseReply> {
   } catch (err) {
     return { text: `${errorText(err)}\nNothing was changed.` };
   }
+}
+
+/** The question for what Claude proposed: a change to Live is a release, everything else a plain change. */
+export const questionFor = (ctx: Ctx, action: ChatAction): Promise<ReleaseReply> =>
+  action.type === "status" && action.status === "live" ? proposeRelease(ctx, action.id) : propose(ctx, action);
+
+/** Posts the reply. A release question counts as asked only once it is in the chat. */
+export async function post(uid: string, reply: ReleaseReply, say: (text: string) => Promise<string>) {
+  if (!reply.release) return send(uid, reply, say);
+  const questionId = await say(reply.text);
+  await db.collection("sarviChatPending").doc(uid).set({ ...reply.release, tool: RELEASE_TOOL, questionId, at: Date.now() });
 }
 
 /** A history line on the ticket. A failed one must not be reported as a failed release. */
@@ -352,8 +363,7 @@ async function converse(ctx: Ctx, turns: Turn[]): Promise<ReleaseReply> {
   const { text, remember, forget } = splitRules(answer.text);
   const notes = await saveRules(ctx, remember, forget);
   if (answer.action) {
-    const { action } = answer;
-    const question: ReleaseReply = action.type === "status" && action.status === "live" ? await proposeRelease(ctx, action.id) : await propose(ctx, action);
+    const question = await questionFor(ctx, answer.action);
     const more = (question.pending || question.release) && answer.found > 1 ? "\n(One change at a time — ask me for the next one after this.)" : "";
     return { ...question, text: [...notes, question.text].join("\n") + more };
   }
@@ -398,12 +408,6 @@ export const onSarviChatMessage = onDocumentCreated(
     // DEV-000231: also covers a message written before the access was taken away.
     if (!me?.active || !hasSarvi(me)) return;
     const say = (text: string) => sarviReply(by, text);
-    // DEV-000230: a release question counts as asked only once it is in the chat.
-    const ask = async (reply: ReleaseReply) => {
-      if (!reply.release) return send(by, reply, say);
-      const questionId = await say(reply.text);
-      await db.collection("sarviChatPending").doc(by).set({ ...reply.release, tool: RELEASE_TOOL, questionId, at: Date.now() });
-    };
     try {
       // DEV-000239 (owner's condition): only the owner's (Master's) messages use the Claude token or change anything.
       if (!isMaster(me)) {
@@ -416,7 +420,7 @@ export const onSarviChatMessage = onDocumentCreated(
       let note = "";
       if (waiting) {
         const answer = await answerRelease(ctx, waiting, chatId, snap);
-        if (answer.done) return await ask(answer);
+        if (answer.done) return await post(by, answer, say);
         note = `${answer.text}\n\n`;
       }
       const confirmed = await confirmation(ctx, chatId, snap);
@@ -430,7 +434,7 @@ export const onSarviChatMessage = onDocumentCreated(
         return;
       }
       const reply = await converse(ctx, await historyOf(chatId, snap));
-      await ask({ ...reply, text: `${note}${reply.text}` });
+      await post(by, { ...reply, text: `${note}${reply.text}` }, say);
     } catch (err) {
       // An Error object logs as `{}` — write its message and stack as text (never the key).
       const e = err as Error;

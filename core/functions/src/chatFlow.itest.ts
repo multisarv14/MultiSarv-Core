@@ -9,7 +9,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsW
 delete process.env.SMTP_URL;
 
 const { db, MASTER_EMAIL, now } = await import("./shared.js");
-const { onSarviChatMessage } = await import("./sarviChat.js");
+const { onSarviChatMessage, post, questionFor } = await import("./sarviChat.js");
 const { propose, send } = await import("./chatChanges.js");
 const { sarviReply, chatIdOf } = await import("./chat.js");
 type ChatAction = import("./chatActions.js").ChatAction;
@@ -120,6 +120,47 @@ test("chat changes against Firestore", { timeout: 120_000 }, async (t) => {
     assert.match(await ask({ type: "assign", id: "DEV-000008", assignee: "sarvi" }), /Nothing was changed/);
     assert.equal((await db.collection("tickets").get()).size, 8);
     assert.equal((await db.collection("ceoTasks").get()).size, 3);
+  });
+
+  // DEV-000230. A second task of the project already waits for the runner, so Make Live queues behind it and this test
+  // never starts a cloud job.
+  const live = async (id: string) => {
+    await chat.collection("messages").add({ by: OWNER, text: "live कर", attachment: null, at: now() });
+    await post(OWNER, await questionFor({ uid: OWNER, me }, { type: "status", id, status: "live" }), (text) => sarviReply(OWNER, text));
+    return lastReply();
+  };
+  const releaseTicket = async (id: string, taskId: string, project: string, extra: object = {}) => {
+    await db.collection("ceoTasks").doc(`${taskId}-busy`).set({ status: "deployed", kind: "command", projectId: project, needsRunner: true });
+    await db.collection("ceoTasks").doc(taskId).set({ status: "preview", kind: "command", projectId: project, ticketId: id, ...extra });
+    await ticket(id, "readyForApproval", sarvi, { ceoTaskId: taskId, uat: { tested: true } });
+  };
+  const taskOf = async (id: string) => (await db.collection("ceoTasks").doc(id).get()).data()!;
+
+  await t.test("Make Live: ticket list first; 'no' and 'ok' release nothing; one 'yes' starts it with the APK", async () => {
+    await releaseTicket("DEV-000010", "task10", "p10");
+    await db.collection("ceoTasks").doc("task11").set({ status: "approved", kind: "command", projectId: "p10", ticketId: "DEV-000011" });
+    await ticket("DEV-000011", "approved", sarvi, { ceoTaskId: "task11" });
+    for (const reply of ["no", "ok"]) {
+      assert.match(await live("DEV-000010"), /1\. DEV-000010 Title DEV-000010\n2\. DEV-000011 Title DEV-000011/);
+      await write(reply);
+      assert.equal((await get("DEV-000010")).status, "readyForApproval");
+      assert.equal((await taskOf("task10")).status, "preview");
+    }
+    await live("DEV-000010");
+    assert.match(await write("yes"), /^Make Live started/);
+    assert.equal((await get("DEV-000010")).status, "approved");
+    assert.equal((await get("DEV-000010")).makeLiveRunning, true);
+    assert.equal((await taskOf("task10")).status, "approved");
+    assert.equal((await taskOf("task10")).makeLive.apk, "now");
+  });
+
+  await t.test("Make Live with manual steps needs a second yes", async () => {
+    await releaseTicket("DEV-000012", "task12", "p12", { manualSteps: ["Run the data migration"] });
+    await live("DEV-000012");
+    assert.match(await write("yes"), /Run the data migration[\s\S]*Second question/);
+    assert.equal((await taskOf("task12")).status, "preview");
+    assert.match(await write("yes"), /^Make Live started/);
+    assert.equal((await taskOf("task12")).status, "approved");
   });
 
   await t.test("another user gets the owner-only reply and changes nothing", async () => {
