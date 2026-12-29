@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -41,6 +42,8 @@ class _TicketDetailViewState extends State<TicketDetailView> {
   bool _missing = false;
   String? _error;
   List<TicketComment> _comments = const [];
+  StreamSubscription<List<TicketComment>>? _chatSub;
+  List<TicketComment> _chat = const [];
   String? _project;
   bool _busy = false;
   bool _sending = false;
@@ -58,6 +61,11 @@ class _TicketDetailViewState extends State<TicketDetailView> {
               _t = t;
               _missing = t == null;
             });
+            if (t != null && t.sarviChat && _me.master) {
+              _chatSub ??= _repo.chat(widget.id).listen((c) {
+                if (mounted) setState(() => _chat = c);
+              }, onError: (Object _) {});
+            }
             if (t != null && _project == null) {
               _repo.projects().then((p) {
                 final name = p.where((x) => x.id == t.projectId).firstOrNull?.name;
@@ -79,6 +87,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
     if (_push.openTicketId == widget.id) _push.openTicketId = null;
     _tSub.cancel();
     _cSub.cancel();
+    _chatSub?.cancel();
     _comment.dispose();
     _commentFocus.dispose();
     _scroll.dispose();
@@ -205,7 +214,7 @@ class _TicketDetailViewState extends State<TicketDetailView> {
                       const SizedBox(height: Sp.xl),
                       Text('Comments & updates', style: Ty.title.copyWith(color: Wa.text(context))),
                       const SizedBox(height: Sp.sm),
-                      for (final c in _comments) _CommentTile(c),
+                      for (final c in TicketRepository.merged(_comments, _chat)) CommentTile(c),
                     ],
                   ),
                 ),
@@ -281,9 +290,18 @@ class _Row extends StatelessWidget {
   );
 }
 
-class _CommentTile extends StatelessWidget {
-  const _CommentTile(this.c);
+/// One entry of the ticket thread. The Sarvi screen draws a chat-raised ticket's thread with it too.
+class CommentTile extends StatelessWidget {
+  const CommentTile(this.c, {super.key});
   final TicketComment c;
+
+  Future<void> _open(BuildContext context, TicketFile f) async {
+    try {
+      await launchUrl(Uri.parse(await FirebaseStorage.instance.ref(f.path).getDownloadURL()), mode: LaunchMode.externalApplication);
+    } catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
 
   String get _update => switch (c.type) {
     'created' => 'raised this ticket',
@@ -356,6 +374,18 @@ class _CommentTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   SelectableText(c.text ?? '', style: Ty.body.copyWith(color: Wa.text(context))),
+                  if (c.files.isNotEmpty)
+                    Wrap(
+                      spacing: Sp.sm,
+                      children: [
+                        for (final f in c.files)
+                          ActionChip(
+                            avatar: const Icon(Icons.attach_file, size: 16),
+                            label: Text(f.name, overflow: TextOverflow.ellipsis),
+                            onPressed: () => _open(context, f),
+                          ),
+                      ],
+                    ),
                 ],
               ),
             ),

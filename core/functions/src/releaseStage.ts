@@ -10,7 +10,7 @@ export type ReleaseStage = "pending" | "live" | "none" | null;
 const stage = (pending: unknown, at: unknown, merged: boolean): ReleaseStage => (pending === true ? "pending" : at ? "live" : merged && pending === false ? "none" : null);
 
 /**
- * DEV-000252: the task is merged and nothing of it waits for the website — e.g. another ticket's "Web live" run shipped
+ * DEV-000233: the task is merged and nothing of it waits for the website — e.g. another ticket's "Web live" run shipped
  * it too. Make Live then has nothing to deploy.
  */
 export function webIsOut(task: Record<string, unknown>): boolean {

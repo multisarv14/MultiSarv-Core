@@ -13,7 +13,8 @@ export function safeError(e: unknown, secrets: string[] = []) {
     .replace(/\S+@\S+/g, "[email]")
     .replace(/\d{10,}/g, "[number]")
     .slice(0, 300);
-  return { name: err.name, code: err.code, responseCode: err.responseCode, command: err.command, message };
+  // `reason`, not `message`: the logger writes its own `message` (the log title) over that field.
+  return { name: err.name, code: err.code, responseCode: err.responseCode, command: err.command, reason: message };
 }
 
 /** The `SMTP_URL` value and its password (as written and decoded), to strip from error text. */

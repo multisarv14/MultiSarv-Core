@@ -24,7 +24,7 @@ import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
 import '../tickets/make_live_bar.dart';
-import '../tickets/ticket_detail_view.dart' show TicketDetailView;
+import '../tickets/ticket_detail_view.dart' show CommentTile, TicketDetailView;
 import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -1176,6 +1176,12 @@ class _TaskChatState extends State<_TaskChat> {
   StreamSubscription<List<CeoEvent>>? _sub;
   StreamSubscription<List<CeoChange>>? _changesSub;
   List<CeoEvent>? _events;
+
+  /// A ticket raised from a Sarvi chat: Master sees its thread here, drawn exactly as on the ticket screen.
+  StreamSubscription<List<TicketComment>>? _threadSub;
+  StreamSubscription<List<TicketComment>>? _chatSub;
+  List<TicketComment> _thread = const [];
+  List<TicketComment> _chat = const [];
   List<CeoChange> _changes = const [];
   String? _acting;
   List<CeoDraft> _drafts = const [];
@@ -1190,18 +1196,39 @@ class _TaskChatState extends State<_TaskChat> {
   @override
   void initState() {
     super.initState();
-    _sub = widget.repo.events(widget.task.id).listen((v) {
-      setState(() => _events = v);
-      _toEnd();
-    });
+    if (_hidden) {
+      _events = const [];
+    } else {
+      _sub = widget.repo.events(widget.task.id).listen((v) {
+        setState(() => _events = v);
+        _toEnd();
+      });
+    }
     _changesSub = widget.repo.changes(widget.task.id).listen((v) {
       if (mounted) setState(() => _changes = v);
+    }, onError: (_) {});
+    _watchThread();
+  }
+
+  /// The ticket list may arrive after the chat opens, so this is also tried on every update.
+  void _watchThread() {
+    final ticket = widget.ticket;
+    if (_threadSub != null || ticket == null || !ticket.sarviChat || !_master) return;
+    final repo = locator<TicketRepository>();
+    _threadSub = repo.comments(ticket.id).listen((v) {
+      if (mounted) setState(() => _thread = v);
+    }, onError: (_) {});
+    _chatSub = repo.chat(ticket.id).listen((v) {
+      if (!mounted) return;
+      setState(() => _chat = v);
+      _toEnd();
     }, onError: (_) {});
   }
 
   @override
   void didUpdateWidget(_TaskChat old) {
     super.didUpdateWidget(old);
+    _watchThread();
     if (old.task.progress != widget.task.progress) _toEnd();
     _flushQueue();
   }
@@ -1217,7 +1244,10 @@ class _TaskChatState extends State<_TaskChat> {
   bool get _master => locator<SessionService>().me.master;
   bool get _masterOnlyAnswer => widget.task.asking && !_master;
 
-  bool get _canChange => !_masterOnlyAnswer && (widget.task.canChange || _reopenable);
+  /// A Sarvi chat is Master's: others see the task's status here, not its thread or attachments.
+  bool get _hidden => widget.task.masterChat && !_master;
+
+  bool get _canChange => !_hidden && !_masterOnlyAnswer && (widget.task.canChange || _reopenable);
 
   /// Run finished and changes are allowed again: send the queued message now.
   void _flushQueue() {
@@ -1250,6 +1280,8 @@ class _TaskChatState extends State<_TaskChat> {
   void dispose() {
     _sub?.cancel();
     _changesSub?.cancel();
+    _threadSub?.cancel();
+    _chatSub?.cancel();
     _text.dispose();
     _scroll.dispose();
     _pick.dispose();
@@ -1451,7 +1483,11 @@ class _TaskChatState extends State<_TaskChat> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
-                    for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    if (_hidden) Center(child: Text(errorText('core.err.sarviChatMaster'),textAlign: TextAlign.center, style: Ty.small.copyWith(color: Wa.muted(context)))),
+                    if (_chat.isNotEmpty)
+                      for (final c in TicketRepository.merged(_thread, _chat)) CommentTile(c)
+                    else
+                      for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
                     if (_asked && _acting == null && (_canChange || task.status == 'waitingLimit'))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -1467,7 +1503,7 @@ class _TaskChatState extends State<_TaskChat> {
                     if (task.busy)
                       _Thinking(
                         label: ceoStatusText(task.status, null, task.deployCurrent),
-                        text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
+                        text: task.busy && !_hidden ? (task.progress ??(task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
@@ -1582,7 +1618,7 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
+          enabled: !_hidden && !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
           queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
           min: _asked ? 1 : 3,
@@ -1590,7 +1626,9 @@ class _TaskChatState extends State<_TaskChat> {
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
           onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
-          hint: _masterOnlyAnswer
+          hint: _hidden
+              ? errorText('core.err.sarviChatMaster')
+              : _masterOnlyAnswer
               ? "Only Master can answer Sarvi's question."
               : waiting
               ? 'Type a message — it is saved and handled when Sarvi resumes. Type "Check limit" for the status.'

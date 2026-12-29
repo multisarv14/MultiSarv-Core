@@ -200,6 +200,7 @@ class Ticket {
     this.previewUrl,
     this.testSummary,
     this.ceoTaskId,
+    this.sarviChat = false,
     this.apkChoice,
     this.apkLater = false,
     this.makeLiveRunning = false,
@@ -238,6 +239,7 @@ class Ticket {
     previewUrl: _previewUrl(d['uat']),
     testSummary: _testSummary(d['uat']),
     ceoTaskId: d['ceoTaskId'] is String && (d['ceoTaskId'] as String).isNotEmpty ? d['ceoTaskId'] as String : null,
+    sarviChat: d['sarviChat'] == true,
     apkChoice: d['apkChoice'] is String ? d['apkChoice'] as String : null,
     apkLater: d['apkLater'] == true,
     makeLiveRunning: d['makeLiveRunning'] == true,
@@ -287,6 +289,9 @@ class Ticket {
 
   /// Make Live: the Sarvi task, APK choice (none / now / later), "APK later" label, running flag, last error (ticket stayed Pending).
   final String? ceoTaskId;
+
+  /// Raised from a Sarvi chat: the comment thread is that chat, and the Sarvi screen draws it too.
+  final bool sarviChat;
   final String? apkChoice;
   final bool apkLater;
   final bool makeLiveRunning;
@@ -331,8 +336,13 @@ class Ticket {
   bool get sarviWork => assignedTo?.uid == 'ceo-agent' || ceoTaskId != null;
 }
 
+/// A file attached to a comment (Storage `tickets/{id}/…`).
+typedef TicketFile = ({String path, String name});
+
 class TicketComment {
-  const TicketComment({required this.id, required this.type, this.text, this.from, this.to, this.reason, this.by, this.at});
+  const TicketComment({required this.id, required this.type, this.text, this.from, this.to, this.reason, this.by, this.at, this.files = const []});
+
+  final List<TicketFile> files;
 
   factory TicketComment.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final x = d.data() ?? const {};
@@ -345,6 +355,7 @@ class TicketComment {
       reason: x['reason'] as String?,
       by: Person.of(x['by']),
       at: _when(x['at']),
+      files: [for (final f in (x['files'] as List? ?? const [])) (path: '${(f as Map)['path']}', name: '${f['name']}')],
     );
   }
 
@@ -485,8 +496,16 @@ class TicketRepository {
 
   Stream<Ticket?> ticket(String id) => _db.collection('tickets').doc(id).snapshots().map((d) => d.exists ? Ticket.fromMap(d.id, d.data()!) : null);
 
-  Stream<List<TicketComment>> comments(String id) =>
-      _db.collection('tickets').doc(id).collection('comments').orderBy('at').limit(500).snapshots().map((s) => s.docs.map(TicketComment.fromDoc).toList());
+  Stream<List<TicketComment>> comments(String id) => _thread(id, 'comments');
+
+  /// The Sarvi chat of a ticket raised from it — Master only (Firestore rules). Shown merged in with [comments].
+  Stream<List<TicketComment>> chat(String id) => _thread(id, 'chat');
+
+  Stream<List<TicketComment>> _thread(String id, String name) =>
+      _db.collection('tickets').doc(id).collection(name).orderBy('at').limit(500).snapshots().map((s) => s.docs.map(TicketComment.fromDoc).toList());
+
+  static List<TicketComment> merged(List<TicketComment> a, List<TicketComment> b) =>
+      [...a, ...b]..sort((x, y) => (x.at ?? DateTime(0)).compareTo(y.at ?? DateTime(0)));
 
   /// Projects — Multisarv + NOAI (built-in) + core `projects` (naav sathi / raise).
   Future<List<ProjectOption>>? _projects;

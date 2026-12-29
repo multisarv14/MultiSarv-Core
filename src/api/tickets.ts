@@ -1,5 +1,5 @@
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { toDate, type ModuleKey } from "@/context/session";
 import { callCore, core, errorMessage, storageFor } from "@/lib/firebase";
@@ -124,6 +124,8 @@ export interface Ticket {
   limitWait: Date | null;
   /** The ticket's Sarvi task (Make Live / Send back / Build APK act on it). `null` = not a Sarvi ticket. */
   ceoTaskId: string | null;
+  /** Raised from a Sarvi chat: the comment thread is that chat, and the Sarvi page draws it too. */
+  sarviChat: boolean;
   /** APK choice set at Make Live. `null` = older ticket. */
   apkChoice: ApkChoice | null;
   /** APK choice "Later" and not built yet — shown as a small "APK later" label. */
@@ -210,6 +212,7 @@ const toTicket = (id: string, d: Record<string, unknown>): Ticket => ({
   apkBuild: toApkBuild(d.apkBuild),
   deployQueue: toQueue(d.deployQueue),
   ceoTaskId: typeof d.ceoTaskId === "string" && d.ceoTaskId ? d.ceoTaskId : null,
+  sarviChat: d.sarviChat === true,
   apkChoice: APK_CHOICES.find((c) => c === d.apkChoice) ?? null,
   apkLater: d.apkLater === true,
   makeLiveRunning: d.makeLiveRunning === true,
@@ -314,12 +317,26 @@ export function useTicket(id: string | undefined): Live<Ticket> & { missing: boo
   return state;
 }
 
-export function useTicketComments(id: string | undefined): TicketComment[] | null {
+/**
+ * The ticket thread. `withChat` (Master, on a ticket raised from a Sarvi chat): that chat (`tickets/{id}/chat`, Master
+ * only) is merged in by time — the Sarvi page and the ticket page both draw this.
+ */
+export function useTicketThread(id: string | undefined, withChat: boolean): TicketComment[] | null {
+  const comments = useThreadRows(id, "comments");
+  const chat = useThreadRows(withChat ? id : undefined, "chat");
+  return useMemo(() => {
+    if (!withChat) return comments;
+    return comments && chat ? [...comments, ...chat].sort((a, b) => (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0)) : null;
+  }, [comments, chat, withChat]);
+}
+
+function useThreadRows(id: string | undefined, name: "comments" | "chat"): TicketComment[] | null {
   const [rows, setRows] = useState<TicketComment[] | null>(null);
   useEffect(() => {
+    setRows(null);
     if (!id) return;
     return onSnapshot(
-      query(collection(core().db, "tickets", id, "comments"), orderBy("at", "asc"), limit(500)),
+      query(collection(core().db, "tickets", id, name), orderBy("at", "asc"), limit(500)),
       (snap) =>
         setRows(
           snap.docs.map((d) => {
@@ -340,7 +357,7 @@ export function useTicketComments(id: string | undefined): TicketComment[] | nul
         ),
       () => setRows([]),
     );
-  }, [id]);
+  }, [id, name]);
   return rows;
 }
 

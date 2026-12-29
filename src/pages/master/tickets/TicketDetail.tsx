@@ -31,7 +31,7 @@ import {
   type TicketFile,
   KIND_META,
   useTicket,
-  useTicketComments,
+  useTicketThread,
   useTicketPeople,
   useTickets,
   type HoldReason,
@@ -142,7 +142,7 @@ function FileChip({ f, onRemove, progress }: { f: TicketFile | File; onRemove?: 
         <span className="min-w-0 truncate">{name}</span>
       )}
       <span className="shrink-0 text-muted">{kb(f.size)}</span>
-      {path && !onRemove && <SaveToDrive path={path} name={name} className="-my-1 -mr-1 size-6" />}
+      {path?.startsWith("tickets/") && !onRemove && <SaveToDrive path={path} name={name} className="-my-1 -mr-1 size-6" />}
       {onRemove && (
         <button type="button" disabled={progress !== undefined} aria-label={t("act.close")} className="shrink-0 text-muted hover:text-text" onClick={onRemove}>
           <X className="size-3.5" />
@@ -181,8 +181,11 @@ function nextActor(tk: Ticket): { label: string; person: Ticket["assignedTo"] } 
 
 // ── Timeline ─────────────────────────────────────────────────────────
 
-/** One entry: a chat bubble for comments, a small line for everything else. */
-function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolean }) {
+/**
+ * One entry: a chat bubble for comments, a small line for everything else. The Sarvi page draws a chat-raised ticket's
+ * thread with it too.
+ */
+export function Entry({ c, me, latest }: { c: TicketComment; me: string; latest: boolean }) {
   if (c.type === "comment") {
     const mine = c.by?.uid === me;
     return (
@@ -252,8 +255,8 @@ function TicketDetail({ kind }: { kind: TicketKind }) {
   const { ticketId } = useParams();
   const perms = useTicketPerms(kind);
   const { data: tk, error, missing } = useTicket(ticketId);
-  const comments = useTicketComments(ticketId);
   const me = useAdmin();
+  const comments = useTicketThread(ticketId, isMaster(me) && tk?.sarviChat === true);
   const list = useTickets(kind, !isMaster(me)).data;
   // `@mention` — only people who can see this ticket.
   const people = useTicketPeople(ticketId).map((p) => ({ uid: p.uid, name: p.name }));

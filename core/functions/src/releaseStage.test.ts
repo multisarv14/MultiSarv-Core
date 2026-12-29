@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closeWaitsFor, releaseOf, webIsOut } from "./releaseStage.js";
 
+test("DEV-000233: a released task has nothing left for Make Live; an unreleased one does", () => {
+  assert.equal(webIsOut({ status: "deployed", webPending: false, liveAt: new Date() }), true);
+  assert.equal(webIsOut({ status: "releasing", webPending: false }), true);
+  assert.equal(webIsOut({ status: "deployed", webPending: true }), false);
+  assert.equal(webIsOut({ status: "approved", webPending: false }), false);
+  assert.equal(webIsOut({ status: "deployed" }), false);
+});
+
 test("DEV-000252: a Live ticket closes unless the release or a needed APK is still missing", () => {
   assert.equal(closeWaitsFor(null, undefined), null);
   assert.equal(closeWaitsFor({ status: "deployed", webPending: false, apkPending: false }, undefined), null);
