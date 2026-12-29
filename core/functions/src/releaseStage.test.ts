@@ -17,6 +17,9 @@ test("DEV-000252: a Live ticket closes unless the release or a needed APK is sti
   assert.equal(closeWaitsFor({ status: "deployed", webPending: false, apkPending: true }, "none"), null);
   assert.equal(closeWaitsFor({ status: "deployed", webPending: true }, "now"), "release");
   assert.equal(closeWaitsFor({ status: "preview" }, undefined), "release");
+  assert.equal(closeWaitsFor({ status: "waitingLimit" }, undefined), "release");
+  assert.equal(closeWaitsFor({ status: "failed" }, undefined), "release");
+  assert.equal(closeWaitsFor({ status: "failed", deployedAt: new Date(), webPending: false }, undefined), null);
 });
 
 test("webIsOut: merged with nothing waiting for the website = Make Live has nothing to deploy", () => {

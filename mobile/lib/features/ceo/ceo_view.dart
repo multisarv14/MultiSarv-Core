@@ -1507,7 +1507,7 @@ class _TaskChatState extends State<_TaskChat> {
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
-                      ChangesCard(changes: _changes, live: false, summary: task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
+                      ChangesCard(changes: _changes, live: false, summary: _hidden ? null : task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
                   ],
                 ),
         ),

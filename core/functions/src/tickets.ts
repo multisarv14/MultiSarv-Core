@@ -1033,6 +1033,27 @@ export async function settleLiveTicket(ref: FirebaseFirestore.DocumentReference)
 }
 
 /**
+ * DEV-000252 (owner's yes): repairs stuck tickets, old ones too. Approved with the website out and no unbuilt APK → Live
+ * (`onTicketMadeLive` then closes it); already Live with nothing left → Closed. Only ticket statuses change: nothing is
+ * merged, built or deployed.
+ */
+export async function settleReleasedTickets() {
+  const snap = await db.collection("tickets").where("status", "in", ["approved", "live"]).get();
+  for (const d of snap.docs) {
+    try {
+      if (d.get("status") === "live") {
+        await settleLiveTicket(d.ref);
+        continue;
+      }
+      const task = (await ceoTaskOf(d.data())) as unknown as Record<string, unknown> | null;
+      if (task && webIsOut(task) && task.apkPending !== true) await goLive(d.ref);
+    } catch (err) {
+      logger.warn("ticket settle failed", { id: d.id, err });
+    }
+  }
+}
+
+/**
  * Copies the release stage (Web live / APK) of a ticket's Sarvi task onto the ticket (`release`), so the ticket
  * list and detail can show it to everyone who sees the ticket (ceoTasks are readable by super admins only).
  */
@@ -1394,6 +1415,8 @@ export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes",
   } catch (err) {
     logger.warn("stuck Sarvi ticket sweep failed", { err });
   }
+  // DEV-000252: the same 10-minute run repairs stuck and finished tickets (no extra scheduler job).
+  await settleReleasedTickets().catch((err) => logger.warn("released ticket sweep failed", { err }));
   await repairDev000233().catch((err) => logger.warn("DEV-000233 status repair failed", { err }));
 });
 

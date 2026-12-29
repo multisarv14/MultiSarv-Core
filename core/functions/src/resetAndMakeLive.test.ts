@@ -217,7 +217,30 @@ test("repair: no other ticket is touched", async () => {
   assert.equal(store.get("tickets/DEV-000999")!.status, "approved");
 });
 
-test("a ticket that went Live closes by its APK choice; without a choice it stays Live", async () => {
+test("DEV-000252: the 10-minute sweep moves stuck tickets to Live and closes finished Live ones, old ones too", async () => {
+  seed({});
+  const add = (id: string, status: string, task: Data | null, extra: Data = {}) => {
+    write(`tickets/${id}`, { kind: "dev", status, projectId: "multisarv", ...(task && { ceoTaskId: `task-${id}` }), ...extra }, false);
+    if (task) write(`ceoTasks/task-${id}`, { projectId: "multisarv", ticketId: id, ...task }, false);
+  };
+  store.delete(`tickets/${ticketId}`);
+  const out = { status: "deployed", webPending: false, liveAt: new Date() };
+  add("stuck", "approved", out);
+  add("stuckApk", "approved", { ...out, apkPending: true });
+  add("webPending", "approved", { status: "deployed", webPending: true });
+  add("oldLive", "live", out);
+  add("devLive", "live", null);
+  add("liveApk", "live", { ...out, apkPending: true });
+  add("liveWorking", "live", { status: "working" });
+  add("held", "hold", out);
+  await sweepStuckSarviTickets.run({} as never);
+  const got = Object.fromEntries(["stuck", "stuckApk", "webPending", "oldLive", "devLive", "liveApk", "liveWorking", "held"].map((id) => [id, store.get(`tickets/${id}`)!.status]));
+  // "stuck" is closed by `onTicketMadeLive` once it is Live (not fired by this in-memory store).
+  assert.deepEqual(got, { stuck: "live", stuckApk: "approved", webPending: "approved", oldLive: "closed", devLive: "closed", liveApk: "live", liveWorking: "live", held: "hold" });
+  assert.deepEqual(dispatched, []);
+});
+
+test("a ticket that went Live closes by itself, unless an APK it needs is unbuilt", async () => {
   const run = async (apkChoice: string | undefined, apkPending: boolean) => {
     seed({ status: "deployed", webPending: false, liveAt: new Date(), apkPending }, { status: "live", ...(apkChoice && { apkChoice }) });
     const after = { ...ticket() };
@@ -226,7 +249,9 @@ test("a ticket that went Live closes by its APK choice; without a choice it stay
   };
   assert.equal(await run("none", true), "closed");
   assert.equal(await run("now", true), "live");
-  assert.equal(await run(undefined, false), "live");
+  // DEV-000252: no choice closes too once nothing is left (was "stays Live").
+  assert.equal(await run(undefined, false), "closed");
+  assert.equal(await run(undefined, true), "live");
 });
 
 // ── Panel "send reset" ──
