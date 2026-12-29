@@ -15,7 +15,7 @@ import { copyTaskChat } from "./ticketChat.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan, questionOpen, mayMessage } from "./ticketHold.js";
 import { pushTo } from "./push.js";
-import { releaseOf, webIsOut } from "./releaseStage.js";
+import { releaseOf } from "./releaseStage.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, hasSarvi, isMaster, isSuperRole, loadAdmin, now, projectAllowed, requireMaster, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
@@ -992,7 +992,7 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
   return { dryRun: dry, changed: out };
 });
 
-/** DEV-000233: the release is out — Approved → Live. */
+/** DEV-000233: Approved → Live, for the one-ticket repair below. */
 async function goLive(ref: FirebaseFirestore.DocumentReference) {
   const moved = await db.runTransaction(async (tx) => {
     if ((await tx.get(ref)).get("status") !== "approved") return false;
@@ -1022,9 +1022,6 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   const ref = db.collection("tickets").doc(String(after.ticketId));
   const t = (await readTicket(ref)) as CeoTicket | undefined;
   if (!t || t.ceoTaskId !== event.params.id) return;
-  // DEV-000233: one "Web live" run ships every merged task but changes the status of only one of them, so the others'
-  // tickets stayed Approved. A status change is `onCeoTaskTicket`'s job, not this one's.
-  if (before.status === after.status && t.status === "approved" && webIsOut(after)) await goLive(ref);
   // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
   await ref.update({
     release: { web: a.web, apk: a.apk },
@@ -1362,7 +1359,22 @@ export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes",
   } catch (err) {
     logger.warn("stuck Sarvi ticket sweep failed", { err });
   }
+  await repairDev000233().catch((err) => logger.warn("DEV-000233 status repair failed", { err }));
 });
+
+/**
+ * DEV-000233 only (owner's yes): the ticket stayed Approved although its change was released. Moves it to Live, only when
+ * its Sarvi task records the website as released; `onTicketMadeLive` then closes it if its APK choice allows. Nothing is
+ * merged, built or deployed, and no other ticket is read or changed. Can be removed once the ticket is Live.
+ */
+export async function repairDev000233() {
+  const ref = db.collection("tickets").doc("DEV-000233");
+  const t = (await ref.get()).data();
+  if (t?.status !== "approved") return;
+  const task = await ceoTaskOf(t);
+  // A recorded website release only (`liveAt`): "nothing to release" (`none`) does not show that anything went live.
+  if (task && releaseOf(task as unknown as Record<string, unknown>).web === "live") await goLive(ref);
+}
 
 /** Comment attachments — Storage `tickets/{ticketId}/{uid}/{batch}/{file}`, max 5 (storage.rules sobat same). */
 function commentFiles(v: unknown, ticketId: string, uid: string) {

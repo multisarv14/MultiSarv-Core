@@ -87,8 +87,9 @@ globalThis.fetch = (async (url: unknown) => {
   return { ok: true, status: 204 };
 }) as typeof fetch;
 
-const { ticketMakeLive } = await import("./ticketRelease.js");
-const { onCeoTaskRelease } = await import("./tickets.js");
+const { ticketMakeLive, onTicketMadeLive } = await import("./ticketRelease.js");
+const { onCeoTaskRelease, repairDev000233 } = await import("./tickets.js");
+const { ggSendReset } = await import("./garageAdmin.js");
 const { garageguruResetLink, onGarageguruReset } = await import("./garageguru.js");
 const { encryptKey } = await import("./projects.js");
 
@@ -128,14 +129,65 @@ test("Make Live while the task is deploying is still refused as busy", async () 
   assert.equal(ticket().status, "approved");
 });
 
-test("another task's Web live run moves an Approved ticket to Live", async () => {
+test("a release recorded on a task updates the chips and never changes the ticket status", async () => {
   const before = { status: "deployed", ticketId, webPending: true };
   const released = { ...before, webPending: false, liveAt: new Date() };
   seed(released);
   const change = (d: Data) => ({ data: () => d });
   await onCeoTaskRelease.run({ params: { id: "task1" }, data: { before: change(before), after: change(released) } } as never);
-  assert.equal(ticket().status, "live");
+  assert.equal(ticket().status, "approved");
   assert.deepEqual(ticket().release, { web: "live", apk: null });
+});
+
+// ── DEV-000233 status repair ──
+test("repair: DEV-000233 goes Live only when its task shows the website released", async () => {
+  seed({ status: "deployed", webPending: true });
+  await repairDev000233();
+  assert.equal(ticket().status, "approved");
+  // Nothing to release ("none") is not a website release.
+  seed({ status: "deployed", webPending: false });
+  await repairDev000233();
+  assert.equal(ticket().status, "approved");
+  seed({ status: "deployed", webPending: false, liveAt: new Date() });
+  await repairDev000233();
+  assert.equal(ticket().status, "live");
+  assert.deepEqual(dispatched, []);
+});
+
+test("repair: no other ticket is touched", async () => {
+  seed({ status: "deployed", webPending: false, liveAt: new Date() });
+  write("tickets/DEV-000999", { ...ticket() }, false);
+  await repairDev000233();
+  assert.equal(store.get("tickets/DEV-000999")!.status, "approved");
+});
+
+test("a ticket that went Live closes by its APK choice; without a choice it stays Live", async () => {
+  const run = async (apkChoice: string | undefined, apkPending: boolean) => {
+    seed({ status: "deployed", webPending: false, liveAt: new Date(), apkPending }, { status: "live", ...(apkChoice && { apkChoice }) });
+    const after = { ...ticket() };
+    await onTicketMadeLive.run({ params: { id: ticketId }, data: { before: { data: () => ({ ...after, status: "approved" }) }, after: { data: () => after, ref: db.collection("tickets").doc(ticketId) } } } as never);
+    return ticket().status;
+  };
+  assert.equal(await run("none", true), "closed");
+  assert.equal(await run("now", true), "live");
+  assert.equal(await run(undefined, false), "live");
+});
+
+// ── Panel "send reset" ──
+test("panel reset send: a rejected send is logged without secrets and answers INTERNAL", async () => {
+  seed({});
+  write("projects/garage1", { type: "garage", connected: true }, false);
+  write("projectKeys/garage1", { enc: encryptKey(JSON.stringify({ project_id: "multisarv-mobileapps" })) }, false);
+  const panel = initializeApp({ projectId: "multisarv-mobileapps" }, "project-garage1-0");
+  const auth = getAuth(panel) as any;
+  auth.getUser = async () => ({ uid: "owner1", email: `user_${REGISTERED}@garageguru.local` });
+  auth.getUserByEmail = ggAuth.getUserByEmail;
+  auth.generatePasswordResetLink = ggAuth.generatePasswordResetLink;
+  (getFirestore(panel) as any).collection = (getFirestore(app) as any).collection;
+  await smtp("reject");
+  const log = await captured(() => assert.rejects(ggSendReset.run({ auth: MASTER, data: { projectId: "garage1", uid: "owner1" }, rawRequest: {} } as never), { code: "internal", message: "INTERNAL" }));
+  assert.match(log, /garageguru reset: not sent/);
+  noSecrets(log);
 });
 
 // ── Password reset ──
@@ -203,12 +255,15 @@ test("same reply for a registered and an unknown number; a repeat within 60 s is
 /** Runs the mail trigger for one queued request and returns what it logged. */
 async function deliver(digits: string) {
   write("projectKeys/key1", { clientEmail: "a@multisarv-mobileapps.iam.gserviceaccount.com", enc: encryptKey(JSON.stringify({ project_id: "multisarv-mobileapps" })) }, false);
+  return captured(() => onGarageguruReset.run({ params: { id: "q1" }, data: { get: () => digits, ref: { delete: async () => {} } } } as never));
+}
+/** Warnings and errors go to stderr. stdout is left alone: `node --test` reports the results through it. */
+async function captured(run: () => unknown) {
   let log = "";
-  // Warnings and errors go to stderr. stdout is left alone: `node --test` reports the results through it.
   const real = process.stderr.write;
   process.stderr.write = ((chunk: unknown) => ((log += String(chunk)), true)) as typeof process.stderr.write;
   try {
-    await onGarageguruReset.run({ params: { id: "q1" }, data: { get: () => digits, ref: { delete: async () => {} } } } as never);
+    await run();
   } finally {
     process.stderr.write = real;
   }
