@@ -80,10 +80,11 @@ export const onGarageguruReset = onDocumentCreated(
   { document: `${QUEUE}/{id}`, region: "asia-south1", secrets: [SMTP_URL, KEYS_SECRET] },
   async (event) => {
     const digits = String(event.data?.get("digits") ?? "");
-    const request = { request: event.params.id, number: `******${digits.slice(-4)}` };
+    // No phone number in the log, not even in part: the request id and the time of the line identify it.
+    const request = { request: event.params.id };
     try {
       const app = await appForFirebaseProject(FIREBASE_PROJECT);
-      if (!app) return void logger.error("garageguru reset: not sent", { ...request, message: "project not connected" });
+      if (!app) return void logger.error("garageguru reset: not sent", { ...request, reason: "project not connected" });
       await mailResetLink(app, `user_${digits}@garageguru.local`, `mobile number ${digits}`);
     } catch (e) {
       const details = { ...request, ...safeError(e, smtpSecrets(SMTP_URL.value())) };

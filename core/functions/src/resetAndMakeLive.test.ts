@@ -88,7 +88,7 @@ globalThis.fetch = (async (url: unknown) => {
 }) as typeof fetch;
 
 const { ticketMakeLive, onTicketMadeLive } = await import("./ticketRelease.js");
-const { onCeoTaskRelease, repairDev000233 } = await import("./tickets.js");
+const { onCeoTaskRelease, onCeoTaskTicket, repairDev000233 } = await import("./tickets.js");
 const { ggSendReset } = await import("./garageAdmin.js");
 const { garageguruResetLink, onGarageguruReset } = await import("./garageguru.js");
 const { encryptKey } = await import("./projects.js");
@@ -129,14 +129,52 @@ test("Make Live while the task is deploying is still refused as busy", async () 
   assert.equal(ticket().status, "approved");
 });
 
-test("a release recorded on a task updates the chips and never changes the ticket status", async () => {
+const change = (d: Data) => ({ data: () => d });
+/** What the `ceoTasks` triggers see when one task changes. */
+const taskChanged = (id: string, before: Data, after: Data) =>
+  onCeoTaskRelease.run({ params: { id }, data: { before: change(before), after: change(after) } } as never);
+
+test("Make Live finishes a merged ticket when ANOTHER task carries the shared Web live run", async () => {
+  seed({ status: "deployed", webPending: true });
+  // The first web-pending task found hosts the run: here it is not the ticket's own task.
+  store.delete("ceoTasks/task1");
+  write("ceoTasks/task0", { projectId: "multisarv", status: "deployed", webPending: true }, false);
+  write("ceoTasks/task1", { projectId: "multisarv", ticketId, status: "deployed", webPending: true }, false);
+  await makeLive("none");
+  assert.equal(store.get("ceoTasks/task0")!.pending.action, "live");
+  // The runner's Web live run records the release on every shipped task.
+  const before = { ...store.get("ceoTasks/task1")! };
+  const released = { ...before, webPending: false, liveAt: new Date() };
+  write("ceoTasks/task1", released, false);
+  await taskChanged("task1", before, released);
+  assert.equal(ticket().status, "live");
+  assert.equal(ticket().makeLiveRunning, false);
+  assert.deepEqual(ticket().release, { web: "live", apk: null });
+});
+
+test("only the moment of release moves a ticket: older released tasks are left alone", async () => {
+  const released = { status: "deployed", ticketId, webPending: false, liveAt: new Date() };
+  seed(released);
+  await taskChanged("task1", released, { ...released, apkUrl: "https://x/app.apk" });
+  assert.equal(ticket().status, "approved");
+});
+
+test("a ticket on Hold is not moved by a shared Web live run", async () => {
   const before = { status: "deployed", ticketId, webPending: true };
   const released = { ...before, webPending: false, liveAt: new Date() };
-  seed(released);
-  const change = (d: Data) => ({ data: () => d });
-  await onCeoTaskRelease.run({ params: { id: "task1" }, data: { before: change(before), after: change(released) } } as never);
-  assert.equal(ticket().status, "approved");
-  assert.deepEqual(ticket().release, { web: "live", apk: null });
+  seed(released, { status: "hold" });
+  await taskChanged("task1", before, released);
+  assert.equal(ticket().status, "hold");
+});
+
+test("the ticket status the deploy report names: web pending stays Approved, otherwise Live", async () => {
+  for (const [webPending, status] of [[true, "approved"], [false, "live"]] as const) {
+    seed({ status: "deployed", webPending }, { status: "approved" });
+    const after = { ...store.get("ceoTasks/task1")!, ticketId };
+    const ref = { collection: () => ({ orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }) }) };
+    await onCeoTaskTicket.run({ params: { id: "task1" }, data: { before: change({ ...after, status: "deploying" }), after: { data: () => after, ref } } } as never);
+    assert.equal(ticket().status, status);
+  }
 });
 
 // ── DEV-000233 status repair ──
@@ -270,7 +308,8 @@ async function captured(run: () => unknown) {
   return log;
 }
 const noSecrets = (log: string) => {
-  for (const s of [PASSWORD, "LINKSECRET", "owner@example.com", REGISTERED]) assert.ok(!log.includes(s), `log must not contain ${s}`);
+  // Nor any part of the phone number.
+  for (const s of [PASSWORD, "LINKSECRET", "KEYSECRET", "owner@example.com", REGISTERED, REGISTERED.slice(-4), UNKNOWN.slice(-4)]) assert.ok(!log.includes(s), `log must not contain ${s}`);
 };
 
 test("mail is sent through SMTP with the new options", async () => {
@@ -286,7 +325,33 @@ test("a rejected send is logged without secrets", async () => {
   const log = await deliver(REGISTERED);
   assert.match(log, /garageguru reset: not sent/);
   assert.match(log, /EAUTH/);
+  // The reason must survive the logger, so the failure can be checked.
+  assert.match(log, /"reason":"Invalid login/);
   noSecrets(log);
+});
+
+test("an unregistered number: nothing is sent and the log has no number", async () => {
+  await smtp("ok");
+  const sent = mails.length;
+  const log = await deliver(UNKNOWN);
+  assert.equal(mails.length, sent);
+  assert.match(log, /garageguru reset: not sent/);
+  assert.match(log, /"reason":"core\.err\.notRegistered"/);
+  noSecrets(log);
+});
+
+test("a damaged project key is never quoted, in the app's trigger or in the panel", async () => {
+  seed({});
+  write("projects/garage2", { type: "garage", connected: true }, false);
+  write("projectKeys/garage2", { enc: encryptKey("KEYSECRET not json") }, false);
+  const panel = await captured(() => assert.rejects(ggSendReset.run({ auth: MASTER, data: { projectId: "garage2", uid: "owner1" }, rawRequest: {} } as never), { message: "INTERNAL" }));
+  assert.match(panel, /invalid JSON/);
+  noSecrets(panel);
+  store.clear();
+  write("projectKeys/key1", { clientEmail: "a@multisarv-mobileapps.iam.gserviceaccount.com", enc: encryptKey("KEYSECRET not json") }, false);
+  const app = await captured(() => onGarageguruReset.run({ params: { id: "q1" }, data: { get: () => REGISTERED, ref: { delete: async () => {} } } } as never));
+  assert.match(app, /invalid JSON/);
+  noSecrets(app);
 });
 
 test("a hanging mail server fails and is logged before the 60 s function limit", { timeout: 40_000 }, async () => {
