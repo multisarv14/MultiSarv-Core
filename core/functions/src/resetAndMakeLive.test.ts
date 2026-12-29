@@ -1,0 +1,245 @@
+/**
+ * DEV-000233: the real handlers (Make Live, the release trigger, the public reset and its mail trigger) run in process.
+ * Stand-ins, in this file only: an in-memory Firestore, the Garage Guru user, a local SMTP server and the GitHub call.
+ * Not covered: security rules, indexes, real triggers and real mail delivery.
+ */
+import assert from "node:assert/strict";
+import { createServer, type Server, type Socket } from "node:net";
+import { after, test } from "node:test";
+
+process.env.GCLOUD_PROJECT = "demo-dev233";
+process.env.PROJECT_KEYS_SECRET = "test-only";
+
+// The GitHub token is read from Secret Manager: the test never signs in to Google.
+const { GoogleAuth } = await import("google-auth-library");
+GoogleAuth.prototype.getClient = (async () => ({
+  request: async () => ({ status: 200, data: { payload: { data: Buffer.from("x".repeat(40)).toString("base64") } } }),
+})) as never;
+
+const { db } = await import("./shared.js");
+const { getApps, initializeApp } = await import("firebase-admin/app");
+const { getAuth } = await import("firebase-admin/auth");
+const { getFirestore } = await import("firebase-admin/firestore");
+
+// ── In-memory Firestore (only what these handlers call) ──
+type Data = Record<string, any>;
+const store = new Map<string, Data>();
+let ids = 0;
+const isDelete = (v: unknown) => v?.constructor?.name === "DeleteTransform";
+function write(path: string, patch: Data, merge: boolean) {
+  const next: Data = merge ? { ...store.get(path) } : {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (isDelete(v)) delete next[k];
+    else next[k] = v;
+  }
+  store.set(path, next);
+}
+const snap = (path: string) => {
+  const d = store.get(path);
+  return { id: path.split("/").pop()!, exists: !!d, ref: doc(path), data: () => d && { ...d }, get: (f: string) => d?.[f] };
+};
+function doc(path: string): any {
+  return {
+    id: path.split("/").pop()!,
+    path,
+    get: async () => snap(path),
+    set: async (v: Data) => write(path, v, false),
+    update: async (v: Data) => write(path, v, true),
+    delete: async () => void store.delete(path),
+    collection: (name: string) => query(`${path}/${name}`),
+  };
+}
+function query(path: string, filters: [string, string, any][] = []): any {
+  const get = async () => {
+    const docs = [...store.keys()]
+      .filter((k) => k.startsWith(`${path}/`) && !k.slice(path.length + 1).includes("/"))
+      .map(snap)
+      .filter((s) => filters.every(([f, op, v]) => (op === "in" ? v.includes(s.get(f)) : s.get(f) === v)));
+    return { docs, size: docs.length, empty: !docs.length };
+  };
+  return {
+    doc: (id?: string) => doc(`${path}/${id ?? `auto${++ids}`}`),
+    add: async (v: Data) => {
+      const ref = doc(`${path}/auto${++ids}`);
+      await ref.set(v);
+      return ref;
+    },
+    where: (f: string, op: string, v: unknown) => query(path, [...filters, [f, op, v]]),
+    orderBy: () => query(path, filters),
+    limit: () => query(path, filters),
+    get,
+  };
+}
+const fake = db as any;
+fake.collection = (name: string) => query(name);
+fake.runTransaction = async (fn: (tx: any) => unknown) =>
+  fn({
+    get: (r: any) => r.get(),
+    getAll: (...r: any[]) => Promise.all(r.map((x) => x.get())),
+    set: (r: any, v: Data) => r.set(v),
+    create: (r: any, v: Data) => r.set(v),
+    update: (r: any, v: Data) => r.update(v),
+  });
+
+const dispatched: string[] = [];
+globalThis.fetch = (async (url: unknown) => {
+  dispatched.push(String(url));
+  return { ok: true, status: 204 };
+}) as typeof fetch;
+
+const { ticketMakeLive } = await import("./ticketRelease.js");
+const { onCeoTaskRelease } = await import("./tickets.js");
+const { garageguruResetLink, onGarageguruReset } = await import("./garageguru.js");
+const { encryptKey } = await import("./projects.js");
+
+// ── Make Live ──
+const MASTER = { uid: "master1", token: { superAdmin: true, master: true, email: "r@multisarv.com" } };
+const ticketId = "DEV-000233";
+function seed(task: Data, ticket: Data = {}) {
+  store.clear();
+  dispatched.length = 0;
+  write("admins/master1", { name: "Owner", email: "r@multisarv.com", role: "master", active: true, projects: {}, modules: {} }, false);
+  write("ceoSettings/claude", { hasKey: true }, false);
+  write(`tickets/${ticketId}`, { kind: "dev", status: "approved", ceoTaskId: "task1", projectId: "multisarv", assignedTo: { uid: "ceo-agent", name: "Sarvi" }, ...ticket }, false);
+  write("ceoTasks/task1", { projectId: "multisarv", ticketId, ...task }, false);
+}
+const makeLive = (apk = "none") => ticketMakeLive.run({ auth: MASTER, data: { id: ticketId, apk }, rawRequest: {} } as never) as Promise<{ ok: boolean }>;
+const ticket = () => store.get(`tickets/${ticketId}`)!;
+
+test("Make Live on an already released task: Live, nothing deployed, no 'busy' error", async () => {
+  seed({ status: "deployed", webPending: false, liveAt: new Date() });
+  assert.deepEqual(await makeLive(), { ok: true });
+  assert.equal(ticket().status, "live");
+  assert.deepEqual(dispatched, []);
+});
+
+test("Make Live on a merged, web-pending task starts Web live", async () => {
+  seed({ status: "deployed", webPending: true });
+  assert.deepEqual(await makeLive(), { ok: true });
+  assert.equal(store.get("ceoTasks/task1")!.pending.action, "live");
+  assert.equal(dispatched.length, 1);
+  assert.equal(ticket().status, "approved");
+  assert.equal(ticket().makeLiveRunning, true);
+});
+
+test("Make Live while the task is deploying is still refused as busy", async () => {
+  seed({ status: "deploying" });
+  await assert.rejects(makeLive(), /ceoBusy/);
+  assert.equal(ticket().status, "approved");
+});
+
+test("another task's Web live run moves an Approved ticket to Live", async () => {
+  const before = { status: "deployed", ticketId, webPending: true };
+  const released = { ...before, webPending: false, liveAt: new Date() };
+  seed(released);
+  const change = (d: Data) => ({ data: () => d });
+  await onCeoTaskRelease.run({ params: { id: "task1" }, data: { before: change(before), after: change(released) } } as never);
+  assert.equal(ticket().status, "live");
+  assert.deepEqual(ticket().release, { web: "live", apk: null });
+});
+
+// ── Password reset ──
+const PASSWORD = "s3cret-app-password";
+const sockets = new Set<Socket>();
+const servers: Server[] = [];
+const mails: string[] = [];
+async function smtp(mode: "ok" | "reject" | "silent") {
+  const server = createServer((c) => {
+    sockets.add(c);
+    c.on("error", () => {});
+    if (mode === "silent") return;
+    let data = "";
+    let inData = false;
+    c.write("220 test\r\n");
+    c.on("data", (chunk) => {
+      data += chunk;
+      if (inData) {
+        if (!data.endsWith("\r\n.\r\n")) return;
+        mails.push(data);
+        inData = false;
+        data = "";
+        return void c.write("250 queued\r\n");
+      }
+      const line = data.trim().toUpperCase();
+      data = "";
+      if (line.startsWith("EHLO")) c.write("250-test\r\n250 AUTH PLAIN\r\n");
+      else if (line.startsWith("AUTH")) c.write(mode === "reject" ? `535 bad login ${PASSWORD}\r\n` : "235 ok\r\n");
+      else if (line === "DATA") {
+        inData = true;
+        c.write("354 go\r\n");
+      } else if (line === "QUIT") c.end("221 bye\r\n");
+      else c.write("250 ok\r\n");
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  process.env.SMTP_URL = `smtp://sender:${PASSWORD}@127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+after(() => {
+  sockets.forEach((s) => s.destroy());
+  servers.forEach((s) => s.close());
+});
+
+const REGISTERED = "9000000001";
+const UNKNOWN = "9000000002";
+const app = getApps().find((a) => a.name === "gg") ?? initializeApp({ projectId: "multisarv-mobileapps" }, "fb-multisarv-mobileapps-key1-0");
+const ggAuth = getAuth(app) as any;
+ggAuth.getUserByEmail = async (email: string) => {
+  if (email !== `user_${REGISTERED}@garageguru.local`) throw Object.assign(new Error("no user"), { code: "auth/user-not-found" });
+  return { uid: "owner1", disabled: false };
+};
+ggAuth.generatePasswordResetLink = async () => "https://reset.example/?oobCode=LINKSECRET";
+(getFirestore(app) as any).collection = () => ({ doc: () => ({ get: async () => ({ data: () => ({ contactEmail: "owner@example.com" }), get: () => undefined }) }) });
+
+const request = (phone: string) => garageguruResetLink.run({ data: { phone }, rawRequest: { headers: { "x-forwarded-for": "203.0.113.7" } } } as never);
+
+test("same reply for a registered and an unknown number; a repeat within 60 s is refused", async () => {
+  store.clear();
+  assert.deepEqual(await request(REGISTERED), await request(UNKNOWN));
+  await assert.rejects(request(REGISTERED), /tooSoon/);
+  await assert.rejects(request(UNKNOWN), /tooSoon/);
+});
+
+/** Runs the mail trigger for one queued request and returns what it logged. */
+async function deliver(digits: string) {
+  write("projectKeys/key1", { clientEmail: "a@multisarv-mobileapps.iam.gserviceaccount.com", enc: encryptKey(JSON.stringify({ project_id: "multisarv-mobileapps" })) }, false);
+  let log = "";
+  // Warnings and errors go to stderr. stdout is left alone: `node --test` reports the results through it.
+  const real = process.stderr.write;
+  process.stderr.write = ((chunk: unknown) => ((log += String(chunk)), true)) as typeof process.stderr.write;
+  try {
+    await onGarageguruReset.run({ params: { id: "q1" }, data: { get: () => digits, ref: { delete: async () => {} } } } as never);
+  } finally {
+    process.stderr.write = real;
+  }
+  return log;
+}
+const noSecrets = (log: string) => {
+  for (const s of [PASSWORD, "LINKSECRET", "owner@example.com", REGISTERED]) assert.ok(!log.includes(s), `log must not contain ${s}`);
+};
+
+test("mail is sent through SMTP with the new options", async () => {
+  await smtp("ok");
+  const log = await deliver(REGISTERED);
+  assert.equal(mails.length, 1);
+  assert.match(mails[0], /owner@example\.com/);
+  assert.doesNotMatch(log, /not sent/);
+});
+
+test("a rejected send is logged without secrets", async () => {
+  await smtp("reject");
+  const log = await deliver(REGISTERED);
+  assert.match(log, /garageguru reset: not sent/);
+  assert.match(log, /EAUTH/);
+  noSecrets(log);
+});
+
+test("a hanging mail server fails and is logged before the 60 s function limit", { timeout: 40_000 }, async () => {
+  await smtp("silent");
+  const started = Date.now();
+  const log = await deliver(REGISTERED);
+  // 10 s greeting timeout; nodemailer's own default is 30 s.
+  assert.ok(Date.now() - started < 15_000);
+  assert.match(log, /garageguru reset: not sent/);
+  noSecrets(log);
+});
