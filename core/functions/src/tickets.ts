@@ -987,7 +987,7 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
 async function goLive(ref: FirebaseFirestore.DocumentReference) {
   const moved = await db.runTransaction(async (tx) => {
     if ((await tx.get(ref)).get("status") !== "approved") return false;
-    tx.update(ref, { ...statusPatch("live"), makeLiveRunning: false, makeLiveError: FieldValue.delete(), updatedBy: CEO_PERSON, updatedAt: now() });
+    tx.update(ref, { ...statusPatch("live"), makeLiveRunning: false, updatedBy: CEO_PERSON, updatedAt: now() });
     return true;
   });
   if (!moved) return;
@@ -1007,37 +1007,12 @@ async function autoClose(ref: FirebaseFirestore.DocumentReference, why: string) 
   await ceoSay(ref, `✔ Closed automatically — ${why}`);
 }
 
-/**
- * A Live ticket closes now, or waits for its APK ("APK later" label: the next APK build of the project closes it — see
- * `closeAfterApk` in ticketRelease.ts). Writes nothing for a ticket that is already marked as waiting.
- */
+/** A Live ticket closes now, or stays Live while its release or APK is still missing (`closeWaitsFor`). */
 export async function settleLiveTicket(ref: FirebaseFirestore.DocumentReference) {
   const t = (await ref.get()).data();
   if (!t || t.status !== "live") return;
   const task = await ceoTaskOf(t);
-  const wait = closeWaitsFor(task as unknown as Record<string, unknown> | null, t.apkChoice);
-  if (!wait) await autoClose(ref, "it is live.");
-  else if (wait === "apk" && t.apkChoice !== "now" && t.apkChoice !== "later") await ref.update({ apkChoice: "later", apkLater: true });
-}
-
-/**
- * DEV-000252: repairs tickets that got stuck before this rule — Approved although the website is out, or Live and never
- * closed. Only changes ticket statuses from what the Sarvi task already records; nothing is merged, built or deployed.
- */
-export async function settleReleasedTickets() {
-  const snap = await db.collection("tickets").where("status", "in", ["approved", "live"]).get();
-  for (const d of snap.docs) {
-    try {
-      if (d.get("status") === "approved") {
-        const task = await ceoTaskOf(d.data());
-        if (!task || !webIsOut(task as unknown as Record<string, unknown>)) continue;
-        await goLive(d.ref);
-      }
-      await settleLiveTicket(d.ref);
-    } catch (err) {
-      logger.warn("ticket settle failed", { id: d.id, err });
-    }
-  }
+  if (!closeWaitsFor(task as unknown as Record<string, unknown> | null, t.apkChoice)) await autoClose(ref, "it is live.");
 }
 
 /**
@@ -1060,7 +1035,8 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   if (!t || t.ceoTaskId !== event.params.id) return;
   // DEV-000252: one "Web live" run ships every merged task but changes the status of only one of them, so the others'
   // tickets stayed Approved with a "Web live" chip. A status change is `onCeoTaskTicket`'s job, not this one's.
-  if (before.status === after.status && t.status === "approved" && webIsOut(after)) await goLive(ref);
+  // Not while its APK is still unbuilt — that ticket waits for the build, or for the owner's Make Live.
+  if (before.status === after.status && t.status === "approved" && webIsOut(after) && after.apkPending !== true) await goLive(ref);
   // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
   await ref.update({
     release: { web: a.web, apk: a.apk },
@@ -1398,8 +1374,6 @@ export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes",
   } catch (err) {
     logger.warn("stuck Sarvi ticket sweep failed", { err });
   }
-  // DEV-000252: the same 10-minute run closes tickets that are already live (no extra scheduler job).
-  await settleReleasedTickets().catch((err) => logger.warn("released ticket sweep failed", { err }));
 });
 
 /** Comment attachments — Storage `tickets/{ticketId}/{uid}/{batch}/{file}`, max 5 (storage.rules sobat same). */

@@ -23,7 +23,7 @@ String _hint(TicketStatus s) => switch (s) {
 
 /// DEV-000252: every action of a ticket — ONE main button for its status (Review = Approve, Approved = Make Live,
 /// Hold = Resume, others = none) and a ⋮ menu for the rest (Back to work, Discard, Assign, status moves). Make Live is
-/// never shown disabled; the APK is decided and released by the server with it. Same rules and wording as the web
+/// never shown disabled; no APK is built by it — that is Build APK in ⋮. Same rules and wording as the web
 /// `MakeLiveBar`; the server checks who may do it.
 class MakeLiveBar extends StatefulWidget {
   const MakeLiveBar({super.key, required this.ticket, this.extra = const []});

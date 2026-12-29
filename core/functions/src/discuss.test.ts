@@ -11,6 +11,14 @@ test("DEV-000252: a plain question never becomes a ticket; a request still does"
     "When was the last release?",
     "आज किती तिकीट बंद झाली?",
     "Login kyu nahi ho raha?",
+    "aaj kay update ahe?",
+    "Aaj kay update ahe",
+    "update kay ahe?",
+    "आज काय update आहे?",
+    "Any update on the APK?",
+    "Did the last run fail?",
+    "Build kadhi start honar?",
+    "What was the last change?",
   ])
     assert.equal(isPlainQuestion(q), true, q);
   for (const w of [
@@ -19,6 +27,11 @@ test("DEV-000252: a plain question never becomes a ticket; a request still does"
     "Home page var count card add kar",
     "Why is this still red, please fix it",
     "Ticket list madhe status column badal",
+    "Update the home page title",
+    "Could you also start the APK build?",
+    "Login fail ka hotoy? Fix the error",
+    "Kiti tickets te dakhavnara card add karaycha ahe",
+    "स्टेटस कॉलम बदल, कधी होईल?",
   ])
     assert.equal(isPlainQuestion(w), false, w);
 });

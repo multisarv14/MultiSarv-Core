@@ -6,8 +6,8 @@
  * existing "live" runner action (website + rules + live page check). This file only calls them; the runner is unchanged.
  * Any failed step leaves the ticket Pending (never half-live) with the reason on the ticket (`makeLiveError`).
  *
- * APK (DEV-000252): nobody chooses. The deploy step records whether the change needs a new APK (`apkPending`); Make Live
- * then builds it. A Live ticket closes by itself once nothing is left to release (`settleLiveTicket`).
+ * APK: Make Live builds one only when the request asks (`now`, older app builds); without a choice it is `later` and the
+ * owner builds it with Build APK. A Live ticket closes by itself once nothing is left to release (`settleLiveTicket`).
  */
 import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
@@ -17,6 +17,9 @@ import { webIsOut } from "./releaseStage.js";
 import { mayMessage } from "./ticketHold.js";
 import { callable,db, FieldValue, hasSarvi, isMaster, isSuperRole, fail, now, str } from "./shared.js";
 import { ceoSay, ceoTaskOf, isSarviTicket, log, logMove, settleLiveTicket, statusPatch, ticketFor } from "./tickets.js";
+
+export const APK_CHOICES = ["none", "now", "later"] as const;
+type ApkChoice = (typeof APK_CHOICES)[number];
 
 const manual = (v: unknown) => ((v as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === "string" && !!x.trim());
 
@@ -30,17 +33,17 @@ async function stepsFor(pid: string, extra: string[]) {
  * Make Live. `confirmSteps` is sent only after the owner has read the manual steps this call returns
  * (`{ ok: false, steps }` = nothing was started yet).
  */
-export const ticketMakeLive = callable<{ id?: string; confirmSteps?: boolean }>(async (req) => {
+export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps?: boolean }>(async (req) => {
   const { ref, data, me, by } = await ticketFor(req, req.data.id, "status");
   // DEV-000231: releasing Sarvi's work is approving it — Master only.
   if (isSarviTicket(data) ? !isMaster(me) : !isSuperRole(me)) fail("permission-denied", isSarviTicket(data) ? "sarviMasterApproves" : "ceoTicketDenied");
-  // "now" = build it when the change needs one. Older app builds still send a choice; it is ignored.
-  const apk = "now";
+  // No choice sent = `later`: nothing is built unless the owner asks (Build APK).
+  const apk: ApkChoice = (APK_CHOICES as readonly string[]).includes(String(req.data.apk)) ? (req.data.apk as ApkChoice) : "later";
   const from = String(data.status);
   // Approve first: Make Live only ships a ticket the owner has already Approved (the app, web and old builds all hit this).
   if (from !== "approved") fail("failed-precondition", "makeLiveNeedsApproval");
   const task = await ceoTaskOf(data);
-  const choice = { apkChoice: apk, apkLater: false, makeLiveError: FieldValue.delete() };
+  const choice = { apkChoice: apk, apkLater: apk === "later", makeLiveError: FieldValue.delete() };
 
   // A ticket without a Sarvi task (a developer's ticket): there is nothing for the queue to deploy — it goes Live.
   if (!task) {
@@ -57,8 +60,8 @@ export const ticketMakeLive = callable<{ id?: string; confirmSteps?: boolean }>(
     await ref.update({ ...statusPatch("live"), ...choice, makeLiveRunning: false, updatedBy: by, updatedAt: now() });
     await logMove(ref, by, from, "live");
     await ceoSay(ref, "🚀 This change was already released, so nothing was deployed again.");
-    // APK still to build: start it — the ticket closes when the build is done.
-    if (t.apkPending === true) {
+    // APK asked for and still to build: start it — the ticket closes when the build is done.
+    if (apk === "now" && t.apkPending === true) {
       await db.collection("ceoTasks").doc(task.id).update({ makeLive: { apk, by: me.name, at: now() }, updatedAt: now() });
       await continueMakeLive(pid, me.name, true);
     }
@@ -85,7 +88,7 @@ export const ticketMakeLive = callable<{ id?: string; confirmSteps?: boolean }>(
   }
   await db.collection("ceoTasks").doc(task.id).update({ makeLive: { apk, by: me.name, at: now() }, updatedAt: now() });
   await ref.update({ ...choice, makeLiveRunning: true, updatedAt: now() });
-  await ceoSay(ref, `🚀 Make Live started by ${me.name}. Merge, checks, deploy and the live check run in queue order; a new APK is built if this change needs one. If a step fails, the ticket stays Pending.`);
+  await ceoSay(ref, `🚀 Make Live started by ${me.name} (APK: ${apk === "none" ? "not needed" : apk === "now" ? "build now" : "next APK"}). Merge, checks, deploy and the live check run in queue order. If a step fails, the ticket stays Pending.`);
   try {
     await continueMakeLive(pid, me.name, true);
   } catch (err) {
@@ -169,6 +172,8 @@ export const onTicketMadeLive = onDocumentUpdated("tickets/{id}", async (event) 
 async function closeAfterApk(pid: string) {
   const live = await db.collection("tickets").where("status", "==", "live").get();
   for (const d of live.docs) {
+    // Older tickets without a choice are left to the owner.
+    if (!(APK_CHOICES as readonly string[]).includes(String(d.get("apkChoice")))) continue;
     const task = await ceoTaskOf(d.data());
     if (!task || (await db.collection("ceoTasks").doc(task.id).get()).get("projectId") !== pid) continue;
     // Closes only when nothing is left for this ticket (a task merged while the APK was building keeps waiting).

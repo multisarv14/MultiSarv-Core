@@ -50,7 +50,7 @@ const MENU_WIDTH = 240;
 /**
  * DEV-000252: every action of a ticket — ONE main button for its status (Review = Approve, Approved = Make Live,
  * Hold = Resume, others = none) and a ⋮ menu for the rest (Back to work, Discard, Reassign, Edit, status moves).
- * Make Live is never shown disabled; the APK is decided and released by the server with it.
+ * Make Live is never shown disabled; it builds no APK — that is Build APK in ⋮.
  * One component for the Sarvi page, the Tickets list and the ticket page. The server checks who may do it.
  */
 export function MakeLiveBar({ ticket: tk, className, extra = [] }: { ticket: Ticket; className?: string; extra?: TicketMenuItem[] }) {
