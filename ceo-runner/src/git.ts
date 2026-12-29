@@ -2,6 +2,7 @@
  * Pratyek task cha vegla git worktree (`~/.ceo-runner/worktrees/<project>/<task>`), repo GitHub varun clone.
  * Branch `ceo/<task>` GitHub var rahte — pudhcha job ("ajun badal" / approve) navin machine var tithunach.
  * Merge worktree madhech hoto ani `HEAD:<branch>` push hoto (force kadhich nahi).
+ * DEV-000256: every job on an existing branch first merges the latest production branch into it (`syncTaskBranch`).
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -30,10 +31,22 @@ async function setup(p: Project, dir: string, log: (l: string) => void) {
   }
 }
 
-/** Task cha worktree — nasel tar `<remote>/<branch>` varun navin `ceo/<task>` branch. */
-export async function taskWorktree(p: Project, taskId: string, log: (l: string) => void): Promise<string> {
+/**
+ * Resolves the conflicts of the start-of-job merge in `dir`. `fromMain` = files already set to production's version
+ * because they had no conflict markers (binary, or deleted by the ticket). null = resolved, else why it could not.
+ */
+export type ConflictResolver = (dir: string, files: string[], fromMain: string[]) => Promise<string | null>;
+
+/**
+ * Task cha worktree — nasel tar `<remote>/<branch>` varun navin `ceo/<task>` branch.
+ * An existing branch gets the latest production merged in first (before `setup`, so `npm ci` sees the merged lock files).
+ */
+export async function taskWorktree(p: Project, taskId: string, log: (l: string) => void, resolve: ConflictResolver): Promise<string> {
   const dir = path.join(HOME, "worktrees", p.id, taskId);
-  if (fs.existsSync(dir)) return dir;
+  if (fs.existsSync(dir)) {
+    await syncTaskBranch(p, dir, taskId, log, resolve);
+    return dir;
+  }
   await ensureRepo(p, log);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, p.root);
@@ -41,8 +54,59 @@ export async function taskWorktree(p: Project, taskId: string, log: (l: string) 
   const saved = (await sh(`git fetch ${q(p.remotes[0])} ${q(branchOf(taskId))}`, p.root)).code === 0;
   const from = saved ? `${p.remotes[0]}/${branchOf(taskId)}` : base(p);
   await run(`git worktree add -B ${q(branchOf(taskId))} ${q(dir)} ${q(from)}`, p.root);
+  if (saved) await syncTaskBranch(p, dir, taskId, log, resolve);
   await setup(p, dir, log);
   return dir;
+}
+
+/**
+ * DEV-000256: merge the latest production branch into the task branch (merge, not rebase: the push stays a
+ * fast-forward). Conflicts that are not resolved abort the merge, so the branch stays as it was, and the job fails
+ * (Hold) with the file names. A merge that brought something in is saved on GitHub at once.
+ */
+async function syncTaskBranch(p: Project, dir: string, taskId: string, log: (l: string) => void, resolve: ConflictResolver) {
+  const before = await headSha(dir);
+  log(`⤵ merge the latest ${p.branch} into ${branchOf(taskId)}`);
+  const files = await mergeBase(p, dir);
+  if (files.length) {
+    log(`⚠ conflict: ${files.join(", ")}`);
+    let why: string | null;
+    try {
+      why = await resolve(dir, files, await takeMainWhereUnmarked(dir, files));
+      why ??= await finishMerge(p, dir, files);
+    } catch (err) {
+      await sh("git merge --abort", dir);
+      throw err;
+    }
+    if (why) {
+      await sh("git merge --abort", dir);
+      throw new Error(`Sarvi could not merge the latest ${p.branch} into ${branchOf(taskId)}, so the branch was not changed.\nConflicted files:\n${files.map((f) => `• ${f}`).join("\n")}\nReason: ${why}`);
+    }
+  }
+  if ((await headSha(dir)) !== before) await saveTaskBranch(p, dir, taskId, log).catch((e) => log(`⚠ merge push: ${e.message}`));
+}
+
+/** A conflict without markers would keep the ticket's side by itself: take production's version of those files. */
+async function takeMainWhereUnmarked(dir: string, files: string[]): Promise<string[]> {
+  const marked = await conflictMarkersLeft(dir, files);
+  const taken: string[] = [];
+  for (const file of files.filter((f) => !marked.includes(f))) {
+    // `theirs` = production here. Fails when production deleted the file: that one is left to the resolver.
+    if ((await sh(`git checkout --theirs -- ${q(file)}`, dir)).code === 0) taken.push(file);
+  }
+  return taken;
+}
+
+/** Commit the resolved merge. null = done, else why the resolution is not accepted. */
+async function finishMerge(p: Project, dir: string, files: string[]): Promise<string | null> {
+  const left = await conflictMarkersLeft(dir, files);
+  if (left.length) return `conflict markers are still in ${left.join(", ")}.`;
+  for (const file of files) {
+    const onMain = (await sh(`git cat-file -e ${q(`${base(p)}:${file}`)}`, dir)).code === 0;
+    if (onMain && !fs.existsSync(path.join(dir, file))) return `${file} is on ${p.branch} but was removed while resolving.`;
+  }
+  const done = await sh(`git add -A && ${SARVI_ENV} git commit --no-edit`, dir);
+  return done.code === 0 ? null : `the merge could not be committed (${tail(done.out, 300).trim()}).`;
 }
 
 /**
@@ -81,7 +145,7 @@ export const diffStat = (p: Project, dir: string) => run(`git diff --stat ${q(ba
  */
 export async function mergeBase(p: Project, dir: string): Promise<string[]> {
   await run(`git fetch ${q(p.remotes[0])} ${q(p.branch)}`, dir);
-  const r = await sh(`git -c user.name='Sarvi' -c user.email='293047400+multisarv14@users.noreply.github.com' merge --no-edit ${q(base(p))}`, dir);
+  const r = await sh(`${SARVI_ENV} git merge --no-edit ${q(base(p))}`, dir);
   if (r.code === 0) return [];
   const files = (await run("git diff --name-only --diff-filter=U", dir)).split("\n").filter(Boolean);
   if (!files.length) throw new Error(`merge fail:\n${r.out.slice(-1500)}`);
@@ -99,6 +163,12 @@ export async function discardPath(p: Project, dir: string, file: string): Promis
   return true;
 }
 
+/**
+ * The ticket's own change, committed or not: compared with the merge base, so files added on production after the
+ * branch started never show as deleted (DEV-000256).
+ */
+export const reviewDiff = async (p: Project, dir: string) => (await sh(`git diff --merge-base ${q(base(p))} -- . ':(exclude)**/package-lock.json'`, dir)).out;
+
 /** Push adhi production var kay badalnar (deploy `when` sathi). */
 export async function changedFiles(p: Project, dir: string): Promise<string[]> {
   return (await run(`git diff --name-only ${q(base(p))}...HEAD`, dir)).split("\n").filter(Boolean);
@@ -106,6 +176,8 @@ export async function changedFiles(p: Project, dir: string): Promise<string[]> {
 
 const SARVI_NAME = "Sarvi";
 export const SARVI_EMAIL = "293047400+multisarv14@users.noreply.github.com";
+/** Env, not `-c`: GIT_AUTHOR_EMAIL / GIT_COMMITTER_EMAIL would override `-c`. */
+const SARVI_ENV = `GIT_AUTHOR_NAME='${SARVI_NAME}' GIT_AUTHOR_EMAIL='${SARVI_EMAIL}' GIT_COMMITTER_NAME='${SARVI_NAME}' GIT_COMMITTER_EMAIL='${SARVI_EMAIL}'`;
 
 /**
  * GitHub (GH007) checks the LATEST commit of a pushed branch. A task with no commit of its own (study-only)
