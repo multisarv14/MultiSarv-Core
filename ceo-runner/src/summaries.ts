@@ -7,6 +7,7 @@ import type { DocumentReference } from "firebase-admin/firestore";
 
 import { askJson } from "./claude.ts";
 import { db, now } from "./firebase.ts";
+import { logError } from "./joblog.ts";
 import { SECRET } from "./lessons.ts";
 
 export type Outcome = "deployed" | "rejected";
@@ -73,7 +74,7 @@ export async function summarize(task: DocumentReference, outcome: Outcome, files
     if (!summary) return;
     await task.update({ summary, summaryAt: now(), summaryBy: "sarvi" });
   } catch (e) {
-    console.error("summarize", e);
+    logError("summarize", e);
   }
 }
 
