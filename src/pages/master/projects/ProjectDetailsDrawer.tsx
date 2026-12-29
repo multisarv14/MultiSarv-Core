@@ -2,6 +2,7 @@ import { Check, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
+import { useProjectChatGroup, useRefreshProjectChatGroups } from "@/api/projectChat";
 import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { Avatar, Badge, Button, Input, Label, Select, Textarea } from "@/components/ui/primitives";
 import {
@@ -19,6 +20,7 @@ import { callCore, errorMessage } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
 import { useAdmins } from "../admins";
+import { ChatGroupField, NEW_GROUP } from "./ChatGroupField";
 import { LogoPicker } from "./LogoPicker";
 import { projectStatusLabel, projectTypeLabel } from "./meta";
 
@@ -53,6 +55,8 @@ interface Form {
   region: string;
   vapidKey: string;
   logo: string | null;
+  /** Add only (DEV-000243): also make a chat group with the project's name and logo. */
+  chatGroup: boolean;
 }
 
 const fromProject = (p?: ProjectDef | null): Form => ({
@@ -73,6 +77,7 @@ const fromProject = (p?: ProjectDef | null): Form => ({
   vapidKey: p?.vapidKey ?? "",
   apiUrl: p?.apiUrl ?? "",
   logo: p?.logo ?? null,
+  chatGroup: false,
 });
 
 function Section({ title, hint, children, i }: { title: string; hint?: string; children: ReactNode; i: number }) {
@@ -120,10 +125,16 @@ export function ProjectDetailsDrawer({
   const [teamQ, setTeamQ] = useState("");
   const { admins } = useAdmins(open);
   const active = useMemo(() => (admins ?? []).filter((a) => a.active), [admins]);
+  // DEV-000245 (Edit only): the linked chat group. `null` = not touched.
+  const chatQuery = useProjectChatGroup(project?.id ?? "", open && editing);
+  const refreshChat = useRefreshProjectChatGroups();
+  const [chat, setChat] = useState<string | null>(null);
+  const chatChanged = chat !== null && !!chatQuery.data && chat !== (chatQuery.data.linked?.chatId ?? "");
 
   useEffect(() => {
     if (!open) return;
     setF(fromProject(project));
+    setChat(null);
     setIdTouched(false);
     setTeamQ("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -138,7 +149,23 @@ export function ProjectDetailsDrawer({
   };
   const [touched, setTouched] = useState(false);
   const valid = !errors.name && !errors.id && !errors.endDate;
-  const dirty = JSON.stringify(f) !== JSON.stringify(fromProject(project));
+  const dirty = chatChanged || JSON.stringify(f) !== JSON.stringify(fromProject(project));
+
+  /** After the details are saved, so a new group gets the saved name, logo and team. */
+  const saveChatGroup = async (id: string, name: string) => {
+    try {
+      if (chat === NEW_GROUP) {
+        const res = await callCore<{ chatGroup: "created" | "createdNoLogo" | "exists" }>("setProjectChatGroup", { id, create: true });
+        const show = res.chatGroup === "created" ? toast.success : toast.warning;
+        show(t(`projects.chatGroup.${res.chatGroup}`, { name }));
+      } else {
+        await callCore("setProjectChatGroup", { id, chatId: chat || null });
+        toast.success(t(chat ? "projects.chatGroup.linkedDone" : "projects.chatGroup.removedDone"));
+      }
+    } finally {
+      await refreshChat();
+    }
+  };
 
   const save = async () => {
     setTouched(true);
@@ -163,9 +190,18 @@ export function ProjectDetailsDrawer({
         ...(!editing || (!project?.builtIn && f.template !== templateOf(project)) ? { template: f.template } : {}),
         ...(f.template === "evermind" || project?.apiUrl ? { apiUrl: f.apiUrl.trim() } : {}),
         ...(f.logo !== (project?.logo ?? null) ? { logo: f.logo } : {}),
+        ...(!editing && f.chatGroup ? { chatGroup: true } : {}),
       };
-      await callCore(editing ? "updateProject" : "createProject", body);
+      const res = await callCore<{ chatGroup?: "created" | "createdNoLogo" | "exists" | "failed" }>(editing ? "updateProject" : "createProject", body);
       toast.success(editing ? t("projects.toast.saved", { name: body.name }) : t("projects.toast.created", { name: body.name }));
+      if (body.chatGroup) {
+        // No answer about the group = not created.
+        const group = res.chatGroup ?? "failed";
+        const show = group === "created" ? toast.success : group === "failed" ? toast.error : toast.warning;
+        show(t(`projects.chatGroup.${group}`, { name: body.name }));
+      }
+      // A failure here keeps the drawer open with the pick, after "saved" for the details.
+      if (chatChanged) await saveChatGroup(f.id, body.name);
       onSaved?.(f.id, !editing);
       onClose();
     } catch (err) {
@@ -338,6 +374,18 @@ export function ProjectDetailsDrawer({
                 );
               })}
             </ul>
+            {editing && (
+              <ChatGroupField query={chatQuery} names={[f.name, f.id]} value={chat} onChange={setChat} disabled={busy} />
+            )}
+            {!editing && (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-border px-3 py-2.5 text-sm hover:bg-surface-2/60">
+                <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={f.chatGroup} onChange={(e) => set("chatGroup", e.target.checked)} disabled={busy} />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{t("projects.field.chatGroup")}</span>
+                  <span className="block text-[11px] text-muted">{t("projects.field.chatGroupHint")}</span>
+                </span>
+              </label>
+            )}
           </Section>
 
           <Section title={t("projects.section.appearance")} i={4}>

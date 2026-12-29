@@ -16,6 +16,10 @@ Panel / phone ──ceoCommand / ceoAction──▶ core ──workflow_dispatch
 `ceo/<task>` branch GitHub var rahte — pudhcha job ("ajun badal" / approve) tithunach. Claude session core Storage
 (`ceo-sessions/`) madhe, mhanun "ajun badal" la agent la adhicha sambhashan athvto. Force push kadhich nahi.
 
+Already asleli `ceo/<task>` branch var pratyek job suru hotana latest production branch **merge** hoti (rebase nahi).
+Conflict asel tar Sarvi tyach job madhe sodvte (production cha code thevun); nahi jamla tar merge abort → ticket Hold,
+conflicted files chya yadi sobat.
+
 ## Projects
 
 Firestore `ceoProjects/{id}` — panel cha dropdown ani `config` (runner sathi). Panel madhun:
@@ -36,7 +40,7 @@ Suruvaticha seed `projects.json` (12 repos): `npm run seed-projects` (badal kela
 | `link` | `node_modules` folders — tyanchya parent madhe `npm ci` |
 | `copy` | git baherchya files (.env, keystore) — Secret Manager madhun worktree madhe |
 | `setup`, `checks` | worktree banlyavar / pratyek badlanantar (fail → preview / deploy nahi) |
-| `web.firebaseProject` (`only`, `public`) | preview channel + Web live; `public` = repo madhe firebase.json nasel tar |
+| `web.firebaseProject` (`only`, `public`) | preview channel + Web live; `public` = repo madhe firebase.json nasel tar. At 40+ preview channels, those of Closed / Discarded tickets are deleted (`src/channels.ts`); all others are kept |
 | `mobile.dir` | Flutter app folder — preview APK + production APK |
 | `deploy[]` | `{ when, run }` — badallelya file `when` ne survat hotat tarach `run` |
 

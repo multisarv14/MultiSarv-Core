@@ -14,6 +14,7 @@ import { logger } from "firebase-functions";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 
 import { approveTask, startDeployBatch, taskAction } from "./ceo.js";
+import { webIsOut } from "./releaseStage.js";
 import { mayMessage } from "./ticketHold.js";
 import { callable,db, FieldValue, hasSarvi, isMaster, isSuperRole, fail, now, str } from "./shared.js";
 import { CEO_PERSON, ceoSay, ceoTaskOf, isSarviTicket, log, logMove, statusPatch, ticketFor } from "./tickets.js";
@@ -53,11 +54,25 @@ export const ticketMakeLive = callable<{ id?: string; apk?: string; confirmSteps
   const t = (await db.collection("ceoTasks").doc(task.id).get()).data() ?? {};
   const pid = String(t.projectId ?? "");
   if (!pid) fail("failed-precondition", "ceoBadAction");
+  // DEV-000233: already released (another ticket's Web live run shipped it too): nothing to deploy — the ticket goes
+  // Live, and `onTicketMadeLive` closes it by the APK choice. This used to answer "Sarvi is busy".
+  if (webIsOut(t)) {
+    await ref.update({ ...statusPatch("live"), ...choice, makeLiveRunning: false, updatedBy: by, updatedAt: now() });
+    await logMove(ref, by, from, "live");
+    await ceoSay(ref, "🚀 This change was already released, so nothing was deployed again.");
+    if (apk === "now" && t.apkPending === true) {
+      await db.collection("ceoTasks").doc(task.id).update({ makeLive: { apk, by: me.name, at: now() }, updatedAt: now() });
+      await continueMakeLive(pid, me.name, true);
+    }
+    return { ok: true };
+  }
   const revive = t.status === "failed" && from === "approved";
-  if (!(t.status === "preview" || t.status === "approved" || revive)) fail("failed-precondition", from === "approved" ? "ceoBusy" : "badStatusMove");
+  // Already merged, but the website is still to release: Make Live finishes the job.
+  const merged = t.status === "deployed" && t.webPending === true;
+  if (!(t.status === "preview" || t.status === "approved" || revive || merged)) fail("failed-precondition", from === "approved" ? "ceoBusy" : "badStatusMove");
   if (t.pending || t.needsRunner === true) fail("failed-precondition", "ceoBusy");
 
-  const steps = await stepsFor(pid, t.status === "approved" ? [] : manual(t.manualSteps));
+  const steps = await stepsFor(pid, t.status === "approved" || merged ? [] : manual(t.manualSteps));
   if (steps.length && req.data.confirmSteps !== true) return { ok: false, steps };
 
   if (t.status === "preview") {
@@ -137,8 +152,9 @@ async function continueMakeLive(pid: string, byName: string, confirmSteps: boole
   if (docs.some((d) => d.get("status") === "approved" && d.get("makeLive"))) await startDeployBatch(pid, byName, confirmSteps);
 }
 
-/** The latest error line of a task's chat — the reason shown on the ticket. */
-async function lastReason(taskId: string): Promise<string> {
+/** The latest error line of a task's chat — the reason shown on the ticket. A Master-only chat is not quoted there. */
+async function lastReason(taskId: string, masterChat: boolean): Promise<string> {
+  if (masterChat) return "Make Live did not finish. Master can see the reason in the Sarvi chat.";
   const ev = await db.collection("ceoTasks").doc(taskId).collection("events").orderBy("at", "desc").limit(10).get();
   const e = ev.docs.find((d) => d.get("error") === true);
   return String(e?.get("text") ?? "Make Live did not finish.").slice(0, 600);
@@ -191,7 +207,7 @@ export const onCeoTaskMakeLive = onDocumentUpdated({ document: "ceoTasks/{id}" }
     const ticketRef = typeof after.ticketId === "string" && after.ticketId ? db.collection("tickets").doc(after.ticketId) : null;
     if (after.makeLive && ticketRef && before.status === "deploying" && (after.status === "failed" || after.status === "approved")) {
       // A step failed (conflict, checks, live check + rollback, or an unexpected error). The ticket stays Pending with the reason.
-      const why = await lastReason(event.params.id);
+      const why = await lastReason(event.params.id, after.masterChat === true);
       await ticketRef.update({ makeLiveRunning: false, makeLiveError: why, updatedAt: now() });
       if (after.status === "approved") await event.data!.after.ref.update({ makeLive: FieldValue.delete() }); // no automatic retry loop
     }

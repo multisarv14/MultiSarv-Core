@@ -7,10 +7,14 @@
  * Attachments Storage `chat/{chatId}/{uid}/…` — client upload karto (storage
  * rules), server metadata tapasun (size / type) message madhe jodto.
  */
+import { randomUUID } from "node:crypto";
+
 import { FieldPath } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import { logger } from "firebase-functions";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
+import { isBuiltIn } from "./projects.js";
 import { pushTo } from "./push.js";
 import { CEO_UID } from "./tickets.js";
 import { callable, db, FieldValue, fail, hasSarvi, loadAdmin, now, str, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
@@ -578,30 +582,116 @@ export const createChatGroup = callable<{ name?: string; description?: string; m
   if (users.size !== wanted.length) fail("failed-precondition", "chatBadUser");
 
   const chat = db.collection("chats").doc();
-  const members = [uid, ...wanted];
   const batch = db.batch();
-  batch.set(chat, {
+  writeGroup(batch, chat, uid, me.name, name, description, users);
+  await batch.commit();
+  await notifyAdded(chat.id, uid, me.name, name, wanted);
+  return { chatId: chat.id };
+});
+
+/** New group doc + "X created group" message. `others` = the members besides the creator (uid → name). */
+function writeGroup(
+  writer: FirebaseFirestore.WriteBatch | FirebaseFirestore.Transaction,
+  chat: FirebaseFirestore.DocumentReference,
+  uid: string,
+  myName: string,
+  name: string,
+  description: string,
+  others: Map<string, string>,
+  extra: object = {},
+) {
+  const text = `${myName} created group "${name}"`;
+  // A batch and a transaction have the same `set`.
+  const w = writer as FirebaseFirestore.WriteBatch;
+  w.set(chat, {
     type: "group",
     name,
     description,
     photo: null,
-    members,
+    members: [uid, ...others.keys()],
     admins: [uid],
     muted: [],
     createdBy: uid,
-    names: { [uid]: me.name, ...Object.fromEntries(users) },
-    last: { id: null, text: `${me.name} created group "${name}"`, by: uid, byName: me.name, attachment: null, system: true },
+    names: { [uid]: myName, ...Object.fromEntries(others) },
+    last: { id: null, text, by: uid, byName: myName, attachment: null, system: true },
     createdAt: now(),
     updatedAt: now(),
     reads: { [uid]: now() },
+    ...extra,
   });
-  systemMessage(batch, chat, uid, me.name, `${me.name} created group "${name}"`);
-  await batch.commit();
-  await Promise.all(
-    wanted.map((m) => pushTo(m, { title: name, body: `${me.name} added you`, link: `/chat?group=${chat.id}`, tag: `chat-${chat.id}`, from: uid, chatId: chat.id })),
+  systemMessage(w, chat, uid, myName, text);
+}
+
+const notifyAdded = (chatId: string, uid: string, myName: string, name: string, members: string[]) =>
+  Promise.all(members.map((m) => pushTo(m, { title: name, body: `${myName} added you`, link: `/chat?group=${chatId}`, tag: `chat-${chatId}`, from: uid, chatId })));
+
+/** Same group name for the duplicate check: case and extra spaces do not count. */
+const sameName = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+/** A project logo (data URL) saved as the group photo, at the path an uploaded group photo has. */
+async function logoAsGroupPhoto(chatId: string, uid: string, logo: string) {
+  const [, type, ext, data] = /^data:(image\/(png|jpeg|webp));base64,(.+)$/.exec(logo) ?? [];
+  if (!data) throw new Error("Unreadable logo");
+  const path = `${STORAGE_PREFIX}chat/${chatId}/${uid}/${GROUP_PHOTO_PREFIX}${Date.now()}.${ext}`;
+  await getStorage()
+    .bucket()
+    .file(path)
+    .save(Buffer.from(data, "base64"), { resumable: false, contentType: type, metadata: { metadata: { firebaseStorageDownloadTokens: randomUUID() } } });
+  return path;
+}
+
+/**
+ * DEV-000245: the project side of the project ↔ group link (`projects/{id}.chatGroupId`; the group has `projectId`).
+ * `null` removes the link only. A built-in project has an overlay doc, so it is merged.
+ */
+export function writeProjectChatGroup(tx: FirebaseFirestore.Transaction, projectId: string, chatId: string | null, by: string) {
+  tx.set(
+    db.collection("projects").doc(projectId),
+    { chatGroupId: chatId ?? FieldValue.delete(), ...(isBuiltIn(projectId) ? { builtIn: true } : {}), updatedAt: now(), updatedBy: by },
+    { merge: true },
   );
-  return { chatId: chat.id };
-});
+}
+
+/**
+ * DEV-000243: the chat group of a project, linked to it (DEV-000245). No group when one with the same name already
+ * exists (`exists`) or the project already has one (`linked`). The creator is the group admin; `people` must already
+ * be checked as active Core Users. `createdNoLogo` = the group is there, but its photo could not be saved.
+ */
+export async function createProjectGroup(
+  by: { uid: string; name: string },
+  name: string,
+  logo: string | null,
+  people: { uid: string; name: string }[],
+  projectId: string,
+): Promise<"created" | "createdNoLogo" | "exists" | "linked"> {
+  const others = new Map(people.filter((p) => p.uid !== by.uid).map((p) => [p.uid, p.name]));
+  const chat = db.collection("chats").doc();
+  const refused = await db.runTransaction(async (tx) => {
+    const current = (await tx.get(db.collection("projects").doc(projectId))).get("chatGroupId") as string | undefined;
+    if (current && (await tx.get(db.collection("chats").doc(current))).get("projectId") === projectId) return "linked" as const;
+    const groups = await tx.get(db.collection("chats").where("type", "==", "group").select("name"));
+    if (groups.docs.some((d) => sameName(d.get("name")) === sameName(name))) return "exists" as const;
+    writeGroup(tx, chat, by.uid, by.name, name, "", others, { projectId });
+    writeProjectChatGroup(tx, projectId, chat.id, by.uid);
+    return null;
+  });
+  if (refused) return refused;
+
+  let result: "created" | "createdNoLogo" = "created";
+  if (logo) {
+    try {
+      await chat.update({ photo: await logoAsGroupPhoto(chat.id, by.uid, logo) });
+    } catch (err) {
+      logger.error("project group photo failed", { chatId: chat.id, code: (err as { code?: unknown }).code, message: (err as Error).message });
+      result = "createdNoLogo";
+    }
+  }
+  // The group exists by now: a failed push must not report it as not created.
+  await notifyAdded(chat.id, by.uid, by.name, name, [...others.keys()]).catch((err) =>
+    logger.error("project group push failed", { chatId: chat.id, message: (err as Error).message }),
+  );
+  return result;
+}
 
 /**
  * Group settings — sagle badal fakt group admin: naav, photo (`null` = kadha), description,

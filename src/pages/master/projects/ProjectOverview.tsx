@@ -17,6 +17,7 @@ import { useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { useProjectChatGroup } from "@/api/projectChat";
 import { ProjectMark } from "@/components/layout/ProjectSwitcher";
 import { rise } from "@/components/ui/motion";
 import { Modal } from "@/components/ui/overlay";
@@ -144,6 +145,7 @@ export function ProjectOverview() {
   const [editing, setEditing] = useState(false);
   const [logoOpen, setLogoOpen] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const chat = useProjectChatGroup(projectId ?? "", !!project && (sup || !!projectMenus(me, project.id)));
 
   // Access nasel kinva project nahi (kadhla) — Projects var parat.
   if (!project || (!sup && !projectMenus(me, project.id))) return <Navigate to="/projects" replace />;
@@ -291,6 +293,23 @@ export function ProjectOverview() {
               <KV label={t("projects.field.status")}>{project.status ? <ProjectStatusBadge status={project.status} /> : "—"}</KV>
               <KV label={t("projects.field.type")}>{project.projectType ? projectTypeLabel(project.projectType) : "—"}</KV>
               <KV label={t("projects.field.manager")}>{project.manager?.name ?? "—"}</KV>
+              <KV label={t("projects.chatGroup.label")}>
+                {chat.data?.linked ? (
+                  chat.data.linked.member ? (
+                    <Link to={`/chat?group=${chat.data.linked.chatId}`} className="text-accent hover:underline">
+                      {chat.data.linked.name}
+                    </Link>
+                  ) : (
+                    chat.data.linked.name
+                  )
+                ) : chat.data ? (
+                  t("projects.chatGroup.none")
+                ) : chat.error ? (
+                  <span className="text-rose-500">{errorMessage(chat.error)}</span>
+                ) : (
+                  "…"
+                )}
+              </KV>
               <KV label={t("projects.overview.created")}>{project.createdAt ? dateTime(project.createdAt) : "—"}</KV>
               <KV label={t("projects.overview.updated")}>{project.updatedAt ? dateTime(project.updatedAt) : "—"}</KV>
               {project.createdBy && <KV label={t("projects.overview.createdBy")}>{project.createdBy.name}</KV>}

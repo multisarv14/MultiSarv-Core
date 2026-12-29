@@ -90,6 +90,7 @@ export const chatGroups = defineMessages({
   "chat.notLoaded": { en: "That message is no longer available.", hi: "वह संदेश अब उपलब्ध नहीं है।", mr: "तो मेसेज आता उपलब्ध नाही.", gu: "તે મેસેજ હવે ઉપલબ્ધ નથી." },
   "chat.react": { en: "React", hi: "प्रतिक्रिया दें", mr: "प्रतिक्रिया द्या", gu: "પ્રતિક્રિયા આપો" },
   "chat.reactions": { en: "Reactions", hi: "प्रतिक्रियाएँ", mr: "प्रतिक्रिया", gu: "પ્રતિક્રિયાઓ" },
+  "chat.sarviWorking": { en: "Sarvi is working…", hi: "Sarvi काम कर रहा है…", mr: "Sarvi काम करत आहे…", gu: "Sarvi કામ કરી રહ્યું છે…" },
   "chat.searchChats": { en: "Search people or groups", hi: "लोग या ग्रुप खोजें", mr: "लोक किंवा ग्रुप शोधा", gu: "લોકો કે ગ્રુપ શોધો" },
   "chat.searchDate": { en: "Search by date", hi: "तारीख से खोजें", mr: "तारखेने शोधा", gu: "તારીખથી શોધો" },
   "chat.searchHint": { en: "Search messages, senders, @mentions or file names", hi: "संदेश, भेजने वाले, @mention या फ़ाइल नाम खोजें", mr: "मेसेज, पाठवणारे, @mention किंवा फाइल नाव शोधा", gu: "મેસેજ, મોકલનાર, @mention કે ફાઇલ નામ શોધો" },

@@ -115,6 +115,7 @@ class CeoTask {
       command = '${d.data()?['command'] ?? ''}',
       projectId = _str(d.data()?['projectId']),
       ticketId = _str(d.data()?['ticketId']),
+      masterChat = d.data()?['masterChat'] == true,
       byName = _str(d.data()?['byName']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
@@ -145,10 +146,6 @@ class CeoTask {
       kind = '${d.data()?['kind'] ?? 'command'}',
       modelUsed = _str(d.data()?['modelUsed']),
       model = _str(d.data()?['model']),
-      costUsd = switch (d.data()?['costUsd']) {
-        final num n => n.toDouble(),
-        _ => null,
-      },
       agentMs = switch (d.data()?['agentMs']) {
         final num n => n.toInt(),
         _ => null,
@@ -172,8 +169,7 @@ class CeoTask {
   /// The alias picked in the panel (sonnet / opus / fable); null = Default.
   final String? model;
 
-  /// DEV-000172: Claude cost (USD, as reported), Claude time (ms) and run count summed over the task's rounds. null = not recorded.
-  final double? costUsd;
+  /// DEV-000172: Claude time (ms) and run count summed over the task's rounds. null = not recorded.
   final int? agentMs;
   final int? agentRuns;
   final bool stopRequested;
@@ -184,6 +180,9 @@ class CeoTask {
 
   /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
   final String? ticketId;
+
+  /// The thread holds a Sarvi chat kept for Master: nobody else may read it (firestore.rules) or write in it.
+  final bool masterChat;
 
   /// Name of the admin who started the task (author of its first message).
   final String? byName;
@@ -317,6 +316,7 @@ class CeoEvent {
       link = _str(d.data()?['link']),
       files = [for (final f in (d.data()?['files'] as List? ?? const [])) CeoFile.fromMap(f as Map)],
       error = d.data()?['error'] == true,
+      ask = d.data()?['ask'] == true,
       byName = _str(d.data()?['byName']),
       at = _when(d.data()?['at']);
 
@@ -332,6 +332,9 @@ class CeoEvent {
   final String? link;
   final List<CeoFile> files;
   final bool error;
+
+  /// DEV-000246: Sarvi asks "shall I start this?" — Yes / No show while it is the last message.
+  final bool ask;
 }
 
 /// One changed file of a task (`ceoTasks/{id}/changes`). `live` rows come from the agent's edits while it
@@ -549,16 +552,33 @@ class CeoRepository {
 
   Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
 
-  Future<String> send(String command, String? projectId, {List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) async {
-    final r = await callCore<Map<Object?, Object?>>('ceoCommand', {
-      'command': command,
+  /// DEV-000246: one message of the new-chat conversation. `taskId` is set when a yes created the ticket and started Sarvi.
+  Future<({String reply, bool asked, bool ready, String? taskId})> discuss(String chatId, String text, String? projectId, {List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+    final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
+      'chatId': chatId,
+      'text': text,
       'projectId': projectId,
+      'fileNames': fileNames,
       if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
       'effort': ?effort,
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
     });
-    return '${r['id']}';
+    return (reply: '${r['reply'] ?? ''}', asked: r['asked'] == true, ready: r['ready'] == true, taskId: r['taskId'] as String?);
+  }
+
+  /// DEV-000246: one message in the chat of an existing task. `true` = it was a yes and the work went to Sarvi.
+  Future<bool> discussTask(String taskId, String text, {List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+    final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
+      'taskId': taskId,
+      'text': text,
+      'fileNames': fileNames,
+      if (startAfterReset) 'startAfterReset': true,
+      'model': ?model,
+      'effort': ?effort,
+      if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
+    });
+    return r['started'] == true;
   }
 
   /// The owner moves a waiting ticket to position [to] (1-based) in the project's deploy queue.
