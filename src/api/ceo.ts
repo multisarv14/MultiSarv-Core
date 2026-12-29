@@ -106,6 +106,8 @@ export interface CeoTask {
   projectId: string | null;
   /** Dev ticket raised for this command (e.g. DEV-000045). `null` = none. */
   ticketId: string | null;
+  /** The thread holds a Sarvi chat kept for Master: nobody else may read it (firestore.rules) or write in it. */
+  masterChat: boolean;
   /** Name of the admin who started the task (author of the first message). */
   byName: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
@@ -177,6 +179,8 @@ export interface CeoEvent {
   /** Who sent it (set on messages from a ticket comment or an action); older messages fall back to the task owner. */
   byName: string | null;
   at: Date | null;
+  /** DEV-000246: Sarvi asks "shall I start this?" — Yes / No show while it is the last message. */
+  ask?: boolean;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
@@ -185,6 +189,7 @@ const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string =>
 const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
   command: String(d.command ?? ""),
+  masterChat: d.masterChat === true,
   projectId: str(d.projectId),
   ticketId: str(d.ticketId),
   byName: str(d.byName),
@@ -369,10 +374,15 @@ export const useCeoTasks = (max = 200) => {
   );
 };
 
-export const useCeoEvents = (taskId: string) =>
+/** `hidden`: a Master-only thread and the reader is not Master — nothing is asked for (the rules would refuse). */
+export const useCeoEvents = (taskId: string, hidden = false) =>
   useLive<CeoEvent[]>(
-    (set) =>
-      onSnapshot(query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "asc")), (snap) =>
+    (set) => {
+      if (hidden) {
+        set([]);
+        return () => {};
+      }
+      return onSnapshot(query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "asc")), (snap) =>
         set(
           snap.docs.map((d) => {
             const e = d.data();
@@ -385,26 +395,30 @@ export const useCeoEvents = (taskId: string) =>
               link: str(e.link),
               files: Array.isArray(e.files) ? (e.files as CeoFile[]) : [],
               error: e.error === true,
+              ask: e.ask === true,
               byName: str(e.byName),
               at: toDate(e.at),
             };
           }),
         ),
         showError,
-      ),
-    [taskId],
+      );
+    },
+    [taskId, hidden],
   );
 
 /** The newest error line in a task's thread (what Sarvi wrote when it failed). `""` = none recorded, `null` = still loading. */
-export const useCeoLastError = (taskId: string) =>
+export const useCeoLastError = (taskId: string, hidden = false) =>
   useLive<string>(
-    (set) =>
-      onSnapshot(
+    (set) => {
+      if (hidden) return () => {};
+      return onSnapshot(
         query(collection(core().db, "ceoTasks", taskId, "events"), orderBy("at", "desc"), limit(10)),
         (snap) => set(str(snap.docs.find((d) => d.get("error") === true)?.get("text")) ?? ""),
         showError,
-      ),
-    [taskId],
+      );
+    },
+    [taskId, hidden],
   );
 
 /** One changed file of a task. `live` = from the agent's edits while it works; `final` = real git diff (review). */
@@ -446,8 +460,12 @@ export const useCeoChanges = (taskId: string) =>
     [taskId],
   );
 
-export const sendCeoCommand = (command: string, projectId: string | null, files: CeoFile[] = [], pick?: CeoPick, voice = false, startAfterReset = false) =>
-  callCore<{ id: string }>("ceoCommand", { command, projectId, ...(voice && { voice: true }), ...(startAfterReset && { startAfterReset: true }),...(files.length && { files }), ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+/**
+ * DEV-000246: one message to Sarvi — new chat (`chatId`; `taskId` in the answer = a yes created the ticket) or the chat
+ * of an existing task (`taskId` in; `started` = a yes sent the work to Sarvi).
+ */
+export const discussCeo = (data: { chatId?: string; taskId?: string; text: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean }, pick?: CeoPick) =>
+  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean }>("ceoDiscuss", { ...data, ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;

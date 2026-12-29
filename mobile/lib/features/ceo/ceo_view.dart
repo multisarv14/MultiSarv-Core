@@ -24,7 +24,7 @@ import 'changes_card.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
 import '../tickets/make_live_bar.dart';
-import '../tickets/ticket_detail_view.dart' show TicketDetailView;
+import '../tickets/ticket_detail_view.dart' show CommentTile, TicketDetailView;
 import 'usage_panel.dart';
 
 /// CEO agent — ChatGPT sarkha: davikade drawer madhe chats, madhe chat, khali message box.
@@ -47,6 +47,9 @@ class _CeoViewState extends State<CeoView> {
   bool _hasKey = true;
   CeoUsage? _usage;
   String? _selected;
+
+  /// "New chat" starts a fresh conversation.
+  int _round = 0;
 
   @override
   void initState() {
@@ -97,7 +100,14 @@ class _CeoViewState extends State<CeoView> {
         leading: Row(
           children: [
             const SizedBox(width: Sp.xs),
-            IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_square), onPressed: () => _open(null)),
+            IconButton(
+              tooltip: 'New chat',
+              icon: const Icon(Icons.edit_square),
+              onPressed: () => setState(() {
+                _selected = null;
+                _round++;
+              }),
+            ),
           ],
         ),
         title: Text(
@@ -130,7 +140,7 @@ class _CeoViewState extends State<CeoView> {
       body: SafeArea(
         top: false,
         child: task == null
-            ? _NewChat(repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
+            ? _NewChat(key: ValueKey(_round), repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
             : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
       ),
     );
@@ -619,13 +629,16 @@ class _Composer extends StatefulWidget {
     required this.drafts,
     required this.onDrafts,
     this.enabled = true,
-    this.blocked = false,
     this.leading,
     this.tools,
     this.onStop,
     this.stopping = false,
     this.queueMode = false,
+    this.min = 3,
   });
+
+  /// Shortest message that can be sent.
+  final int min;
 
   /// Model + effort chips, shown on their own row under the text so a phone never overlaps.
   final Widget? tools;
@@ -637,8 +650,6 @@ class _Composer extends StatefulWidget {
   /// Sarvi is busy: the send arrow queues the message and it goes out when the run ends.
   final bool queueMode;
 
-  /// Cannot send yet (e.g. no project chosen).
-  final bool blocked;
   final TextEditingController controller;
   final VoidCallback onSend;
   final bool sending;
@@ -767,7 +778,7 @@ class _ComposerState extends State<_Composer> {
                 ValueListenableBuilder(
                   valueListenable: widget.controller,
                   builder: (_, v, _) {
-                    final ok = widget.enabled && !widget.blocked && !widget.sending && v.text.trim().length >= 3;
+                    final ok = widget.enabled && !widget.sending && v.text.trim().length >= widget.min;
                     return AnimatedScale(
                       scale: ok || widget.sending ? 1 : .92,
                       duration: const Duration(milliseconds: 180),
@@ -934,8 +945,10 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
   );
 }
 
+/// DEV-000246: Sarvi talks first, project optional. The server asks before it creates the ticket, and only a yes
+/// starts the work (`ceoDiscuss`).
 class _NewChat extends StatefulWidget {
-  const _NewChat({required this.repo, required this.projects, required this.hasKey, required this.usage, required this.onSent});
+  const _NewChat({super.key, required this.repo, required this.projects, required this.hasKey, required this.usage, required this.onSent});
   final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoProject> projects;
@@ -950,8 +963,13 @@ class _NewChatState extends State<_NewChat> {
   final _text = TextEditingController();
   final _pick = CeoPick();
   String? _project;
-  String? _sending;
+  bool _sending = false;
   List<CeoDraft> _drafts = const [];
+  final _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+  final _turns = <({bool you, String text})>[];
+
+  /// Sarvi's question waiting for a yes; `ready` = it names the project.
+  ({bool ready})? _asked;
 
   @override
   void dispose() {
@@ -960,48 +978,84 @@ class _NewChatState extends State<_NewChat> {
     super.dispose();
   }
 
-  Future<void> _send() async {
+  Future<void> _send([String? tapped]) async {
+    final text = (tapped ?? _text.text).trim();
+    if (text.isEmpty || _sending) return;
+    var after = false;
     // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
-    final after = await askLimit(context, widget.usage);
-    if (after == null || !mounted) return;
-    setState(() => _sending = _text.text.trim());
-    try {
-      final files = await widget.repo.upload(_drafts);
-      final id = await widget.repo.send(_text.text.trim(), _project, files: files, model: _pick.model, effort: _pick.effort, startAfterReset: after);
+    if (_asked != null && text != 'no') {
+      final choice = await askLimit(context, widget.usage);
+      if (choice == null || !mounted) return;
+      after = choice;
+    }
+    final turn = (you: true, text: text);
+    setState(() {
+      _sending = true;
+      _turns.add(turn);
       _text.clear();
-      _drafts = const [];
-      widget.onSent(id);
+    });
+    try {
+      // Files go to Sarvi with the yes; until then only their names are part of the talk.
+      final files = _asked != null && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+      final r = await widget.repo.discuss(_chatId, text, _project, files: files, fileNames: [for (final d in _drafts) d.name], model: _pick.model, effort: _pick.effort, startAfterReset: after);
+      if (!mounted) return;
+      if (r.taskId != null) {
+        widget.onSent(r.taskId!);
+        return;
+      }
+      setState(() {
+        _asked = r.asked ? (ready: r.ready) : null;
+        _turns.add((you: false, text: r.reply));
+      });
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+      if (!mounted) return;
+      setState(() => _turns.remove(turn));
+      _text.text = text;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
-      if (mounted) setState(() => _sending = null);
+      if (mounted) setState(() => _sending = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final sending = _sending;
+    final asked = _asked;
     return Column(
       children: [
-        if (sending != null)
+        if (_turns.isNotEmpty)
           Expanded(
+            // Reversed: the newest message stays in view.
             child: ListView(
+              reverse: true,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               children: [
-                if (_drafts.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: _FileChips(
-                        files: [
-                          for (final d in _drafts) (name: d.name, size: d.size, image: lookupMimeType(d.name)?.startsWith('image/') == true, file: d.file),
+                if (_sending) const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+                if (!_sending && asked != null && (asked.ready || _project != null))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Wrap(
+                      spacing: Sp.sm,
+                      children: [
+                        FilledButton(onPressed: () => _send('yes'), child: const Text('Yes, create ticket and start')),
+                        OutlinedButton(onPressed: () => _send('no'), child: const Text('No')),
+                      ],
+                    ),
+                  ),
+                for (final x in _turns.reversed)
+                  if (x.you)
+                    _Bubble(text: x.text)
+                  else
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const _Avatar(),
+                          const SizedBox(width: 12),
+                          Expanded(child: SelectableText.rich(_inline(x.text, Ty.body.copyWith(color: Wa.text(context))))),
                         ],
                       ),
                     ),
-                  ),
-                _Bubble(text: sending),
-                const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
               ],
             ),
           )
@@ -1022,7 +1076,7 @@ class _NewChatState extends State<_NewChat> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Describe the change. Sarvi works on a separate branch, shows a preview and deploys only after you approve.',
+                      'Talk it over with Sarvi first. A ticket is created and work starts only after you say yes, and nothing is deployed without your approval.',
                       textAlign: TextAlign.center,
                       style: Ty.body.copyWith(color: Wa.muted(context)),
                     ),
@@ -1042,12 +1096,12 @@ class _NewChatState extends State<_NewChat> {
         _Composer(
           controller: _text,
           onSend: _send,
-          blocked: _project == null,
-          sending: sending != null,
+          min: 1,
+          sending: _sending,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
-          tools: PickChips(pick: _pick, enabled: sending == null),
+          tools: PickChips(pick: _pick, enabled: !_sending),
           leading: Container(
               constraints: const BoxConstraints(minHeight: 36),
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
@@ -1056,18 +1110,18 @@ class _NewChatState extends State<_NewChat> {
                 child: DropdownButton<String?>(
                   value: _project,
                   isDense: true,
-                  // The chip takes the width its label needs: 'Project (required)' is always shown in full.
+                  // The chip takes the width its label needs: 'Select project' is always shown in full.
                   hint: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
                       const SizedBox(width: 6),
-                      Text('Project (required)', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
+                      Text('Select project', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
                     ],
                   ),
                   style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
                   items: [
-                    const DropdownMenuItem(value: null, enabled: false, child: Text('Select project (required)')),
+                    const DropdownMenuItem(value: null, child: Text('No project')),
                     for (final p in widget.projects)
                       DropdownMenuItem(
                         value: p.id,
@@ -1075,7 +1129,7 @@ class _NewChatState extends State<_NewChat> {
                       ),
                   ],
                   selectedItemBuilder: (ctx) => [
-                    const SizedBox.shrink(),
+                    const Center(child: Text('No project')),
                     for (final p in widget.projects)
                       Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1119,6 +1173,12 @@ class _TaskChatState extends State<_TaskChat> {
   StreamSubscription<List<CeoEvent>>? _sub;
   StreamSubscription<List<CeoChange>>? _changesSub;
   List<CeoEvent>? _events;
+
+  /// A ticket raised from a Sarvi chat: Master sees its thread here, drawn exactly as on the ticket screen.
+  StreamSubscription<List<TicketComment>>? _threadSub;
+  StreamSubscription<List<TicketComment>>? _chatSub;
+  List<TicketComment> _thread = const [];
+  List<TicketComment> _chat = const [];
   List<CeoChange> _changes = const [];
   String? _acting;
   List<CeoDraft> _drafts = const [];
@@ -1126,24 +1186,46 @@ class _TaskChatState extends State<_TaskChat> {
 
   /// Message typed while Sarvi works. Held on this screen only; it goes out when the run ends.
   String? _queued;
-  bool _queuedAfter = false;
-  List<CeoDraft> _queuedDrafts = const [];
+
+  /// DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
+  bool get _asked => _events?.lastOrNull?.ask ?? false;
 
   @override
   void initState() {
     super.initState();
-    _sub = widget.repo.events(widget.task.id).listen((v) {
-      setState(() => _events = v);
-      _toEnd();
-    });
+    if (_hidden) {
+      _events = const [];
+    } else {
+      _sub = widget.repo.events(widget.task.id).listen((v) {
+        setState(() => _events = v);
+        _toEnd();
+      });
+    }
     _changesSub = widget.repo.changes(widget.task.id).listen((v) {
       if (mounted) setState(() => _changes = v);
+    }, onError: (_) {});
+    _watchThread();
+  }
+
+  /// The ticket list may arrive after the chat opens, so this is also tried on every update.
+  void _watchThread() {
+    final ticket = widget.ticket;
+    if (_threadSub != null || ticket == null || !ticket.sarviChat || !_master) return;
+    final repo = locator<TicketRepository>();
+    _threadSub = repo.comments(ticket.id).listen((v) {
+      if (mounted) setState(() => _thread = v);
+    }, onError: (_) {});
+    _chatSub = repo.chat(ticket.id).listen((v) {
+      if (!mounted) return;
+      setState(() => _chat = v);
+      _toEnd();
     }, onError: (_) {});
   }
 
   @override
   void didUpdateWidget(_TaskChat old) {
     super.didUpdateWidget(old);
+    _watchThread();
     if (old.task.progress != widget.task.progress) _toEnd();
     _flushQueue();
   }
@@ -1159,16 +1241,17 @@ class _TaskChatState extends State<_TaskChat> {
   bool get _master => locator<SessionService>().me.master;
   bool get _masterOnlyAnswer => widget.task.asking && !_master;
 
-  bool get _canChange => !_masterOnlyAnswer && (widget.task.canChange || _reopenable);
+  /// A Sarvi chat is Master's: others see the task's status here, not its thread or attachments.
+  bool get _hidden => widget.task.masterChat && !_master;
+
+  bool get _canChange => !_hidden && !_masterOnlyAnswer && (widget.task.canChange || _reopenable);
 
   /// Run finished and changes are allowed again: send the queued message now.
   void _flushQueue() {
     final q = _queued;
     if (q == null || _acting != null || !_canChange) return;
     _queued = null;
-    _drafts = _queuedDrafts;
-    _queuedDrafts = const [];
-    _act('changes', text: q, afterReset: _queuedAfter);
+    _act('changes', text: q);
   }
 
   /// Waiting for the Claude limit: the server saves the message (or answers "Check limit"); the box is never locked.
@@ -1180,18 +1263,11 @@ class _TaskChatState extends State<_TaskChat> {
     _act('changes', text: _text.text.trim(), afterReset: false);
   }
 
-  Future<void> _queueMessage() async {
-    // Queueing also counts as starting work later, so the 5-hour warning is shown here once and remembered.
-    final after = await askLimit(context, widget.usage);
-    if (after == null || !mounted) return;
-    setState(() {
-      _queuedAfter = after;
-      _queued = _text.text.trim();
-      _queuedDrafts = _drafts;
-      _text.clear();
-      _drafts = const [];
-    });
-  }
+  // Sent when the run finishes, and talked over then like any message. Attached files stay in the box for the yes.
+  void _queueMessage() => setState(() {
+    _queued = _text.text.trim();
+    _text.clear();
+  });
 
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
@@ -1201,6 +1277,8 @@ class _TaskChatState extends State<_TaskChat> {
   void dispose() {
     _sub?.cancel();
     _changesSub?.cancel();
+    _threadSub?.cancel();
+    _chatSub?.cancel();
     _text.dispose();
     _scroll.dispose();
     _pick.dispose();
@@ -1210,27 +1288,31 @@ class _TaskChatState extends State<_TaskChat> {
   CeoProject? get _project => widget.projects.where((p) => p.id == widget.task.projectId).firstOrNull;
 
   Future<void> _act(String action, {String? text, String? projectId, bool? afterReset}) async {
-    // A change message starts work: with the 5-hour limit nearly full, ask first (unless already decided when it was queued).
-    if (action == 'changes' && afterReset == null) {
+    // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
+    // 5-hour limit warning is asked then.
+    final asked = _asked;
+    if (action == 'changes' && asked && text != 'no' && afterReset == null) {
       afterReset = await askLimit(context, widget.usage);
       if (afterReset == null || !mounted) return;
     }
     setState(() => _acting = action);
     try {
-      final files = action == 'changes' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
-      await widget.repo.action(
-        widget.task.id,
-        action,
-        text: text,
-        projectId: projectId,
-        files: files,
-        model: action == 'changes' ? _pick.model : null,
-        effort: action == 'changes' ? _pick.effort : null,
-        startAfterReset: afterReset ?? false,
-      );
       if (action == 'changes') {
-        _text.clear();
-        _drafts = const [];
+        // Files go to Sarvi with the yes; until then only their names are part of the talk.
+        final files = asked && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+        final started = await widget.repo.discussTask(
+          widget.task.id,
+          text ?? '',
+          files: files,
+          fileNames: [for (final d in _drafts) d.name],
+          model: _pick.model,
+          effort: _pick.effort,
+          startAfterReset: afterReset ?? false,
+        );
+        if (_text.text.trim() == text) _text.clear();
+        if (started) _drafts = const [];
+      } else {
+        await widget.repo.action(widget.task.id, action, text: text, projectId: projectId);
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
@@ -1406,11 +1488,27 @@ class _TaskChatState extends State<_TaskChat> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
-                    for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
-                    if (task.busy || _acting == 'changes')
+                    if (_hidden) Center(child: Text(errorText('core.err.sarviChatMaster'),textAlign: TextAlign.center, style: Ty.small.copyWith(color: Wa.muted(context)))),
+                    if (_chat.isNotEmpty)
+                      for (final c in TicketRepository.merged(_thread, _chat)) CommentTile(c)
+                    else
+                      for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    if (_asked && _acting == null && (_canChange || task.status == 'waitingLimit'))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          spacing: Sp.sm,
+                          children: [
+                            FilledButton(onPressed: () => _act('changes', text: 'yes'), child: const Text('Yes, start')),
+                            OutlinedButton(onPressed: () => _act('changes', text: 'no'), child: const Text('No')),
+                          ],
+                        ),
+                      ),
+                    if (!task.busy && _acting == 'changes') const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+                    if (task.busy)
                       _Thinking(
-                        label: ceoStatusText(task.busy ? task.status : 'working', null, task.deployCurrent),
-                        text: task.busy ? (task.progress ?? (task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
+                        label: ceoStatusText(task.status, null, task.deployCurrent),
+                        text: task.busy && !_hidden ? (task.progress ??(task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
                       ),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
@@ -1498,7 +1596,7 @@ class _TaskChatState extends State<_TaskChat> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
-              'Sarvi time ${_jobTime(task.agentMs!)} · Claude cost ${task.costUsd != null ? '\$${task.costUsd!.toStringAsFixed(2)}' : 'not reported'} · ${task.agentRuns ?? 1} run(s)',
+              'Sarvi time ${_jobTime(task.agentMs!)} · ${task.agentRuns ?? 1} run(s)',
               style: Ty.caption,
             ),
           ),
@@ -1514,9 +1612,7 @@ class _TaskChatState extends State<_TaskChat> {
                   tooltip: 'Remove queued message',
                   onPressed: () => setState(() {
                     _text.text = _queued ?? '';
-                    _drafts = _queuedDrafts;
                     _queued = null;
-                    _queuedDrafts = const [];
                   }),
                   icon: const Icon(Icons.close, size: 16),
                 ),
@@ -1527,14 +1623,17 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
+          enabled: !_hidden && !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
           queueMode: !_canChange && !waiting,
           sending: _acting == 'changes',
+          min: _asked ? 1 : 3,
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
           onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
-          hint: _masterOnlyAnswer
+          hint: _hidden
+              ? errorText('core.err.sarviChatMaster')
+              : _masterOnlyAnswer
               ? "Only Master can answer Sarvi's question."
               : waiting
               ? 'Type a message — it is saved and handled when Sarvi resumes. Type "Check limit" for the status.'

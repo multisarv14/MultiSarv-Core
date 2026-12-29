@@ -44,7 +44,9 @@ import {
   type ResourceType,
   type SyncResult,
 } from "./registryProviders.js";
-import { audit, callable, db, fail, FieldValue, hasModule, isSuperRole, loadAdmin,now, projectAllowed, requireSuper, requireSuperForProject } from "./shared.js";
+import { writeProjectChatGroup } from "./chat.js";
+import { chatGroupChecks } from "./projectChat.js";
+import { audit, callable, db, fail, FieldValue, hasModule, isSuperRole, loadAdmin, now, projectAllowed, requireSuper, requireSuperForProject } from "./shared.js";
 
 export const PROVIDERS = ["gcp", "github", "play", "asc"] as const;
 type Provider = (typeof PROVIDERS)[number];
@@ -791,7 +793,10 @@ export const regOverview = callable(async (req) => {
   const soon = new Date(Date.now() + 30 * 86_400_000).toISOString();
   const apps = resources.filter((r) => r.type === "firebaseApp");
   const failedRuns = runs.docs.filter((r) => r.get("status") === "failed" && Date.now() - (r.get("createdAt")?.toMillis?.() ?? 0) < 7 * 86_400_000);
+  const chatGroups = await chatGroupChecks(projects.map((p) => p.id));
   return {
+    // DEV-000245: per-project setup checklist (first tab). The group's name is not sent: done / not done only.
+    checklist: projects.map((p) => ({ id: p.id, name: p.name, chatGroup: chatGroups.get(p.id) ?? null })).sort((a, b) => a.name.localeCompare(b.name)),
     counts: {
       coreProjects: projects.length,
       cloudProjects: resources.filter((r) => r.type === "gcpProject").length,
@@ -866,9 +871,8 @@ async function checklistProjects(): Promise<CoreProject[]> {
 /** A group named like the project (case and extra spaces ignored): a hint to link it, never a link by itself. */
 const groupName = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
-/** A super admin may link a group they are in, or one named like the project — other private chats are not listed. */
-const linkable = (g: FirebaseFirestore.DocumentSnapshot, uid: string, projectName: string) =>
-  ((g.get("members") ?? []) as string[]).includes(uid) || groupName(g.get("name")) === groupName(projectName);
+/** Same rule as `setProjectChatGroup`: only a group the caller is in can be linked. */
+const isMember = (g: FirebaseFirestore.DocumentSnapshot, uid: string) => ((g.get("members") ?? []) as string[]).includes(uid);
 
 export const regChecklist = callable(async (req) => {
   const { uid, me } = await requireView(req);
@@ -878,7 +882,7 @@ export const regChecklist = callable(async (req) => {
     checklistProjects(),
     C.integrations.get(),
     db.collection("projects").get(),
-    db.collection("chats").where("type", "==", "group").select("name", "members", "names").get(),
+    db.collection("chats").where("type", "==", "group").select("name", "members", "names", "projectId").get(),
     C.checklist.get(),
   ]);
   const synced = (p: Provider) => integrations[p] === "connected" && !!integ.docs.find((d) => d.id === p)?.get("lastSuccessAt");
@@ -889,21 +893,27 @@ export const regChecklist = callable(async (req) => {
     projects: projects
       .map((p) => {
         const own = manual.docs.find((d) => d.id === p.id);
-        const chatId = (own?.get("chatId") as string | undefined) || null;
-        const group = chatId ? groups.docs.find((g) => g.id === chatId) : undefined;
+        // The link counts only while the project and the group point at each other (DEV-000245).
+        const chatId = (docs.docs.find((d) => d.id === p.id)?.get("chatGroupId") as string | undefined) || null;
+        const found = chatId ? groups.docs.find((g) => g.id === chatId) : undefined;
+        const group = found?.get("projectId") === p.id ? found : undefined;
+        const taken = (g: FirebaseFirestore.DocumentSnapshot) => {
+          const other = g.get("projectId") as string | undefined;
+          return !!other && other !== p.id && docs.docs.find((d) => d.id === other)?.get("chatGroupId") === g.id;
+        };
         const names = (group?.get("names") ?? {}) as Record<string, string>;
         const entries = (own?.get("items") ?? {}) as Record<string, ManualEntry & { at: unknown }>;
         return {
           id: p.id,
           name: p.name,
           chatId: group ? chatId : null,
-          linkable: canLink ? groups.docs.filter((g) => linkable(g, uid, p.name)).map((g) => ({ id: g.id, name: String(g.get("name")), members: (g.get("members") ?? []).length as number })) : [],
+          linkable: canLink ? groups.docs.filter((g) => isMember(g, uid) && !taken(g)).map((g) => ({ id: g.id, name: String(g.get("name")), members: (g.get("members") ?? []).length as number })) : [],
           items: buildChecklist({
             project: p,
             resources,
             read,
             chat: {
-              linked: group ? { name: String(group.get("name")), members: ((group.get("members") ?? []) as string[]).map((m) => names[m] ?? "Unknown user") } : chatId ? "gone" : null,
+              linked: group ? { name: String(group.get("name")), members: ((group.get("members") ?? []) as string[]).map((m) => names[m] ?? "Unknown user") } : chatId && !found ? "gone" : null,
               sameName: (groups.docs.find((g) => groupName(g.get("name")) === groupName(p.name))?.get("name") as string | undefined) ?? null,
             },
             panel: { builtIn: isBuiltIn(p.id), connected: docs.docs.find((d) => d.id === p.id)?.get("connected") === true },
@@ -936,13 +946,26 @@ export const regChecklistSet = callable<{ projectId?: string; key?: string; stat
 export const regChatLink = callable<{ projectId?: string; chatId?: string }>(async (req) => {
   const projectId = typeof req.data.projectId === "string" && /^[\w-]{1,60}$/.test(req.data.projectId) ? req.data.projectId : fail("invalid-argument", "regBadProject");
   const by = await requireSuperForProject(req, projectId);
-  const project = (await checklistProjects()).find((p) => p.id === projectId) ?? fail("invalid-argument", "regBadProject");
+  if (!(await checklistProjects()).some((p) => p.id === projectId)) fail("invalid-argument", "regBadProject");
   const chatId = typeof req.data.chatId === "string" && /^[\w-]{0,120}$/.test(req.data.chatId) ? req.data.chatId : fail("invalid-argument", "regBadGroup");
-  if (chatId) {
-    const g = await db.collection("chats").doc(chatId).get();
-    if (g.get("type") !== "group" || !linkable(g, by.uid, project.name)) fail("invalid-argument", "regBadGroup");
-  }
-  await C.checklist.doc(projectId).set({ chatId: chatId || FieldValue.delete() }, { merge: true });
+  const projectRef = db.collection("projects").doc(projectId);
+  await db.runTransaction(async (tx) => {
+    const project = await tx.get(projectRef);
+    // Only a project listed in Projects can have a group, as in `setProjectChatGroup`.
+    if (!isBuiltIn(projectId) && (!project.exists || project.get("builtIn") === true)) fail("invalid-argument", "regBadProject");
+    const old = project.get("chatGroupId") as string | undefined;
+    const next = chatId ? await tx.get(db.collection("chats").doc(chatId)) : null;
+    if (next) {
+      if (next.get("type") !== "group" || !isMember(next, by.uid)) fail("invalid-argument", "regBadGroup");
+      const other = next.get("projectId") as string | undefined;
+      if (other && other !== projectId && (await tx.get(db.collection("projects").doc(other))).get("chatGroupId") === chatId) fail("failed-precondition", "chatGroupTaken");
+    }
+    const prev = old && old !== chatId ? await tx.get(db.collection("chats").doc(old)) : null;
+    if (!old && !chatId) return;
+    if (prev && prev.get("projectId") === projectId) tx.update(prev.ref, { projectId: FieldValue.delete() });
+    if (next) tx.update(next.ref, { projectId });
+    writeProjectChatGroup(tx, projectId, chatId || null, by.uid);
+  });
   await audit(by, "regChatLink", { uid: projectId }, { chatId: chatId || null });
   return { ok: true };
 });

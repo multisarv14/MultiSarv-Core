@@ -16,6 +16,10 @@ Panel / phone ──ceoCommand / ceoAction──▶ core ──workflow_dispatch
 `ceo/<task>` branch GitHub var rahte — pudhcha job ("ajun badal" / approve) tithunach. Claude session core Storage
 (`ceo-sessions/`) madhe, mhanun "ajun badal" la agent la adhicha sambhashan athvto. Force push kadhich nahi.
 
+Already asleli `ceo/<task>` branch var pratyek job suru hotana latest production branch **merge** hoti (rebase nahi).
+Conflict asel tar Sarvi tyach job madhe sodvte (production cha code thevun); nahi jamla tar merge abort → ticket Hold,
+conflicted files chya yadi sobat.
+
 ## Projects
 
 Firestore `ceoProjects/{id}` — panel cha dropdown ani `config` (runner sathi). Panel madhun:

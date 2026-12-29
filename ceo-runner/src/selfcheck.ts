@@ -8,8 +8,8 @@
  *    The task then waits on Hold - Waiting for You until the CEO answers; the answer is recorded on the task.
  */
 import { askJson } from "./claude.ts";
+import { reviewDiff } from "./git.ts";
 import type { Project } from "./projects.ts";
-import { q, sh } from "./sh.ts";
 
 export type ReqStatus = "done" | "notDone" | "notTested";
 export interface ReqItem {
@@ -48,7 +48,7 @@ export function isYes(text: string): boolean {
 /** Re-read the ticket and the change; list every requirement with its state. null = the review could not run. */
 export async function selfReview(p: Project, dir: string, ticket: string, instruction: string, summary: string): Promise<SelfReview | null> {
   try {
-    const diff = (await sh(`git diff ${q(`${p.remotes[0]}/${p.branch}`)} -- . ':(exclude)**/package-lock.json'`, dir)).out.slice(0, 60_000);
+    const diff = (await reviewDiff(p, dir)).slice(0, 60_000);
     const r = await askJson<SelfReview>(
       [
         "You are a strict reviewer. A coding agent says it finished a ticket. Check the change against the ticket, requirement by requirement.",

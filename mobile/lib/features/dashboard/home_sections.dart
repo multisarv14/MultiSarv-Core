@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../app/locator.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
+import '../../core/backend.dart';
+import '../../services/session_service.dart';
 import '../../data/ceo_repository.dart';
 import '../../data/registry_repository.dart';
 import '../../data/ticket_repository.dart';
@@ -193,16 +195,20 @@ class _ErrorLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = taskLabel(task);
+    // A Master-only Sarvi chat: its error line is not read by anyone else (firestore.rules).
+    final hidden = task.masterChat && !locator<SessionService>().me.master;
     return InkWell(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.xs),
         child: FutureBuilder<List<CeoEvent>>(
-          future: task.status == 'needsProject' ? null : repo.events(task.id).first,
+          future: hidden || task.status == 'needsProject' ? null : repo.events(task.id).first,
           builder: (context, snap) {
             final raw = snap.data?.where((e) => e.error && (e.text ?? '').isNotEmpty).lastOrNull?.text;
             final why = task.status == 'needsProject'
                 ? 'Needs a project — pick one in Sarvi'
+                : hidden
+                ? errorText('core.err.sarviChatMaster')
                 : snap.connectionState != ConnectionState.done
                 ? '…'
                 : (raw == null ? 'Failed — no reason recorded' : raw.split('\n').first.replaceFirst(RegExp(r'^[✘✗]\s*'), '').trim());

@@ -61,7 +61,7 @@ export function useSarviVoice({
   /** A normal spoken message → send it to Sarvi. */
   onText: (text: string) => void;
   /** A short spoken command ("approve", "cancel"…). Returns the sentence to say back, or null to say nothing. */
-  onIntent: (intent: VoiceIntent) => string | null;
+  onIntent: (intent: VoiceIntent, text: string) => string | null;
 }) {
   const [on, setOn] = useState(false);
   const [lang, setLangState] = useState<VoiceLang>(loadLang);
@@ -107,7 +107,7 @@ export function useSarviVoice({
         output.current?.cancel();
         const intent = parseIntent(text);
         if (intent) {
-          const reply = cb.current.onIntent(intent);
+          const reply = cb.current.onIntent(intent, text);
           if (reply) say(reply);
           return;
         }

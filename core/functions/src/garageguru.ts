@@ -80,10 +80,11 @@ export const onGarageguruReset = onDocumentCreated(
   { document: `${QUEUE}/{id}`, region: "asia-south1", secrets: [SMTP_URL, KEYS_SECRET] },
   async (event) => {
     const digits = String(event.data?.get("digits") ?? "");
-    const request = { request: event.params.id, number: `******${digits.slice(-4)}` };
+    // No phone number in the log, not even in part: the request id and the time of the line identify it.
+    const request = { request: event.params.id };
     try {
       const app = await appForFirebaseProject(FIREBASE_PROJECT);
-      if (!app) return void logger.error("garageguru reset: not sent", { ...request, message: "project not connected" });
+      if (!app) return void logger.error("garageguru reset: not sent", { ...request, reason: "project not connected" });
       await mailResetLink(app, `user_${digits}@garageguru.local`, `mobile number ${digits}`);
     } catch (e) {
       const details = { ...request, ...safeError(e, smtpSecrets(SMTP_URL.value())) };
@@ -125,7 +126,11 @@ export async function mailResetLink(app: App, loginEmail: string, label: string)
   const link = await getAuth(app).generatePasswordResetLink(loginEmail);
   const name = String(admin.name || "there");
 
-  await nodemailer.createTransport(SMTP_URL.value()).sendMail({
+  // DEV-000233: a hanging mail server must fail before the function's 60 s limit, or the failed send is never logged.
+  // nodemailer reads these from the URL's query only: with `{ url, ... }` it drops every other key.
+  const url = SMTP_URL.value();
+  const smtp = `${url}${url.includes("?") ? "&" : "?"}connectionTimeout=10000&greetingTimeout=10000&socketTimeout=20000`;
+  await nodemailer.createTransport(smtp).sendMail({
     from: MAIL_FROM,
     to,
     subject: "Reset your Garage Guru password",

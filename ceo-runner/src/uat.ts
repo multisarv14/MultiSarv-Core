@@ -66,6 +66,8 @@ async function testerToken(): Promise<string> {
       role: "admin",
       roleId: ROLE_ID,
       active: true,
+      // DEV-000246 (CEO's yes): so the Sarvi and "What Sarvi learned" pages open in the preview test. TEST database only.
+      sarviAccess: true,
       projects: {},
       modules: { devTickets: ["view", "raise", "edit", "assign", "status"], clientTickets: ["view"], projectRegistry: ["view"] },
       updatedAt: FieldValue.serverTimestamp(),

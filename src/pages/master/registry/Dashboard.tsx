@@ -5,7 +5,8 @@ import { PROVIDER_LABEL, shortDate, useRegOverview, useRegRefresh } from "@/api/
 import { ErrorState, PageHeader, StatCard } from "@/components/ui/data";
 import { Button, Card, CardHeader } from "@/components/ui/primitives";
 
-import { SetupChecklist } from "./Checklist";
+import { SetupChecklist as FullSetupChecklist } from "./Checklist";
+import { SetupChecklist } from "./SetupChecklist";
 import { ago, IntegrationBadge } from "./shared";
 
 /** PR-22 — Registry cha ekandar chitra. Pratyek card var click → tyach filter sobat list. */
@@ -50,12 +51,13 @@ export function RegistryDashboard() {
           </button>
         </Card>
       )}
-      <SetupChecklist />
+      <FullSetupChecklist />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
         {cards.map((k, i) => (
           <StatCard key={k.label} index={i} label={k.label} value={k.v ?? 0} icon={k.icon} tone={k.tone} loading={isLoading} onClick={() => nav(k.to)} />
         ))}
       </div>
+      {data?.checklist && <SetupChecklist rows={data.checklist} />}
       <Card className="mt-4">
         <CardHeader title="Integrations" />
         <ul className="divide-y divide-border">

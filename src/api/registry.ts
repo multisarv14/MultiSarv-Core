@@ -90,6 +90,8 @@ export interface Overview {
   >;
   integrations: { provider: Provider; status: IntegrationStatus; lastSuccessAt: string | null; lastError: string | null }[];
   lastSync: string | null;
+  /** DEV-000245: setup checklist per project. `chatGroup`: null = not in Projects, nothing to link. Missing until Core functions are deployed. */
+  checklist?: { id: string; name: string; chatGroup: boolean | null }[];
 }
 
 export const useRegOverview = () => useQuery(q<Overview>(["overview"], "regOverview"));

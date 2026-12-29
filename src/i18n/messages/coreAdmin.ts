@@ -64,6 +64,12 @@ export const coreAdmin = defineMessages({
     mr: "Sarvi चं काम अप्रूव्ह करणं किंवा त्याच्या प्रश्नाचं उत्तर देणं फक्त Master करू शकतो.",
     gu: "Sarvi નું કામ અપ્રૂવ કરવું કે તેના પ્રશ્નનો જવાબ આપવો ફક્ત Master કરી શકે.",
   },
+  "core.err.sarviChatMaster": {
+    en: "Only Master can see this Sarvi chat or write in it.",
+    hi: "यह Sarvi चैट सिर्फ़ Master देख सकता है और इसमें लिख सकता है।",
+    mr: "हे Sarvi चॅट फक्त Master पाहू शकतो आणि त्यात लिहू शकतो.",
+    gu: "આ Sarvi ચેટ ફક્ત Master જોઈ શકે અને તેમાં લખી શકે.",
+  },
   "core.err.masterFixed": {
     en: "The Master role belongs to one account only and can't be given to anyone else.",
     hi: "Master रोल सिर्फ़ एक अकाउंट का है, किसी और को नहीं दिया जा सकता।",
