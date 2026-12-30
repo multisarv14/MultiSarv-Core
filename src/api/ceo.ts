@@ -523,11 +523,16 @@ export const discussCeo = (
   data: { chatId?: string; taskId?: string; text?: string; flush?: boolean; removeQueued?: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean },
   pick?: CeoPick,
 ) =>
-  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean; queued?: boolean; empty?: boolean }>("ceoDiscuss", {
-    ...data,
-    ...(pick?.model && { model: pick.model }),
-    ...(pick?.effort && { effort: pick.effort }),
-  });
+  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean; queued?: boolean; empty?: boolean }>(
+    "ceoDiscuss",
+    {
+      ...data,
+      ...(pick?.model && { model: pick.model }),
+      ...(pick?.effort && { effort: pick.effort }),
+    },
+    // DEV-000265: Master's Sarvi looks in code, data and logs before answering, which can take a few minutes.
+    { timeout: 300_000 },
+  );
 
 /** DEV-000258: a saved talk of the Sarvi page (new chat), newest first. */
 export interface CeoSavedChat {
