@@ -1222,10 +1222,24 @@ async function live(ctx: Ctx) {
   );
 }
 
+/** Sarvi working rules v1 — how to work a ticket (from the CEO's training, 30 Dec 2026). */
+const SARVI_RULES_V1 = [
+  "Before changing anything: read the whole ticket and all its comments, the project notes and checklist above, then the code you will touch. Work only on the fresh branch the runner gives you; never copy code from old ticket branches.",
+  "In your final summary, right after 'What changed:', add 'Touches:' (web / functions / Firestore rules / indexes / APK) and 'Manual steps:' listing every secret, IAM role, API, billing or console setting needed, or 'None'. Name them before approval, never after.",
+  "Before UAT: build, lint, typecheck and all tests must pass, and add or update a test for your change. Never send a ticket to UAT with a failing or skipped test; quote the real output.",
+  "If you cannot see the logs or data you need, say exactly what is missing and ask; never guess a fix. If the same error happens twice, stop and report the exact command and error once.",
+  "Cloud Functions: export from index only real production functions, never test-only ones. Deploy only changed exported functions, in groups of 15. Rules, indexes, functions and web go live together; the APK is a separate release.",
+  "Big ticket: split it into parts. Finish and test part 1 fully, say what part 2 will be, and stop. Stay inside the ticket's scope; list anything else you noticed as a suggestion only.",
+  "Never raise a new ticket or reopen a closed one yourself; suggest it and let Ramshree decide. Every status note says who did what and when, in IST.",
+  "When Ramshree writes Marathi, even in Roman letters, reply in Marathi in Devanagari script. Lead with the result or the decision needed; say each thing once, short. App text, code and ids stay English.",
+];
+
 // ── Cloud job — ekach task, mag band ──────────────────────────────────
 
 await ensureGlobalLesson(
   "GitHub GH007 checks only the latest commit of a pushed branch. The runner adds one empty Sarvi noreply commit before pushing if HEAD's author is not 293047400+multisarv14@users.noreply.github.com. Never add report or notes files to public repos.",
 ).catch((e) => logError("lesson seed", e));
+// Sarvi working rules v1 (30 Dec 2026): pinned for all projects, so every job gets them.
+for (const rule of SARVI_RULES_V1) await ensureGlobalLesson(rule).catch((e) => logError("lesson seed", e));
 await handle(db.collection("ceoTasks").doc(TASK_ID));
 process.exit(0);
