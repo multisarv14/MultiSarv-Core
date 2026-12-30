@@ -213,6 +213,14 @@ export const ceoMsgs = defineMessages({
     mr: "क्लाउड जॉब सुरू होतोय (साधारण एक मिनिट)…",
     gu: "ક્લાઉડ જૉબ શરૂ થાય છે (આશરે એક મિનિટ)…",
   },
+  // DEV-000259: Sarvi's work as a plain checklist. Step texts come from the runner in English.
+  "ceo.steps.title": { en: "What Sarvi did ({n} steps)", hi: "Sarvi ने क्या किया ({n} स्टेप)", mr: "Sarvi ने काय केलं ({n} स्टेप)", gu: "Sarvi એ શું કર્યું ({n} સ્ટેપ)" },
+  "ceo.steps.label": { en: "Sarvi's steps", hi: "Sarvi के स्टेप", mr: "Sarvi चे स्टेप", gu: "Sarvi ના સ્ટેપ" },
+  "ceo.steps.details": { en: "Technical details", hi: "तकनीकी जानकारी", mr: "तांत्रिक माहिती", gu: "ટેકનિકલ વિગતો" },
+  "ceo.steps.done": { en: "Done", hi: "हो गया", mr: "झालं", gu: "થઈ ગયું" },
+  "ceo.steps.doing": { en: "In progress", hi: "चल रहा है", mr: "चालू आहे", gu: "ચાલુ છે" },
+  "ceo.steps.todo": { en: "Not started", hi: "शुरू नहीं हुआ", mr: "सुरू झालं नाही", gu: "શરૂ નથી થયું" },
+  "ceo.steps.failed": { en: "Stopped here", hi: "यहाँ रुका", mr: "इथे थांबलं", gu: "અહીં અટક્યું" },
   "ceo.claude.title": { en: "Claude account", hi: "Claude अकाउंट", mr: "Claude अकाउंट", gu: "Claude એકાઉન્ટ" },
   "ceo.claude.apiKey": { en: "API key", hi: "API key", mr: "API key", gu: "API key" },
   "ceo.claude.apiKeyHint": {

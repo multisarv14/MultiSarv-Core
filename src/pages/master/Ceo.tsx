@@ -2,7 +2,9 @@ import {
   ArrowLeft,
   ArrowUp,
   Brain,
+  Check,
   ChevronDown,
+  Circle,
   Download,
   ExternalLink,
   FileText,
@@ -66,6 +68,7 @@ import {
   type CeoProject,
   type CeoRepo,
   type CeoStatus,
+  type CeoStep,
   type CeoUsage,
   type CeoUsageWindow,
   type CeoTask,
@@ -1797,6 +1800,30 @@ function TaskSummary({ task }: { task: CeoTask }) {
   );
 }
 
+/** DEV-000259: Sarvi's work as a plain checklist — ✓ done, spinner in progress, ○ not started, ✕ stopped there. */
+function StepChecklist({ steps, className }: { steps: CeoStep[]; className?: string }) {
+  return (
+    <ol className={cn("space-y-1.5 text-sm", className)} aria-label={t("ceo.steps.label")}>
+      {steps.map((s, i) => (
+        <li key={`${i}-${s.text}`} className="flex items-start gap-2">
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center" aria-label={t(`ceo.steps.${s.state}` as MsgKey)}>
+            {s.state === "done" ? (
+              <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+            ) : s.state === "doing" ? (
+              <Spinner className="size-4 text-accent" />
+            ) : s.state === "failed" ? (
+              <X className="size-4 text-red-600 dark:text-red-400" />
+            ) : (
+              <Circle className="size-3.5 text-muted" />
+            )}
+          </span>
+          <span className={cn("min-w-0 flex-1", s.state === "todo" && "text-muted", s.state === "doing" && "font-medium")}>{s.text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const admin = useAdmin();
   // A Sarvi chat is Master's: others see the task's status here, not its thread or attachments.
@@ -2052,17 +2079,35 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
                   <Typing />
                 </p>
-                {!hidden && (task.progress || task.waiting) && busy && (
+                {!hidden && busy && task.steps.length > 0 && <StepChecklist steps={task.steps} className="mt-2" />}
+                {!hidden && (task.progress || task.waiting) && busy && (task.steps.length > 0 ? (
+                  // DEV-000259: with the checklist, the raw lines stay one tap away.
+                  <details className="mt-2 text-xs">
+                    <summary className="cursor-pointer text-muted">{t("ceo.steps.details")}</summary>
+                    <pre className="mt-1.5 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
+                      {task.progress ?? t("ceo.waitingCloud")}
+                    </pre>
+                  </details>
+                ) : (
                   <pre className="mt-2 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
                     {task.progress ?? t("ceo.waitingCloud")}
                   </pre>
-                )}
+                ))}
                 {busy && task.status === "working" && (
                   <div id="sarvi-changes" className="mt-3">
                     <ChangesPanel taskId={task.id} live canDiscard={false} />
                   </div>
                 )}
               </div>
+            </li>
+          )}
+          {!busy && !hidden && task.steps.length > 0 && (
+            // DEV-000259: what Sarvi did, kept after the run (collapsed under the result).
+            <li className="pl-11">
+              <details className="rounded-2xl border border-border bg-surface-2/40 px-3 py-2">
+                <summary className="cursor-pointer text-sm font-medium">{t("ceo.steps.title", { n: task.steps.length })}</summary>
+                <StepChecklist steps={task.steps} className="mt-2 pb-1" />
+              </details>
             </li>
           )}
           {!busy && ["preview", "approved", "failed", "deployed"].includes(task.status) && (

@@ -1504,7 +1504,10 @@ class _TaskChatState extends State<_TaskChat> {
                       _Thinking(
                         label: ceoStatusText(task.status, null, task.deployCurrent),
                         text: task.busy && !_hidden ? (task.progress ??(task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
+                        steps: _hidden ? const [] : task.steps,
                       ),
+                    // DEV-000259: what Sarvi did, kept after the run (collapsed under the result).
+                    if (!task.busy && !_hidden && task.steps.isNotEmpty) _StepsCard(steps: task.steps),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
                       ChangesCard(changes: _changes, live: false, summary: _hidden ? null : task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
@@ -1832,9 +1835,12 @@ class _Rich extends StatelessWidget {
 }
 
 class _Thinking extends StatelessWidget {
-  const _Thinking({required this.label, this.text});
+  const _Thinking({required this.label, this.text, this.steps = const []});
   final String label;
   final String? text;
+
+  /// DEV-000259: the plain checklist; with it, the raw lines fold under "Technical details".
+  final List<CeoStep> steps;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1856,25 +1862,109 @@ class _Thinking extends StatelessWidget {
                   const _Dots(),
                 ],
               ),
-              if (text != null)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.all(10),
-                  constraints: const BoxConstraints(maxHeight: 160),
-                  decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(12)),
-                  child: SingleChildScrollView(
-                    reverse: true,
-                    child: Text(
-                      _clean(text!),
-                      style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context)),
-                    ),
-                  ),
-                ),
+              if (steps.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _StepList(steps: steps)),
+              if (text != null && steps.isNotEmpty)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  dense: true,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  title: Text('Technical details', style: Ty.small.copyWith(color: Wa.muted(context))),
+                  children: [_RawLines(text: text!)],
+                )
+              else if (text != null)
+                _RawLines(text: text!),
             ],
           ),
         ),
       ],
+    ),
+  );
+}
+
+/// The last raw lines of the runner (`task.progress`).
+class _RawLines extends StatelessWidget {
+  const _RawLines({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: 8),
+    padding: const EdgeInsets.all(10),
+    constraints: const BoxConstraints(maxHeight: 160),
+    decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(12)),
+    child: SingleChildScrollView(
+      reverse: true,
+      child: Text(_clean(text), style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context))),
+    ),
+  );
+}
+
+/// DEV-000259: Sarvi's work as a plain checklist — ✓ done, spinner in progress, ○ not started, ✕ stopped there.
+class _StepList extends StatelessWidget {
+  const _StepList({required this.steps});
+  final List<CeoStep> steps;
+
+  static const _label = {'done': 'Done', 'doing': 'In progress', 'todo': 'Not started', 'failed': 'Stopped here'};
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final s in steps)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                label: _label[s.state],
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: switch (s.state) {
+                    'done' => const Icon(Icons.check, size: 18, color: Wa.green),
+                    'doing' => const Padding(padding: EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 2)),
+                    'failed' => const Icon(Icons.close, size: 18, color: Colors.red),
+                    _ => Icon(Icons.radio_button_unchecked, size: 15, color: Wa.muted(context)),
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.text,
+                  style: Ty.small.copyWith(
+                    color: s.state == 'todo' ? Wa.muted(context) : Wa.text(context),
+                    fontWeight: s.state == 'doing' ? FontWeight.w600 : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
+/// DEV-000259: after the run — "What Sarvi did (N steps)", folded; tap to see the checklist.
+class _StepsCard extends StatelessWidget {
+  const _StepsCard({required this.steps});
+  final List<CeoStep> steps;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(16)),
+    child: ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      title: Text('What Sarvi did (${steps.length} steps)', style: Ty.title.copyWith(color: Wa.text(context))),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [_StepList(steps: steps)],
     ),
   );
 }

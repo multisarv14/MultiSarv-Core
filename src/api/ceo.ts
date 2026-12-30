@@ -156,10 +156,18 @@ export interface CeoTask {
   /** `deploying` and its turn has come (the others of the batch wait). */
   deployCurrent: boolean;
   progress: string | null;
+  /** DEV-000259: Sarvi's work as a plain checklist ("Reading the code" · done). Kept after the run. */
+  steps: CeoStep[];
   /** `waitingLimit`: when Claude said the limit resets (shown in IST). `null` = not reported. */
   limitResetAt: Date | null;
   createdAt: Date | null;
   updatedAt: Date | null;
+}
+
+export type CeoStepState = "done" | "doing" | "todo" | "failed";
+export interface CeoStep {
+  text: string;
+  state: CeoStepState;
 }
 
 /** Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`). */
@@ -188,6 +196,16 @@ export interface CeoEvent {
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
+
+const STEP_STATES: CeoStepState[] = ["done", "doing", "todo", "failed"];
+const toSteps = (v: unknown): CeoStep[] =>
+  Array.isArray(v)
+    ? v.flatMap((x) => {
+        const o = (x ?? {}) as Record<string, unknown>;
+        const state = STEP_STATES.includes(o.state as CeoStepState) ? (o.state as CeoStepState) : "todo";
+        return typeof o.text === "string" && o.text.trim() ? [{ text: o.text.trim(), state }] : [];
+      })
+    : [];
 
 const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
@@ -225,6 +243,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   // Only a batch ticket waiting for its turn has `false`; a single deploy has no flag and is "deploying now".
   deployCurrent: d.deployCurrent !== false,
   progress: str(d.progress),
+  steps: toSteps(d.steps),
   limitResetAt: toDate(d.limitResetAt),
   createdAt: toDate(d.createdAt),
   updatedAt: toDate(d.updatedAt),
