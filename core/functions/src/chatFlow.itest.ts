@@ -136,7 +136,7 @@ test("chat changes against Firestore", { timeout: 120_000 }, async (t) => {
   };
   const taskOf = async (id: string) => (await db.collection("ceoTasks").doc(id).get()).data()!;
 
-  await t.test("Make Live: ticket list first; 'no' and 'ok' release nothing; one 'yes' starts it with the APK", async () => {
+  await t.test("Make Live: ticket list first; 'no' and 'ok' release nothing; a 'yes' releases nothing while chat release is off", async () => {
     await releaseTicket("DEV-000010", "task10", "p10");
     await db.collection("ceoTasks").doc("task11").set({ status: "approved", kind: "command", projectId: "p10", ticketId: "DEV-000011" });
     await ticket("DEV-000011", "approved", sarvi, { ceoTaskId: "task11" });
@@ -146,21 +146,18 @@ test("chat changes against Firestore", { timeout: 120_000 }, async (t) => {
       assert.equal((await get("DEV-000010")).status, "readyForApproval");
       assert.equal((await taskOf("task10")).status, "preview");
     }
-    await live("DEV-000010");
-    assert.match(await write("yes"), /^Make Live started/);
-    assert.equal((await get("DEV-000010")).status, "approved");
-    assert.equal((await get("DEV-000010")).makeLiveRunning, true);
-    assert.equal((await taskOf("task10")).status, "approved");
-    assert.equal((await taskOf("task10")).makeLive.apk, "now");
+    assert.match(await live("DEV-000010"), /switched off/);
+    assert.match(await write("yes"), /^Yes received, but release from chat is switched off/);
+    assert.equal((await get("DEV-000010")).status, "readyForApproval");
+    assert.notEqual((await get("DEV-000010")).makeLiveRunning, true);
+    assert.equal((await taskOf("task10")).status, "preview");
   });
 
-  await t.test("Make Live with manual steps needs a second yes", async () => {
+  await t.test("Make Live with manual steps: still nothing released while chat release is off", async () => {
     await releaseTicket("DEV-000012", "task12", "p12", { manualSteps: ["Run the data migration"] });
     await live("DEV-000012");
-    assert.match(await write("yes"), /Run the data migration[\s\S]*Second question/);
+    assert.match(await write("yes"), /^Yes received, but release from chat is switched off/);
     assert.equal((await taskOf("task12")).status, "preview");
-    assert.match(await write("yes"), /^Make Live started/);
-    assert.equal((await taskOf("task12")).status, "approved");
   });
 
   await t.test("another user gets the owner-only reply and changes nothing", async () => {
