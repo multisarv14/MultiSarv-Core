@@ -4,6 +4,7 @@
  * - a message sent while Sarvi works on a task waits on the task (`pendingMessages`);
  * - everything that waited is answered together, in order, with the next reply.
  */
+import { filesOf } from "./discussFiles.js";
 
 /** A message that waits for Sarvi. */
 export interface Queued {
@@ -12,6 +13,8 @@ export interface Queued {
   /** Epoch ms. */
   at: number;
   byName?: string;
+  /** DEV-000264: files sent with it (Storage paths of the Sarvi page). */
+  files?: { path: string; name: string; type: string; size: number }[];
 }
 
 /** How long a reply may hold the chat. A stopped function frees it after this. */
@@ -41,7 +44,10 @@ export function queuedOf(v: unknown): Queued[] {
   if (!Array.isArray(v)) return [];
   return v
     .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
-    .map((x) => ({ id: String(x.id ?? ""), text: typeof x.text === "string" ? x.text : "", at: millis(x.at), ...(typeof x.byName === "string" && { byName: x.byName }) }))
+    .map((x) => {
+      const files = filesOf(x.files);
+      return { id: String(x.id ?? ""), text: typeof x.text === "string" ? x.text : "", at: millis(x.at), ...(typeof x.byName === "string" && { byName: x.byName }), ...(files.length && { files }) };
+    })
     .filter((x) => x.id && x.text.trim())
     .sort((a, b) => a.at - b.at);
 }

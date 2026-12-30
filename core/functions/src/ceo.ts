@@ -216,7 +216,7 @@ export interface CeoFile {
   size: number;
 }
 const MAX_FILES = 10;
-function ceoFiles(v: unknown, uid: string): CeoFile[] {
+export function ceoFiles(v: unknown, uid: string): CeoFile[] {
   if (v == null) return [];
   if (!Array.isArray(v) || v.length > MAX_FILES) fail("invalid-argument", "ceoBadFiles");
   return (v as unknown[]).map((f) => {
@@ -259,6 +259,8 @@ export interface ChatLine {
   you: boolean;
   text: string;
   at: Date;
+  /** DEV-000264: files sent with this message (they also go with the work). */
+  files?: CeoFile[];
 }
 
 /** Writes any number of new documents (a Firestore batch takes at most 500). */
@@ -325,7 +327,9 @@ export async function createTask(
   // A Sarvi chat, and later work on the ticket raised from it: its thread and attachments are Master only.
   const masterChat = !!extra.chat?.length || extra.masterChat === true;
   // Marked before anything is written: if this fails there is no task, never a readable attachment (storage.rules).
-  if (masterChat) await Promise.all((extra.files ?? []).map((f) => getStorage().bucket().file(f.path).setMetadata({ metadata: { masterOnly: "true" } })));
+  // DEV-000264: also the files each message of the talk keeps.
+  const marked = new Set([...(extra.files ?? []), ...(extra.chat ?? []).flatMap((m) => m.files ?? [])].map((f) => f.path));
+  if (masterChat) await Promise.all([...marked].map((p) => getStorage().bucket().file(p).setMetadata({ metadata: { masterOnly: "true" } })));
   const task = db.collection("ceoTasks").doc();
   const batch = db.batch();
   // "Start after reset": created already waiting (so the runner cannot pick it up early); `ceoResumeWaiting` starts it.
@@ -358,10 +362,19 @@ export async function createTask(
   });
   const files = extra.files?.length ? { files: extra.files } : {};
   if (extra.chat?.length) {
-    // The talk before the task is its history; the files went with the last message (the yes).
+    // The talk before the task is its history. DEV-000264: each message keeps the files sent with it; files of the
+    // work that no message shows (an older app sends them with the yes) go with the last message.
     // `discuss`: talk only, never read as a work report (tickets.ts).
     const last = extra.chat.length - 1;
-    await addAll(task.collection("events"), extra.chat.map((m, i) => ({ role: m.you ? "you" : "ceo", text: m.text, ...(m.you && { byName: by.name }), ...(i === last && files), discuss: true, at: m.at })));
+    const shown = new Set(extra.chat.flatMap((m) => (m.files ?? []).map((f) => f.path)));
+    const rest = (extra.files ?? []).filter((f) => !shown.has(f.path));
+    await addAll(
+      task.collection("events"),
+      extra.chat.map((m, i) => {
+        const own = [...(m.files ?? []), ...(i === last ? rest : [])];
+        return { role: m.you ? "you" : "ceo", text: m.text, ...(m.you && { byName: by.name }), ...(own.length && { files: own }), discuss: true, at: m.at };
+      }),
+    );
     // `command`: a task started from a ticket repeats the ticket's own text here (not part of its chat).
   } else batch.set(task.collection("events").doc(), { role: "you", text: command, ...files, ...(extra.ticketId && { command: true }), at: now() });
   if (extra.startAt) batch.set(task.collection("events").doc(), { role: "system", text: `⏳ The 5-hour Claude limit is almost used up. Sarvi will start this task after the reset at ${extra.startAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" })} IST. Nothing is deployed without your approval.`, at: now() });

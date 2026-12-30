@@ -68,6 +68,7 @@ import {
   taskTab,
   type CeoAction,
   type CeoEvent,
+  type CeoFile,
   type CeoNewKind,
   type CeoProject,
   type CeoRepo,
@@ -805,6 +806,18 @@ function FileChips({
   );
 }
 
+/** DEV-000264: a file sent with a message of the new chat (`path` once uploaded). */
+type SentFile = { name: string; size: number; type: string; preview?: string; path?: string };
+
+/** DEV-000264: the files above the user's message, as the task chat shows them; a tap opens an uploaded one. */
+function SentFiles({ files }: { files: SentFile[] }) {
+  return (
+    <div className="mb-1.5 flex max-w-[85%] justify-end sm:max-w-[75%]">
+      <FileChips files={files} onOpen={(i) => files[i].path && openFile(files[i].path!)} />
+    </div>
+  );
+}
+
 /** Box madhli file (upload adhi) — image asel tar chhota preview. */
 interface Draft {
   file: File;
@@ -837,7 +850,9 @@ function useDrafts() {
       d.forEach((x) => x.preview && URL.revokeObjectURL(x.preview));
       return [];
     });
-  return { drafts, add, remove, clear };
+  /** DEV-000264: these were sent — out of the box; their previews stay for the message that shows them. */
+  const drop = (sent: Draft[]) => setDrafts((d) => d.filter((x) => !sent.includes(x)));
+  return { drafts, add, remove, clear, drop };
 }
 
 /**
@@ -1067,7 +1082,7 @@ function NewChat({
   // "New chat" keeps the project picked in the list filter.
   useEffect(() => setProjectId(defaultProject), [defaultProject]);
   /** `waiting` (DEV-000258): saved on the server, Sarvi answers it with its next reply. */
-  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean }[]>([]);
+  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean; files?: SentFile[] }[]>([]);
   /** Sarvi's question waiting for a yes; `ready` = it names the project. */
   const [asked, setAsked] = useState<{ ready: boolean } | null>(null);
   /** DEV-000258: replies being written (the box stays open meanwhile). */
@@ -1127,7 +1142,7 @@ function NewChat({
     const rows = [...r.messages].reverse().map((m) => {
       const waiting = m.you && left > 0;
       if (waiting) left--;
-      return { ...m, waiting };
+      return { ...m, waiting, files: m.files };
     });
     setChatId(id);
     setTurns(rows.reverse());
@@ -1135,20 +1150,30 @@ function NewChat({
     if (r.projectId) setProjectId(r.projectId);
   };
 
-  /** One call to Sarvi; `text` null = answer what is waiting (flush). */
-  const call = async (text: string | null, afterReset: boolean, turnId?: string) => {
+  /** One call to Sarvi; `text` null = answer what is waiting (flush). `sending`: files attached to this message. */
+  const call = async (text: string | null, afterReset: boolean, turnId?: string, sending: Draft[] = []) => {
     const id = chatId;
     setReplying((n) => n + 1);
     try {
-      // Files go to Sarvi with the yes; until then only their names are part of the talk.
-      const files = text && asked && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      // DEV-000264: the files go with their message, so Sarvi reads them now (and they go with the work later).
+      let files: CeoFile[] = [];
+      try {
+        files = text && sending.length ? await uploadCeoFiles(sending.map((d) => d.file)) : [];
+      } catch (err) {
+        // Not sent: the message and its files go back to the box.
+        toast.error(errorMessage(err));
+        setTurns((x) => x.filter((y) => y.id !== turnId));
+        if (text) setCommand((v) => v || text);
+        drafts.add(sending.map((d) => d.file));
+        return;
+      }
+      if (files.length) setTurns((x) => x.map((y) => (y.id === turnId ? { ...y, files: files.map((f, i) => ({ ...f, preview: y.files?.[i]?.preview })) } : y)));
       const viaVoice = voice.on;
       const r = await discussCeo(
         {
           chatId: id,
           ...(text ? { text } : { flush: true }),
           projectId: projectId || null,
-          fileNames: drafts.drafts.map((d) => d.file.name),
           ...(files.length && { files }),
           ...(viaVoice && { voice: true }),
           ...(afterReset && { startAfterReset: true }),
@@ -1181,6 +1206,7 @@ function NewChat({
       if (!keep && text) {
         setTurns((x) => x.filter((y) => y.id !== turnId));
         setCommand(text);
+        drafts.add(sending.map((d) => d.file));
       }
     } finally {
       setReplying((n) => n - 1);
@@ -1188,11 +1214,15 @@ function NewChat({
   };
 
   const say = (text: string, afterReset: boolean) => {
-    const turn = { id: crypto.randomUUID(), you: true, text, waiting: replying > 0 };
+    // DEV-000264: what is in the box goes with this message, as with Claude.
+    const sending = drafts.drafts;
+    const files = sending.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }));
+    const turn = { id: crypto.randomUUID(), you: true, text, waiting: replying > 0, ...(files.length && { files }) };
     setPaused(false);
     setTurns((x) => [...x, turn]);
     setCommand("");
-    void call(text, afterReset, turn.id);
+    drafts.drop(sending);
+    void call(text, afterReset, turn.id, sending);
   };
 
   // DEV-000258: when Sarvi is free again, the messages that waited are answered together.
@@ -1216,6 +1246,7 @@ function NewChat({
             {turns.map((x) =>
               x.you ? (
                 <li key={x.id} className="animate-rise flex flex-col items-end">
+                  {!!x.files?.length && <SentFiles files={x.files} />}
                   <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{x.text}</div>
                   {x.waiting && <span className="mt-1 pr-2 text-[11px] text-muted">{t("ceo.queue.saved")}</span>}
                 </li>
@@ -1971,13 +2002,13 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     try {
       if (action === "changes") {
         const text = extra.text ?? "";
-        // Files go to Sarvi with the yes; until then only their names are part of the talk.
-        const files = !extra.flush && asked && text !== "no" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+        // DEV-000264: the files go with their message, so Sarvi reads them now (and they go with the work its yes starts).
+        const sending = extra.flush ? [] : drafts.drafts;
+        const files = sending.length ? await uploadCeoFiles(sending.map((d) => d.file)) : [];
         const r = await discussCeo(
           {
             taskId: task.id,
             ...(extra.flush ? { flush: true } : { text }),
-            fileNames: drafts.drafts.map((d) => d.file.name),
             ...(files.length && { files }),
             ...(extra.voice && { voice: true }),
             ...(extra.startAfterReset && { startAfterReset: true }),
@@ -1985,6 +2016,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           pick,
         );
         if (!extra.flush) setChanges((v) => (v.trim() === text ? "" : v));
+        // Sent: the task's chat shows them with the message now.
+        drafts.drop(sending);
         if (r.started) drafts.clear();
       } else await ceoAction(task.id, action, extra);
       setConfirm(null);
@@ -2012,16 +2045,21 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     void act("changes", { text: changes.trim(), startAfterReset: false });
   };
   // DEV-000258: while Sarvi works or replies, a message is saved on the task at once (none replaces another) and is
-  // talked over with the others when Sarvi is free. Attached files stay in the box for the yes.
+  // talked over with the others when Sarvi is free. DEV-000264: the files in the box wait with it.
   const queue = (spoken?: string) => {
     const text = (spoken ?? changes).trim();
     if (!text) return;
     if (!spoken) setChanges("");
     setPaused(false);
-    discussCeo({ taskId: task.id, text, ...(spoken && { voice: true }) }, pick).catch((err) => {
-      toast.error(errorMessage(err));
-      if (!spoken) setChanges((v) => v || text);
-    });
+    const sending = drafts.drafts;
+    drafts.drop(sending);
+    (sending.length ? uploadCeoFiles(sending.map((d) => d.file)) : Promise.resolve([] as CeoFile[]))
+      .then((files) => discussCeo({ taskId: task.id, text, ...(files.length && { files }), ...(spoken && { voice: true }) }, pick))
+      .catch((err) => {
+        toast.error(errorMessage(err));
+        if (!spoken) setChanges((v) => v || text);
+        drafts.add(sending.map((d) => d.file));
+      });
   };
   const unqueue = (id: string) => void discussCeo({ taskId: task.id, removeQueued: id }).catch((err) => toast.error(errorMessage(err)));
 

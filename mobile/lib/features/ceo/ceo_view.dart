@@ -970,7 +970,8 @@ class _NewChatState extends State<_NewChat> {
   String _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
 
   /// `waiting` = saved on the server while Sarvi was still replying; it goes with the next turn (DEV-000258).
-  final _turns = <({bool you, String text, bool waiting})>[];
+  /// `files` (DEV-000264) = sent with the message; an empty `path` = still uploading.
+  final _turns = <({bool you, String text, bool waiting, List<CeoFile> files})>[];
 
   /// Calls in flight. The box never locks: a message sent meanwhile is saved and waits (DEV-000258).
   int _replying = 0;
@@ -1016,18 +1017,26 @@ class _NewChatState extends State<_NewChat> {
         _asked = c.asked;
         _turns
           ..clear()
-          ..addAll([for (final m in c.messages) (you: m.you, text: m.text, waiting: false)]);
+          ..addAll([for (final m in c.messages) (you: m.you, text: m.text, waiting: false, files: m.files)]);
         // The last `waiting` messages the user sent after Sarvi's last reply still wait.
         var n = c.waiting;
         for (var i = _turns.length - 1; i >= 0 && n > 0; i--) {
           if (!_turns[i].you) break;
-          _turns[i] = (you: true, text: _turns[i].text, waiting: true);
+          _turns[i] = (you: true, text: _turns[i].text, waiting: true, files: _turns[i].files);
           n--;
         }
       });
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<void> _openFile(CeoFile f) async {
+    try {
+      await launchUrl(Uri.parse(await widget.repo.fileUrl(f.path)), mode: LaunchMode.externalApplication);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     }
   }
 
@@ -1052,26 +1061,48 @@ class _NewChatState extends State<_NewChat> {
     }
     if (tapped == null) _text.clear();
     _paused = false;
-    await _call(text, after: after, files: yes);
+    // DEV-000264: what is in the box goes with this message, as with Claude.
+    final sending = _drafts;
+    if (sending.isNotEmpty) setState(() => _drafts = const []);
+    await _call(text, after: after, sending: sending);
   }
 
-  /// [text] null = send what waits.
-  Future<void> _call(String? text, {bool after = false, bool files = false}) async {
-    final turn = text == null ? null : (you: true, text: text, waiting: _replying > 0);
+  /// [text] null = send what waits. [sending] = files attached to this message.
+  Future<void> _call(String? text, {bool after = false, List<CeoDraft> sending = const []}) async {
+    var turn = text == null
+        ? null
+        : (you: true, text: text, waiting: _replying > 0, files: [for (final d in sending) CeoFile(path: '', name: d.name, type: lookupMimeType(d.name) ?? '', size: d.size)]);
     setState(() {
       if (turn != null) _turns.add(turn);
       _replying++;
     });
     try {
-      // Files go to Sarvi with the yes; until then only their names are part of the talk.
-      final up = files ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+      // DEV-000264: the files go with their message, so Sarvi reads them now (and they go with the work later).
+      final List<CeoFile> up;
+      try {
+        up = await widget.repo.upload(sending);
+      } catch (e) {
+        // Not sent: the message and its files go back to the box.
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+        setState(() {
+          _turns.remove(turn);
+          _drafts = [...sending, ..._drafts].take(ceoMaxFiles).toList();
+        });
+        if (_text.text.isEmpty && text != null) _text.text = text;
+        return;
+      }
+      if (up.isNotEmpty && turn != null) {
+        final i = _turns.lastIndexOf(turn);
+        turn = (you: true, text: turn.text, waiting: turn.waiting, files: up);
+        if (i >= 0) setState(() => _turns[i] = turn!);
+      }
       final r = await widget.repo.discuss(
         _chatId,
         text ?? '',
         _project,
         flush: text == null,
         files: up,
-        fileNames: [for (final d in _drafts) d.name],
         model: _pick.model,
         effort: _pick.effort,
         startAfterReset: after,
@@ -1084,17 +1115,17 @@ class _NewChatState extends State<_NewChat> {
       // Sarvi is still replying: this message waits (saved) and is answered with the next reply.
       if (r.queued) {
         final i = turn == null ? -1 : _turns.lastIndexOf(turn);
-        if (i >= 0) setState(() => _turns[i] = (you: true, text: turn!.text, waiting: true));
+        if (i >= 0) setState(() => _turns[i] = (you: true, text: turn!.text, waiting: true, files: turn.files));
         return;
       }
       setState(() {
         // Everything up to this message (or all, for a flush) is answered now; the reply goes right after it.
         final upTo = turn == null ? _turns.length - 1 : _turns.lastIndexOf(turn);
         for (var i = 0; i <= upTo; i++) {
-          if (_turns[i].waiting) _turns[i] = (you: true, text: _turns[i].text, waiting: false);
+          if (_turns[i].waiting) _turns[i] = (you: true, text: _turns[i].text, waiting: false, files: _turns[i].files);
         }
         if (!r.empty) _asked = r.asked ? (ready: r.ready) : null;
-        if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, (you: false, text: r.reply, waiting: false));
+        if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, (you: false, text: r.reply, waiting: false, files: const <CeoFile>[]));
       });
     } catch (e) {
       if (!mounted) return;
@@ -1102,9 +1133,13 @@ class _NewChatState extends State<_NewChat> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
       // The server keeps the message: show what it has. Only if that fails too, give the text back to the box.
       final ok = await _reload(_chatId);
-      if (!ok && mounted && turn != null) {
-        setState(() => _turns.remove(turn));
-        if (_text.text.isEmpty) _text.text = turn.text;
+      final lost = turn;
+      if (!ok && mounted && lost != null) {
+        setState(() {
+          _turns.remove(lost);
+          _drafts = [...sending, ..._drafts].take(ceoMaxFiles).toList();
+        });
+        if (_text.text.isEmpty) _text.text = lost.text;
       }
     } finally {
       if (mounted) {
@@ -1145,6 +1180,7 @@ class _NewChatState extends State<_NewChat> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          _SentFiles(files: x.files, onOpen: _openFile),
                           _Bubble(text: x.text),
                           Padding(
                             padding: const EdgeInsets.only(bottom: 10),
@@ -1153,8 +1189,10 @@ class _NewChatState extends State<_NewChat> {
                         ],
                       ),
                     )
-                  else if (x.you)
-                    _Bubble(text: x.text)
+                  else if (x.you) ...[
+                    _SentFiles(files: x.files, onOpen: _openFile),
+                    _Bubble(text: x.text),
+                  ]
                   else
                     Padding(
                       padding: const EdgeInsets.only(bottom: 14),
@@ -1412,17 +1450,21 @@ class _TaskChatState extends State<_TaskChat> {
     _act('changes', text: _text.text.trim(), afterReset: false);
   }
 
-  // Saved on the server at once (never lost), and talked over when Sarvi is free. Attached files stay in the box for the yes.
+  // Saved on the server at once (never lost), and talked over when Sarvi is free. DEV-000264: the files in the box wait with it.
   Future<void> _queueMessage() async {
     final text = _text.text.trim();
     if (text.isEmpty) return;
     _text.clear();
     _paused = false;
+    final sending = _drafts;
+    if (sending.isNotEmpty) setState(() => _drafts = const []);
     try {
-      await widget.repo.discussTask(widget.task.id, text, model: _pick.model, effort: _pick.effort);
+      final files = await widget.repo.upload(sending);
+      await widget.repo.discussTask(widget.task.id, text, files: files, model: _pick.model, effort: _pick.effort);
     } catch (e) {
       if (!mounted) return;
       if (_text.text.isEmpty) _text.text = text;
+      if (sending.isNotEmpty) setState(() => _drafts = [...sending, ..._drafts].take(ceoMaxFiles).toList());
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     }
   }
@@ -1468,19 +1510,21 @@ class _TaskChatState extends State<_TaskChat> {
     setState(() => _acting = action);
     try {
       if (action == 'changes') {
-        // Files go to Sarvi with the yes; until then only their names are part of the talk.
-        final files = asked && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+        // DEV-000264: the files go with their message, so Sarvi reads them now (and they go with the work its yes starts).
+        final sending = flush ? const <CeoDraft>[] : _drafts;
+        final files = await widget.repo.upload(sending);
         final started = await widget.repo.discussTask(
           widget.task.id,
           flush ? '' : text ?? '',
           flush: flush,
           files: files,
-          fileNames: [for (final d in _drafts) d.name],
           model: _pick.model,
           effort: _pick.effort,
           startAfterReset: afterReset ?? false,
         );
         if (!flush && _text.text.trim() == text) _text.clear();
+        // Sent: the task's chat shows them with the message now.
+        _drafts = [for (final d in _drafts) if (!sending.contains(d)) d];
         if (started) _drafts = const [];
       } else {
         await widget.repo.action(widget.task.id, action, text: text, projectId: projectId);
@@ -1854,6 +1898,28 @@ class _TaskChatState extends State<_TaskChat> {
               : 'This chat is finished — start a new chat',
         ),
       ],
+    );
+  }
+}
+
+/// DEV-000264: the files sent with a message of the new chat, above its bubble; a tap opens an uploaded one.
+class _SentFiles extends StatelessWidget {
+  const _SentFiles({required this.files, required this.onOpen});
+  final List<CeoFile> files;
+  final void Function(CeoFile f) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    if (files.isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8, left: 48),
+        child: _FileChips(
+          files: [for (final f in files) (name: f.name, size: f.size, image: f.isImage, file: null)],
+          onOpen: (i) => files[i].path.isEmpty ? null : onOpen(files[i]),
+        ),
+      ),
     );
   }
 }

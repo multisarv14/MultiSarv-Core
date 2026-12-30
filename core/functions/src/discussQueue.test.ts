@@ -41,3 +41,11 @@ test("a very long turn is cut, never dropped", () => {
   assert.equal(joinTexts(["a".repeat(MAX_JOINED), "b"]).length, MAX_JOINED);
   assert.equal(joinTexts(["", "  "]), "");
 });
+
+test("DEV-000264: a waiting message keeps the files sent with it; a bad path is dropped", () => {
+  const f = { path: "ceo/uid1/batch01/a.png", name: "a.png", type: "image/png", size: 3 };
+  assert.deepEqual(queuedOf([{ id: "a", text: "see", at: 1, files: [f, { path: "../x" }] }, { id: "b", text: "no files", at: 2 }]), [
+    { id: "a", text: "see", at: 1, files: [f] },
+    { id: "b", text: "no files", at: 2 },
+  ]);
+});
