@@ -595,4 +595,14 @@ export const ceoMsgs = defineMessages({
   "ceo.voice.say.queued": { en: "Sarvi is still working. I will send it when it finishes.", hi: "Sarvi is still working. I will send it when it finishes.", mr: "Sarvi is still working. I will send it when it finishes.", gu: "Sarvi is still working. I will send it when it finishes." },
   "ceo.mic.failed":{ en: "Voice input stopped. Try again.", hi: "वॉइस इनपुट रुक गया। फिर कोशिश करें।", mr: "आवाज इनपुट थांबले. पुन्हा प्रयत्न करा.", gu: "વૉઇસ ઇનપુટ અટક્યું. ફરી પ્રયત્ન કરો." },
   "ceo.closedHint": { en: "This chat is finished. Start a new chat for the next change.", hi: "यह चैट पूरी हुई। अगले बदलाव के लिए नई चैट शुरू करें।", mr: "ही चॅट पूर्ण झाली. पुढच्या बदलासाठी नवीन चॅट सुरू करा.", gu: "આ ચેટ પૂરી થઈ. આગલા ફેરફાર માટે નવી ચેટ શરૂ કરો." },
+  // DEV-000263: chat-app feel on the Sarvi page (UI is English-only by the owner's choice).
+  "ceo.pick.title": { en: "Model and effort", hi: "Model and effort", mr: "Model and effort", gu: "Model and effort" },
+  "ceo.noProject": { en: "No project", hi: "No project", mr: "No project", gu: "No project" },
+  "ceo.replying": { en: "Sarvi is replying", hi: "Sarvi is replying", mr: "Sarvi is replying", gu: "Sarvi is replying" },
+  "ceo.jumpLatest": { en: "Jump to latest", hi: "Jump to latest", mr: "Jump to latest", gu: "Jump to latest" },
+  "ceo.copyCode": { en: "Copy code", hi: "Copy code", mr: "Copy code", gu: "Copy code" },
+  "ceo.copyFailed": { en: "Could not copy. Select the text and copy it instead.", hi: "Could not copy. Select the text and copy it instead.", mr: "Could not copy. Select the text and copy it instead.", gu: "Could not copy. Select the text and copy it instead." },
+  "ceo.sending": { en: "Sending", hi: "Sending", mr: "Sending", gu: "Sending" },
+  "ceo.sent": { en: "Sent", hi: "Sent", mr: "Sent", gu: "Sent" },
+  "ceo.noMessages": { en: "No messages in this chat yet.", hi: "No messages in this chat yet.", mr: "No messages in this chat yet.", gu: "No messages in this chat yet." },
 });

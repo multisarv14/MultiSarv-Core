@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Circle,
   CircleHelp,
+  Clock,
   Download,
   ExternalLink,
   FileText,
@@ -90,12 +91,13 @@ import { UsageLine } from "@/components/UsageLine";
 import { StatusBadge as TicketStatusBadge, pickLabel, statusLabel as ticketStatusLabel, statusTone as ticketStatusTone } from "@/pages/master/tickets/shared";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
+import { CopyButton, JumpToLatest, markdownPlain, SarviMarkdown, Ticking } from "@/pages/master/SarviMarkdown";
 import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
 import type { VoiceIntent } from "@/lib/voice";
 import { Badge, Button, Card, Input, Select, Skeleton, Spinner, Textarea, type Tone } from "@/components/ui/primitives";
 import { LimitProbeLine } from "@/components/LimitProbeLine";
 import { t, tMaybe, type MsgKey } from "@/i18n";
-import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime, stamp } from "@/lib/format";
+import { ago, clockIst, clockOrDayIst, dateTime, jobTime, limitTime } from "@/lib/format";
 import { errorMessage } from "@/lib/firebase";
 import { isMaster, useAdmin } from "@/context/session";
 import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, tabOfTicket, useTicket, useTicketThread, useTickets, type Ticket, type TicketPick, type TicketTab } from "@/api/tickets";
@@ -876,12 +878,15 @@ function ChatInput({
   stopping,
   queueMode,
   min = 3,
+  onFocus,
 }: {
+  /** The box got focus (the phone keyboard opens): the chat keeps its last message in view. */
+  onFocus?: () => void;
   /** Shortest message that can be sent. */
   min?: number;
   /** Voice conversation button + status. */
   voice?: ReactNode;
-  /** Model + effort chips (second line on a phone). */
+  /** The model / effort chip; with `left` (the project chip) it sits in the one row of controls under the text. */
   tools?: ReactNode;
   /** Sarvi is working: shows the Stop button. */
   onStop?: () => void;
@@ -904,11 +909,12 @@ function ChatInput({
   const picker = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const ok = !disabled && !blocked && value.trim().length >= min;
+  // DEV-000263: one line when empty, grows with the text up to about 6 lines.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
   }, [value]);
   useEffect(() => {
     if (autoFocus && !disabled && matchMedia("(pointer: fine)").matches) ref.current?.focus();
@@ -944,9 +950,35 @@ function ChatInput({
             />
           </div>
         )}
-        {/* One compact row like the mobile app: attach · message · mic · send. Model / effort chips sit in a thin row under it. */}
-        <div className="flex items-end gap-1 px-1.5 py-1.5">
-          <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
+        {/* DEV-000263: one compact box like Claude's — the text on top, then ONE row of small controls:
+            attach · voice · mic · project · model/effort … stop · send. */}
+        <input ref={picker} type="file" multiple hidden onChange={(e) => (drafts.add(e.target.files), (e.target.value = ""))} />
+        <textarea
+          ref={ref}
+          rows={1}
+          value={value}
+          maxLength={4000}
+          disabled={disabled}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={onFocus}
+          style={{ outline: "none" }}
+          onPaste={(e) => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              drafts.add(e.clipboardData.files);
+            }
+          }}
+          onKeyDown={(e) => {
+            // Touch keyboards: Enter is a new line, the send button sends.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
+              e.preventDefault();
+              if (ok && !sending) onSend();
+            }
+          }}
+          className="block max-h-[150px] min-h-10 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm leading-snug outline-none placeholder:text-muted/70 pointer-coarse:text-base"
+        />
+        <div className="flex items-center gap-1 px-1.5 pb-1.5">
           <button
             type="button"
             disabled={disabled || sending || drafts.drafts.length >= CEO_MAX_FILES}
@@ -957,32 +989,13 @@ function ChatInput({
           >
             <Paperclip className="size-4" />
           </button>
-          <textarea
-            ref={ref}
-            rows={1}
-            value={value}
-            maxLength={4000}
-            disabled={disabled}
-            placeholder={placeholder}
-            onChange={(e) => onChange(e.target.value)}
-            style={{ outline: "none" }}
-            onPaste={(e) => {
-              if (e.clipboardData.files.length) {
-                e.preventDefault();
-                drafts.add(e.clipboardData.files);
-              }
-            }}
-            onKeyDown={(e) => {
-              // Touch keyboards: Enter is a new line, the send button sends.
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
-                e.preventDefault();
-                if (ok && !sending) onSend();
-              }
-            }}
-            className="block max-h-[220px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-sm leading-snug outline-none placeholder:text-muted/70 pointer-coarse:text-base"
-          />
           {voice}
           <MicButton value={value} onChange={onChange} disabled={disabled || sending} />
+          {/* No overflow here: the model menu opens above the box and must not be clipped; the chips shrink instead. */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {left}
+            {tools}
+          </div>
           {onStop && (
             <button
               type="button"
@@ -1010,12 +1023,6 @@ function ChatInput({
             {sending ? <Spinner className="size-4 text-current" /> : <ArrowUp className="size-4" />}
           </button>
         </div>
-        {(left || tools) && (
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pb-2">
-            <div className="min-w-0 flex-1 empty:hidden">{left}</div>
-            {tools && <div className="min-w-0">{tools}</div>}
-          </div>
-        )}
         {drag && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl text-sm font-medium text-accent">
             <Paperclip className="mr-2 size-4" /> {t("ceo.dropHere")}
@@ -1034,6 +1041,56 @@ function Typing() {
       {[0, 1, 2].map((i) => (
         <span key={i} className="size-1.5 animate-bounce rounded-full bg-muted" style={{ animationDelay: `${i * 150}ms` }} />
       ))}
+    </span>
+  );
+}
+
+/**
+ * DEV-000263: the chat follows new messages only while the owner is at the bottom; scrolled up to read, it stays put and
+ * "Jump to latest" shows instead. `follow` changes = something new to show.
+ */
+function useStick(follow: unknown[]) {
+  const box = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
+  const awayRef = useRef(false);
+  const onScroll = () => {
+    const el = box.current;
+    if (!el) return;
+    const a = el.scrollHeight - el.scrollTop - el.clientHeight > 240;
+    awayRef.current = a;
+    setAway(a);
+  };
+  const toEnd = (smooth = true) => {
+    const el = box.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  };
+  useEffect(() => {
+    if (!awayRef.current) toEnd(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, follow);
+  return { box, away, onScroll, toEnd };
+}
+
+/** Under a Sarvi reply: the time and Copy. */
+function ReplyFooter({ at, text }: { at: Date | null | undefined; text: string }) {
+  return (
+    <div className="mt-1 flex items-center gap-1 text-[11px] text-muted">
+      {at && <span title={dateTime(at)}>{clockOrDayIst(at)}</span>}
+      <CopyButton text={markdownPlain(text)} />
+    </div>
+  );
+}
+
+/** The owner's message: time + ✓ once the server has it (a clock while it is sending). */
+function SentMark({ at, saved }: { at: Date | null | undefined; saved: boolean }) {
+  return (
+    <span className="mt-1 flex items-center gap-1 pr-2 text-[11px] text-muted">
+      {at && <span title={dateTime(at)}>{clockOrDayIst(at)}</span>}
+      {saved ? (
+        <Check className="size-3 text-accent" aria-label={t("ceo.sent")} />
+      ) : (
+        <Clock className="size-3" aria-label={t("ceo.sending")} />
+      )}
     </span>
   );
 }
@@ -1082,7 +1139,8 @@ function NewChat({
   // "New chat" keeps the project picked in the list filter.
   useEffect(() => setProjectId(defaultProject), [defaultProject]);
   /** `waiting` (DEV-000258): saved on the server, Sarvi answers it with its next reply. */
-  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean; files?: SentFile[] }[]>([]);
+  // DEV-000263: `at` = sent / answered on this screen (null for a talk opened again); `saved` = the server has it.
+  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean; files?: SentFile[]; at?: Date; saved?: boolean }[]>([]);
   /** Sarvi's question waiting for a yes; `ready` = it names the project. */
   const [asked, setAsked] = useState<{ ready: boolean } | null>(null);
   /** DEV-000258: replies being written (the box stays open meanwhile). */
@@ -1102,10 +1160,10 @@ function NewChat({
       live = false;
     };
   }, [turns.length]);
-  const end = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [turns, replying]);
+  const stick = useStick([turns, replying]);
+  /** DEV-000263: since when Sarvi has been replying ("Sarvi is replying · 8s"). */
+  const [replyingSince, setReplyingSince] = useState<Date | null>(null);
+  useEffect(() => setReplyingSince(replying > 0 ? (d) => d ?? new Date() : null), [replying]);
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
   // Sarvi's replies, for voice mode to read aloud.
@@ -1130,6 +1188,15 @@ function NewChat({
     else void say(text, false);
   };
 
+  // DEV-000263: an error says what happened in plain words and offers Retry (what waits, or the text back in the box).
+  const retry = useRef<() => void>(() => {});
+  retry.current = () => {
+    setPaused(false);
+    if (replying === 0 && turns.some((x) => x.waiting)) void call(null, false);
+    else if (command.trim()) send();
+  };
+  const failed = (err: unknown) => toast.error(errorMessage(err), { duration: 8000, action: { label: t("act.retry"), onClick: () => retry.current() } });
+
   /** Puts the talk on screen exactly as the server has it (after an error, or when a talk is opened again). */
   const reload = async (id: string) => {
     const r = await loadCeoChat(id);
@@ -1145,7 +1212,11 @@ function NewChat({
       return { ...m, waiting, files: m.files };
     });
     setChatId(id);
-    setTurns(rows.reverse());
+    // Keep the times of messages sent on this screen (the server list has none).
+    setTurns((old) => {
+      const times = new Map(old.filter((x) => x.at).map((x) => [`${x.you}|${x.text}`, x.at]));
+      return rows.reverse().map((m) => ({ ...m, saved: true, at: times.get(`${m.you}|${m.text}`) }));
+    });
     setAsked(r.asked);
     if (r.projectId) setProjectId(r.projectId);
   };
@@ -1161,7 +1232,7 @@ function NewChat({
         files = text && sending.length ? await uploadCeoFiles(sending.map((d) => d.file)) : [];
       } catch (err) {
         // Not sent: the message and its files go back to the box.
-        toast.error(errorMessage(err));
+        failed(err);
         setTurns((x) => x.filter((y) => y.id !== turnId));
         if (text) setCommand((v) => v || text);
         drafts.add(sending.map((d) => d.file));
@@ -1187,16 +1258,19 @@ function NewChat({
         return;
       }
       // Sarvi is still replying: this message waits (saved) and is answered with the next reply.
-      if (r.queued) return;
+      if (r.queued) {
+        setTurns((x) => x.map((y) => (y.id === turnId ? { ...y, saved: true } : y)));
+        return;
+      }
       setTurns((x) => {
         // Everything up to this message (or all, for a flush) is answered now.
         const upTo = turnId ? x.findIndex((y) => y.id === turnId) : x.length - 1;
-        const done = x.map((y, i) => (i <= upTo ? { ...y, waiting: false } : y));
-        return r.empty || !r.reply ? done : [...done, { id: crypto.randomUUID(), you: false, text: r.reply }];
+        const done = x.map((y, i) => (i <= upTo ? { ...y, waiting: false, saved: true } : y));
+        return r.empty || !r.reply ? done : [...done, { id: crypto.randomUUID(), you: false, text: r.reply, at: new Date(), saved: true }];
       });
       if (!r.empty) setAsked(r.asked ? { ready: r.ready } : null);
     } catch (err) {
-      toast.error(errorMessage(err));
+      failed(err);
       setPaused(true);
       // What the server kept is what is shown: a saved message stays (it goes with the next reply), an unsaved one comes back to the box.
       const keep = await reload(id).then(
@@ -1217,9 +1291,11 @@ function NewChat({
     // DEV-000264: what is in the box goes with this message, as with Claude.
     const sending = drafts.drafts;
     const files = sending.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview }));
-    const turn = { id: crypto.randomUUID(), you: true, text, waiting: replying > 0, ...(files.length && { files }) };
+    // DEV-000263: the message shows at once as a bubble (clock until the server has it).
+    const turn = { id: crypto.randomUUID(), you: true, text, waiting: replying > 0, at: new Date(), saved: false, ...(files.length && { files }) };
     setPaused(false);
     setTurns((x) => [...x, turn]);
+    stick.toEnd();
     setCommand("");
     drafts.drop(sending);
     void call(text, afterReset, turn.id, sending);
@@ -1241,26 +1317,34 @@ function NewChat({
         <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
       </ChatTop>
       {turns.length ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={stick.box} onScroll={stick.onScroll} className="min-h-0 flex-1 overflow-y-auto">
           <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
             {turns.map((x) =>
               x.you ? (
-                <li key={x.id} className="animate-rise flex flex-col items-end">
+                <li key={x.id} className={cn("animate-rise flex flex-col items-end", x.waiting && "opacity-70")}>
                   {!!x.files?.length && <SentFiles files={x.files} />}
                   <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{x.text}</div>
+                  {x.at && <SentMark at={x.at} saved={!!x.saved} />}
                   {x.waiting && <span className="mt-1 pr-2 text-[11px] text-muted">{t("ceo.queue.saved")}</span>}
                 </li>
               ) : (
                 <li key={x.id} className="animate-rise flex items-start gap-3">
                   <CeoAvatar />
-                  <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words whitespace-pre-wrap">{x.text}</div>
+                  <div className="min-w-0 flex-1 pt-1 text-sm">
+                    <SarviMarkdown text={x.text} />
+                    <ReplyFooter at={x.at} text={x.text} />
+                  </div>
                 </li>
               ),
             )}
             {replying > 0 && (
               <li className="animate-rise flex items-center gap-3">
-                <CeoAvatar />
+                <CeoAvatar busy />
                 <Typing />
+                <span className="text-xs font-medium text-muted">
+                  <Ticking label={t("ceo.replying")} since={replyingSince} />
+                </span>
               </li>
             )}
             {replying === 0 && !waitingCount && asked && (asked.ready || projectId) && (
@@ -1273,8 +1357,9 @@ function NewChat({
                 </Button>
               </li>
             )}
-            <li ref={end} />
           </ul>
+        </div>
+        <JumpToLatest visible={stick.away} onClick={() => stick.toEnd()} />
         </div>
       ) : (
         <div className="animate-fade flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
@@ -1325,15 +1410,18 @@ function NewChat({
         min={1}
         voice={<VoiceControl voice={voice} />}
         placeholder={t("ceo.placeholder")}
+        onFocus={() => stick.toEnd()}
         tools={<PickChips pick={pick} onChange={setPick} />}
         left={
+          // DEV-000263: a small chip (short name or "No project"), in the box's one row of controls.
           <select
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             aria-label={t("ceo.projects.title")}
-            className="h-8 max-w-full cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
+            title={projectName(projects, projectId || null) ?? t("ceo.noProject")}
+            className="h-8 w-auto min-w-0 max-w-36 shrink cursor-pointer truncate rounded-full border border-border bg-surface-2/60 pr-7 pl-3 text-xs font-medium text-muted transition outline-none hover:text-text focus:border-accent"
           >
-            <option value="">{t("ceo.selectProject")}</option>
+            <option value="">{t("ceo.noProject")}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -1789,12 +1877,17 @@ function Rich({ text }: { text: string }) {
   );
 }
 
-/** "Ramshree · 18 Dec, 10:06 AM" — author and time of a message. */
-const Byline = ({ name, at, className }: { name: string; at: Date | null; className?: string }) => (
-  <p className={cn("text-[11px] text-muted", className)} title={dateTime(at)}>
-    <span className="font-medium">{name}</span> · {stamp(at)}
-  </p>
-);
+/**
+ * DEV-000263: when the current run started, as well as the data tells: the owner's latest message or action (it is what
+ * starts a run), else when the task was made; later if this screen saw the run start. Never in the future.
+ */
+function runStartedAt(task: CeoTask, events: CeoEvent[] | null | undefined, seenBusy: Date | null): Date | null {
+  let at: Date | null = null;
+  for (const e of events ?? []) if (e.role === "you" && e.at && (!at || e.at > at)) at = e.at;
+  at ??= task.createdAt;
+  if (seenBusy && (!at || seenBusy > at)) at = seenBusy;
+  return at && at.getTime() > Date.now() ? new Date() : at;
+}
 
 function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]; owner: string | null }) {
   if (e.role === "you") {
@@ -1813,7 +1906,11 @@ function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]
         {text && (
           <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{text}</div>
         )}
-        <Byline name={e.byName ?? owner ?? "—"} at={e.at} className="px-2" />
+        {/* Every message in this list is saved on the server, so it has its ✓. */}
+        <p className="flex items-center gap-1 px-2 text-[11px] text-muted" title={dateTime(e.at)}>
+          <span className="font-medium">{e.byName ?? owner ?? "—"}</span> · {e.at ? clockOrDayIst(e.at) : "—"}
+          <Check className="size-3 text-accent" aria-label={t("ceo.sent")} />
+        </p>
       </li>
     );
   }
@@ -1833,13 +1930,14 @@ function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]
     <li className="animate-rise flex gap-3">
       <CeoAvatar />
       <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words">
-        <Byline name="Sarvi" at={e.at} className="mb-0.5" />
-        <Rich text={e.text ?? ""} />
+        {/* DEV-000263: headings, lists, bold, code and links as a chat app shows them. */}
+        <SarviMarkdown text={e.text ?? ""} />
         {e.link && (
           <a href={e.link} className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-accent">
             <Download className="size-4" /> {t("ceo.downloadApk")}
           </a>
         )}
+        <ReplyFooter at={e.at} text={e.text ?? ""} />
       </div>
     </li>
   );
@@ -1985,11 +2083,23 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const asked = events?.at(-1)?.ask === true;
   // DEV-000260: Sarvi stopped mid-work with a question; the answer continues the same work (same branch and session).
   const answering = task.status === "waitingYou" && !!task.askCeo;
-  const end = useRef<HTMLDivElement>(null);
-
+  // DEV-000263: the owner's messages shown at once, before the server has saved them (they go when it has).
+  const [outgoing, setOutgoing] = useState<{ id: string; text: string; at: Date; files: SentFile[] }[]>([]);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [events?.length, thread?.length, task.progress]);
+    if (!events || !outgoing.length) return;
+    const saved = (o: { text: string; at: Date }) =>
+      events.some((e) => e.role === "you" && (e.text ?? "").trim() === o.text && (!e.at || e.at.getTime() >= o.at.getTime() - 120_000));
+    if (outgoing.some(saved)) setOutgoing((x) => x.filter((o) => !saved(o)));
+  }, [events, outgoing]);
+  const [replyingSince, setReplyingSince] = useState<Date | null>(null);
+  // When this screen saw the current run start (a restart after a limit wait, "Try now").
+  const [seenBusy, setSeenBusy] = useState<Date | null>(null);
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (busy && !wasBusy.current) setSeenBusy(new Date());
+    wasBusy.current = busy;
+  }, [busy]);
+  const stick = useStick([events?.length, thread?.length, task.progress, outgoing.length, acting]);
 
   const act = async (action: CeoAction, extra: { text?: string; flush?: boolean; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
     // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
@@ -1998,7 +2108,17 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }));
       return;
     }
+    // DEV-000263: the message shows at once as a bubble (clock until saved), and "Sarvi is replying" starts right away.
+    const said =
+      action === "changes" && !extra.flush && extra.text?.trim()
+        ? { id: crypto.randomUUID(), text: extra.text.trim(), at: new Date(), files: drafts.drafts.map((d) => ({ name: d.file.name, size: d.file.size, type: d.file.type, preview: d.preview })) }
+        : null;
     setActing(action);
+    if (action === "changes") setReplyingSince(new Date());
+    if (said) {
+      setOutgoing((x) => [...x, said]);
+      stick.toEnd();
+    }
     try {
       if (action === "changes") {
         const text = extra.text ?? "";
@@ -2022,12 +2142,23 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       } else await ceoAction(task.id, action, extra);
       setConfirm(null);
     } catch (err) {
-      toast.error(errorMessage(err));
+      if (said) setOutgoing((x) => x.filter((o) => o.id !== said.id));
+      // DEV-000263: Retry sends what waits on the task, or the text that stayed in the box.
+      toast.error(errorMessage(err), action === "changes" ? { duration: 8000, action: { label: t("act.retry"), onClick: () => retryRef.current(extra) } } : undefined);
       // DEV-000258: a failed reply leaves the messages waiting on the task; they go again with the next message.
       if (action === "changes") setPaused(true);
     } finally {
       setActing(null);
+      setReplyingSince(null);
+      // The server has it by now; if the list has not shown it yet, the copy goes a little later.
+      if (said) setTimeout(() => setOutgoing((x) => x.filter((o) => o.id !== said.id)), 6000);
     }
+  };
+  const retryRef = useRef<(extra: { text?: string; flush?: boolean; startAfterReset?: boolean }) => void>(() => {});
+  retryRef.current = (extra) => {
+    setPaused(false);
+    if (waitingMsgs.length) void act("changes", { flush: true });
+    else if (!extra.flush && extra.text?.trim()) void act("changes", { text: extra.text, startAfterReset: extra.startAfterReset });
   };
 
   // Stop only exists for a normal command that is routing / working (the server checks the same).
@@ -2193,7 +2324,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         </div>
       </ChatTop>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={stick.box} onScroll={stick.onScroll} className="min-h-0 flex-1 overflow-y-auto">
         <ul className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
           <TaskSummary task={task} />
           {!events ? (
@@ -2219,9 +2351,19 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             </li>
           ) : hidden ? (
             <li className="text-center text-sm text-muted-foreground">{t("core.err.sarviChatMaster" as MsgKey)}</li>
+          ) : !events.length && !busy && !outgoing.length ? (
+            <li className="py-8 text-center text-sm text-muted">{t("ceo.noMessages")}</li>
           ) : (
             events.map((e) => <EventItem key={e.id} e={e} projects={projects} owner={task.byName} />)
           )}
+          {/* DEV-000263: sent from this screen, not saved yet — shown at once with a clock. */}
+          {outgoing.map((o) => (
+            <li key={o.id} className="animate-rise flex flex-col items-end gap-2">
+              {o.files.length > 0 && <FileChips files={o.files} />}
+              <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{o.text}</div>
+              <SentMark at={o.at} saved={false} />
+            </li>
+          ))}
           {(busy || acting === "changes") && (
             <li className="animate-rise flex gap-3">
               <CeoAvatar busy />
@@ -2229,6 +2371,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 <p className="flex items-center gap-2 text-sm font-medium">
                   {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
                   <Typing />
+                  {!busy && (
+                    <span className="text-xs text-muted">
+                      <Ticking label={t("ceo.replying")} since={replyingSince} />
+                    </span>
+                  )}
                 </p>
                 {!hidden && busy && task.steps.length > 0 && <StepChecklist steps={task.steps} className="mt-2" />}
                 {!hidden && (task.progress || task.waiting) && busy && (task.steps.length > 0 ? (
@@ -2276,9 +2423,18 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </Button>
             </li>
           )}
-          <div ref={end} />
         </ul>
       </div>
+      <JumpToLatest visible={stick.away} onClick={() => stick.toEnd()} />
+      </div>
+
+      {/* DEV-000263: the live line at the bottom of the chat while Sarvi works ("Working · 2 min"). */}
+      {busy && !hidden && (
+        <p className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pt-1.5 pb-0.5 text-xs font-medium text-muted">
+          <Spinner className="size-3 text-accent" />
+          <Ticking label={statusText(task.status, null, task.deployCurrent)} since={runStartedAt(task, events, seenBusy)} />
+        </p>
+      )}
 
       {hasActions && (
         <div className="mx-auto w-full max-w-3xl space-y-2.5 px-3 pb-2 sm:px-4">
@@ -2460,6 +2616,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         tools={<PickChips pick={pick} onChange={setPick} usedModel={task.modelUsed} />}
         onStop={stoppable ? () => act("stop") : undefined}
         stopping={acting === "stop" || task.stopRequested}
+        onFocus={() => stick.toEnd()}
         placeholder={
           hidden
             ? t("core.err.sarviChatMaster" as MsgKey)

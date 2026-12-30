@@ -21,8 +21,10 @@ import '../projects/projects_view.dart' show ProjectLogo;
 import '../tickets/pick_bar.dart';
 import '../../services/session_service.dart';
 import 'changes_card.dart';
+import 'chat_bits.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
+import 'sarvi_markdown.dart';
 import '../tickets/make_live_bar.dart';
 import '../tickets/ticket_detail_view.dart' show CommentTile, TicketDetailView;
 import 'usage_panel.dart';
@@ -638,12 +640,16 @@ class _Composer extends StatefulWidget {
     this.stopping = false,
     this.queueMode = false,
     this.min = 3,
+    this.onFocus,
   });
+
+  /// The box got focus (the keyboard opens): the chat keeps its last message in view.
+  final VoidCallback? onFocus;
 
   /// Shortest message that can be sent.
   final int min;
 
-  /// Model + effort chips, shown on their own row under the text so a phone never overlaps.
+  /// The model / effort chip; with [leading] (the project chip) it sits in the one row of controls under the text.
   final Widget? tools;
 
   /// Set while Sarvi works: shows a real Stop button.
@@ -672,7 +678,10 @@ class _ComposerState extends State<_Composer> {
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
+    _focus.addListener(() {
+      setState(() {});
+      if (_focus.hasFocus) widget.onFocus?.call();
+    });
   }
 
   @override
@@ -701,8 +710,11 @@ class _ComposerState extends State<_Composer> {
   @override
   Widget build(BuildContext context) {
     final focused = _focus.hasFocus;
+    const tight = BoxConstraints.tightFor(width: 40, height: 40);
+    // DEV-000263: one compact box like Claude's — the text (1 line, grows to 6), then ONE row of small controls:
+    // attach · mic · language · project · model/effort … stop · send. The middle chips scroll sideways on a narrow phone.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Sp.side, 4, Sp.side, Sp.md),
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,
@@ -711,8 +723,9 @@ class _ComposerState extends State<_Composer> {
           borderRadius: BorderRadius.circular(Rad.sheet),
           border: Border.all(color: focused ? Wa.accent : Colors.transparent, width: focused ? 1.5 : 1),
         ),
-        padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             AnimatedSize(
@@ -720,7 +733,7 @@ class _ComposerState extends State<_Composer> {
               child: widget.drafts.isEmpty
                   ? const SizedBox(width: double.infinity)
                   : Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 4, 0, 4),
+                      padding: const EdgeInsets.fromLTRB(8, 8, 0, 2),
                       child: _FileChips(
                         files: [
                           for (final d in widget.drafts)
@@ -731,7 +744,7 @@ class _ComposerState extends State<_Composer> {
                     ),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: TextField(
                 controller: widget.controller,
                 focusNode: _focus,
@@ -740,13 +753,17 @@ class _ComposerState extends State<_Composer> {
                 maxLines: 6,
                 maxLength: 4000,
                 textCapitalization: TextCapitalization.sentences,
+                keyboardType: TextInputType.multiline,
+                style: Ty.body.copyWith(fontSize: 15, height: 1.4, color: Wa.text(context)),
                 decoration: InputDecoration(
                   hintText: widget.hint,
+                  hintMaxLines: 1,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   disabledBorder: InputBorder.none,
                   isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
                   counterText: '',
                   filled: false,
                 ),
@@ -756,28 +773,38 @@ class _ComposerState extends State<_Composer> {
               children: [
                 IconButton(
                   tooltip: 'Attach files',
+                  constraints: tight,
+                  padding: EdgeInsets.zero,
                   onPressed: widget.enabled && !widget.sending && widget.drafts.length < ceoMaxFiles ? _pick : null,
-                  icon: const Icon(Icons.attach_file_rounded, size: 20),
+                  icon: const Icon(Icons.add_rounded, size: 22),
                 ),
                 MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
-                const Spacer(),
-                if (widget.onStop != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: SizedBox(
-                      width: Sp.touch,
-                      height: Sp.touch,
-                      child: IconButton.filled(
-                        tooltip: 'Stop',
-                        padding: EdgeInsets.zero,
-                        style: IconButton.styleFrom(backgroundColor: Colors.red, disabledBackgroundColor: Colors.red.withValues(alpha: .4)),
-                        onPressed: widget.stopping ? null : widget.onStop,
-                        icon: widget.stopping
-                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.stop_rounded, size: 20, color: Colors.white),
-                      ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        if (widget.leading != null) Padding(padding: const EdgeInsets.only(left: 2), child: widget.leading),
+                        if (widget.tools != null) Padding(padding: const EdgeInsets.only(left: 6), child: widget.tools),
+                      ],
                     ),
                   ),
+                ),
+                if (widget.onStop != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: IconButton.filled(
+                      tooltip: 'Stop',
+                      constraints: tight,
+                      padding: EdgeInsets.zero,
+                      style: IconButton.styleFrom(backgroundColor: Colors.red, disabledBackgroundColor: Colors.red.withValues(alpha: .4)),
+                      onPressed: widget.stopping ? null : widget.onStop,
+                      icon: widget.stopping
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.stop_rounded, size: 20, color: Colors.white),
+                    ),
+                  ),
+                const SizedBox(width: 4),
                 ValueListenableBuilder(
                   valueListenable: widget.controller,
                   builder: (_, v, _) {
@@ -785,38 +812,21 @@ class _ComposerState extends State<_Composer> {
                     return AnimatedScale(
                       scale: ok || widget.sending ? 1 : .92,
                       duration: const Duration(milliseconds: 180),
-                      child: SizedBox(
-                        width: Sp.touch,
-                        height: Sp.touch,
-                        child: IconButton.filled(
-                          padding: EdgeInsets.zero,
-                          style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: widget.sending ? Wa.accent : Wa.border(context)),
-                          onPressed: ok ? widget.onSend : null,
-                          icon: widget.sending
-                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : Icon(widget.queueMode ? Icons.schedule_send_rounded : Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
-                        ),
+                      child: IconButton.filled(
+                        tooltip: widget.queueMode ? 'Send (Sarvi reads it when free)' : 'Send',
+                        constraints: tight,
+                        padding: EdgeInsets.zero,
+                        style: IconButton.styleFrom(backgroundColor: Wa.accent, disabledBackgroundColor: widget.sending ? Wa.accent : Wa.border(context)),
+                        onPressed: ok ? widget.onSend : null,
+                        icon: widget.sending
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : Icon(widget.queueMode ? Icons.schedule_send_rounded : Icons.arrow_upward_rounded, size: 20, color: ok ? Colors.white : Wa.muted(context)),
                       ),
                     );
                   },
                 ),
               ],
             ),
-            // Project chip and model / effort chips share one wrapping line, so no label is ever cut off.
-            if (widget.tools != null || widget.leading != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-                // DEV-000222: chips wrap to a second line when they do not fit (never cut off at the right edge).
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: Sp.sm,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [?widget.leading, ?widget.tools],
-                  ),
-                ),
-              ),
           ],
         ),
       ),
@@ -962,19 +972,42 @@ class _NewChat extends StatefulWidget {
   State<_NewChat> createState() => _NewChatState();
 }
 
+/// One message of the new chat. [at] = when it was sent here (null for a talk opened again); [saved] = the server has it.
+class _Turn {
+  const _Turn({required this.you, required this.text, this.waiting = false, this.files = const [], this.at, this.saved = false});
+  final bool you;
+  final String text;
+
+  /// Saved on the server while Sarvi was still replying; it goes with the next turn (DEV-000258).
+  final bool waiting;
+
+  /// DEV-000264: sent with the message; an empty `path` = still uploading.
+  final List<CeoFile> files;
+  final DateTime? at;
+  final bool saved;
+
+  _Turn copy({bool? waiting, List<CeoFile>? files, bool? saved}) =>
+      _Turn(you: you, text: text, waiting: waiting ?? this.waiting, files: files ?? this.files, at: at, saved: saved ?? this.saved);
+}
+
 class _NewChatState extends State<_NewChat> {
   final _text = TextEditingController();
   final _pick = CeoPick();
+  final _scroll = ScrollController();
   String? _project;
   List<CeoDraft> _drafts = const [];
   String _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
 
-  /// `waiting` = saved on the server while Sarvi was still replying; it goes with the next turn (DEV-000258).
-  /// `files` (DEV-000264) = sent with the message; an empty `path` = still uploading.
-  final _turns = <({bool you, String text, bool waiting, List<CeoFile> files})>[];
+  final _turns = <_Turn>[];
 
   /// Calls in flight. The box never locks: a message sent meanwhile is saved and waits (DEV-000258).
   int _replying = 0;
+
+  /// DEV-000263: since when Sarvi has been replying (for "Sarvi is replying · 8s").
+  DateTime? _replyingSince;
+
+  /// The owner scrolled up: show "Jump to latest".
+  bool _away = false;
 
   /// After an error nothing is flushed by itself until the next message.
   bool _paused = false;
@@ -989,6 +1022,11 @@ class _NewChatState extends State<_NewChat> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(() {
+      // Reversed list: 0 = the newest message.
+      final away = _scroll.hasClients && _scroll.offset > 240;
+      if (away != _away) setState(() => _away = away);
+    });
     widget.repo.chats().then((v) {
       if (mounted) setState(() => _saved = [for (final c in v) if (c.startedTaskId == null) c].take(6).toList());
     }, onError: (_) {});
@@ -999,7 +1037,12 @@ class _NewChatState extends State<_NewChat> {
     _flush?.cancel();
     _text.dispose();
     _pick.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _toLatest() {
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
   }
 
   /// Reads the talk back from the server — what was saved stays, even after an error.
@@ -1015,14 +1058,16 @@ class _NewChatState extends State<_NewChat> {
         _chatId = id;
         _project = c.projectId ?? _project;
         _asked = c.asked;
+        // Keep the times of messages sent on this screen (the server list has none).
+        final times = {for (final t in _turns) if (t.at != null) '${t.you}|${t.text}': t.at};
         _turns
           ..clear()
-          ..addAll([for (final m in c.messages) (you: m.you, text: m.text, waiting: false, files: m.files)]);
+          ..addAll([for (final m in c.messages) _Turn(you: m.you, text: m.text, files: m.files, saved: true, at: times['${m.you}|${m.text}'])]);
         // The last `waiting` messages the user sent after Sarvi's last reply still wait.
         var n = c.waiting;
         for (var i = _turns.length - 1; i >= 0 && n > 0; i--) {
           if (!_turns[i].you) break;
-          _turns[i] = (you: true, text: _turns[i].text, waiting: true, files: _turns[i].files);
+          _turns[i] = _turns[i].copy(waiting: true);
           n--;
         }
       });
@@ -1048,6 +1093,29 @@ class _NewChatState extends State<_NewChat> {
     });
   }
 
+  /// DEV-000263: an error says what happened in plain words and offers Retry (the waiting messages, or the text that
+  /// came back to the box).
+  void _failed(Object e) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(errorText(e)),
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(
+          label: 'Retry',
+          onPressed: () {
+            if (!mounted) return;
+            _paused = false;
+            if (_waiting > 0 && _replying == 0) {
+              _call(null);
+            } else if (_text.text.trim().isNotEmpty) {
+              _send();
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _send([String? tapped]) async {
     final text = (tapped ?? _text.text).trim();
     if (text.isEmpty) return;
@@ -1069,13 +1137,22 @@ class _NewChatState extends State<_NewChat> {
 
   /// [text] null = send what waits. [sending] = files attached to this message.
   Future<void> _call(String? text, {bool after = false, List<CeoDraft> sending = const []}) async {
+    // DEV-000263: the message shows at once as a bubble, and "Sarvi is replying" starts right away.
     var turn = text == null
         ? null
-        : (you: true, text: text, waiting: _replying > 0, files: [for (final d in sending) CeoFile(path: '', name: d.name, type: lookupMimeType(d.name) ?? '', size: d.size)]);
+        : _Turn(you: true, text: text, waiting: _replying > 0, at: DateTime.now(), files: [for (final d in sending) CeoFile(path: '', name: d.name, type: lookupMimeType(d.name) ?? '', size: d.size)]);
     setState(() {
-      if (turn != null) _turns.add(turn);
+      if (turn != null) _turns.add(turn!);
+      if (_replying == 0) _replyingSince = DateTime.now();
       _replying++;
     });
+    if (turn != null) _toLatest();
+    void replace(_Turn next) {
+      final i = turn == null ? -1 : _turns.indexOf(turn!);
+      turn = next;
+      if (i >= 0) setState(() => _turns[i] = next);
+    }
+
     try {
       // DEV-000264: the files go with their message, so Sarvi reads them now (and they go with the work later).
       final List<CeoFile> up;
@@ -1084,7 +1161,7 @@ class _NewChatState extends State<_NewChat> {
       } catch (e) {
         // Not sent: the message and its files go back to the box.
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+        _failed(e);
         setState(() {
           _turns.remove(turn);
           _drafts = [...sending, ..._drafts].take(ceoMaxFiles).toList();
@@ -1092,11 +1169,7 @@ class _NewChatState extends State<_NewChat> {
         if (_text.text.isEmpty && text != null) _text.text = text;
         return;
       }
-      if (up.isNotEmpty && turn != null) {
-        final i = _turns.lastIndexOf(turn);
-        turn = (you: true, text: turn.text, waiting: turn.waiting, files: up);
-        if (i >= 0) setState(() => _turns[i] = turn!);
-      }
+      if (up.isNotEmpty && turn != null) replace(turn!.copy(files: up));
       final r = await widget.repo.discuss(
         _chatId,
         text ?? '',
@@ -1114,23 +1187,22 @@ class _NewChatState extends State<_NewChat> {
       }
       // Sarvi is still replying: this message waits (saved) and is answered with the next reply.
       if (r.queued) {
-        final i = turn == null ? -1 : _turns.lastIndexOf(turn);
-        if (i >= 0) setState(() => _turns[i] = (you: true, text: turn!.text, waiting: true, files: turn.files));
+        if (turn != null) replace(turn!.copy(waiting: true, saved: true));
         return;
       }
       setState(() {
         // Everything up to this message (or all, for a flush) is answered now; the reply goes right after it.
-        final upTo = turn == null ? _turns.length - 1 : _turns.lastIndexOf(turn);
+        final upTo = turn == null ? _turns.length - 1 : _turns.indexOf(turn!);
         for (var i = 0; i <= upTo; i++) {
-          if (_turns[i].waiting) _turns[i] = (you: true, text: _turns[i].text, waiting: false, files: _turns[i].files);
+          if (_turns[i].you && (_turns[i].waiting || !_turns[i].saved)) _turns[i] = _turns[i].copy(waiting: false, saved: true);
         }
         if (!r.empty) _asked = r.asked ? (ready: r.ready) : null;
-        if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, (you: false, text: r.reply, waiting: false, files: const <CeoFile>[]));
+        if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, _Turn(you: false, text: r.reply, at: DateTime.now(), saved: true));
       });
     } catch (e) {
       if (!mounted) return;
       _paused = true;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+      _failed(e);
       // The server keeps the message: show what it has. Only if that fails too, give the text back to the box.
       final ok = await _reload(_chatId);
       final lost = turn;
@@ -1143,11 +1215,56 @@ class _NewChatState extends State<_NewChat> {
       }
     } finally {
       if (mounted) {
-        setState(() => _replying--);
+        setState(() {
+          _replying--;
+          if (_replying == 0) _replyingSince = null;
+        });
         _scheduleFlush();
       }
     }
   }
+
+  Widget _you(_Turn x) {
+    final muted = Wa.muted(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        _SentFiles(files: x.files, onOpen: _openFile),
+        _Bubble(
+          text: x.text,
+          by: x.at == null ? null : istClockOrDay(x.at),
+          state: x.saved ? _Sent.saved : _Sent.sending,
+          bottom: x.waiting ? 4 : 14,
+        ),
+        if (x.waiting)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10, right: 4),
+            child: Text('Saved · goes to Sarvi with the next reply', style: Ty.caption.copyWith(color: muted)),
+          ),
+      ],
+    );
+  }
+
+  Widget _sarvi(_Turn x) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _Avatar(),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 4),
+              SarviMarkdown(text: x.text),
+              ReplyFooter(time: x.at == null ? null : istClockOrDay(x.at), onCopy: () => copyText(context, markdownPlain(x.text))),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1156,55 +1273,44 @@ class _NewChatState extends State<_NewChat> {
       children: [
         if (_turns.isNotEmpty)
           Expanded(
-            // Reversed: the newest message stays in view.
-            child: ListView(
-              reverse: true,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Stack(
               children: [
-                if (_replying > 0) const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
-                if (_replying == 0 && _waiting == 0 && asked != null && (asked.ready || _project != null))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Wrap(
-                      spacing: Sp.sm,
-                      children: [
-                        FilledButton(onPressed: () => _send('yes'), child: const Text('Yes, create ticket and start')),
-                        OutlinedButton(onPressed: () => _send('no'), child: const Text('No')),
-                      ],
-                    ),
-                  ),
-                for (final x in _turns.reversed)
-                  if (x.you && x.waiting)
-                    Opacity(
-                      opacity: .6,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          _SentFiles(files: x.files, onOpen: _openFile),
-                          _Bubble(text: x.text),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Text('Saved · goes to Sarvi with the next reply', style: Ty.caption.copyWith(color: Wa.muted(context))),
-                          ),
-                        ],
+                // Reversed: the newest message stays in view.
+                ListView(
+                  controller: _scroll,
+                  reverse: true,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  children: [
+                    if (_replying > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            const _Avatar(),
+                            const SizedBox(width: 12),
+                            const _Dots(),
+                            const SizedBox(width: 10),
+                            Expanded(child: TickingText(label: 'Sarvi is replying', since: _replyingSince)),
+                          ],
+                        ),
                       ),
-                    )
-                  else if (x.you) ...[
-                    _SentFiles(files: x.files, onOpen: _openFile),
-                    _Bubble(text: x.text),
-                  ]
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const _Avatar(),
-                          const SizedBox(width: 12),
-                          Expanded(child: SelectableText.rich(_inline(x.text, Ty.body.copyWith(color: Wa.text(context))))),
-                        ],
+                    if (_replying == 0 && _waiting == 0 && asked != null && (asked.ready || _project != null))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          spacing: Sp.sm,
+                          children: [
+                            FilledButton(onPressed: () => _send('yes'), child: const Text('Yes, create ticket and start')),
+                            OutlinedButton(onPressed: () => _send('no'), child: const Text('No')),
+                          ],
+                        ),
                       ),
-                    ),
+                    for (final x in _turns.reversed)
+                      if (x.you && x.waiting) Opacity(opacity: .6, child: _you(x)) else if (x.you) _you(x) else _sarvi(x),
+                  ],
+                ),
+                Positioned(right: 12, bottom: 8, child: JumpToLatest(visible: _away, onTap: _toLatest)),
               ],
             ),
           )
@@ -1254,7 +1360,7 @@ class _NewChatState extends State<_NewChat> {
                             if (ok) {
                               _scheduleFlush();
                             } else {
-                              ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('Could not open this talk. Try again.')));
+                              ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('Could not open this talk. Check the connection and try again.')));
                             }
                           },
                         ),
@@ -1272,51 +1378,43 @@ class _NewChatState extends State<_NewChat> {
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
+          onFocus: _toLatest,
           tools: PickChips(pick: _pick, enabled: _replying == 0),
-          leading: Container(
-              constraints: const BoxConstraints(minHeight: 36),
-              padding: const EdgeInsets.symmetric(horizontal: Sp.md),
-              decoration: BoxDecoration(color: Wa.bg(context), borderRadius: BorderRadius.circular(Rad.pill), border: Border.all(color: Wa.border(context))),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  value: _project,
-                  isDense: true,
-                  // The chip takes the width its label needs: 'Select project' is always shown in full.
-                  hint: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.folder_copy_outlined, size: 16, color: Wa.muted(context)),
-                      const SizedBox(width: 6),
-                      Text('Select project', maxLines: 1, style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                  style: Ty.caption.copyWith(color: Wa.text(context), fontWeight: FontWeight.w600),
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('No project')),
-                    for (final p in widget.projects)
-                      DropdownMenuItem(
-                        value: p.id,
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [ProjectLogo(projectId: p.id, name: p.name, size: 20), const SizedBox(width: 8), Text(p.name)]),
-                      ),
-                  ],
-                  selectedItemBuilder: (ctx) => [
-                    const Center(child: Text('No project')),
-                    for (final p in widget.projects)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ProjectLogo(projectId: p.id, name: p.name, size: 18),
-                          const SizedBox(width: 6),
-                          Text(p.name, maxLines: 1),
-                        ],
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _project = v),
-                ),
-              ),
-            ),
+          leading: _ProjectChip(projects: widget.projects, value: _project, onChanged: (v) => setState(() => _project = v)),
         ),
       ],
+    );
+  }
+}
+
+/// DEV-000263: the project as a small chip in the box's one row (short name or "No project"); a tap opens the list.
+class _ProjectChip extends StatelessWidget {
+  const _ProjectChip({required this.projects, required this.value, required this.onChanged});
+  final List<CeoProject> projects;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = value == null ? 'No project' : _projectName(projects, value);
+    return PopupMenuButton<String>(
+      tooltip: 'Project',
+      onSelected: (v) => onChanged(v == _noProject ? null : v),
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem(value: _noProject, checked: value == null, child: const Text('No project')),
+        for (final p in projects)
+          CheckedPopupMenuItem(
+            value: p.id,
+            checked: value == p.id,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [ProjectLogo(projectId: p.id, name: p.name, size: 20), const SizedBox(width: 8), Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis))]),
+          ),
+      ],
+      child: ComposerChip(
+        label: name,
+        icon: Icons.folder_outlined,
+        maxWidth: 120,
+        leading: value == null ? null : ProjectLogo(projectId: value!, name: name, size: 14),
+      ),
     );
   }
 }
@@ -1338,7 +1436,7 @@ class _TaskChat extends StatefulWidget {
   State<_TaskChat> createState() => _TaskChatState();
 }
 
-class _TaskChatState extends State<_TaskChat> {
+class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
   final _text = TextEditingController();
   final _scroll = ScrollController();
   StreamSubscription<List<CeoEvent>>? _sub;
@@ -1363,6 +1461,16 @@ class _TaskChatState extends State<_TaskChat> {
   bool _paused = false;
   Timer? _flushTimer;
 
+  /// DEV-000263: the owner's messages shown at once, before the server has saved them (they go when it has).
+  final _outgoing = <({String text, DateTime at, List<CeoFile> files})>[];
+
+  /// DEV-000263: since when Sarvi has been replying, and when this screen saw the current run start.
+  DateTime? _replyingSince;
+  DateTime? _seenBusy;
+
+  /// The owner scrolled up: new messages do not pull the chat down, "Jump to latest" shows instead.
+  bool _away = false;
+
   /// DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
   bool get _asked => _events?.lastOrNull?.ask ?? false;
 
@@ -1372,12 +1480,19 @@ class _TaskChatState extends State<_TaskChat> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_onScroll);
     if (_hidden) {
       _events = const [];
     } else {
       _sub = widget.repo.events(widget.task.id).listen((v) {
-        setState(() => _events = v);
-        _toEnd();
+        final first = _events == null;
+        setState(() {
+          _events = v;
+          // A message the server now has replaces its "sending" copy.
+          _outgoing.removeWhere((o) => v.any((e) => e.role == 'you' && (e.text ?? '').trim() == o.text && (e.at == null || !e.at!.isBefore(o.at.subtract(const Duration(minutes: 2))))));
+        });
+        _toEnd(jump: first);
       });
     }
     _changesSub = widget.repo.changes(widget.task.id).listen((v) {
@@ -1408,9 +1523,23 @@ class _TaskChatState extends State<_TaskChat> {
     }, onError: (_) {});
   }
 
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final p = _scroll.position;
+    final away = p.maxScrollExtent - p.pixels > 240;
+    if (away != _away) setState(() => _away = away);
+  }
+
+  /// The keyboard opened or closed: keep the last message in view (unless the owner scrolled up to read).
+  @override
+  void didChangeMetrics() {
+    if (!_away) _toEnd(jump: true);
+  }
+
   @override
   void didUpdateWidget(_TaskChat old) {
     super.didUpdateWidget(old);
+    if (!old.task.busy && widget.task.busy) _seenBusy = DateTime.now();
     _watchThread();
     if (old.task.progress != widget.task.progress) _toEnd();
     _flushQueue();
@@ -1478,12 +1607,19 @@ class _TaskChatState extends State<_TaskChat> {
     }
   }
 
-  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
-  });
+  /// To the newest message. Without [force] it stays put while the owner reads further up.
+  void _toEnd({bool force = false, bool jump = false}) {
+    if (_away && !force) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final end = _scroll.position.maxScrollExtent;
+      jump ? _scroll.jumpTo(end) : _scroll.animateTo(end, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    });
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _flushTimer?.cancel();
     _pendingSub?.cancel();
     _sub?.cancel();
@@ -1507,7 +1643,16 @@ class _TaskChatState extends State<_TaskChat> {
       afterReset = await askLimit(context, widget.usage);
       if (afterReset == null || !mounted) return;
     }
-    setState(() => _acting = action);
+    // DEV-000263: the message shows at once as a bubble ("sending"), and "Sarvi is replying" starts right away.
+    final said = action == 'changes' && !flush && (text ?? '').trim().isNotEmpty
+        ? (text: text!.trim(), at: DateTime.now(), files: [for (final d in _drafts) CeoFile(path: '', name: d.name, type: lookupMimeType(d.name) ?? '', size: d.size)])
+        : null;
+    setState(() {
+      _acting = action;
+      if (action == 'changes') _replyingSince = DateTime.now();
+      if (said != null) _outgoing.add(said);
+    });
+    if (said != null) _toEnd(force: true);
     try {
       if (action == 'changes') {
         // DEV-000264: the files go with their message, so Sarvi reads them now (and they go with the work its yes starts).
@@ -1532,10 +1677,42 @@ class _TaskChatState extends State<_TaskChat> {
     } catch (e) {
       // DEV-000258: a failed reply leaves the messages waiting on the task; they go again with the next message.
       if (action == 'changes') _paused = true;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+      if (mounted) {
+        if (said != null) setState(() => _outgoing.remove(said));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errorText(e)),
+            duration: Duration(seconds: action == 'changes' ? 8 : 4),
+            // DEV-000263: Retry sends what waits on the task, or the text that stayed in the box.
+            action: action != 'changes'
+                ? null
+                : SnackBarAction(
+                    label: 'Retry',
+                    onPressed: () {
+                      if (!mounted || _acting != null) return;
+                      _paused = false;
+                      if (_pending.isNotEmpty) {
+                        _act('changes', flush: true);
+                      } else if (!flush && (text ?? '').trim().isNotEmpty) {
+                        _act('changes', text: text, afterReset: afterReset);
+                      }
+                    },
+                  ),
+          ),
+        );
+      }
     } finally {
       if (mounted) {
-        setState(() => _acting = null);
+        setState(() {
+          _acting = null;
+          _replyingSince = null;
+        });
+        // The server has it by now; if the list has not shown it yet, the copy goes a little later.
+        if (said != null) {
+          Timer(const Duration(seconds: 6), () {
+            if (mounted && _outgoing.remove(said)) setState(() {});
+          });
+        }
         _flushQueue();
       }
     }
@@ -1696,15 +1873,28 @@ class _TaskChatState extends State<_TaskChat> {
         Expanded(
           child: events == null
               ? const LoadingState()
-              : ListView(
+              : Stack(
+                  children: [
+                    ListView(
                   controller: _scroll,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
                     if (_hidden) Center(child: Text(errorText('core.err.sarviChatMaster'),textAlign: TextAlign.center, style: Ty.small.copyWith(color: Wa.muted(context)))),
                     if (_chat.isNotEmpty)
                       for (final c in TicketRepository.merged(_thread, _chat)) CommentTile(c)
+                    else if (events.isEmpty && !_hidden && !task.busy && _outgoing.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 32),
+                        child: Text('No messages in this chat yet.', textAlign: TextAlign.center, style: Ty.caption.copyWith(color: Wa.muted(context))),
+                      )
                     else
                       for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
+                    // DEV-000263: sent from this screen, not saved yet — shown at once with a clock.
+                    for (final o in _outgoing) ...[
+                      _SentFiles(files: o.files, onOpen: _openFile),
+                      _Bubble(text: o.text, by: istClockOrDay(o.at), state: _Sent.sending),
+                    ],
                     if (_asked && _acting == null && (_canChange || task.status == 'waitingLimit'))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -1716,7 +1906,19 @@ class _TaskChatState extends State<_TaskChat> {
                           ],
                         ),
                       ),
-                    if (!task.busy && _acting == 'changes') const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+                    if (!task.busy && _acting == 'changes')
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            const _Avatar(),
+                            const SizedBox(width: 12),
+                            const _Dots(),
+                            const SizedBox(width: 10),
+                            Expanded(child: TickingText(label: 'Sarvi is replying', since: _replyingSince)),
+                          ],
+                        ),
+                      ),
                     if (task.busy)
                       _Thinking(
                         label: ceoStatusText(task.status, null, task.deployCurrent),
@@ -1729,8 +1931,13 @@ class _TaskChatState extends State<_TaskChat> {
                     if (!task.busy && const {'preview', 'failed', 'deployed', 'waitingYou'}.contains(task.status))
                       ChangesCard(changes: _changes, live: false, summary: _hidden ? null : task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
                   ],
+                    ),
+                    Positioned(right: 12, bottom: 8, child: JumpToLatest(visible: _away, onTap: () => _toEnd(force: true))),
+                  ],
                 ),
         ),
+        // DEV-000263: the live line at the bottom of the chat while Sarvi works ("Working · 2 min").
+        if (task.busy && !_hidden) WorkingLine(label: ceoStatusText(task.status, null, task.deployCurrent), since: runStartedAt(task, events, seenBusy: _seenBusy)),
         if (_answering && !task.busy)
           Container(
             margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -1881,6 +2088,7 @@ class _TaskChatState extends State<_TaskChat> {
           min: _asked || _answering ? 1 : 3,
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
+          onFocus: () => _toEnd(force: true),
           stopping: _acting == 'stop' || task.stopRequested,
           onSend: waiting ? _sendWhileWaiting : (_canChange && _acting != 'changes' ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
           hint: _hidden
@@ -1924,29 +2132,53 @@ class _SentFiles extends StatelessWidget {
   }
 }
 
+/// DEV-000263: the owner's message — sending (clock) until the server has it, then ✓.
+enum _Sent { sending, saved }
+
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.text, this.by});
+  const _Bubble({required this.text, this.by, this.state, this.bottom = 14});
   final String text;
 
-  /// "Ramshree · 18 Dec, 10:06 AM" under the bubble.
+  /// "Ramshree · 10:06 am" under the bubble.
   final String? by;
+  final _Sent? state;
+  final double bottom;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerRight,
-    child: Container(
-      margin: const EdgeInsets.only(bottom: 14, left: 48),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.sheet)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          SelectableText.rich(_inline(text, Ty.body.copyWith(color: Wa.text(context)))),
-          if (by != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(by!, style: Ty.small.copyWith(color: Wa.muted(context)))),
-        ],
+  Widget build(BuildContext context) {
+    final muted = Wa.muted(context);
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        margin: EdgeInsets.only(bottom: bottom, left: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(Rad.sheet)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            SelectableText.rich(_inline(text, Ty.body.copyWith(height: 1.45, color: Wa.text(context)))),
+            if (by != null || state != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (by != null) Flexible(child: Text(by!, style: Ty.small.copyWith(color: muted))),
+                    if (state != null) ...[
+                      const SizedBox(width: 4),
+                      Semantics(
+                        label: state == _Sent.saved ? 'Sent' : 'Sending',
+                        child: Icon(state == _Sent.saved ? Icons.done_rounded : Icons.schedule_rounded, size: 13, color: state == _Sent.saved ? Wa.accent : muted),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Message extends StatelessWidget {
@@ -1970,7 +2202,8 @@ class _Message extends StatelessWidget {
                 onOpen: (i) => onOpen(e.files[i]),
               ),
             ),
-          if (youText.isNotEmpty) _Bubble(text: youText, by: '${e.byName ?? owner ?? '—'} · ${istStamp(e.at)}'),
+          // Every message in this list is saved on the server, so it has its ✓.
+          if (youText.isNotEmpty) _Bubble(text: youText, by: '${e.byName ?? owner ?? '—'} · ${istClockOrDay(e.at)}', state: _Sent.saved),
         ],
       );
     }
@@ -1982,8 +2215,9 @@ class _Message extends StatelessWidget {
         child: SelectableText.rich(_inline(e.text ?? '', Ty.small.copyWith(color: Wa.muted(context))), textAlign: TextAlign.center),
       );
     }
+    final text = e.text ?? '';
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1994,9 +2228,8 @@ class _Message extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const SizedBox(height: 4),
-                Text('Sarvi · ${istStamp(e.at)}', style: Ty.small.copyWith(color: Wa.muted(context))),
-                const SizedBox(height: 2),
-                _Rich(text: e.text ?? ''),
+                // DEV-000263: headings, lists, bold, code and links as a chat app shows them.
+                SarviMarkdown(text: text),
                 if (e.link != null)
                   TextButton.icon(
                     style: TextButton.styleFrom(padding: EdgeInsets.zero),
@@ -2004,6 +2237,7 @@ class _Message extends StatelessWidget {
                     icon: const Icon(Icons.download, size: 16),
                     label: const Text('Download APK'),
                   ),
+                ReplyFooter(time: 'Sarvi · ${istClockOrDay(e.at)}', onCopy: () => copyText(context, markdownPlain(text))),
               ],
             ),
           ),
@@ -2075,39 +2309,6 @@ class _Avatar extends StatelessWidget {
     ),
     child: Center(child: child ?? const SarviLogo(size: 24)),
   );
-}
-
-/// ``` blocks monospace madhe (web `Rich` sarkha).
-class _Rich extends StatelessWidget {
-  const _Rich({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final parts = text.split('```');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < parts.length; i++)
-          if (i.isOdd)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.symmetric(vertical: 6),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(10)),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SelectableText(
-                  _clean(parts[i]).replaceFirst(RegExp(r'^\w*\n'), '').trim(),
-                  style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5),
-                ),
-              ),
-            )
-          else if (parts[i].trim().isNotEmpty)
-            SelectableText.rich(_inline(parts[i].trim(), Ty.body.copyWith(height: 1.5, color: Wa.text(context)))),
-      ],
-    );
-  }
 }
 
 class _Thinking extends StatelessWidget {

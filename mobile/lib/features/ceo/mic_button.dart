@@ -94,22 +94,30 @@ class _MicButtonState extends State<MicButton> {
       children: [
         IconButton(
           tooltip: _on ? 'Stop listening' : 'Speak',
+          // DEV-000263: compact, like the other controls of the message box (40 px).
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          padding: EdgeInsets.zero,
           onPressed: widget.enabled ? _toggle : null,
-          icon: Icon(_on ? Icons.stop_circle_rounded : Icons.mic_none_rounded, size: 22, color: _on ? Colors.red : null),
+          icon: Icon(_on ? Icons.stop_circle_rounded : Icons.mic_none_rounded, size: 21, color: _on ? Colors.red : null),
         ),
         // Language switch — Marathi or English (not while listening).
-        InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: _on || !widget.enabled ? null : () => setState(() => _lang = _lang == 'mr' ? 'en' : 'mr'),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Center(child: Text(
-              _on ? 'Listening…' : (_lang == 'mr' ? 'मराठी' : 'English'),
-              style: Ty.caption.copyWith(fontWeight: FontWeight.w700, color: _on ? Colors.red : Wa.accent),
-            )),
-          ),
+        Tooltip(
+          message: 'Speech language',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: _on || !widget.enabled ? null : () => setState(() => _lang = _lang == 'mr' ? 'en' : 'mr'),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40, minWidth: 32),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Center(
+                  child: Text(
+                    _on ? 'Listening…' : (_lang == 'mr' ? 'मराठी' : 'EN'),
+                    style: Ty.small.copyWith(fontWeight: FontWeight.w700, color: _on ? Colors.red : Wa.accent),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ],
