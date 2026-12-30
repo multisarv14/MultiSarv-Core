@@ -38,3 +38,45 @@ test("quota and network failures are not treated as a code fault", () => {
   assert.equal(isInfraError("getaddrinfo ENOTFOUND host"), true);
   assert.equal(isInfraError("SyntaxError: Unexpected token"), false);
 });
+
+test("helper exports do not hide the function list (deploy quota, Dec 2026)", async () => {
+  const { functionNames } = await import("./release.ts");
+  const src = [
+    "export const KIND_MAP = Object.fromEntries([]);",
+    "export const readTicket = async (id: string) => id;",
+    "export const addTicketComment = callable(async () => null);",
+    "export const nightly = onSchedule(\"every day\", async () => {});",
+  ].join("\n");
+  assert.deepEqual(functionNames(src), ["addTicketComment", "nightly"]);
+  assert.equal(functionNames("export const x = someWrapper(() => 1);"), null);
+});
+
+test("deploy-all lists only functions that index.ts exports (testApi stopped DEV-000244, 30 Dec 2026)", async () => {
+  const { allFunctionNames } = await import("./release.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fns-"));
+  const src = path.join(root, "core", "functions", "src");
+  fs.mkdirSync(src, { recursive: true });
+  const w = (f: string, t: string) => fs.writeFileSync(path.join(src, f), t);
+  w("index.ts", ['export * from "./a.js";', 'export { onChat } from "./chat.js";', "export const own = callable(async () => 1);"].join("\n"));
+  w("a.ts", 'export const aOne = callable(async () => 1);\nexport * from "./b.js";');
+  w("b.ts", "export const bOne = onSchedule(\"every day\", async () => {});");
+  w("chat.ts", "export const onChat = onDocumentCreated(\"x/{id}\", async () => {});\nexport const notExported = callable(async () => 1);");
+  w("testEnv.ts", "export const testApi = onCall(async () => 1);");
+  assert.deepEqual(allFunctionNames(root, "core")?.sort(), ["aOne", "bOne", "onChat", "own"]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("a function Firebase does not know is dropped from the deploy, not the whole deploy stopped", async () => {
+  const { dropUnmatched } = await import("./release.ts");
+  const cmd = "cd core && firebase deploy --only functions:core:regOverview,functions:core:testApi,firestore:indexes --project multisarv-core";
+  const out = "\u001b[1mError:\u001b[22m No function matches the filter: core:testApi";
+  assert.deepEqual(dropUnmatched(cmd, out), {
+    cmd: "cd core && firebase deploy --only functions:core:regOverview,firestore:indexes --project multisarv-core",
+    dropped: ["functions:core:testApi"],
+  });
+  assert.equal(dropUnmatched(cmd, "Error: Failed to update function regOverview"), null);
+  assert.deepEqual(dropUnmatched("firebase deploy --only functions:core:testApi --project p", out), { cmd: "", dropped: ["functions:core:testApi"] });
+});
