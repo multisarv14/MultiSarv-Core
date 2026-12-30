@@ -5,7 +5,8 @@
  *    done / not done / not tested, with evidence. A build or check pass alone never makes a requirement "done".
  *  - Risky steps (deleting data or files, data migration, auth / roles, a paid service, secrets, a store release):
  *    the agent is told to stop and write `CEO_YES_NEEDED: <question>`; the review also flags them from the diff.
- *    The task then waits on Hold - Waiting for You until the CEO answers; the answer is recorded on the task.
+ *    The task then waits as `waitingYou` (ticket: Hold - Waiting for You) until the CEO answers; the answer is recorded
+ *    on the task and the next job resumes the same session (DEV-000260).
  */
 import { askJson } from "./claude.ts";
 import { reviewDiff } from "./git.ts";
@@ -34,9 +35,12 @@ const MARK = /^\s*CEO_YES_NEEDED:\s*(.+)$/m;
 /** The question when the agent stopped to ask the CEO, else null. */
 export const askedYes = (text: string): string | null => MARK.exec(text)?.[1]?.trim().slice(0, 600) ?? null;
 
+/** DEV-000260: the agent's reply at the question, without the question line — what it had done so far. `null` = nothing else said. */
+export const workSoFar = (text: string): string | null => text.replace(/^\s*CEO_YES_NEEDED:.*$/gm, "").trim().slice(0, 1500) || null;
+
 /** Prompt rule for every agent run. */
 export const RISKY_RULE =
-  "- RISKY STEPS need the CEO's yes first: deleting data or files, data migration or backfill, changing auth / roles / claims, adding a paid service or paid API, touching secrets / keys / env values, or a store release. Do NOT do such a step. Stop, make no further changes for it, and end your reply with one line: CEO_YES_NEEDED: <one clear yes/no question naming the exact step>. Do not ask for anything else this way.";
+  "- RISKY STEPS need the CEO's yes first: deleting data or files, data migration or backfill, changing auth / roles / claims, adding a paid service or paid API, touching secrets / keys / env values, or a store release. Do NOT do such a step. Stop, make no further changes for it, and end your reply with one line: CEO_YES_NEEDED: <one clear yes/no question naming the exact step>. Use the same line, as a yes/no question, when you cannot go on without the CEO's decision (two very different ways and the ticket does not say which). Your work so far is kept and you continue in this same session after the answer. Do not ask for anything else this way.";
 
 /** Does the CEO's reply say yes? (English / Hindi / Marathi, Roman or Devanagari.) */
 export function isYes(text: string): boolean {

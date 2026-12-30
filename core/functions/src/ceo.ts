@@ -32,6 +32,8 @@ export type CeoStatus =
   | "failed"
   /** Claude usage limit reached — the runner restarts the task by itself after `limitResetAt` (never deploys). */
   | "waitingLimit"
+  /** DEV-000260: Sarvi asked a question mid-work (`askCeo`) and waits; the answer ("changes") resumes the same session + branch. */
+  | "waitingYou"
   /** Project jodla (kaam nahi). */
   | "done";
 
@@ -50,14 +52,14 @@ const choice = <T extends string>(v: unknown, list: readonly T[]): T | null => (
 export const ALLOWED: Record<Action, CeoStatus[]> = {
   pick: ["needsProject"],
   /** `done` — Sarvi replied without code changes; a follow-up continues the same task (same branch / session). */
-  changes: ["preview", "approved", "failed", "deployed", "done"],
+  changes: ["preview", "approved", "failed", "deployed", "done", "waitingYou"],
   /** Approve only marks the task "approved". The merge happens in the project batch (`deployApproved`). */
   approve: ["preview", "failed"],
   /** Hold after a failed "Deploy approved" → back to approved. No Claude, no merge (see `retryDeployTask`). */
   retryDeploy: ["failed"],
   /** Project batch: merge every approved task, check once, push once. Started by `ceoDeployApproved` only. */
   deployApproved: ["approved"],
-  reject: ["needsProject", "preview", "approved", "failed"],
+  reject: ["needsProject", "preview", "approved", "failed", "waitingYou"],
   apk: ["deployed"],
   live: ["deployed"],
   cancel: ["waitingLimit"],
@@ -614,9 +616,10 @@ export const ceoAction = callable<{ taskId?: string; action?: string; text?: str
     return { ok: true };
   }
   // A plain "ok / done / theek ahe" is an answer, not work: record it, never start a run (it would only fail).
+  // DEV-000260: while Sarvi's own question is open, "yes" / "ok" IS the answer and must reach the runner.
   if (action === "changes" && text && !files.length) {
     const { isAck, mirrorToTicket } = await import("./tickets.js");
-    if (isAck(text)) {
+    if (isAck(text) && !questionOpen((await db.collection("ceoTasks").doc(taskId).get()).data() as never)) {
       await db.collection("ceoTasks").doc(taskId).collection("events").add({ role: "you", text, byName: by.me.name, at: now() });
       await mirrorToTicket(taskId, { uid: by.uid, name: by.me.name, email: "" }, text).catch((err) => logger.warn("ticket mirror failed", { taskId, err }));
       return { ok: true, ack: true };
@@ -1115,6 +1118,7 @@ const NOTIFY: Partial<Record<CeoStatus, string>> = {
   deployed: "Deploy purna",
   failed: "Kaam atakla",
   waitingLimit: "Waiting for Claude limit reset",
+  waitingYou: "Sarvi needs your answer",
   done: "Purna",
 };
 

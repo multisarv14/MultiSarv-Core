@@ -32,6 +32,7 @@ const ceoTicketStatus = {
   'rejected': 'closed',
   'failed': 'hold',
   'waitingLimit': 'inProcess', // own label via ceoStatusText; the ticket stays In Process, never Hold
+  'waitingYou': 'hold', // DEV-000260: Sarvi's question mid-work; own label "Waiting for your answer"
 };
 
 /// DEV-000192: the tab (and status label) a Sarvi task shows — ONE source with the ticket lists. A task that has a ticket
@@ -65,6 +66,7 @@ const _ticketStatusText = {
 String ceoStatusText(String status, [DateTime? resetAt, bool deployCurrent = true]) {
   if (status == 'deploying') return deployCurrent ? 'Deploying' : 'Waiting in the deploy queue';
   if (status == 'waitingLimit') return resetAt == null ? 'Waiting for limit reset' : 'Waiting for limit reset · ${limitTime(resetAt)}';
+  if (status == 'waitingYou') return 'Waiting for your answer';
   return _ticketStatusText[ceoTicketStatus[status]] ?? status;
 }
 
@@ -80,6 +82,7 @@ const ceoStatusLabel = {
   'rejected': 'Discarded',
   'failed': 'Needs attention',
   'waitingLimit': 'Waiting for limit reset',
+  'waitingYou': 'Waiting for your answer',
   'done': 'Done',
 };
 
@@ -156,7 +159,8 @@ class CeoTask {
         _ => null,
       },
       stopRequested = d.data()?['stopRequested'] == true,
-      asking = (d.data()?['status'] == 'failed' && (d.data()?['askCeo'] ?? false) != false) || (d.data()?['status'] == 'done' && (d.data()?['blockedCommand'] ?? false) != false),
+      asking = (const {'waitingYou', 'failed'}.contains(d.data()?['status']) && (d.data()?['askCeo'] ?? false) != false) || (d.data()?['status'] == 'done' && (d.data()?['blockedCommand'] ?? false) != false),
+      askCeo = const {'waitingYou', 'failed'}.contains(d.data()?['status']) ? _str(d.data()?['askCeo']) : null,
       createdAt = _when(d.data()?['createdAt']),
       updatedAt = _when(d.data()?['updatedAt']);
 
@@ -177,6 +181,9 @@ class CeoTask {
 
   /// DEV-000231: Sarvi asked a yes / no question and waits — only Master may answer it (server `questionOpen`).
   final bool asking;
+
+  /// DEV-000260: Sarvi's open question (risky step / decision), shown plainly with Yes / No. null = none.
+  final String? askCeo;
   final String? projectId;
 
   /// Dev ticket raised for this command (e.g. DEV-000045). null = none.
@@ -278,7 +285,7 @@ class CeoTask {
 
   bool get busy => waiting || ceoBusy.contains(status);
   bool get stoppable => kind == 'command' && const {'routing', 'working'}.contains(status);
-  bool get canChange => !busy && const {'preview', 'approved', 'failed', 'deployed'}.contains(status);
+  bool get canChange => !busy && const {'preview', 'approved', 'failed', 'deployed', 'waitingYou'}.contains(status);
 }
 
 /// Command sobat jodleli file (Storage `ceo/{uid}/{batch}/{naav}`).

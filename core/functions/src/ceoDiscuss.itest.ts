@@ -239,6 +239,25 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     await task.update({ status: was, blockedCommand: null });
   });
 
+  await t.test("DEV-000260: Sarvi waits for your answer mid-work; a short yes / no goes back to the same task", async () => {
+    const ticket = (await db.collection("tickets").get()).docs[0].ref;
+    const task = db.collection("ceoTasks").doc((await ticket.get()).get("ceoTaskId"));
+    const was = (await task.get()).data()!;
+    await ticket.update({ status: "inProcess" });
+    await task.update({ status: "waitingYou", askCeo: "Delete the old data?", needsRunner: false, pending: null });
+    await onCeoTaskTicket.run({ params: { id: task.id }, data: { before: { data: () => ({ status: "working" }) }, after: await task.get() } } as never);
+    const held = (await ticket.get()).data()!;
+    assert.deepEqual([held.status, held.holdReason], ["hold", "waitingYou"]);
+    assert.equal(held.sarviAsk, "Sarvi is waiting for Master. Master can see the question in the Sarvi chat.");
+    // A bare "yes" is the answer (never swallowed as a thank-you), and a bare "no" says what it means.
+    for (const [text, sent] of [["yes", "yes"], ["no", "no, do not do that step"]]) {
+      await task.update({ status: "waitingYou", askCeo: "Delete the old data?", needsRunner: false, pending: null, resumeAfterLimit: false, limitResetAt: null });
+      assert.equal((await asMaster(task.id, text)).started, true, text);
+      assert.deepEqual([(await task.get()).get("pending.action"), (await task.get()).get("pending.text")], ["changes", sent], text);
+    }
+    await task.update({ status: was.status, askCeo: null, needsRunner: false, pending: null });
+  });
+
   await t.test("a ticket that was not raised from a chat gets no talk copied", async () => {
     const task = (await db.collection("ceoTasks").get()).docs[0].ref;
     const ticket = (await db.collection("tickets").get()).docs[0].ref;

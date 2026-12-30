@@ -26,7 +26,7 @@ export function webIsOut(task: Record<string, unknown>): boolean {
 export function closeWaitsFor(task: Record<string, unknown> | null, apkChoice: unknown): "apk" | "release" | null {
   if (!task) return null;
   // Closing is final, so unfinished work waits too: paused on the usage limit, or failed before it was ever merged.
-  const unfinished = ["routing", "needsProject", "working", "waitingLimit", "preview", "approved", "deploying"].includes(String(task.status)) || (task.status === "failed" && !task.deployedAt);
+  const unfinished = ["routing", "needsProject", "working", "waitingLimit", "waitingYou", "preview", "approved", "deploying"].includes(String(task.status)) || (task.status === "failed" && !task.deployedAt);
   if (task.webPending === true || unfinished) return "release";
   return task.apkPending === true && apkChoice !== "none" ? "apk" : null;
 }

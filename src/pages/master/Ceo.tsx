@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Brain,
   ChevronDown,
+  CircleHelp,
   Download,
   ExternalLink,
   FileText,
@@ -99,12 +100,14 @@ import { cn } from "@/lib/utils";
 const statusText = (s: CeoStatus, resetAt?: Date | null, deployCurrent = true) =>
   s === "waitingLimit"
     ? `${t("ceo.status.waitingLimit")}${resetAt ? ` · ${limitTime(resetAt)}` : ""}`
+    : s === "waitingYou"
+      ? t("ceo.status.waitingYou") // DEV-000260: a question mid-work, not a failure
     : s === "deploying"
       ? t(deployCurrent ? "ceo.status.deploying" : "ceo.queue.waitingShort") // DEV-000193: only the ticket whose turn it is reads "Deploying"
       : ticketStatusLabel(CEO_TICKET_STATUS[s]);
 
 const StatusBadge = ({ status, resetAt, deployCurrent }: { status: CeoStatus; resetAt?: Date | null; deployCurrent?: boolean }) =>
-  status === "waitingLimit" || status === "deploying" ? (
+  status === "waitingLimit" || status === "deploying" || status === "waitingYou" ? (
     <Badge tone="amber" dot>
       {statusText(status, resetAt, deployCurrent)}
     </Badge>
@@ -1824,6 +1827,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const limit = useLimitGate();
   // DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
   const asked = events?.at(-1)?.ask === true;
+  // DEV-000260: Sarvi stopped mid-work with a question; the answer continues the same work (same branch and session).
+  const answering = task.status === "waitingYou" && !!task.askCeo;
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1833,7 +1838,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
     // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
     // 5-hour limit warning is asked then.
-    if (action === "changes" && asked && extra.text !== "no" && extra.startAfterReset === undefined) {
+    if (action === "changes" && (asked || answering) && extra.text !== "no" && extra.startAfterReset === undefined) {
       limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }));
       return;
     }
@@ -1871,7 +1876,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const reopenable = !busy && !!headTicket && !["closed", "live"].includes(headTicket.status) && ["rejected", "done"].includes(task.status);
   // Waiting for the Claude limit: the box stays usable; the server saves the message (or answers "Check limit").
   const waiting = task.status === "waitingLimit";
-  const typing = !hidden && !masterOnlyAnswer && (stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed"].includes(task.status)) || reopenable);
+  const typing = !hidden && !masterOnlyAnswer && (stoppable || waiting || (!busy && ["preview", "approved", "failed", "deployed", "waitingYou"].includes(task.status)) || reopenable);
   const sendWhileWaiting = () => {
     if (drafts.drafts.length) {
       toast.error(t("ceo.waitLimit.noFiles"));
@@ -1885,7 +1890,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     setChanges("");
   };
 
-  const canChange = !hidden && !masterOnlyAnswer &&!busy && (["preview", "approved", "failed", "deployed"].includes(task.status) || reopenable);
+  const canChange = !hidden && !masterOnlyAnswer &&!busy && (["preview", "approved", "failed", "deployed", "waitingYou"].includes(task.status) || reopenable);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
   const deployHold = (events ?? []).findLast((e) => e.error)?.text?.includes("Not deployed — Hold") === true;
 
@@ -1933,7 +1938,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           setConfirm("approve");
           return t("ceo.voice.say.confirmApprove");
         case "reject":
-          if (!["preview", "failed"].includes(task.status) || busy) break;
+          if (!["preview", "failed", "waitingYou"].includes(task.status) || busy) break;
           setConfirm("reject");
           return t("ceo.voice.say.confirmReject");
         case "run":
@@ -1987,6 +1992,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       task.status === "preview" ||
       task.status === "approved" ||
       task.status === "failed" ||
+      task.status === "waitingYou" ||
       waitsForProject ||
       !!webLiveAt ||
       !!apkReadyAt);
@@ -2065,7 +2071,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
               </div>
             </li>
           )}
-          {!busy && ["preview", "approved", "failed", "deployed"].includes(task.status) && (
+          {!busy && ["preview", "approved", "failed", "deployed", "waitingYou"].includes(task.status) && (
             <li id="sarvi-changes">
               <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} summary={hidden ? undefined : (task.changeSummary ?? task.summary)} />
             </li>
@@ -2086,6 +2092,28 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
 
       {hasActions && (
         <div className="mx-auto w-full max-w-3xl space-y-2.5 px-3 pb-2 sm:px-4">
+          {answering && (
+            <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3">
+              <p className="flex items-center gap-1.5 text-sm font-medium">
+                <CircleHelp className="size-4 shrink-0 text-amber-600" />
+                {t("ceo.status.waitingYou")}
+              </p>
+              <p className="text-sm whitespace-pre-wrap">{task.askCeo}</p>
+              <p className="text-xs text-muted">{t("ceo.ask.kept")}</p>
+              {masterOnlyAnswer ? (
+                <p className="text-xs text-muted">{t("core.err.sarviMasterApproves" as MsgKey)}</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="primary" loading={acting === "changes"} disabled={!!acting || hidden} onClick={() => act("changes", { text: "yes" })}>
+                    {t("ceo.ask.yes")}
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={!!acting || hidden} onClick={() => act("changes", { text: "no" })}>
+                    {t("ceo.ask.no")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
           {task.status === "needsProject" && (
             <div className="space-y-2 rounded-2xl border border-border bg-surface-2/40 p-3">
               <p className="text-sm font-medium">{t("ceo.pickProject")}</p>
@@ -2174,7 +2202,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                 {t("ceo.retryDeploy")}
               </Button>
             )}
-            {!headTicket && task.status === "failed" && (
+            {!headTicket && (task.status === "failed" || task.status === "waitingYou") && (
               <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setConfirm("reject")}>
                 {t("ceo.reject")}
               </Button>
@@ -2228,7 +2256,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         onChange={setChanges}
         onSend={() => (waiting ? sendWhileWaiting() : canChange ? act("changes", { text: changes.trim() }) : queue())}
         sending={acting === "changes"}
-        min={asked ? 1 : 3}
+        min={asked || answering ? 1 : 3}
         drafts={drafts}
         autoFocus
         voice={<VoiceControl voice={voice} />}
