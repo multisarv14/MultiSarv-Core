@@ -109,6 +109,16 @@ class CeoProject {
   final bool mobile;
 }
 
+/// DEV-000259: one plain step of Sarvi's work. `state`: done / doing / todo / failed (same as `CeoStep` in src/api/ceo.ts).
+class CeoStep {
+  CeoStep.fromMap(Map<dynamic, dynamic> m)
+    : text = '${m['text']}'.trim(),
+      state = const {'done', 'doing', 'todo', 'failed'}.contains(m['state']) ? '${m['state']}' : 'todo';
+
+  final String text;
+  final String state;
+}
+
 class CeoTask {
   CeoTask.fromDoc(DocumentSnapshot<Map<String, dynamic>> d)
     : id = d.id,
@@ -123,6 +133,7 @@ class CeoTask {
       previewUrl = _str(d.data()?['previewUrl']),
       apkUrl = _str(d.data()?['apkUrl']),
       progress = _str(d.data()?['progress']),
+      steps = [for (final x in (d.data()?['steps'] as List? ?? const [])) if (x is Map && x['text'] is String && '${x['text']}'.trim().isNotEmpty) CeoStep.fromMap(x)],
       limitResetAt = _when(d.data()?['limitResetAt']),
       liveAt = _when(d.data()?['liveAt']),
       webPending = switch (d.data()?['webPending']) {
@@ -193,6 +204,9 @@ class CeoTask {
   final String? previewUrl;
   final String? apkUrl;
   final String? progress;
+
+  /// DEV-000259: Sarvi's work as a plain checklist ("Reading the code" · done). Kept after the run.
+  final List<CeoStep> steps;
 
   /// `waitingLimit`: when Claude said the limit resets (show in IST). null = not reported.
   final DateTime? limitResetAt;
