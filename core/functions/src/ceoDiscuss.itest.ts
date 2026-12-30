@@ -10,7 +10,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsW
 delete process.env.SMTP_URL;
 
 const { db, now } = await import("./shared.js");
-const { ceoDiscuss, ceoDiscussChats, ceoDiscussLoad, claude } = await import("./ceoDiscuss.js");
+const { ceoDiscuss, ceoDiscussChats, ceoDiscussLoad, claude, github } = await import("./ceoDiscuss.js");
 const { onTaskEvent } = await import("./ticketChat.js");
 const { ceoAction } = await import("./ceo.js");
 const { onCeoTaskTicket } = await import("./tickets.js");
@@ -96,6 +96,25 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.match(asked[0].prompt, /TICKET DEV-000900: not found, or this user has no access/);
     assert.doesNotMatch(asked[0].prompt, /HIDDEN-TITLE/);
     await hidden.delete();
+  });
+
+  await t.test("git data is read for the Master only, and only for a git question", async () => {
+    const read: string[] = [];
+    github.get = async (path) => (read.push(path), { ok: false, why: "GitHub 404: stand-in" });
+    await db.collection("ceoProjects").doc("multisarv").update({ github: "acme/core", branch: "main" });
+    asked.length = 0;
+    await say("what is the status of our git?");
+    assert.match(asked[0].prompt, /GIT: repository data is shown to the Master only/);
+    assert.equal(read.length, 0);
+    const ask = (text: string) =>
+      ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: "chat-git-master", text }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<unknown>;
+    await ask("hello");
+    assert.doesNotMatch(asked[1].prompt, /^GIT/m);
+    assert.equal(read.length, 0);
+    await ask("what is the status of our git?");
+    assert.match(asked[2].prompt, /REPO MultiSarv Core \(multisarv\): not available \(GitHub 404: stand-in\)/);
+    assert.ok(read.length > 0 && read.every((p) => p.startsWith("acme/core/")));
+    await nothingMade();
   });
 
   await t.test("without Sarvi access there is no conversation and no Claude call", async () => {
