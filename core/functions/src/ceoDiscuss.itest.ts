@@ -356,7 +356,7 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.equal(await get(UID, mine, sent), 200);
 
     const chat = "chat-0002-files";
-    const made = await say("Add a dark mode switch", "multisarv", { chatId: chat, files: [{ path: sent, name: "sent.txt", type: "text/plain", size: 5 }] });
+    const made = await say("Add a dark mode switch, start kar", "multisarv", { chatId: chat, files: [{ path: sent, name: "sent.txt", type: "text/plain", size: 5 }] });
     assert.ok(made.taskId);
     assert.equal(await get(UID, mine, sent), 403);
     assert.equal(await get(MASTER, masterClaims, sent), 200);
@@ -407,7 +407,7 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       await assert.rejects(say("see this", "multisarv", { chatId: chat, files: [{ ...log, path: "ceo/otheruid/batch264/app.log" }] }), { code: "invalid-argument" });
 
       // The owner's instruction (with no files of its own) sends every file of the talk with the work, each on its own message.
-      const made = await say("Make the error go away", "multisarv", { chatId: chat });
+      const made = await say("Make the error go away, ticket raise kar", "multisarv", { chatId: chat });
       assert.ok(made.taskId);
       const task = db.collection("ceoTasks").doc(made.taskId!);
       assert.deepEqual(((await task.get()).get("files") as { path: string }[]).map((f) => f.path), [shot.path, log.path, zip.path]);
@@ -428,7 +428,7 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       assert.match(JSON.stringify(got.at(-1)!.blocks), /# Steps/);
       const mine = (await own.collection("events").orderBy("at").get()).docs.find((e) => e.get("text") === "ok see this note");
       assert.deepEqual(mine?.get("files"), [note]);
-      assert.equal((await talk("Make the page follow the note")).started, true);
+      assert.equal((await talk("Make the page follow the note, he kar")).started, true);
       assert.deepEqual(((await own.get()).get("pending.files") as { path: string }[]).map((f) => f.path), [note.path]);
       assert.deepEqual((await db.collection("ceoDiscuss").doc(`${UID}_task-${own.id}`).get()).get("files"), []);
       await own.collection("events").get().then((s) => Promise.all(s.docs.map((d) => d.ref.delete())));
