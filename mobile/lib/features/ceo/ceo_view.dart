@@ -966,57 +966,151 @@ class _NewChatState extends State<_NewChat> {
   final _text = TextEditingController();
   final _pick = CeoPick();
   String? _project;
-  bool _sending = false;
   List<CeoDraft> _drafts = const [];
-  final _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
-  final _turns = <({bool you, String text})>[];
+  String _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+
+  /// `waiting` = saved on the server while Sarvi was still replying; it goes with the next turn (DEV-000258).
+  final _turns = <({bool you, String text, bool waiting})>[];
+
+  /// Calls in flight. The box never locks: a message sent meanwhile is saved and waits (DEV-000258).
+  int _replying = 0;
+
+  /// After an error nothing is flushed by itself until the next message.
+  bool _paused = false;
+  Timer? _flush;
+  List<CeoSavedChat>? _saved;
 
   /// Sarvi's question waiting for a yes; `ready` = it names the project.
   ({bool ready})? _asked;
 
+  int get _waiting => _turns.where((t) => t.waiting).length;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.repo.chats().then((v) {
+      if (mounted) setState(() => _saved = [for (final c in v) if (c.startedTaskId == null) c].take(6).toList());
+    }, onError: (_) {});
+  }
+
   @override
   void dispose() {
+    _flush?.cancel();
     _text.dispose();
     _pick.dispose();
     super.dispose();
   }
 
+  /// Reads the talk back from the server — what was saved stays, even after an error.
+  Future<bool> _reload(String id) async {
+    try {
+      final c = await widget.repo.loadChat(id);
+      if (!mounted) return true;
+      if (c.startedTaskId != null) {
+        widget.onSent(c.startedTaskId!);
+        return true;
+      }
+      setState(() {
+        _chatId = id;
+        _project = c.projectId ?? _project;
+        _asked = c.asked;
+        _turns
+          ..clear()
+          ..addAll([for (final m in c.messages) (you: m.you, text: m.text, waiting: false)]);
+        // The last `waiting` messages the user sent after Sarvi's last reply still wait.
+        var n = c.waiting;
+        for (var i = _turns.length - 1; i >= 0 && n > 0; i--) {
+          if (!_turns[i].you) break;
+          _turns[i] = (you: true, text: _turns[i].text, waiting: true);
+          n--;
+        }
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleFlush() {
+    _flush?.cancel();
+    if (_replying > 0 || _waiting == 0 || _paused) return;
+    _flush = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted && _replying == 0 && _waiting > 0 && !_paused) _call(null);
+    });
+  }
+
   Future<void> _send([String? tapped]) async {
     final text = (tapped ?? _text.text).trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty) return;
     var after = false;
+    final yes = _asked != null && text != 'no' && _replying == 0 && _waiting == 0;
     // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
-    if (_asked != null && text != 'no') {
+    if (yes) {
       final choice = await askLimit(context, widget.usage);
       if (choice == null || !mounted) return;
       after = choice;
     }
-    final turn = (you: true, text: text);
+    if (tapped == null) _text.clear();
+    _paused = false;
+    await _call(text, after: after, files: yes);
+  }
+
+  /// [text] null = send what waits.
+  Future<void> _call(String? text, {bool after = false, bool files = false}) async {
+    final turn = text == null ? null : (you: true, text: text, waiting: _replying > 0);
     setState(() {
-      _sending = true;
-      _turns.add(turn);
-      _text.clear();
+      if (turn != null) _turns.add(turn);
+      _replying++;
     });
     try {
       // Files go to Sarvi with the yes; until then only their names are part of the talk.
-      final files = _asked != null && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
-      final r = await widget.repo.discuss(_chatId, text, _project, files: files, fileNames: [for (final d in _drafts) d.name], model: _pick.model, effort: _pick.effort, startAfterReset: after);
+      final up = files ? await widget.repo.upload(_drafts) : const <CeoFile>[];
+      final r = await widget.repo.discuss(
+        _chatId,
+        text ?? '',
+        _project,
+        flush: text == null,
+        files: up,
+        fileNames: [for (final d in _drafts) d.name],
+        model: _pick.model,
+        effort: _pick.effort,
+        startAfterReset: after,
+      );
       if (!mounted) return;
       if (r.taskId != null) {
         widget.onSent(r.taskId!);
         return;
       }
+      // Sarvi is still replying: this message waits (saved) and is answered with the next reply.
+      if (r.queued) {
+        final i = turn == null ? -1 : _turns.lastIndexOf(turn);
+        if (i >= 0) setState(() => _turns[i] = (you: true, text: turn!.text, waiting: true));
+        return;
+      }
       setState(() {
-        _asked = r.asked ? (ready: r.ready) : null;
-        _turns.add((you: false, text: r.reply));
+        // Everything up to this message (or all, for a flush) is answered now; the reply goes right after it.
+        final upTo = turn == null ? _turns.length - 1 : _turns.lastIndexOf(turn);
+        for (var i = 0; i <= upTo; i++) {
+          if (_turns[i].waiting) _turns[i] = (you: true, text: _turns[i].text, waiting: false);
+        }
+        if (!r.empty) _asked = r.asked ? (ready: r.ready) : null;
+        if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, (you: false, text: r.reply, waiting: false));
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _turns.remove(turn));
-      _text.text = text;
+      _paused = true;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+      // The server keeps the message: show what it has. Only if that fails too, give the text back to the box.
+      final ok = await _reload(_chatId);
+      if (!ok && mounted && turn != null) {
+        setState(() => _turns.remove(turn));
+        if (_text.text.isEmpty) _text.text = turn.text;
+      }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() => _replying--);
+        _scheduleFlush();
+      }
     }
   }
 
@@ -1032,8 +1126,8 @@ class _NewChatState extends State<_NewChat> {
               reverse: true,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               children: [
-                if (_sending) const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
-                if (!_sending && asked != null && (asked.ready || _project != null))
+                if (_replying > 0) const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
+                if (_replying == 0 && _waiting == 0 && asked != null && (asked.ready || _project != null))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Wrap(
@@ -1045,7 +1139,21 @@ class _NewChatState extends State<_NewChat> {
                     ),
                   ),
                 for (final x in _turns.reversed)
-                  if (x.you)
+                  if (x.you && x.waiting)
+                    Opacity(
+                      opacity: .6,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          _Bubble(text: x.text),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text('Saved · goes to Sarvi with the next reply', style: Ty.caption.copyWith(color: Wa.muted(context))),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (x.you)
                     _Bubble(text: x.text)
                   else
                     Padding(
@@ -1091,6 +1199,28 @@ class _NewChatState extends State<_NewChat> {
                         child: Text('Add a Claude key in the web panel Settings to start.', style: Ty.caption.copyWith(color: const Color(0xFFB45309))),
                       ),
                     ],
+                    if (_saved?.isNotEmpty ?? false) ...[
+                      const SizedBox(height: 24),
+                      Align(alignment: Alignment.centerLeft, child: Text('Earlier talks', style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600))),
+                      const SizedBox(height: 6),
+                      for (final c in _saved!)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.chat_bubble_outline, size: 18, color: Wa.muted(context)),
+                          title: Text(c.title.isEmpty ? 'Untitled talk' : c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(c.waiting > 0 ? '${_ago(c.updatedAt)} · ${c.waiting} waiting' : _ago(c.updatedAt), style: Ty.caption.copyWith(color: Wa.muted(context))),
+                          onTap: () async {
+                            final ok = await _reload(c.chatId);
+                            if (!mounted) return;
+                            if (ok) {
+                              _scheduleFlush();
+                            } else {
+                              ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('Could not open this talk. Try again.')));
+                            }
+                          },
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -1100,11 +1230,11 @@ class _NewChatState extends State<_NewChat> {
           controller: _text,
           onSend: _send,
           min: 1,
-          sending: _sending,
+          sending: false,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
-          tools: PickChips(pick: _pick, enabled: !_sending),
+          tools: PickChips(pick: _pick, enabled: _replying == 0),
           leading: Container(
               constraints: const BoxConstraints(minHeight: 36),
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
@@ -1187,8 +1317,13 @@ class _TaskChatState extends State<_TaskChat> {
   List<CeoDraft> _drafts = const [];
   final _pick = CeoPick();
 
-  /// Message typed while Sarvi works. Held on this screen only; it goes out when the run ends.
-  String? _queued;
+  /// DEV-000258: messages sent while Sarvi works or replies — saved on the server, talked over together when free.
+  StreamSubscription<List<CeoQueued>>? _pendingSub;
+  List<CeoQueued> _pending = const [];
+
+  /// After a failed reply the waiting messages go again with the next message, not in a loop.
+  bool _paused = false;
+  Timer? _flushTimer;
 
   /// DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
   bool get _asked => _events?.lastOrNull?.ask ?? false;
@@ -1207,6 +1342,13 @@ class _TaskChatState extends State<_TaskChat> {
     _changesSub = widget.repo.changes(widget.task.id).listen((v) {
       if (mounted) setState(() => _changes = v);
     }, onError: (_) {});
+    if (!_hidden) {
+      _pendingSub = widget.repo.pending(widget.task.id).listen((v) {
+        if (!mounted) return;
+        setState(() => _pending = v);
+        _flushQueue();
+      }, onError: (_) {});
+    }
     _watchThread();
   }
 
@@ -1249,12 +1391,13 @@ class _TaskChatState extends State<_TaskChat> {
 
   bool get _canChange => !_hidden && !_masterOnlyAnswer && (widget.task.canChange || _reopenable);
 
-  /// Run finished and changes are allowed again: send the queued message now.
+  /// Sarvi is free again: the messages that waited are talked over together (the server reads them itself).
   void _flushQueue() {
-    final q = _queued;
-    if (q == null || _acting != null || !_canChange) return;
-    _queued = null;
-    _act('changes', text: q);
+    _flushTimer?.cancel();
+    if (_pending.isEmpty || _acting != null || !_canChange || _paused) return;
+    _flushTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted && _pending.isNotEmpty && _acting == null && _canChange && !_paused) _act('changes', flush: true);
+    });
   }
 
   /// Waiting for the Claude limit: the server saves the message (or answers "Check limit"); the box is never locked.
@@ -1266,11 +1409,29 @@ class _TaskChatState extends State<_TaskChat> {
     _act('changes', text: _text.text.trim(), afterReset: false);
   }
 
-  // Sent when the run finishes, and talked over then like any message. Attached files stay in the box for the yes.
-  void _queueMessage() => setState(() {
-    _queued = _text.text.trim();
+  // Saved on the server at once (never lost), and talked over when Sarvi is free. Attached files stay in the box for the yes.
+  Future<void> _queueMessage() async {
+    final text = _text.text.trim();
+    if (text.isEmpty) return;
     _text.clear();
-  });
+    _paused = false;
+    try {
+      await widget.repo.discussTask(widget.task.id, text, model: _pick.model, effort: _pick.effort);
+    } catch (e) {
+      if (!mounted) return;
+      if (_text.text.isEmpty) _text.text = text;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
+  Future<void> _unqueue(CeoQueued q) async {
+    try {
+      await widget.repo.removePending(widget.task.id, q.id);
+      if (mounted && _text.text.trim().isEmpty) _text.text = q.text;
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
 
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
@@ -1278,6 +1439,8 @@ class _TaskChatState extends State<_TaskChat> {
 
   @override
   void dispose() {
+    _flushTimer?.cancel();
+    _pendingSub?.cancel();
     _sub?.cancel();
     _changesSub?.cancel();
     _threadSub?.cancel();
@@ -1290,10 +1453,11 @@ class _TaskChatState extends State<_TaskChat> {
 
   CeoProject? get _project => widget.projects.where((p) => p.id == widget.task.projectId).firstOrNull;
 
-  Future<void> _act(String action, {String? text, String? projectId, bool? afterReset}) async {
+  Future<void> _act(String action, {String? text, String? projectId, bool? afterReset, bool flush = false}) async {
     // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
     // 5-hour limit warning is asked then.
-    final asked = _asked;
+    final asked = _asked && !flush;
+    if (action == 'changes' && !flush) _paused = false;
     if (action == 'changes' && asked && text != 'no' && afterReset == null) {
       afterReset = await askLimit(context, widget.usage);
       if (afterReset == null || !mounted) return;
@@ -1305,22 +1469,28 @@ class _TaskChatState extends State<_TaskChat> {
         final files = asked && text != 'no' ? await widget.repo.upload(_drafts) : const <CeoFile>[];
         final started = await widget.repo.discussTask(
           widget.task.id,
-          text ?? '',
+          flush ? '' : text ?? '',
+          flush: flush,
           files: files,
           fileNames: [for (final d in _drafts) d.name],
           model: _pick.model,
           effort: _pick.effort,
           startAfterReset: afterReset ?? false,
         );
-        if (_text.text.trim() == text) _text.clear();
+        if (!flush && _text.text.trim() == text) _text.clear();
         if (started) _drafts = const [];
       } else {
         await widget.repo.action(widget.task.id, action, text: text, projectId: projectId);
       }
     } catch (e) {
+      // DEV-000258: a failed reply leaves the messages waiting on the task; they go again with the next message.
+      if (action == 'changes') _paused = true;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
-      if (mounted) setState(() => _acting = null);
+      if (mounted) {
+        setState(() => _acting = null);
+        _flushQueue();
+      }
     }
   }
 
@@ -1504,7 +1674,10 @@ class _TaskChatState extends State<_TaskChat> {
                       _Thinking(
                         label: ceoStatusText(task.status, null, task.deployCurrent),
                         text: task.busy && !_hidden ? (task.progress ??(task.waiting ? 'Starting the cloud job (about a minute)…' : null)) : null,
+                        steps: _hidden ? const [] : task.steps,
                       ),
+                    // DEV-000259: what Sarvi did, kept after the run (collapsed under the result).
+                    if (!task.busy && !_hidden && task.steps.isNotEmpty) _StepsCard(steps: task.steps),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
                       ChangesCard(changes: _changes, live: false, summary: _hidden ? null : task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
@@ -1595,21 +1768,24 @@ class _TaskChatState extends State<_TaskChat> {
               style: Ty.caption,
             ),
           ),
-        if (_queued != null)
+        if (_pending.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.schedule_send_rounded, size: 16),
-                const SizedBox(width: 6),
-                Expanded(child: Text('Queued: $_queued', maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption)),
-                IconButton(
-                  tooltip: 'Remove queued message',
-                  onPressed: () => setState(() {
-                    _text.text = _queued ?? '';
-                    _queued = null;
-                  }),
-                  icon: const Icon(Icons.close, size: 16),
+                for (final q in _pending)
+                  Row(
+                    children: [
+                      const Icon(Icons.schedule_send_rounded, size: 16),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(q.byName == null ? q.text : '${q.byName}: ${q.text}', maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption)),
+                      IconButton(tooltip: 'Remove waiting message', onPressed: () => _unqueue(q), icon: const Icon(Icons.close, size: 16)),
+                    ],
+                  ),
+                Text(
+                  task.busy ? 'Saved. Sarvi reads these when this step is done.' : 'Saved. Sarvi reads these with the next reply.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
                 ),
               ],
             ),
@@ -1618,14 +1794,14 @@ class _TaskChatState extends State<_TaskChat> {
           controller: _text,
           drafts: _drafts,
           onDrafts: (v) => setState(() => _drafts = v),
-          enabled: !_hidden && !_masterOnlyAnswer && (_canChange || task.busy || waiting) && _queued == null,
-          queueMode: !_canChange && !waiting,
-          sending: _acting == 'changes',
+          enabled: !_hidden && !_masterOnlyAnswer && (_canChange || task.busy || waiting),
+          queueMode: (!_canChange || _acting == 'changes') && !waiting,
+          sending: false,
           min: _asked ? 1 : 3,
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,
-          onSend: waiting ? _sendWhileWaiting : (_canChange ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
+          onSend: waiting ? _sendWhileWaiting : (_canChange && _acting != 'changes' ? () => _act('changes', text: _text.text.trim()) : _queueMessage),
           hint: _hidden
               ? errorText('core.err.sarviChatMaster')
               : _masterOnlyAnswer
@@ -1832,9 +2008,12 @@ class _Rich extends StatelessWidget {
 }
 
 class _Thinking extends StatelessWidget {
-  const _Thinking({required this.label, this.text});
+  const _Thinking({required this.label, this.text, this.steps = const []});
   final String label;
   final String? text;
+
+  /// DEV-000259: the plain checklist; with it, the raw lines fold under "Technical details".
+  final List<CeoStep> steps;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1856,25 +2035,109 @@ class _Thinking extends StatelessWidget {
                   const _Dots(),
                 ],
               ),
-              if (text != null)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.all(10),
-                  constraints: const BoxConstraints(maxHeight: 160),
-                  decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(12)),
-                  child: SingleChildScrollView(
-                    reverse: true,
-                    child: Text(
-                      _clean(text!),
-                      style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context)),
-                    ),
-                  ),
-                ),
+              if (steps.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _StepList(steps: steps)),
+              if (text != null && steps.isNotEmpty)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  dense: true,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  title: Text('Technical details', style: Ty.small.copyWith(color: Wa.muted(context))),
+                  children: [_RawLines(text: text!)],
+                )
+              else if (text != null)
+                _RawLines(text: text!),
             ],
           ),
         ),
       ],
+    ),
+  );
+}
+
+/// The last raw lines of the runner (`task.progress`).
+class _RawLines extends StatelessWidget {
+  const _RawLines({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: 8),
+    padding: const EdgeInsets.all(10),
+    constraints: const BoxConstraints(maxHeight: 160),
+    decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(12)),
+    child: SingleChildScrollView(
+      reverse: true,
+      child: Text(_clean(text), style: Ty.small.copyWith(fontFamily: 'monospace', height: 1.5, color: Wa.muted(context))),
+    ),
+  );
+}
+
+/// DEV-000259: Sarvi's work as a plain checklist — ✓ done, spinner in progress, ○ not started, ✕ stopped there.
+class _StepList extends StatelessWidget {
+  const _StepList({required this.steps});
+  final List<CeoStep> steps;
+
+  static const _label = {'done': 'Done', 'doing': 'In progress', 'todo': 'Not started', 'failed': 'Stopped here'};
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final s in steps)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                label: _label[s.state],
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: switch (s.state) {
+                    'done' => const Icon(Icons.check, size: 18, color: Wa.green),
+                    'doing' => const Padding(padding: EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 2)),
+                    'failed' => const Icon(Icons.close, size: 18, color: Colors.red),
+                    _ => Icon(Icons.radio_button_unchecked, size: 15, color: Wa.muted(context)),
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.text,
+                  style: Ty.small.copyWith(
+                    color: s.state == 'todo' ? Wa.muted(context) : Wa.text(context),
+                    fontWeight: s.state == 'doing' ? FontWeight.w600 : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
+/// DEV-000259: after the run — "What Sarvi did (N steps)", folded; tap to see the checklist.
+class _StepsCard extends StatelessWidget {
+  const _StepsCard({required this.steps});
+  final List<CeoStep> steps;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    decoration: BoxDecoration(color: Wa.surface2(context), borderRadius: BorderRadius.circular(16)),
+    child: ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      title: Text('What Sarvi did (${steps.length} steps)', style: Ty.title.copyWith(color: Wa.text(context))),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [_StepList(steps: steps)],
     ),
   );
 }

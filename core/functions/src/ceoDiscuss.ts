@@ -19,6 +19,7 @@ import { isGreeting, isPlainQuestion, splitProposal, type Proposal } from "./dis
 import { applyRules, rulesPrompt } from "./discussRules.js";
 import { dataFor, LANGUAGE, MODEL, rulesOf, type Turn } from "./sarviChat.js";
 import { brandName, db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
+import { addQueued, BUSY_MS, joinTexts, MAX_QUEUED, type Queued, queuedOf, replying, taskBusy } from "./discussQueue.js";
 import { mayMessage, questionOpen } from "./ticketHold.js";
 import { isAck } from "./tickets.js";
 
@@ -88,6 +89,10 @@ interface Data {
   /** Chat of an existing Sarvi task. */
   taskId?: string;
   text?: string;
+  /** DEV-000258: no new text; answer the messages that waited (sent by the app when Sarvi is free again). */
+  flush?: boolean;
+  /** DEV-000258: take back one waiting message of a task (its id). */
+  removeQueued?: string;
   projectId?: string | null;
   files?: unknown;
   fileNames?: unknown;
@@ -104,21 +109,89 @@ const asWork = (text: string) => !isGreeting(text) && !text.endsWith("?") && tex
 /** Sarvi's answer is timed after the message it answers, also within the same millisecond. */
 const after = (at: Date) => new Date(Math.max(Date.now(), at.getTime() + 1));
 
+/** DEV-000258: what a call that only saved the message returns (Sarvi answers it with the next reply). */
+const QUEUED = { reply: "", asked: false, ready: false, started: false, queued: true } as const;
+/** DEV-000258: a flush that found nothing waiting. */
+const NOTHING = { reply: "", asked: false, ready: false, started: false, empty: true } as const;
+
+type Ref = FirebaseFirestore.DocumentReference;
+
+/** DEV-000258: the reply failed — the messages it was answering wait again (first), so nothing is lost. */
+async function giveBack(ref: Ref, items: Queued[], extra: Record<string, unknown> = {}) {
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const merged = [...items, ...queuedOf(snap.get("inbox")).filter((x) => !items.some((y) => y.id === x.id))];
+    tx.set(ref, { inbox: merged, ...extra, updatedAt: now() }, { merge: true });
+  });
+}
+
+/**
+ * DEV-000258: messages that wait for Sarvi on a task live in `ceoTasks/{id}/pending` (same read rule as the task's
+ * chat, so a Master-only chat stays Master's), oldest first.
+ */
+const pendingOf = (taskRef: Ref) => taskRef.collection("pending");
+const asQueued = (d: FirebaseFirestore.QueryDocumentSnapshot): Queued => ({ id: d.id, text: String(d.get("text") ?? ""), at: Number(d.get("at")?.toMillis?.() ?? 0), byName: String(d.get("byName") ?? "") });
+
 /**
  * The chat of an existing task: the same "talk first, start on a yes". The talk is saved as the task's own events, and
  * a yes sends the agreed text through `ceoAction` ("changes"), so its checks and status rules apply.
+ * DEV-000258: while Sarvi works on the task, or is still replying in this chat, a message waits on the task
+ * (`ceoTasks/{id}/pending`, shown on the screen) and is answered with all the others when Sarvi is free.
  */
-async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<typeof requireSarvi>>, text: string, taskId: string) {
+async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<typeof requireSarvi>>, newText: string | null, taskId: string) {
   await requireCeoTask(by, taskId);
   const taskRef = db.collection("ceoTasks").doc(taskId);
-  const task = (await taskRef.get()).data()!;
+  const first = (await taskRef.get()).data()!;
   // The reply is made from the thread, so a Master-only chat is not talked over by anyone else.
-  if (task.masterChat === true && !isMaster(by.me)) fail("permission-denied", "sarviChatMaster");
-  if (!mayMessage(task as never, isMaster(by.me))) fail("permission-denied", "sarviMasterApproves");
+  if (first.masterChat === true && !isMaster(by.me)) fail("permission-denied", "sarviChatMaster");
+  if (!mayMessage(first as never, isMaster(by.me))) fail("permission-denied", "sarviMasterApproves");
+  const ref = db.collection("ceoDiscuss").doc(`${by.uid}_task-${taskId}`);
 
+  const pending = pendingOf(taskRef);
+  // Take back one waiting message.
+  if (typeof req.data.removeQueued === "string") {
+    const id = str(req.data.removeQueued, "ceoBadAction", 1, 64);
+    await pending.doc(id).delete();
+    return { ...NOTHING, removed: true };
+  }
+
+  // Sarvi busy (working, or still replying here): save the message on the task; or, for a flush, wait.
+  const claimed = await db.runTransaction(async (tx) => {
+    const [t, d, p] = await Promise.all([tx.get(taskRef), tx.get(ref), tx.get(pending.orderBy("at"))]);
+    const waiting = p.docs.map(asQueued);
+    if (taskBusy(t.data() ?? {}) || replying(d.get("busyUntil"), Date.now())) {
+      if (newText) {
+        if (waiting.length >= MAX_QUEUED) fail("resource-exhausted", "sarviQueueFull");
+        tx.create(pending.doc(), { text: newText, at: new Date(), byName: by.me.name, uid: by.uid });
+      }
+      return null;
+    }
+    if (!waiting.length && !newText) return [] as Queued[];
+    for (const x of p.docs) tx.delete(x.ref);
+    tx.set(ref, { uid: by.uid, busyUntil: new Date(Date.now() + BUSY_MS), updatedAt: now() }, { merge: true });
+    return waiting;
+  });
+  if (claimed === null) return QUEUED;
+  if (!claimed.length && !newText) return NOTHING;
+  const text = joinTexts([...claimed.map((x) => x.text), ...(newText ? [newText] : [])]);
+  try {
+    return await answerTask(req, by, text, taskId, taskRef, ref);
+  } catch (err) {
+    // Sarvi could not answer: the messages wait again on the task; the chat is free.
+    const batch = db.batch();
+    for (const x of claimed) batch.set(pending.doc(x.id), { text: x.text, at: new Date(x.at), byName: x.byName ?? "", uid: by.uid });
+    if (newText) batch.set(pending.doc(), { text: newText, at: new Date(), byName: by.me.name, uid: by.uid });
+    batch.set(ref, { busyUntil: null }, { merge: true });
+    await batch.commit();
+    throw err;
+  }
+}
+
+async function answerTask(req: CallableRequest<Data>, by: Awaited<ReturnType<typeof requireSarvi>>, text: string, taskId: string, taskRef: Ref, ref: Ref) {
+  const task = (await taskRef.get()).data()!;
+  const free = { busyUntil: null };
   const { files, model, effort, voice, startAfterReset } = req.data;
   const forward = (send: string, extra: object) => ceoAction.run({ ...req, data: { taskId, action: "changes", text: send, ...extra } });
-  const ref = db.collection("ceoDiscuss").doc(`${by.uid}_task-${taskId}`);
   const pending = ((await ref.get()).get("pending") ?? null) as { id: string; task: string; eventId: string } | null;
   const events = (await taskRef.collection("events").orderBy("at", "desc").limit(TURNS).get()).docs;
   // A yes counts only while the question is still the last message of the chat.
@@ -141,11 +214,13 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
     }
     // The yes itself is part of the chat (timed before what it started).
     await taskRef.collection("events").add({ role: "you", text, byName: by.me.name, discuss: true, at: saidAt });
+    await ref.set(free, { merge: true });
     return { reply: "", asked: false, ready: false, started: true };
   }
   // Nothing new to agree on: the answer to Sarvi's own yes / no question, a plain "ok / done", or "check limit".
   if (!said && text.length >= 3 && (isAck(text) || (questionOpen(task as never) && answerIn(text)) || (task.status === "waitingLimit" && CHECK_LIMIT.test(text)))) {
     await forward(text, {});
+    await ref.set(free, { merge: true });
     return { reply: "", asked: false, ready: false, started: false };
   }
 
@@ -176,18 +251,23 @@ async function discussTask(req: CallableRequest<Data>, by: Awaited<ReturnType<ty
   // `ask`: the app shows Yes / No under this message. `discuss`: talk only, never a work report (tickets.ts).
   const repliedAt = after(askedAt);
   batch.set(answer, { role: "ceo", text: reply, discuss: true, ask: !!proposal, at: repliedAt });
-  batch.set(ref, { uid: by.uid, pending: proposal ? { id: answer.id, eventId: answer.id, task: proposal.task } : null, updatedAt: now() });
+  batch.set(ref, { uid: by.uid, pending: proposal ? { id: answer.id, eventId: answer.id, task: proposal.task } : null, ...free, updatedAt: now() }, { merge: true });
   await batch.commit();
   return { reply, asked: !!proposal, ready: !!proposal, started: false };
 }
+
+/** DEV-000258: the chat's title in the list — its first message. */
+const titleOf = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 120);
 
 export const ceoDiscuss = onCall<Data>(
   // Claude Code is a program of its own inside the function (see onSarviChatMessage).
   { invoker: "public", timeoutSeconds: 120, memory: "1GiB" },
   async (req) => {
     const by = await requireSarvi(req);
-    const text = str(req.data.text, "ceoBadCommand", 1, 4000);
-    if (req.data.taskId) return discussTask(req, by, text, str(req.data.taskId, "ceoBadTask", 1, 64));
+    // DEV-000258: a flush or a take-back carries no text.
+    const bare = req.data.flush === true || typeof req.data.removeQueued === "string";
+    const newText = bare ? null : str(req.data.text, "ceoBadCommand", 1, 4000);
+    if (req.data.taskId) return discussTask(req, by, newText, str(req.data.taskId, "ceoBadTask", 1, 64));
     const chatId = str(req.data.chatId, "ceoBadAction", 8, 64);
     if (!/^[A-Za-z0-9-]+$/.test(chatId)) fail("invalid-argument", "ceoBadAction");
     const projects = await sarviProjects(by.me);
@@ -195,54 +275,150 @@ export const ceoDiscuss = onCall<Data>(
     if (selected && !projects.some((p) => p.id === selected)) fail("permission-denied", "projectDenied");
 
     const ref = db.collection("ceoDiscuss").doc(`${by.uid}_${chatId}`);
-    const doc = (await ref.get()).data() as { turns?: Turn[]; pending?: Pending | null } | undefined;
-    const turns: Turn[] = [...(doc?.turns ?? []), { role: "user", text }];
-    const pending = doc?.pending ?? null;
     const messages = ref.collection("messages");
     const saidAt = new Date();
 
-    /** Saves the reply; `next` = the question now waiting for a yes (null = none). */
-    const answer = async (reply: string, next: Proposal | null) => {
-      const batch = db.batch();
-      batch.set(ref, { uid: by.uid, turns: [...turns, { role: "assistant", text: reply }].slice(-TURNS), pending: next ? { projectId: next.projectId, task: next.task, id: db.collection("ceoDiscuss").doc().id } : null, updatedAt: now() });
-      batch.set(messages.doc(), { you: true, text, at: saidAt });
-      batch.set(messages.doc(), { you: false, text: reply, at: after(saidAt) });
-      await batch.commit();
-      return { reply, asked: !!next, ready: !!next?.projectId };
-    };
-
-    const said = pending ? answerIn(text) : null;
-    if (pending && said === "no") return answer("Okay, nothing was created. Tell me what to change.", null);
-    if (pending && said === "yes") {
-      // The project on screen differs from the one in the question: ask again with the new one.
-      if (selected && pending.projectId && selected !== pending.projectId) {
-        const next = { ...pending, projectId: selected };
-        return answer(question(next, projects), next);
+    // DEV-000258: every message is saved at once. While Sarvi is still replying, it waits in `inbox`.
+    const claimed = await db.runTransaction(async (tx) => {
+      const d = await tx.get(ref);
+      const inbox = queuedOf(d.get("inbox"));
+      const base = { uid: by.uid, chatId, ...(!d.get("title") && newText && { title: titleOf(newText) }), ...(selected && { projectId: selected }), updatedAt: now() };
+      if (newText) tx.set(messages.doc(), { you: true, text: newText, at: saidAt });
+      if (replying(d.get("busyUntil"), Date.now())) {
+        if (newText) {
+          const next = addQueued(inbox, { id: messages.doc().id, text: newText, at: saidAt.getTime() });
+          if (!next) fail("resource-exhausted", "sarviQueueFull");
+          tx.set(ref, { ...base, inbox: next }, { merge: true });
+        }
+        return null;
       }
-      const projectId = pending.projectId ?? selected;
-      if (!projectId) return answer(question(pending, projects), pending);
-      const start = await prepareCommand(by, { ...req.data, command: pending.task, projectId });
-      // One yes, one task: a second yes finds the question already taken.
-      await db.runTransaction(async (tx) => {
-        if ((await tx.get(ref)).get("pending.id") !== pending.id) fail("failed-precondition", "ceoBusy");
-        tx.update(ref, { pending: null, updatedAt: now() });
-      });
-      const chat = (await messages.orderBy("at").get()).docs.map((d): ChatLine => ({ you: d.get("you") === true, text: String(d.get("text")), at: d.get("at").toDate() }));
-      return { taskId: await start([...chat, { you: true, text, at: saidAt }]), reply: "", asked: false, ready: false };
+      if (!inbox.length && !newText) return [] as Queued[];
+      tx.set(ref, { ...base, inbox: [], busyUntil: new Date(Date.now() + BUSY_MS) }, { merge: true });
+      return inbox;
+    });
+    if (claimed === null) return QUEUED;
+    if (!claimed.length && !newText) return NOTHING;
+    const text = joinTexts([...claimed.map((x) => x.text), ...(newText ? [newText] : [])]);
+    try {
+      return await answerNewChat(req, by, ref, text, projects, selected, saidAt);
+    } catch (err) {
+      // Sarvi could not answer: the messages wait again (they are already saved in the chat); the chat is free.
+      await giveBack(ref, [...claimed, ...(newText ? [{ id: messages.doc().id, text: newText, at: saidAt.getTime() }] : [])], { busyUntil: null });
+      throw err;
     }
-
-    // Just the project's name, in answer to "which project?".
-    const named = pending && !pending.projectId ? projects.find((p) => [p.id, p.name].some((x) => x.toLowerCase() === text.toLowerCase())) : undefined;
-    if (pending && named) {
-      const next = { ...pending, projectId: named.id };
-      return answer(question(next, projects), next);
-    }
-
-    const found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames));
-    let proposal = isGreeting(text) || isPlainQuestion(text) ? null : found.proposal;
-    // Only a project this user may work in.
-    if (proposal && !projects.some((p) => p.id === proposal!.projectId)) proposal = { ...proposal, projectId: selected };
-    const reply = [found.text, proposal ? question(proposal, projects) : ""].filter(Boolean).join("\n\n") || "Tell me a little more about what you need.";
-    return answer(reply, proposal);
   },
 );
+
+async function answerNewChat(req: CallableRequest<Data>, by: Awaited<ReturnType<typeof requireSarvi>>, ref: Ref, text: string, projects: SarviProject[], selected: string | null, saidAt: Date) {
+  const doc = (await ref.get()).data() as { turns?: Turn[]; pending?: Pending | null } | undefined;
+  const turns: Turn[] = [...(doc?.turns ?? []), { role: "user", text }];
+  const pending = doc?.pending ?? null;
+  const messages = ref.collection("messages");
+
+  /** Saves the reply; `next` = the question now waiting for a yes (null = none). The user's messages are saved already. */
+  const answer = async (reply: string, next: Proposal | null) => {
+    const batch = db.batch();
+    batch.set(ref, { uid: by.uid, turns: [...turns, { role: "assistant", text: reply }].slice(-TURNS), pending: next ? { projectId: next.projectId, task: next.task, id: db.collection("ceoDiscuss").doc().id } : null, busyUntil: null, updatedAt: now() }, { merge: true });
+    batch.set(messages.doc(), { you: false, text: reply, at: after(saidAt) });
+    await batch.commit();
+    return { reply, asked: !!next, ready: !!next?.projectId };
+  };
+
+  const said = pending ? answerIn(text) : null;
+  if (pending && said === "no") return answer("Okay, nothing was created. Tell me what to change.", null);
+  if (pending && said === "yes") {
+    // The project on screen differs from the one in the question: ask again with the new one.
+    if (selected && pending.projectId && selected !== pending.projectId) {
+      const next = { ...pending, projectId: selected };
+      return answer(question(next, projects), next);
+    }
+    const projectId = pending.projectId ?? selected;
+    if (!projectId) return answer(question(pending, projects), pending);
+    const start = await prepareCommand(by, { ...req.data, command: pending.task, projectId });
+    // One yes, one task: a second yes finds the question already taken.
+    await db.runTransaction(async (tx) => {
+      if ((await tx.get(ref)).get("pending.id") !== pending.id) fail("failed-precondition", "ceoBusy");
+      tx.update(ref, { pending: null, updatedAt: now() });
+    });
+    const chat = (await messages.orderBy("at").get()).docs.map((d): ChatLine => ({ you: d.get("you") === true, text: String(d.get("text")), at: d.get("at").toDate() }));
+    const taskId = await start(chat);
+    // DEV-000258: the chat is done; what was sent after the yes goes to the new task and waits for its run.
+    await db.runTransaction(async (tx) => {
+      const d = await tx.get(ref);
+      const left = queuedOf(d.get("inbox"));
+      tx.set(ref, { busyUntil: null, inbox: [], startedTaskId: taskId, updatedAt: now() }, { merge: true });
+      for (const x of left) tx.set(pendingOf(db.collection("ceoTasks").doc(taskId)).doc(x.id), { text: x.text, at: new Date(x.at), byName: by.me.name, uid: by.uid });
+    });
+    return { taskId, reply: "", asked: false, ready: false };
+  }
+
+  // Just the project's name, in answer to "which project?".
+  const named = pending && !pending.projectId ? projects.find((p) => [p.id, p.name].some((x) => x.toLowerCase() === text.toLowerCase())) : undefined;
+  if (pending && named) {
+    const next = { ...pending, projectId: named.id };
+    return answer(question(next, projects), next);
+  }
+
+  const found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames));
+  let proposal = isGreeting(text) || isPlainQuestion(text) ? null : found.proposal;
+  // Only a project this user may work in.
+  if (proposal && !projects.some((p) => p.id === proposal!.projectId)) proposal = { ...proposal, projectId: selected };
+  const reply = [found.text, proposal ? question(proposal, projects) : ""].filter(Boolean).join("\n\n") || "Tell me a little more about what you need.";
+  return answer(reply, proposal);
+}
+
+/** DEV-000258: one saved talk of the Sarvi page (a new chat, before or after its yes). */
+interface SavedChat {
+  chatId: string;
+  title: string;
+  projectId: string | null;
+  updatedAt: number;
+  startedTaskId: string | null;
+  waiting: number;
+}
+
+/** DEV-000258: the user's own saved talks of the Sarvi page, newest first. */
+export const ceoDiscussChats = onCall(async (req) => {
+  const by = await requireSarvi(req);
+  const snap = await db.collection("ceoDiscuss").where("uid", "==", by.uid).limit(200).get();
+  const prefix = `${by.uid}_`;
+  const chats: SavedChat[] = snap.docs
+    .filter((d) => d.id.startsWith(prefix) && !d.id.startsWith(`${prefix}task-`))
+    .map((d) => {
+      const turns = (d.get("turns") ?? []) as Turn[];
+      const title = String(d.get("title") ?? turns.find((x) => x.role === "user")?.text ?? "");
+      const at = d.get("updatedAt") as { toMillis?: () => number } | undefined;
+      return {
+        chatId: d.id.slice(prefix.length),
+        title: titleOf(title),
+        projectId: (d.get("projectId") as string | undefined) ?? null,
+        updatedAt: at?.toMillis?.() ?? 0,
+        startedTaskId: (d.get("startedTaskId") as string | undefined) ?? null,
+        waiting: queuedOf(d.get("inbox")).length,
+      };
+    })
+    .filter((c) => c.title)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 30);
+  return { chats };
+});
+
+/** DEV-000258: one saved talk, to open it again: its messages, Sarvi's open question and what still waits. */
+export const ceoDiscussLoad = onCall<{ chatId?: string }>(async (req) => {
+  const by = await requireSarvi(req);
+  const chatId = str(req.data.chatId, "ceoBadAction", 8, 64);
+  if (!/^[A-Za-z0-9-]+$/.test(chatId)) fail("invalid-argument", "ceoBadAction");
+  const ref = db.collection("ceoDiscuss").doc(`${by.uid}_${chatId}`);
+  const doc = await ref.get();
+  if (!doc.exists) fail("not-found", "ceoBadAction");
+  const msgs = (await ref.collection("messages").orderBy("at").limit(400).get()).docs.map((d) => ({ id: d.id, you: d.get("you") === true, text: String(d.get("text") ?? "") }));
+  const pending = (doc.get("pending") ?? null) as Pending | null;
+  return {
+    messages: msgs,
+    asked: pending ? { ready: !!pending.projectId } : null,
+    projectId: (doc.get("projectId") as string | undefined) ?? null,
+    startedTaskId: (doc.get("startedTaskId") as string | undefined) ?? null,
+    waiting: queuedOf(doc.get("inbox")).length,
+    replying: replying(doc.get("busyUntil"), Date.now()),
+  };
+});
