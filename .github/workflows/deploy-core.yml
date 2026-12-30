@@ -1,0 +1,88 @@
+# "Deploy Core" button: puts MultiSarv Core's main live (backend → web → APK) without a Sarvi task, for changes that
+# Claude wrote. Actions → Deploy Core → Run workflow. Same secrets as ceo-task.yml. Script: ceo-runner/src/deploy-main.ts.
+# There is no automatic rollback: to go back, revert the commit on main and run this again.
+name: Deploy Core
+run-name: "Deploy Core · ${{ inputs.parts }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "What to deploy (comma list of backend, web, apk)"
+        required: true
+        default: "backend,web,apk"
+        type: string
+      from:
+        description: "Commit that is live now: only backend functions changed since it are deployed (empty = all)"
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-core
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ceo-runner/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: GitHub token (latest from Secret Manager)
+        env:
+          FALLBACK_TOKEN: ${{ secrets.CEO_GITHUB_TOKEN }}
+        run: |
+          TOKEN="$(gcloud secrets versions access latest --secret=CEO_GITHUB_TOKEN --project=multisarv-core 2>/dev/null || true)"
+          if [ -z "$TOKEN" ]; then echo "::warning::Could not read CEO_GITHUB_TOKEN from Secret Manager — using the repo secret"; TOKEN="$FALLBACK_TOKEN"; fi
+          echo "::add-mask::$TOKEN"
+          echo "CEO_GH_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
+      - name: GitHub access (project repos)
+        env:
+          GH_TOKEN: ${{ env.CEO_GH_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global user.name "Sarvi"
+          git config --global user.email "293047400+multisarv14@users.noreply.github.com"
+
+      - name: Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Deploy
+        working-directory: ceo-runner
+        env:
+          CEO_GITHUB_TOKEN: ${{ env.CEO_GH_TOKEN }}
+          # Only the repo's own checks run here (no agent), so the agent sandbox is not needed.
+          CEO_SANDBOX: "0"
+          DEPLOY_PARTS: ${{ inputs.parts }}
+          DEPLOY_FROM: ${{ inputs.from }}
+        run: |
+          npm ci --no-audit --no-fund
+          node src/deploy-main.ts
