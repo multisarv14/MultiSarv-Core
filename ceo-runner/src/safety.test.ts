@@ -38,3 +38,15 @@ test("quota and network failures are not treated as a code fault", () => {
   assert.equal(isInfraError("getaddrinfo ENOTFOUND host"), true);
   assert.equal(isInfraError("SyntaxError: Unexpected token"), false);
 });
+
+test("helper exports do not hide the function list (deploy quota, Dec 2026)", async () => {
+  const { functionNames } = await import("./release.ts");
+  const src = [
+    "export const KIND_MAP = Object.fromEntries([]);",
+    "export const readTicket = async (id: string) => id;",
+    "export const addTicketComment = callable(async () => null);",
+    "export const nightly = onSchedule(\"every day\", async () => {});",
+  ].join("\n");
+  assert.deepEqual(functionNames(src), ["addTicketComment", "nightly"]);
+  assert.equal(functionNames("export const x = someWrapper(() => 1);"), null);
+});

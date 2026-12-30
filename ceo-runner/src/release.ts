@@ -308,11 +308,15 @@ const FN_EXPORT = new RegExp(`^export const (\\w+)\\s*=\\s*(?:${FN_KIND})\\b`, "
 const FN_KIND_ONLY = new RegExp(`^(${FN_KIND})$`);
 const OTHER_CALL = /^export const \w+\s*=\s*([A-Za-z_][\w.]*)\s*[<(]/gm;
 const NOT_FUNCTIONS = new Set(["defineSecret", "defineString", "defineInt", "defineBoolean", "getAuth", "getFirestore", "getStorage"]);
+// Plain helpers and values, never a Cloud Function: `export const f = async (…) =>`, `export const M = Object.fromEntries(…)`.
+// Before this, one such export made the whole function list unreadable, so every deploy fell back to ALL 180+ functions
+// in ONE command and hit the Cloud Run write quota (GCP logs, Dec 2026).
+const NOT_FUNCTION_CALL = /^(async|function|new|(Object|Array|JSON|Math|Number|String|Boolean|Promise|Symbol|Date|Reflect)(\..+)?)$/;
 
 /** Function names exported in a source text; null = it has an export that may be a function we cannot name. */
-function functionNames(text: string): string[] | null {
+export function functionNames(text: string): string[] | null {
   for (const m of text.matchAll(OTHER_CALL)) {
-    if (!NOT_FUNCTIONS.has(m[1]) && !FN_KIND_ONLY.test(m[1])) return null;
+    if (!NOT_FUNCTIONS.has(m[1]) && !NOT_FUNCTION_CALL.test(m[1]) && !FN_KIND_ONLY.test(m[1])) return null;
   }
   return [...text.matchAll(FN_EXPORT)].map((m) => m[1]);
 }
