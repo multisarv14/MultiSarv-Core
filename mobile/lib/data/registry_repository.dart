@@ -16,6 +16,11 @@ class RegistryRepository {
   Future<Map<String, dynamic>> resources() => _call('regResources');
   Future<Map<String, dynamic>> history(Map<String, String> filters) => _call('regHistory', filters);
 
+  Future<Map<String, dynamic>> checklist() => _call('regChecklist');
+
+  /// Hand entry (super admin). `status: ''` clears it.
+  Future<void> setChecklistItem(String projectId, String key, String status, String note) => _call('regChecklistSet', {'projectId': projectId, 'key': key, 'status': status, 'note': note});
+
   /// `regIntegrations` returns a list.
   Future<List<Map<String, dynamic>>> integrations() async => asList(await callCore<Object?>('regIntegrations')).map(asMap).toList();
 
