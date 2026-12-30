@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { parseSync, runnerImport } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -35,6 +38,17 @@ test("every ticket tab is under exactly one button", async () => {
   assert.equal(tabOfTicket({ status: "hold", holdReason: "fixError" }), "hold");
   assert.equal(tabOfTicket({ status: "inProcess", assignedTo: null }), "open");
   assert.equal(tabOfTicket({ status: "inProcess", assignedTo: { uid: "u1", name: "A" } }), "inProcess");
+});
+
+// DEV-000257: "runner" and "tidy" are not task ids, so they must not link to a chat.
+test("What Sarvi learned: the source label of a lesson", async () => {
+  const { Source } = await load("/src/pages/master/CeoLearned.tsx");
+  const show = (source) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Source, { l: { source } })));
+  assert.equal(show("runner"), "<span>Added by the runner</span>");
+  assert.equal(show("tidy"), "<span>Merged by tidy</span>");
+  assert.equal(show("manual"), "<span>Added by you</span>");
+  assert.equal(show(null), "<span>Source unknown</span>");
+  assert.match(show("YwJ3cDtyTARpQgsuP2H8"), /^<a [^>]*href="\/ceo\?task=YwJ3cDtyTARpQgsuP2H8"[^>]*>Learned from a chat<\/a>$/);
 });
 
 // PR #11: React calls whatever an effect returns as its cleanup. Newer Chrome returns a Promise from the scroll

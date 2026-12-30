@@ -534,9 +534,12 @@ function LessonList({ projectId, lessons, withTopic }: { projectId: string | nul
   );
 }
 
-function Source({ l }: { l: CeoLesson }) {
+export function Source({ l }: { l: Pick<CeoLesson, "source"> }) {
   if (!l.source) return <span>Source unknown</span>;
   if (l.source === "manual") return <span>Added by you</span>;
+  // Not task ids: written by the runner and by its tidy step, so there is no chat to open.
+  if (l.source === "runner") return <span>Added by the runner</span>;
+  if (l.source === "tidy") return <span>Merged by tidy</span>;
   return (
     <Link className="text-accent hover:underline" to={`/ceo?task=${l.source}`}>
       Learned from a chat
