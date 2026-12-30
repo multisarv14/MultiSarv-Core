@@ -6,6 +6,7 @@ import { claudeEnv } from "./auth.ts";
 
 import { db, now } from "./firebase.ts";
 import { isolated } from "./sandbox.ts";
+import { stepOf, type StepHint } from "./steps.ts";
 
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.CEO_MODEL; // nasel tar Claude Code cha default
@@ -19,6 +20,14 @@ const ALLOWED = [
   "Grep",
   "Bash(python3 -I /tmp/iconscript/gen_icons.py:*)",
   "Bash(npm run:*)",
+  // DEV-000262: tests / checks only — nothing here deploys, publishes or pushes.
+  "Bash(npm test:*)",
+  "Bash(npx vitest:*)",
+  "Bash(npx jest:*)",
+  "Bash(npx eslint:*)",
+  "Bash(node --test:*)",
+  "Bash(dart test:*)",
+  "Bash(dart analyze:*)",
   "Bash(npm --prefix:*)",
   "Bash(npx tsc:*)",
   "Bash(flutter analyze:*)",
@@ -259,6 +268,8 @@ export async function runAgent(opts: {
   sessionId: string;
   resume: boolean;
   onProgress: (line: string) => void;
+  /** DEV-000259: the plain step a block stands for ("Reading the code", Sarvi's own `STEP:` line) — the CEO's checklist. */
+  onStep?: (h: StepHint) => void;
   /** Every Edit / Write the agent makes — the panel shows these live ("which file, how many lines"). */
   onEdit?: (e: AgentEdit) => void;
   /** Panel choices (model alias / effort). Unknown values are ignored → Claude Code's own default. */
@@ -299,6 +310,8 @@ export async function runAgent(opts: {
       for (const b of (ev.message?.content ?? []) as Parameters<typeof describe>[0][]) {
         const d = describe(b, opts.cwd);
         if (d) opts.onProgress(d);
+        const st = opts.onStep && stepOf(b, opts.cwd);
+        if (st) opts.onStep!(st);
         for (const e of editsOf(b, opts.cwd)) if (e.path && !e.path.startsWith("..")) opts.onEdit?.(e);
       }
     } else if (ev.type === "result") {

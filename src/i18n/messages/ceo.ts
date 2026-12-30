@@ -213,6 +213,14 @@ export const ceoMsgs = defineMessages({
     mr: "क्लाउड जॉब सुरू होतोय (साधारण एक मिनिट)…",
     gu: "ક્લાઉડ જૉબ શરૂ થાય છે (આશરે એક મિનિટ)…",
   },
+  // DEV-000259: Sarvi's work as a plain checklist. Step texts come from the runner in English.
+  "ceo.steps.title": { en: "What Sarvi did ({n} steps)", hi: "Sarvi ने क्या किया ({n} स्टेप)", mr: "Sarvi ने काय केलं ({n} स्टेप)", gu: "Sarvi એ શું કર્યું ({n} સ્ટેપ)" },
+  "ceo.steps.label": { en: "Sarvi's steps", hi: "Sarvi के स्टेप", mr: "Sarvi चे स्टेप", gu: "Sarvi ના સ્ટેપ" },
+  "ceo.steps.details": { en: "Technical details", hi: "तकनीकी जानकारी", mr: "तांत्रिक माहिती", gu: "ટેકનિકલ વિગતો" },
+  "ceo.steps.done": { en: "Done", hi: "हो गया", mr: "झालं", gu: "થઈ ગયું" },
+  "ceo.steps.doing": { en: "In progress", hi: "चल रहा है", mr: "चालू आहे", gu: "ચાલુ છે" },
+  "ceo.steps.todo": { en: "Not started", hi: "शुरू नहीं हुआ", mr: "सुरू झालं नाही", gu: "શરૂ નથી થયું" },
+  "ceo.steps.failed": { en: "Stopped here", hi: "यहाँ रुका", mr: "इथे थांबलं", gu: "અહીં અટક્યું" },
   "ceo.claude.title": { en: "Claude account", hi: "Claude अकाउंट", mr: "Claude अकाउंट", gu: "Claude એકાઉન્ટ" },
   "ceo.claude.apiKey": { en: "API key", hi: "API key", mr: "API key", gu: "API key" },
   "ceo.claude.apiKeyHint": {
@@ -388,6 +396,12 @@ export const ceoMsgs = defineMessages({
     mr: "हे पासवर्ड किंवा key सारखे दिसते. Sarvi ते कधीच साठवत नाही — काढून पुन्हा प्रयत्न करा.",
     gu: "આ પાસવર્ડ અથવા key જેવું લાગે છે. Sarvi તેને ક્યારેય સ્ટોર કરતું નથી — કાઢીને ફરી પ્રયત્ન કરો.",
   },
+  "core.err.ceoRulesFull": {
+    en: "30 rules are saved already. Remove one first.",
+    hi: "30 नियम पहले से सेव हैं। पहले एक हटाएँ।",
+    mr: "30 नियम आधीच सेव्ह आहेत. आधी एक काढा.",
+    gu: "30 નિયમો પહેલેથી સેવ છે. પહેલા એક કાઢો.",
+  },
   "core.err.ceoBadProject": { en: "Unknown project.", hi: "अज्ञात प्रोजेक्ट।", mr: "अनोळखी प्रोजेक्ट.", gu: "અજાણ્યો પ્રોજેક્ટ." },
   "core.err.ceoBadTask": { en: "Command not found.", hi: "कमांड नहीं मिला।", mr: "कमांड सापडला नाही.", gu: "કમાન્ડ મળ્યો નહીં." },
   "core.err.ceoBadAction": {
@@ -511,7 +525,13 @@ export const ceoMsgs = defineMessages({
   "ceo.discuss.yes": { en: "Yes, create ticket and start", hi: "हाँ, टिकट बनाओ और शुरू करो", mr: "हो, टिकट बनवा आणि सुरू करा", gu: "હા, ટિકિટ બનાવો અને શરૂ કરો" },
   "ceo.discuss.start": { en: "Yes, start", hi: "हाँ, शुरू करो", mr: "हो, सुरू करा", gu: "હા, શરૂ કરો" },
   "ceo.discuss.no": { en: "No", hi: "नहीं", mr: "नाही", gu: "ના" },
-  "core.err.ceoDiscuss": { en: "Sarvi could not reply just now. Please send it again.", hi: "Sarvi अभी जवाब नहीं दे पाई। दोबारा भेजें।", mr: "Sarvi आत्ता उत्तर देऊ शकली नाही. पुन्हा पाठवा.", gu: "Sarvi હમણાં જવાબ આપી શકી નહીં. ફરી મોકલો." },
+  "core.err.ceoDiscuss": { en: "Sarvi could not reply just now. Your message is saved and goes with your next message.", hi: "Sarvi अभी जवाब नहीं दे पाई। आपका संदेश सेव है और अगले संदेश के साथ जाएगा।", mr: "Sarvi आत्ता उत्तर देऊ शकली नाही. तुमचा मेसेज जतन आहे, पुढच्या मेसेजसोबत जाईल.", gu: "Sarvi હમણાં જવાબ આપી શકી નહીં. તમારો મેસેજ સાચવેલો છે, આગલા મેસેજ સાથે જશે." },
+  "core.err.sarviQueueFull": { en: "Too many messages are waiting for Sarvi. Wait for its reply, then send more.", hi: "Sarvi के लिए बहुत संदेश इंतज़ार में हैं। जवाब आने दें, फिर और भेजें।", mr: "Sarvi साठी खूप मेसेज थांबले आहेत. उत्तर येऊ द्या, मग आणखी पाठवा.", gu: "Sarvi માટે ઘણા મેસેજ રાહ જુએ છે. જવાબ આવવા દો, પછી વધુ મોકલો." },
+  "ceo.queue.saved": { en: "Saved — Sarvi answers it with the next reply", hi: "सेव — Sarvi अगले जवाब में इसका जवाब देगी", mr: "जतन — Sarvi पुढच्या उत्तरात याला उत्तर देईल", gu: "સાચવ્યું — Sarvi આગલા જવાબમાં તેનો જવાબ આપશે" },
+  "ceo.queue.whileWorking": { en: "Saved. Sarvi reads these together when the run finishes.", hi: "सेव। रन पूरा होने पर Sarvi इन्हें एक साथ पढ़ेगी।", mr: "जतन. रन संपल्यावर Sarvi हे सगळे एकत्र वाचेल.", gu: "સાચવ્યું. રન પૂરો થતાં Sarvi આ બધા સાથે વાંચશે." },
+  "ceo.queue.whileReplying": { en: "Saved. Sarvi reads these together right after this reply.", hi: "सेव। इस जवाब के बाद Sarvi इन्हें एक साथ पढ़ेगी।", mr: "जतन. हे उत्तर झाल्यावर Sarvi हे सगळे एकत्र वाचेल.", gu: "સાચવ્યું. આ જવાબ પછી Sarvi આ બધા સાથે વાંચશે." },
+  "ceo.talks.title": { en: "Earlier talks", hi: "पिछली बातचीत", mr: "आधीच्या चर्चा", gu: "અગાઉની વાતચીત" },
+  "ceo.talks.waiting": { en: "{n} waiting", hi: "{n} इंतज़ार में", mr: "{n} थांबले", gu: "{n} રાહમાં" },
   "ceo.needKeyShort": { en: "Add a Claude key in Settings to start.", hi: "शुरू करने के लिए Settings में Claude key जोड़ें।", mr: "सुरू करायला Settings मध्ये Claude key टाका.", gu: "શરૂ કરવા Settings માં Claude key ઉમેરો." },
   "ceo.enterHint": { en: "Enter to send · Shift + Enter for a new line", hi: "भेजने के लिए Enter · नई लाइन के लिए Shift + Enter", mr: "पाठवायला Enter · नवीन ओळीसाठी Shift + Enter", gu: "મોકલવા Enter · નવી લાઇન માટે Shift + Enter" },
   // Changed files (live while working + review) — UI is English-only by the owner's choice.

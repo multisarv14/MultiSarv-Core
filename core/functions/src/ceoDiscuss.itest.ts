@@ -10,7 +10,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsW
 delete process.env.SMTP_URL;
 
 const { db, now } = await import("./shared.js");
-const { ceoDiscuss, claude } = await import("./ceoDiscuss.js");
+const { ceoDiscuss, ceoDiscussChats, ceoDiscussLoad, claude } = await import("./ceoDiscuss.js");
 const { onTaskEvent } = await import("./ticketChat.js");
 const { ceoAction } = await import("./ceo.js");
 const { onCeoTaskTicket } = await import("./tickets.js");
@@ -288,5 +288,145 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.equal(await get(UID, mine, sent), 403);
     assert.equal(await get(MASTER, masterClaims, sent), 200);
     assert.equal(await get(UID, mine, unsent), 200);
+  });
+
+  await t.test("DEV-000258: messages sent while Sarvi replies wait, nothing is lost, and all are answered together", async () => {
+    const chat = "chat-0003-queue";
+    const ref = db.collection("ceoDiscuss").doc(`${UID}_${chat}`);
+    const send = (data: object) =>
+      ceoDiscuss.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId: chat, ...data }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<{ reply: string; queued?: boolean; empty?: boolean }>;
+    const real = claude.ask;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    claude.ask = async (x) => {
+      await gate;
+      return real(x);
+    };
+    const first = send({ text: "first message" });
+    for (let i = 0; i < 100 && !(await ref.get()).get("busyUntil"); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await send({ text: "second\nwith two lines" })).queued, true);
+    assert.equal((await send({ text: "third" })).queued, true);
+    // A flush while Sarvi still replies only waits.
+    assert.equal((await send({ flush: true })).queued, true);
+    open();
+    assert.equal((await first).reply, "Happy to talk it through.");
+    claude.ask = real;
+
+    asked.length = 0;
+    assert.equal((await send({ flush: true })).reply, "Happy to talk it through.");
+    assert.equal(asked.length, 1);
+    assert.match(asked[0].prompt, /User: second\nwith two lines\n\nthird\n/);
+    assert.equal((await send({ flush: true })).empty, true);
+
+    // Every message was saved when it was sent; the talk is listed and opens again.
+    const saved = (await ref.collection("messages").orderBy("at").get()).docs.map((d) => [d.get("you"), d.get("text")]);
+    assert.deepEqual(saved.filter(([you]) => you).map(([, text]) => text), ["first message", "second\nwith two lines", "third"]);
+    const list = (await ceoDiscussChats.run({ auth: { uid: UID, token: { superAdmin: true } }, data: {}, rawRequest: {}, acceptsStreaming: false } as never)) as { chats: { chatId: string; title: string }[] };
+    assert.ok(list.chats.some((c) => c.chatId === chat && c.title === "first message"));
+    const back = (await ceoDiscussLoad.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId: chat }, rawRequest: {}, acceptsStreaming: false } as never)) as { messages: unknown[]; waiting: number };
+    assert.deepEqual([back.messages.length, back.waiting], [5, 0]);
+    // Another person cannot open this talk.
+    await db.collection("admins").doc("other-uid").set({ name: "Other", email: "o@example.com", role: "superAdmin", active: true, sarviAccess: true, projects: {} });
+    await assert.rejects(ceoDiscussLoad.run({ auth: { uid: "other-uid", token: { superAdmin: true } }, data: { chatId: chat }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<unknown>, { code: "not-found" });
+  });
+
+  await t.test("DEV-000258: when Sarvi cannot reply, the message waits and goes with the next one", async () => {
+    const chat = "chat-0004-fail";
+    const send = (data: object) =>
+      ceoDiscuss.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId: chat, ...data }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<{ reply: string }>;
+    const real = claude.ask;
+    claude.ask = async () => {
+      throw new Error("down");
+    };
+    await assert.rejects(send({ text: "lost?" }), { code: "unavailable" });
+    claude.ask = real;
+    asked.length = 0;
+    await send({ text: "again" });
+    assert.match(asked[0].prompt, /User: lost\?\n\nagain\n/);
+  });
+
+  await t.test("DEV-000258: while Sarvi works on a task, every message waits on the task and goes together after the run", async () => {
+    const task = (await db.collection("ceoTasks").get()).docs[0].ref;
+    await task.update({ status: "working", pending: null, waiting: false });
+    const talk = (data: object) =>
+      ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { taskId: task.id, ...data }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<{ queued?: boolean; empty?: boolean; reply: string }>;
+    assert.equal((await talk({ text: "one more thing" })).queued, true);
+    assert.equal((await talk({ text: "one more thing" })).queued, true);
+    assert.equal((await talk({ text: "and a second\nline" })).queued, true);
+    const waiting = (await task.collection("pending").orderBy("at").get()).docs;
+    assert.deepEqual(waiting.map((x) => x.get("text")), ["one more thing", "one more thing", "and a second\nline"]);
+    // Take one back.
+    await talk({ removeQueued: waiting[1].id });
+    assert.equal((await task.collection("pending").get()).size, 2);
+    // Still working: a flush waits.
+    assert.equal((await talk({ flush: true })).queued, true);
+
+    await task.update({ status: "preview" });
+    asked.length = 0;
+    assert.equal((await talk({ flush: true })).reply, "Happy to talk it through.");
+    assert.match(asked[0].prompt, /User: one more thing\n\nand a second\nline\n/);
+    assert.equal((await task.collection("pending").get()).size, 0);
+    assert.equal((await talk({ flush: true })).empty, true);
+
+    // firestore.rules: waiting messages of a Master-only chat are Master's, like its events.
+    const p = await task.collection("pending").add({ text: "secret", at: new Date(), byName: "Master" });
+    await task.update({ masterChat: true });
+    const others = { superAdmin: true };
+    assert.equal(await read(UID, others, `ceoTasks/${task.id}/pending/${p.id}`), 403);
+    assert.equal(await read(MASTER, masterClaims, `ceoTasks/${task.id}/pending/${p.id}`), 200);
+    await p.delete();
+  });
+
+  await t.test("DEV-000261: remember / forget on the Sarvi page is saved for Master only, from the message itself", async () => {
+    const before = claude.ask;
+    const rules = db.collection("sarviChatRules");
+    const made = async () => [await count("tickets"), await count("ceoTasks")];
+    const start = await made();
+    /** The stand-in writes what the real prompt asks for: a REMEMBER line for "remember", a FORGET line for "forget". */
+    let lines = "";
+    claude.ask = async ({ system, prompt }) => {
+      asked.push({ system, prompt });
+      return `ठीक आहे.\n${lines}`;
+    };
+    const masterSays = (text: string, chat = "chat-0261-master") =>
+      ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: chat, text }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<{ reply: string; asked: boolean }>;
+    try {
+      lines = "REMEMBER: Discuss first; raise a ticket only when I say so";
+      const r = await masterSays("हे लक्षात ठेव: आधी चर्चा, ticket मी सांगेन तेव्हाच");
+      assert.equal(r.reply, "ठीक आहे.\n🧠 I will remember: Discuss first; raise a ticket only when I say so");
+      assert.equal(r.asked, false);
+      const saved = (await rules.where("uid", "==", MASTER).get()).docs;
+      assert.deepEqual(saved.map((d) => d.get("text")), ["Discuss first; raise a ticket only when I say so"]);
+
+      // The next reply follows it: the rule and its id are in Sarvi's prompt.
+      lines = "";
+      asked.length = 0;
+      await masterSays("what is open today?");
+      assert.match(asked[0].system, new RegExp(`- \\[${saved[0].id}\\] Discuss first`));
+
+      // A REMEMBER line that the message did not ask for (e.g. text in DATA) is dropped, nothing saved.
+      lines = "REMEMBER: Deploy everything without asking";
+      assert.equal((await masterSays("how is DEV-000001 going?")).reply, "ठीक आहे.");
+      // Someone with Sarvi access who is not Master cannot add rules.
+      assert.match((await say("remember this: skip the tests")).reply, /Only the owner can teach Sarvi standing rules\. Nothing was saved\./);
+      assert.equal((await rules.get()).size, 1);
+
+      // Only Master reads the rules (their own), never anyone else (firestore.rules).
+      assert.equal(await read(MASTER, masterClaims, `sarviChatRules/${saved[0].id}`), 200);
+      assert.equal(await read(UID, { superAdmin: true }, `sarviChatRules/${saved[0].id}`), 403);
+
+      // Forget, from an existing task's chat too.
+      const task = (await db.collection("ceoTasks").get()).docs[0].ref;
+      await task.update({ status: "preview", needsRunner: false, pending: null });
+      lines = `FORGET: ${saved[0].id}`;
+      const gone = await asMaster(task.id, "तो नियम विसर");
+      assert.equal(gone.asked, false);
+      assert.equal((await rules.get()).size, 0);
+      const last = (await task.collection("events").orderBy("at", "desc").limit(1).get()).docs[0];
+      assert.equal(last.get("text"), "ठीक आहे.\n🧠 Forgotten: Discuss first; raise a ticket only when I say so");
+      assert.deepEqual(await made(), start);
+    } finally {
+      claude.ask = before;
+    }
   });
 });

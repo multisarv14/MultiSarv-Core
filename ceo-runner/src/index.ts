@@ -18,6 +18,7 @@ import { claudeLabel } from "./auth.ts";
 import { clearChanges, LiveChanges, publishChanges } from "./changes.ts";
 import { addExisting, createNew, firstCommand, missingFiles, type NewSpec } from "./bootstrap.ts";
 import { askJson, runAgent, type AgentResult } from "./claude.ts";
+import { StepList, type Step, type StepHint } from "./steps.ts";
 import { codeMapPrompt, refreshCodeMap } from "./codemap.ts";
 import { db, now, TASK_ID } from "./firebase.ts";
 import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, restoreTaskBranch, revertDeploy, SARVI_EMAIL, saveTaskBranch, taskWorktree, type ConflictResolver } from "./git.ts";
@@ -30,6 +31,7 @@ import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRul
 import { matchProject } from "./router.ts";
 import { sandboxMissing, sandboxOn } from "./sandbox.ts";
 import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, workSoFar, type YesRecord } from "./selfcheck.ts";
+import { formatChecks, READY_RULE, readinessOf, type Readiness } from "./ready.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { projectHistory, summarize, type ProjectHistory } from "./summaries.ts";
@@ -54,6 +56,8 @@ interface Task {
   stopRequested?: boolean;
   /** Pahilya command sobat jodleli files. */
   files?: CeoFile[];
+  /** DEV-000259: plain checklist of the last round of work (kept after the run). */
+  steps?: Step[];
   sessionId?: string;
   /** A failed learn step waiting for its retry (`ceoRetryLearn`). `at` is a Firestore Timestamp when read back. */
   learnRetry?: { outcome: "changes" | "approved" | "rejected"; at: unknown; tries: number } | null;
@@ -72,6 +76,8 @@ interface Task {
   manualSteps?: string[];
   /** DEV-000173: the risky step Sarvi stopped at and is waiting for the CEO's yes / no on. */
   askCeo?: string | null;
+  /** DEV-000262: why Sarvi said its last run is not ready (the ticket went to Hold, not Review). */
+  notReady?: string | null;
   /** DEV-000260: what Sarvi had done when it asked (its reply, short) — given to a fresh session if the old one is gone. */
   askWork?: string | null;
   /** DEV-000173: every recorded CEO answer to such a question (a risky step never runs without one). */
@@ -166,6 +172,41 @@ class Ctx {
     this.timer = null;
   }
 
+  /** DEV-000259: the plain checklist (`task.steps`), saved at most every 3 seconds like `progress`. */
+  steps = new StepList();
+  private stepsUsed = false;
+  private stepTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** A new round of work starts an empty list; after a Claude-limit wait the old list goes on. */
+  newSteps() {
+    this.steps = new StepList(this.resumed ? (this.task.steps ?? []) : []);
+    this.stepsUsed = true;
+  }
+
+  /** A step of the runner itself ("Running the checks") — shown even when Sarvi writes its own steps. */
+  step = (text: string) => this.startStep(text, { runner: true });
+
+  /** A step from Sarvi's stream (a tool it used, or its own `STEP:` line). */
+  agentStep = (h: StepHint) => this.startStep(h.text, { own: h.own });
+
+  private startStep(text: string, opts: { own?: boolean; runner?: boolean }) {
+    if (!this.stepsUsed || !this.steps.start(text, opts)) return;
+    this.stepTimer ??= setTimeout(() => {
+      this.stepTimer = null;
+      this.ref.update({ steps: this.steps.list }).catch(() => {});
+    }, 3000);
+  }
+
+  /** End of the job: all done, or the step in progress failed. Only when this job worked on the list. */
+  async finishSteps(failed: boolean) {
+    if (this.stepTimer) clearTimeout(this.stepTimer);
+    this.stepTimer = null;
+    if (!this.stepsUsed) return;
+    this.stepsUsed = false;
+    this.steps.finish(failed);
+    await this.ref.update({ steps: this.steps.list }).catch(() => {});
+  }
+
   project(): Project {
     const p = this.task.projectId ? byId.get(this.task.projectId) : undefined;
     if (!p) throw new Error(`Project "${this.task.projectId}" sapadla nahi (ceoProjects)`);
@@ -186,6 +227,8 @@ async function handle(ref: DocumentReference) {
   // Stop button: the panel sets `stopRequested`; watch the task and kill the running Claude process.
   if (task.stopRequested === true) ctx.abort.abort();
   const unwatch = ref.onSnapshot((s) => s.get("stopRequested") === true && ctx.abort.abort(), () => {});
+  // DEV-000259: how the checklist ends — a Claude-limit wait leaves the step in progress for the restart.
+  let end: "ok" | "failed" | "wait" = "ok";
   try {
     if (task.resumeFromLimit) {
       ctx.resumed = true;
@@ -200,6 +243,7 @@ async function handle(ref: DocumentReference) {
   } catch (err) {
     logError("task", err);
     ctx.stopLog();
+    end = err instanceof LimitError ? "wait" : "failed";
     if (err instanceof StopError) {
       // Stopped by you: back to "failed" (so "Send changes" works), no alert, nothing deployed.
       await ctx.set({ status: "failed", stopped: true, stopRequested: false, progress: null, pending: null });
@@ -219,6 +263,7 @@ async function handle(ref: DocumentReference) {
     await ref.update({ limitResuming: false }).catch(() => {});
     unwatch();
     ctx.stopLog();
+    if (end !== "wait") await ctx.finishSteps(end === "failed");
   }
 }
 
@@ -421,6 +466,8 @@ function systemPrompt(p: Project, mine: ProjectHistory[], lessons: string, codeM
     "- Your work is re-checked against every point of the ticket. Do every point; if you could not test something, say so plainly instead of claiming it works.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
     "- Start that summary with the line `What changed:` followed by 1-4 short lines in everyday words (no file names, no code terms), then a blank line.",
+    READY_RULE,
+    "- The CEO follows your work as a checklist. Before each main step write one line `STEP: <what you do now>` in 2-6 everyday words, no file names or code terms (for example `STEP: Changing the Sarvi page`, `STEP: Running the tests`). Not in the final summary.",
     codeMap ? "- A code map of this repo is below. Start from it: open only the files you need and use Grep / Glob to find the rest. Do not read the whole repo." : "",
     lessons,
     codeMap ? `\n${codeMap}` : "",
@@ -463,7 +510,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
   const model = ctx.task.pending?.model ?? ctx.task.model ?? null;
   const effort = ctx.task.pending?.effort ?? ctx.task.effort ?? null;
   const common = { model, effort, signal: ctx.abort.signal };
-  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onEdit: ctx.live.add, ...common });
+  let res = await runAgent({ cwd: dir, prompt: input, system, sessionId, resume, onProgress: ctx.log, onStep: ctx.agentStep, onEdit: ctx.live.add, ...common });
   await meter(res);
   if (res.model) await ctx.set({ modelUsed: res.model }).catch(() => {});
   if (!res.ok && resume && !res.text && !res.limit && !res.stopped) {
@@ -478,6 +525,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
       sessionId: fresh,
       resume: false,
       onProgress: ctx.log,
+      onStep: ctx.agentStep,
       onEdit: ctx.live.add,
       ...common,
     });
@@ -507,6 +555,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
  */
 function startResolver(ctx: Ctx, p: Project): ConflictResolver {
   return async (dir, files, fromMain) => {
+    ctx.step("Fixing a clash with the latest code");
     await ctx.say("ceo", `Conflict with the latest ${p.branch} in: ${files.join(", ")}. Sarvi is resolving it first (keeping the code on ${p.branch}), then continues the ticket.`);
     const res = await runAgent({
       cwd: dir,
@@ -535,11 +584,16 @@ function startResolver(ctx: Ctx, p: Project): ConflictResolver {
 
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
-  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null, rolledBack: null });
+  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null, rolledBack: null, notReady: null });
   // New round → the live list starts empty (the final diff of the earlier round is replaced below).
   await clearChanges(ctx.ref).catch(() => {});
+  // DEV-000259: the plain checklist of this round (the runner's own steps are planned, Sarvi's come from its work).
+  ctx.newSteps();
+  ctx.step("Getting the code ready");
+  ctx.steps.plan(["Running the checks", "Checking against the ticket", "Saving the work"]);
   const dir = await taskWorktree(p, ctx.id, ctx.log, startResolver(ctx, p));
   const attached = await attachFiles(dir, attachments, ctx.log);
+  ctx.step("Reading the ticket");
   let res = await agent(ctx, p, dir, instruction + attached);
 
   ctx.checkStop();
@@ -547,11 +601,15 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const asked = askedYes(res.text);
   if (asked) return holdForYes(ctx, p, dir, asked, instruction, res.text);
   // DEV-000168: the checks include a dry run of changed Firestore / Storage rules and indexes (compiled by Firebase).
-  const checkAll = async () => (await runChecks(p, dir, ctx.log)) ?? (await checkRules(p, dir, await touched(p, dir), ctx.log));
+  const checkAll = async () => {
+    ctx.step("Running the checks");
+    return (await runChecks(p, dir, ctx.log)) ?? (await checkRules(p, dir, await touched(p, dir), ctx.log));
+  };
   let failed = await checkAll();
   for (let i = 0; failed && i < 2; i++) {
     ctx.checkStop();
     ctx.log("🔁 checks fail — agent sodvat ahe");
+    ctx.step("Fixing what the checks found");
     res = await agent(ctx, p, dir, `The checks failed. Fix the cause (do not disable checks):\n\n${failed}`);
     ctx.checkStop();
     failed = await checkAll();
@@ -563,16 +621,19 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
 
   // DEV-000173: self-review against the ticket. A requirement that is "not done" gets one more agent pass.
   ctx.log("📋 requirements tapasat ahe");
+  ctx.step("Checking against the ticket");
   let review = await selfReview(p, dir, ctx.task.command, instruction, res.text);
   if (review?.items.some((i) => i.status === "notDone")) {
     ctx.checkStop();
     const missing = review.items.filter((i) => i.status === "notDone").map((i) => `- ${i.requirement} (${i.evidence})`);
+    ctx.step("Doing the points still missing");
     res = await agent(ctx, p, dir, `A review against the ticket found these requirements NOT done. Do them now (do not disable checks):\n${missing.join("\n")}`);
     ctx.checkStop();
     const again = askedYes(res.text);
     if (again) return holdForYes(ctx, p, dir, again, instruction, res.text);
     failed = await checkAll();
     if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
+    ctx.step("Checking against the ticket");
     review = await selfReview(p, dir, ctx.task.command, instruction, res.text);
   }
   // A risky step found in the change (not just one the agent asked about) also needs a recorded CEO yes.
@@ -580,9 +641,14 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
     return holdForYes(ctx, p, dir, `This change contains risky steps: ${review.risky.join("; ")}. Do you approve them (yes / no)?`, instruction, res.text);
   }
 
+  ctx.step("Saving the work");
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);
   await saveTaskBranch(p, dir, ctx.id, ctx.log);
   const stat = (await diffStat(p, dir)).trim();
+  // DEV-000262: Sarvi said the changed work is not ready (or a check it ran failed): never Review, the CEO is asked (Hold).
+  // No code change keeps its own path below (it never goes to Review).
+  const readiness = readinessOf(res.text);
+  if (stat && readiness.ready === false) return holdNotReady(ctx, readiness, res.text);
   if (!stat) {
     // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
     // Pahile he "failed" hota, mhanun pratyek uttar ticket var "Hold / Fix error" dakhavat hota.
@@ -607,20 +673,24 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   // DEV-000168: UAT must run on the NEW rules. Publish them (and indexes) to the project's TEST database only; the
   // preview link's /test/ (and core.multisarv.com/test/) use it. The live database is not touched before "Deploy".
   if (files.some(isRulesFile)) {
+    ctx.step("Trying the new database rules");
     const tested = await rulesToTestDb(p, dir, files, ctx.log).catch((e) => (notes.push(`Rules to test database fail: ${e.message}`), null));
     if (tested?.length) notes.push("New rules + indexes are on the TEST database: open the preview link with /test/ to try them. The live database still has the old rules.");
     else if (tested) notes.push("This change touches Firestore / Storage rules, but this project has no test database (firebase.test.json), so the new rules were only compiled (dry run), not tried. Try them carefully after Web live.");
   }
   if (p.web && files.some((f) => !inMobile(f))) {
+    ctx.step("Making the preview link");
     previewUrl = await webPreview(p, dir, ctx.id, ctx.log).catch((e) => (notes.push(`Web preview fail: ${e.message}`), null));
   }
   if (p.mobile && files.some(inMobile)) {
+    ctx.step("Building the test app");
     apkUrl = await buildApk(p, dir, ctx.id, "preview", ctx.log).catch((e) => (notes.push(`Preview APK fail: ${e.message}`), null));
   }
 
   const manualSteps = await planSteps(ctx, p, dir, files, res.text);
   // DEV-000179: Sarvi tests the preview itself and posts the report; the ticket then asks the owner to approve.
   ctx.checkStop();
+  if (previewUrl) ctx.step("Testing the preview");
   const uat = await testPreview(p, dir, previewUrl, res.text, ctx.log);
   ctx.stopLog();
   await ctx.set({ status: "preview", progress: null, previewUrl, apkUrl, branch: branchOf(ctx.id), manualSteps, requirementChecklist: review, changeSummary: plainChange(res.text), ...uatFields(uat) });
@@ -629,6 +699,8 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
     [
       res.text,
       "```\n" + stat + "\n```",
+      // DEV-000262: Sarvi's own "Checks run" list is in its reply above; say so plainly when it ran none.
+      readiness.ready !== null && !readiness.checks.length ? "⚠ Sarvi listed no tests or checks of its own for this change." : "",
       formatChecklist(review),
       formatReport(uat),
       ...notes.map((n) => `⚠ ${n.slice(0, 1500)}`),
@@ -656,6 +728,22 @@ async function holdForYes(ctx: Ctx, p: Project, dir: string, question: string, i
   const askWork = workSoFar(said);
   await ctx.set({ status: "waitingYou", progress: null, pending: null, askCeo: question, askWork, branch: branchOf(ctx.id) });
   await ctx.say("ceo", `❓ Waiting for your answer:\n${question}\n\nNothing risky was done; the work so far is kept on the task branch. Answer "yes" to allow it, or "no" (or other instructions) to do it another way, and Sarvi continues from here.`);
+}
+
+/**
+ * DEV-000262: Sarvi itself says the work is not ready (`READY: no`, or a check it ran failed). The work is already on
+ * the task branch; the ticket goes to Hold with the reason in plain words instead of to Review. The CEO's next comment
+ * continues the same task.
+ */
+async function holdNotReady(ctx: Ctx, r: Readiness, text: string) {
+  ctx.stopLog();
+  await ctx.say("ceo", text);
+  await ctx.say(
+    "system",
+    `⏸ Sarvi says this work is not ready, so it did not go to Review.\nReason: ${r.reason}\n\n${formatChecks(r.checks)}\n\nThe work so far is kept on the task branch (nothing is live). Comment on the ticket with what to do next (for example "fix it and continue"), and Sarvi continues.`,
+    { error: true },
+  );
+  await ctx.set({ status: "failed", progress: null, pending: null, notReady: r.reason });
 }
 
 /**

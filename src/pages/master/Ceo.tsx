@@ -2,7 +2,9 @@ import {
   ArrowLeft,
   ArrowUp,
   Brain,
+  Check,
   ChevronDown,
+  Circle,
   CircleHelp,
   Download,
   ExternalLink,
@@ -52,10 +54,13 @@ import {
   newCeoProject,
   removeCeoClaudeKey,
   discussCeo,
+  listCeoChats,
+  loadCeoChat,
   setCeoClaudeKey,
   uploadCeoFiles,
   useCeoClaude,
   useCeoEvents,
+  useCeoPending,
   useCeoProjects,
   useCeoTask,
   useCeoTasks,
@@ -67,9 +72,11 @@ import {
   type CeoProject,
   type CeoRepo,
   type CeoStatus,
+  type CeoStep,
   type CeoUsage,
   type CeoUsageWindow,
   type CeoTask,
+  type CeoSavedChat,
 } from "@/api/ceo";
 import { useWide } from "@/components/layout/PageTitle";
 import { SarviLogo } from "@/components/BrandLogos";
@@ -1059,22 +1066,38 @@ function NewChat({
   const [projectId, setProjectId] = useState(defaultProject);
   // "New chat" keeps the project picked in the list filter.
   useEffect(() => setProjectId(defaultProject), [defaultProject]);
-  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string }[]>([]);
+  /** `waiting` (DEV-000258): saved on the server, Sarvi answers it with its next reply. */
+  const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean }[]>([]);
   /** Sarvi's question waiting for a yes; `ready` = it names the project. */
   const [asked, setAsked] = useState<{ ready: boolean } | null>(null);
-  const [sending, setSending] = useState(false);
-  const chatId = useRef(crypto.randomUUID());
+  /** DEV-000258: replies being written (the box stays open meanwhile). */
+  const [replying, setReplying] = useState(0);
+  const [chatId, setChatId] = useState<string>(() => crypto.randomUUID());
+  /** A reply failed: waiting messages are sent again with the user's next message, not in a loop. */
+  const [paused, setPaused] = useState(false);
+  // DEV-000258: the user's earlier talks, to open one again.
+  const [saved, setSaved] = useState<CeoSavedChat[] | null>(null);
+  useEffect(() => {
+    if (turns.length) return;
+    let live = true;
+    listCeoChats()
+      .then((x) => live && setSaved(x))
+      .catch(() => live && setSaved([]));
+    return () => {
+      live = false;
+    };
+  }, [turns.length]);
   const end = useRef<HTMLLIElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [turns, sending]);
+  }, [turns, replying]);
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
   // Sarvi's replies, for voice mode to read aloud.
   const replies = useMemo(() => turns.filter((x) => !x.you).map((x) => ({ id: x.id, role: "ceo", text: x.text }) as CeoEvent), [turns]);
   const voice = useSarviVoice({
     events: replies,
-    busy: sending,
+    busy: replying > 0,
     onText: (text) => send(text),
     // The server decides what counts as a yes, so it gets the spoken words as they were.
     onIntent: (_intent, text) => {
@@ -1087,23 +1110,43 @@ function NewChat({
   // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
   const send = (spoken?: string) => {
     const text = (spoken ?? command).trim();
-    if (!text || sending) return;
-    if (asked) limit.gate((afterReset) => void say(text, afterReset));
+    if (!text) return;
+    if (asked && replying === 0) limit.gate((afterReset) => void say(text, afterReset));
     else void say(text, false);
   };
-  const say = async (text: string, afterReset: boolean) => {
-    const turn = { id: crypto.randomUUID(), you: true, text };
-    setSending(true);
-    setTurns((x) => [...x, turn]);
-    setCommand("");
+
+  /** Puts the talk on screen exactly as the server has it (after an error, or when a talk is opened again). */
+  const reload = async (id: string) => {
+    const r = await loadCeoChat(id);
+    if (r.startedTaskId) {
+      onSent(r.startedTaskId);
+      return;
+    }
+    // The last `waiting` messages of the user are the ones Sarvi has not answered yet.
+    let left = r.waiting;
+    const rows = [...r.messages].reverse().map((m) => {
+      const waiting = m.you && left > 0;
+      if (waiting) left--;
+      return { ...m, waiting };
+    });
+    setChatId(id);
+    setTurns(rows.reverse());
+    setAsked(r.asked);
+    if (r.projectId) setProjectId(r.projectId);
+  };
+
+  /** One call to Sarvi; `text` null = answer what is waiting (flush). */
+  const call = async (text: string | null, afterReset: boolean, turnId?: string) => {
+    const id = chatId;
+    setReplying((n) => n + 1);
     try {
       // Files go to Sarvi with the yes; until then only their names are part of the talk.
-      const files = asked && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+      const files = text && asked && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
       const viaVoice = voice.on;
       const r = await discussCeo(
         {
-          chatId: chatId.current,
-          text,
+          chatId: id,
+          ...(text ? { text } : { flush: true }),
           projectId: projectId || null,
           fileNames: drafts.drafts.map((d) => d.file.name),
           ...(files.length && { files }),
@@ -1118,16 +1161,48 @@ function NewChat({
         onSent(r.taskId);
         return;
       }
-      setAsked(r.asked ? { ready: r.ready } : null);
-      setTurns((x) => [...x, { id: crypto.randomUUID(), you: false, text: r.reply }]);
+      // Sarvi is still replying: this message waits (saved) and is answered with the next reply.
+      if (r.queued) return;
+      setTurns((x) => {
+        // Everything up to this message (or all, for a flush) is answered now.
+        const upTo = turnId ? x.findIndex((y) => y.id === turnId) : x.length - 1;
+        const done = x.map((y, i) => (i <= upTo ? { ...y, waiting: false } : y));
+        return r.empty || !r.reply ? done : [...done, { id: crypto.randomUUID(), you: false, text: r.reply }];
+      });
+      if (!r.empty) setAsked(r.asked ? { ready: r.ready } : null);
     } catch (err) {
-      setTurns((x) => x.filter((y) => y.id !== turn.id));
-      setCommand(text);
       toast.error(errorMessage(err));
+      setPaused(true);
+      // What the server kept is what is shown: a saved message stays (it goes with the next reply), an unsaved one comes back to the box.
+      const keep = await reload(id).then(
+        () => true,
+        () => false,
+      );
+      if (!keep && text) {
+        setTurns((x) => x.filter((y) => y.id !== turnId));
+        setCommand(text);
+      }
     } finally {
-      setSending(false);
+      setReplying((n) => n - 1);
     }
   };
+
+  const say = (text: string, afterReset: boolean) => {
+    const turn = { id: crypto.randomUUID(), you: true, text, waiting: replying > 0 };
+    setPaused(false);
+    setTurns((x) => [...x, turn]);
+    setCommand("");
+    void call(text, afterReset, turn.id);
+  };
+
+  // DEV-000258: when Sarvi is free again, the messages that waited are answered together.
+  const waitingCount = turns.filter((x) => x.waiting).length;
+  useEffect(() => {
+    if (replying > 0 || !waitingCount || paused) return;
+    const timer = setTimeout(() => void call(null, false), 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replying, waitingCount, paused]);
 
   return (
     <>
@@ -1142,6 +1217,7 @@ function NewChat({
               x.you ? (
                 <li key={x.id} className="animate-rise flex flex-col items-end">
                   <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{x.text}</div>
+                  {x.waiting && <span className="mt-1 pr-2 text-[11px] text-muted">{t("ceo.queue.saved")}</span>}
                 </li>
               ) : (
                 <li key={x.id} className="animate-rise flex items-start gap-3">
@@ -1150,18 +1226,18 @@ function NewChat({
                 </li>
               ),
             )}
-            {sending && (
+            {replying > 0 && (
               <li className="animate-rise flex items-center gap-3">
                 <CeoAvatar />
                 <Typing />
               </li>
             )}
-            {!sending && asked && (asked.ready || projectId) && (
+            {replying === 0 && !waitingCount && asked && (asked.ready || projectId) && (
               <li className="flex flex-wrap gap-2 pl-11">
                 <Button size="sm" onClick={() => send("yes")}>
                   {t("ceo.discuss.yes")}
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => void say("no", false)}>
+                <Button size="sm" variant="secondary" onClick={() => say("no", false)}>
                   {t("ceo.discuss.no")}
                 </Button>
               </li>
@@ -1183,17 +1259,40 @@ function NewChat({
               <KeyRound className="size-3.5" /> {t("ceo.needKeyShort")}
             </button>
           )}
+          {!!saved?.filter((c) => !c.startedTaskId).length && (
+            <div className="mt-8 w-full max-w-md text-left">
+              <p className="px-1 pb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("ceo.talks.title")}</p>
+              <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+                {saved
+                  .filter((c) => !c.startedTaskId)
+                  .slice(0, 6)
+                  .map((c) => (
+                    <li key={c.chatId}>
+                      <button
+                        type="button"
+                        onClick={() => void reload(c.chatId).catch((err) => toast.error(errorMessage(err)))}
+                        className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-surface-2"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                        {c.waiting > 0 && <span className="shrink-0 rounded-full bg-accent/10 px-2 text-[11px] font-medium text-accent">{t("ceo.talks.waiting", { n: c.waiting })}</span>}
+                        <span className="shrink-0 text-[11px] text-muted">{ago(new Date(c.updatedAt))}</span>
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
       <ChatInput
         value={command}
         onChange={setCommand}
         onSend={() => send()}
-        sending={sending}
+        sending={false}
         drafts={drafts}
         autoFocus
         min={1}
-        voice={<VoiceControl voice={voice} disabled={sending} />}
+        voice={<VoiceControl voice={voice} />}
         placeholder={t("ceo.placeholder")}
         tools={<PickChips pick={pick} onChange={setPick} />}
         left={
@@ -1800,6 +1899,30 @@ function TaskSummary({ task }: { task: CeoTask }) {
   );
 }
 
+/** DEV-000259: Sarvi's work as a plain checklist — ✓ done, spinner in progress, ○ not started, ✕ stopped there. */
+function StepChecklist({ steps, className }: { steps: CeoStep[]; className?: string }) {
+  return (
+    <ol className={cn("space-y-1.5 text-sm", className)} aria-label={t("ceo.steps.label")}>
+      {steps.map((s, i) => (
+        <li key={`${i}-${s.text}`} className="flex items-start gap-2">
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center" aria-label={t(`ceo.steps.${s.state}` as MsgKey)}>
+            {s.state === "done" ? (
+              <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+            ) : s.state === "doing" ? (
+              <Spinner className="size-4 text-accent" />
+            ) : s.state === "failed" ? (
+              <X className="size-4 text-red-600 dark:text-red-400" />
+            ) : (
+              <Circle className="size-3.5 text-muted" />
+            )}
+          </span>
+          <span className={cn("min-w-0 flex-1", s.state === "todo" && "text-muted", s.state === "doing" && "font-medium")}>{s.text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const admin = useAdmin();
   // A Sarvi chat is Master's: others see the task's status here, not its thread or attachments.
@@ -1822,8 +1945,10 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   const [other, setOther] = useState("");
   const drafts = useDrafts();
   const [pick, setPick] = usePick();
-  // Next message typed while Sarvi works — kept here (this tab) and sent when the run finishes.
-  const [queued, setQueued] = useState<{ text: string; voice?: boolean } | null>(null);
+  // DEV-000258: messages sent while Sarvi works or replies — saved on the task, answered together when Sarvi is free.
+  const waitingMsgs = useCeoPending(task.id, hidden) ?? [];
+  /** A reply failed: waiting messages go again with the next message, not in a loop. */
+  const [paused, setPaused] = useState(false);
   const limit = useLimitGate();
   // DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
   const asked = events?.at(-1)?.ask === true;
@@ -1835,10 +1960,10 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [events?.length, thread?.length, task.progress]);
 
-  const act = async (action: CeoAction, extra: { text?: string; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
+  const act = async (action: CeoAction, extra: { text?: string; flush?: boolean; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
     // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
     // 5-hour limit warning is asked then.
-    if (action === "changes" && (asked || answering) && extra.text !== "no" && extra.startAfterReset === undefined) {
+    if (action === "changes" && !extra.flush && (asked || answering) && extra.text !== "no" && extra.startAfterReset === undefined) {
       limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }));
       return;
     }
@@ -1847,11 +1972,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       if (action === "changes") {
         const text = extra.text ?? "";
         // Files go to Sarvi with the yes; until then only their names are part of the talk.
-        const files = asked && text !== "no" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
+        const files = !extra.flush && asked && text !== "no" && drafts.drafts.length ? await uploadCeoFiles(drafts.drafts.map((d) => d.file)) : [];
         const r = await discussCeo(
           {
             taskId: task.id,
-            text,
+            ...(extra.flush ? { flush: true } : { text }),
             fileNames: drafts.drafts.map((d) => d.file.name),
             ...(files.length && { files }),
             ...(extra.voice && { voice: true }),
@@ -1859,12 +1984,14 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           },
           pick,
         );
-        setChanges((v) => (v.trim() === text ? "" : v));
+        if (!extra.flush) setChanges((v) => (v.trim() === text ? "" : v));
         if (r.started) drafts.clear();
       } else await ceoAction(task.id, action, extra);
       setConfirm(null);
     } catch (err) {
       toast.error(errorMessage(err));
+      // DEV-000258: a failed reply leaves the messages waiting on the task; they go again with the next message.
+      if (action === "changes") setPaused(true);
     } finally {
       setActing(null);
     }
@@ -1884,24 +2011,31 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     }
     void act("changes", { text: changes.trim(), startAfterReset: false });
   };
-  // Sent when the run finishes, and talked over then like any message. Attached files stay in the box for the yes.
-  const queue = () => {
-    setQueued({ text: changes.trim() });
-    setChanges("");
+  // DEV-000258: while Sarvi works or replies, a message is saved on the task at once (none replaces another) and is
+  // talked over with the others when Sarvi is free. Attached files stay in the box for the yes.
+  const queue = (spoken?: string) => {
+    const text = (spoken ?? changes).trim();
+    if (!text) return;
+    if (!spoken) setChanges("");
+    setPaused(false);
+    discussCeo({ taskId: task.id, text, ...(spoken && { voice: true }) }, pick).catch((err) => {
+      toast.error(errorMessage(err));
+      if (!spoken) setChanges((v) => v || text);
+    });
   };
+  const unqueue = (id: string) => void discussCeo({ taskId: task.id, removeQueued: id }).catch((err) => toast.error(errorMessage(err)));
 
   const canChange = !hidden && !masterOnlyAnswer &&!busy && (["preview", "approved", "failed", "deployed", "waitingYou"].includes(task.status) || reopenable);
   // Hold that came from "Deploy approved" (same test as the server): the latest error line is the batch's Hold line.
   const deployHold = (events ?? []).findLast((e) => e.error)?.text?.includes("Not deployed — Hold") === true;
 
-  // Run finished → send the queued message once.
+  // DEV-000258: Sarvi is free again → the messages that waited are talked over together, once.
   useEffect(() => {
-    if (!queued || !canChange || acting) return;
-    const q = queued;
-    setQueued(null);
-    void act("changes", { text: q.text, ...(q.voice && { voice: true }) });
+    if (!waitingMsgs.length || !canChange || acting || paused) return;
+    const timer = setTimeout(() => void act("changes", { flush: true }), 1500);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queued, canChange, acting]);
+  }, [waitingMsgs.length, canChange, acting, paused]);
 
   // Voice conversation: spoken messages are normal chat messages; short commands drive the same buttons as taps.
   const voice = useSarviVoice({
@@ -1910,8 +2044,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     onText: (text) => {
       if (hidden || text.length < (asked ? 1 : 3)) return;
       if (canChange && !acting) void act("changes", { text, voice: true });
-      else if (stoppable) {
-        setQueued({ text, voice: true });
+      else if (stoppable || acting === "changes") {
+        queue(text);
         voice.say(t("ceo.voice.say.queued"));
       } else voice.say(t("ceo.voice.say.nothing"));
     },
@@ -1957,8 +2091,8 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             void act("cancel");
             return t("ceo.voice.say.cancelled");
           }
-          if (queued) {
-            setQueued(null);
+          if (waitingMsgs.length) {
+            unqueue(waitingMsgs[waitingMsgs.length - 1].id);
             return t("ceo.voice.say.cancelled");
           }
           break;
@@ -2058,17 +2192,35 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
                   {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
                   <Typing />
                 </p>
-                {!hidden && (task.progress || task.waiting) && busy && (
+                {!hidden && busy && task.steps.length > 0 && <StepChecklist steps={task.steps} className="mt-2" />}
+                {!hidden && (task.progress || task.waiting) && busy && (task.steps.length > 0 ? (
+                  // DEV-000259: with the checklist, the raw lines stay one tap away.
+                  <details className="mt-2 text-xs">
+                    <summary className="cursor-pointer text-muted">{t("ceo.steps.details")}</summary>
+                    <pre className="mt-1.5 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
+                      {task.progress ?? t("ceo.waitingCloud")}
+                    </pre>
+                  </details>
+                ) : (
                   <pre className="mt-2 max-h-40 overflow-y-auto rounded-xl bg-surface-2/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
                     {task.progress ?? t("ceo.waitingCloud")}
                   </pre>
-                )}
+                ))}
                 {busy && task.status === "working" && (
                   <div id="sarvi-changes" className="mt-3">
                     <ChangesPanel taskId={task.id} live canDiscard={false} />
                   </div>
                 )}
               </div>
+            </li>
+          )}
+          {!busy && !hidden && task.steps.length > 0 && (
+            // DEV-000259: what Sarvi did, kept after the run (collapsed under the result).
+            <li className="pl-11">
+              <details className="rounded-2xl border border-border bg-surface-2/40 px-3 py-2">
+                <summary className="cursor-pointer text-sm font-medium">{t("ceo.steps.title", { n: task.steps.length })}</summary>
+                <StepChecklist steps={task.steps} className="mt-2 pb-1" />
+              </details>
             </li>
           )}
           {!busy && ["preview", "approved", "failed", "deployed", "waitingYou"].includes(task.status) && (
@@ -2240,28 +2392,33 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         </p>
       )}
 
-      {queued && (
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-3 pb-2 text-xs sm:px-4">
-          <span className="min-w-0 flex-1 truncate rounded-full border border-border bg-surface-2/60 px-3 py-1.5 text-muted" title={queued.text}>
-            <span className="font-semibold text-text">{t("ceo.queued")}:</span> {queued.text}
-          </span>
-          <button type="button" onClick={() => setQueued(null)} aria-label={t("ceo.queueCancel")} title={t("ceo.queueCancel")} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
-            <X className="size-3.5" />
-          </button>
+      {waitingMsgs.length > 0 && (
+        <div className="mx-auto w-full max-w-3xl space-y-1.5 px-3 pb-2 text-xs sm:px-4">
+          <p className="px-1 text-[11px] text-muted">{t(busy ? "ceo.queue.whileWorking" : "ceo.queue.whileReplying")}</p>
+          {waitingMsgs.map((m) => (
+            <div key={m.id} className="flex items-start gap-2">
+              <span className="min-w-0 flex-1 rounded-2xl border border-border bg-surface-2/60 px-3 py-1.5 break-words whitespace-pre-wrap text-muted">
+                <span className="font-semibold text-text">{t("ceo.queued")}:</span> {m.text}
+              </span>
+              <button type="button" onClick={() => unqueue(m.id)} aria-label={t("ceo.queueCancel")} title={t("ceo.queueCancel")} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
       <ChatInput
         value={changes}
         onChange={setChanges}
-        onSend={() => (waiting ? sendWhileWaiting() : canChange ? act("changes", { text: changes.trim() }) : queue())}
-        sending={acting === "changes"}
+        onSend={() => (waiting ? sendWhileWaiting() : canChange && acting !== "changes" ? act("changes", { text: changes.trim() }) : queue())}
+        sending={false}
         min={asked || answering ? 1 : 3}
         drafts={drafts}
         autoFocus
         voice={<VoiceControl voice={voice} />}
         disabled={!typing}
-        queueMode={!canChange && !waiting}
+        queueMode={(!canChange || acting === "changes") && !waiting}
         tools={<PickChips pick={pick} onChange={setPick} usedModel={task.modelUsed} />}
         onStop={stoppable ? () => act("stop") : undefined}
         stopping={acting === "stop" || task.stopRequested}
