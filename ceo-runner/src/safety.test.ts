@@ -50,3 +50,21 @@ test("helper exports do not hide the function list (deploy quota, Dec 2026)", as
   assert.deepEqual(functionNames(src), ["addTicketComment", "nightly"]);
   assert.equal(functionNames("export const x = someWrapper(() => 1);"), null);
 });
+
+test("deploy-all lists only functions that index.ts exports (testApi stopped DEV-000244, 30 Dec 2026)", async () => {
+  const { allFunctionNames } = await import("./release.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fns-"));
+  const src = path.join(root, "core", "functions", "src");
+  fs.mkdirSync(src, { recursive: true });
+  const w = (f: string, t: string) => fs.writeFileSync(path.join(src, f), t);
+  w("index.ts", ['export * from "./a.js";', 'export { onChat } from "./chat.js";', "export const own = callable(async () => 1);"].join("\n"));
+  w("a.ts", 'export const aOne = callable(async () => 1);\nexport * from "./b.js";');
+  w("b.ts", "export const bOne = onSchedule(\"every day\", async () => {});");
+  w("chat.ts", "export const onChat = onDocumentCreated(\"x/{id}\", async () => {});\nexport const notExported = callable(async () => 1);");
+  w("testEnv.ts", "export const testApi = onCall(async () => 1);");
+  assert.deepEqual(allFunctionNames(root, "core")?.sort(), ["aOne", "bOne", "onChat", "own"]);
+  fs.rmSync(root, { recursive: true, force: true });
+});

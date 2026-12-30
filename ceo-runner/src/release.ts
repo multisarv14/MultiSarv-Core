@@ -363,27 +363,61 @@ async function changedFunctions(dir: string, sub: string, from: string): Promise
 }
 
 /**
- * DEV-000206 (1): every function the source exports, for the "deploy all" fallback (index.ts, package.json, a shared
- * file or a removed function changed). Deploying them all in ONE command hits the Cloud Run write quota, so the fallback is
- * batched like a normal deploy. null = some export cannot be named (the caller then keeps the single command).
+ * DEV-000206 (1): every function the deployed codebase exports, for the "deploy all" fallback (index.ts, package.json, a
+ * shared file or a removed function changed). Deploying them all in ONE command hits the Cloud Run write quota, so the
+ * fallback is batched like a normal deploy. null = some export cannot be named (the caller then keeps the single command).
+ *
+ * Only functions reachable from `src/index.ts` count (its own exports, `export * from "./x.js"` and
+ * `export { a, b as c } from "./x.js"`). A file that index.ts does not re-export, such as testEnv.ts (`testApi`,
+ * `testRegSyncRun`, test codebase only), is not deployed, and naming it in `--only functions:core:testApi` makes Firebase
+ * stop the whole deploy with "No function matches the filter" (DEV-000244 Make Live, 30 Dec 2026).
+ * No index.ts → every .ts file, as before.
  */
-function allFunctionNames(dir: string, sub: string): string[] | null {
+export function allFunctionNames(dir: string, sub: string): string[] | null {
   const srcDir = path.join(dir, sub, "functions", "src");
   const names = new Set<string>();
-  const walk = (d: string): boolean => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      const f = path.join(d, e.name);
-      if (e.isDirectory()) {
-        if (!walk(f)) return false;
-      } else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts") && !e.name.endsWith(".d.ts")) {
-        const found = functionNames(fs.readFileSync(f, "utf8"));
-        if (!found) return false;
-        found.forEach((n) => names.add(n));
+  const read = (file: string) => fs.readFileSync(path.join(srcDir, file), "utf8");
+  const local = (spec: string) => (spec.startsWith("./") ? `${spec.slice(2).replace(/\.(js|ts)$/, "")}.ts` : null);
+  const seen = new Set<string>();
+  const follow = (file: string): boolean => {
+    if (seen.has(file)) return true;
+    seen.add(file);
+    if (!fs.existsSync(path.join(srcDir, file))) return false;
+    const text = read(file);
+    const own = functionNames(text);
+    if (!own) return false;
+    own.forEach((n) => names.add(n));
+    for (const m of text.matchAll(/^export \* from ["']([^"']+)["']/gm)) {
+      const f = local(m[1]);
+      if (!f || !follow(f)) return false;
+    }
+    for (const m of text.matchAll(/^export \{([^}]*)\} from ["']([^"']+)["']/gm)) {
+      const f = local(m[2]);
+      if (!f || !fs.existsSync(path.join(srcDir, f))) return false;
+      const defined = functionNames(read(f));
+      if (!defined) return false;
+      for (const part of m[1].split(",").map((x) => x.trim()).filter(Boolean)) {
+        const [orig, alias] = part.split(/\s+as\s+/).map((x) => x.trim());
+        if (defined.includes(orig)) names.add(alias || orig);
       }
     }
     return true;
   };
   try {
+    if (fs.existsSync(path.join(srcDir, "index.ts"))) return follow("index.ts") && names.size ? [...names] : null;
+    const walk = (d: string): boolean => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) {
+          if (!walk(f)) return false;
+        } else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts") && !e.name.endsWith(".d.ts")) {
+          const found = functionNames(fs.readFileSync(f, "utf8"));
+          if (!found) return false;
+          found.forEach((n) => names.add(n));
+        }
+      }
+      return true;
+    };
     return walk(srcDir) && names.size ? [...names] : null;
   } catch {
     return null;
