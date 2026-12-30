@@ -24,6 +24,11 @@ export async function askClaudeCode(opts: {
   timeoutMs?: number;
   /** Tests only: a local stand-in for the Claude API. */
   baseUrl?: string;
+  /**
+   * DEV-000264: what the user attached (pictures, PDFs, file text), sent after the prompt in the same message. With
+   * any block the message goes as `--input-format stream-json`, the only way Claude Code takes a picture with no tools.
+   */
+  blocks?: Block[];
 }): Promise<string> {
   const home = path.join(tmpdir(), "sarvi-claude");
   // Only what Claude Code needs — nothing else of the function's environment reaches it.
@@ -36,9 +41,10 @@ export async function askClaudeCode(opts: {
     ...(opts.baseUrl ? { ANTHROPIC_BASE_URL: opts.baseUrl } : {}),
     ...(opts.key.subscription ? { CLAUDE_CODE_OAUTH_TOKEN: opts.key.key } : { ANTHROPIC_API_KEY: opts.key.key }),
   };
+  const blocks = opts.blocks ?? [];
   const args = [
     "-p",
-    "--output-format", "json",
+    ...(blocks.length ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
     "--model", opts.model,
     "--effort", "low",
     "--tools", "",
@@ -51,7 +57,7 @@ export async function askClaudeCode(opts: {
   const timeoutMs = opts.timeoutMs ?? 90_000;
   // Claude Code reads the file behind `@/some/path` in a prompt even with no tools (`/proc/self/environ` holds the
   // token). Chat and ticket text is other people's text: no `@` reaches the program; the reply gets it back.
-  const prompt = opts.prompt.replaceAll("@", AT);
+  const prompt = blocks.length ? userLine(opts.prompt, blocks) : opts.prompt.replaceAll("@", AT);
 
   const { code, out, err } = await new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
     const p = spawn(binary(), args, { cwd: tmpdir(), env, timeout: timeoutMs, killSignal: "SIGKILL" });
@@ -77,14 +83,60 @@ export async function askClaudeCode(opts: {
 /** Full-width "at" sign — reads the same, is not a file mention. */
 const AT = "\uFF20";
 
-/** The text of `--output-format json`; throws with Claude's own error message. */
+/** DEV-000264: one part of the user's message after the prompt text. */
+export type Block =
+  | { type: "text"; text: string }
+  | { type: "image"; mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
+  | { type: "document"; data: string; title: string };
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * DEV-000264: the `stream-json` line of one user message. Claude Code reads the file behind `@path` in these text
+ * blocks too (checked with the real program), so every text and title loses its `@` here, the one place a message is
+ * built. Pictures and PDFs go as base64 only (no `@` can be in it).
+ */
+export function userLine(prompt: string, blocks: Block[]): string {
+  const safe = (t: string) => t.replaceAll("@", AT);
+  const content = [
+    { type: "text", text: safe(prompt) },
+    ...blocks.map((b) => {
+      if (b.type === "text") return { type: "text", text: safe(b.text) };
+      if (!BASE64.test(b.data)) throw new Error("attachment is not base64");
+      if (b.type === "image") {
+        if (!IMAGE_TYPES.includes(b.mediaType)) throw new Error("attachment type not allowed");
+        return { type: "image", source: { type: "base64", media_type: b.mediaType, data: b.data } };
+      }
+      return { type: "document", source: { type: "base64", media_type: "application/pdf", data: b.data }, title: safe(b.title).slice(0, 200) };
+    }),
+  ];
+  return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
+}
+
+/** The last `result` line of `--output-format stream-json` (DEV-000264); null when there is none. */
+function lastResult(out: string): Record<string, unknown> | null {
+  const lines = out.split("\n").filter((l) => l.startsWith("{"));
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const x = JSON.parse(lines[i]) as Record<string, unknown>;
+      if (x?.type === "result") return x;
+    } catch {
+      /* not a whole line */
+    }
+  }
+  return null;
+}
+
+/** The text of `--output-format json` (or of stream-json's `result` line); throws with Claude's own error message. */
 export function answerOf(code: number, out: string, err: string): string {
   let result: { result?: unknown; is_error?: boolean; subtype?: string } | null = null;
   try {
     result = JSON.parse(out);
   } catch {
-    /* not JSON — the raw output is the message */
+    /* not one JSON value — stream-json lines, or the raw output is the message */
   }
+  if (!result || (typeof (result as { type?: unknown }).type === "string" && (result as { type?: unknown }).type !== "result")) result = lastResult(out) ?? result;
   const text = typeof result?.result === "string" ? result.result.trim() : "";
   if (code === 0 && !result?.is_error && text) return text;
   const why = text || result?.subtype || err.trim() || out.trim() || "no output";

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Gauge, Mic, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Gauge, Mic, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -34,8 +34,15 @@ export function usePick() {
   return [pick, set] as const;
 }
 
-/** Small drop-up list (opens above the box, closes on outside click / Esc). */
-function Chip({ icon, label, title, options, value, onPick }: { icon: React.ReactNode; label: string; title: string; options: { id: string | null; label: string }[]; value: string | null; onPick: (id: string | null) => void }) {
+/** "Opus · High", "Opus", "High" — or the "Model" word when both are the default. */
+export const pickChipLabel = (model: string | null, effort: string | null) => [model, effort].filter(Boolean).join(" · ") || t("ceo.pick.model");
+
+/**
+ * DEV-000263: ONE small chip for model and effort, so the message box keeps a single row of controls. Its drop-up has
+ * both lists (opens above the box, closes on outside click / Esc); "Default" clears a choice. `usedModel` = the model
+ * Claude reported for this chat (shown when "Default" is picked).
+ */
+export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChange: (n: Partial<CeoPick>) => void; usedModel?: string | null }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -49,71 +56,60 @@ function Chip({ icon, label, title, options, value, onPick }: { icon: React.Reac
       document.removeEventListener("keydown", esc);
     };
   }, [open]);
+  // Family + the version Sarvi really ran for that alias (from the tasks' reported model); family only until it has run once.
+  const versions = useModelVersions();
+  const modelName = (m: (typeof CEO_MODELS)[number]) => versions[m.id] ?? m.label;
+  const picked = CEO_MODELS.find((m) => m.id === pick.model);
+  const model = picked ? modelName(picked) : usedModel ? prettyModel(usedModel) : null;
+  const effort = CEO_EFFORTS.find((e) => e.id === pick.effort)?.label ?? null;
+  const groups = [
+    { title: t("ceo.pick.model"), value: pick.model, set: (id: string | null) => onChange({ model: id }), options: [{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id as string | null, label: modelName(m) }))] },
+    { title: t("ceo.pick.effort"), value: pick.effort, set: (id: string | null) => onChange({ effort: id }), options: [{ id: null, label: t("ceo.pick.default") }, ...CEO_EFFORTS.map((e) => ({ id: e.id as string | null, label: e.label }))] },
+  ];
+  const title = t("ceo.pick.title");
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative min-w-0 max-w-44 shrink">
       <button
         type="button"
         title={title}
         aria-label={title}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-border bg-surface-2/60 px-2.5 text-xs font-medium text-muted transition hover:text-text"
+        className="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border border-border bg-surface-2/60 px-2.5 text-xs font-medium text-muted transition hover:text-text"
       >
-        {icon}
-        <span className="truncate">{label}</span>
+        <SlidersHorizontal className="size-3.5 shrink-0" />
+        <span className="truncate">{pickChipLabel(model, effort)}</span>
         <ChevronDown className="size-3 shrink-0" />
       </button>
       {open && (
-        <ul role="listbox" className="animate-pop absolute bottom-full left-0 z-30 mb-1.5 min-w-40 rounded-xl border border-border bg-surface p-1 shadow-pop">
-          {options.map((o) => (
-            <li key={o.id ?? "default"}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={o.id === value}
-                onClick={() => {
-                  onPick(o.id);
-                  setOpen(false);
-                }}
-                className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-surface-2", o.id === value && "font-semibold text-accent")}
-              >
-                <span className="flex-1 truncate">{o.label}</span>
-                {o.id === value && <Check className="size-3.5" />}
-              </button>
-            </li>
+        <div className="animate-pop absolute right-0 bottom-full z-30 mb-1.5 min-w-44 rounded-xl border border-border bg-surface p-1 shadow-pop">
+          {groups.map((g, gi) => (
+            <ul key={g.title} role="listbox" aria-label={g.title} className={cn(gi > 0 && "mt-1 border-t border-border pt-1")}>
+              <li className="flex items-center gap-1.5 px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide text-muted uppercase">
+                {gi === 0 ? <Sparkles className="size-3" /> : <Gauge className="size-3" />}
+                {g.title}
+              </li>
+              {g.options.map((o) => (
+                <li key={o.id ?? "default"}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={o.id === g.value}
+                    onClick={() => {
+                      g.set(o.id);
+                      setOpen(false);
+                    }}
+                    className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-surface-2", o.id === g.value && "font-semibold text-accent")}
+                  >
+                    <span className="flex-1 truncate">{o.label}</span>
+                    {o.id === g.value && <Check className="size-3.5" />}
+                  </button>
+                </li>
+              ))}
+            </ul>
           ))}
-        </ul>
+        </div>
       )}
-    </div>
-  );
-}
-
-/** Model chip + effort chip. `usedModel` = the model name Claude reported for this chat (shown when "Default" is picked). */
-export function PickChips({ pick, onChange, usedModel }: { pick: CeoPick; onChange: (n: Partial<CeoPick>) => void; usedModel?: string | null }) {
-  // Family + the version Sarvi really ran for that alias (from the tasks' reported model); family only until it has run once.
-  const versions = useModelVersions();
-  const modelName = (m: (typeof CEO_MODELS)[number]) => versions[m.id] ?? m.label;
-  const picked = CEO_MODELS.find((m) => m.id === pick.model);
-  const modelLabel = picked ? modelName(picked) : usedModel ? prettyModel(usedModel) : t("ceo.pick.default");
-  const effortLabel = CEO_EFFORTS.find((e) => e.id === pick.effort)?.label ?? t("ceo.pick.default");
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <Chip
-        icon={<Sparkles className="size-3.5 shrink-0" />}
-        label={modelLabel}
-        title={t("ceo.pick.model")}
-        value={pick.model}
-        onPick={(id) => onChange({ model: id })}
-        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_MODELS.map((m) => ({ id: m.id, label: modelName(m) }))]}
-      />
-      <Chip
-        icon={<Gauge className="size-3.5 shrink-0" />}
-        label={effortLabel}
-        title={t("ceo.pick.effort")}
-        value={pick.effort}
-        onPick={(id) => onChange({ effort: id })}
-        options={[{ id: null, label: t("ceo.pick.default") }, ...CEO_EFFORTS.map((e) => ({ id: e.id, label: e.label }))]}
-      />
     </div>
   );
 }

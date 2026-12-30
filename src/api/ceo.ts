@@ -516,6 +516,8 @@ export const useCeoChanges = (taskId: string) =>
 /**
  * DEV-000246: one message to Sarvi — new chat (`chatId`; `taskId` in the answer = a yes created the ticket) or the chat
  * of an existing task (`taskId` in; `started` = a yes sent the work to Sarvi).
+ * DEV-000264: `files` = what was attached to this message (uploaded first with `uploadCeoFiles`); Sarvi reads pictures,
+ * PDFs and text files while it talks, and every file of the talk goes with the work its yes starts.
  */
 export const discussCeo = (
   data: { chatId?: string; taskId?: string; text?: string; flush?: boolean; removeQueued?: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean },
@@ -542,7 +544,7 @@ export const listCeoChats = () => callCore<{ chats: CeoSavedChat[] }>("ceoDiscus
 
 /** DEV-000258: one saved talk, to open it again. */
 export const loadCeoChat = (chatId: string) =>
-  callCore<{ messages: { id: string; you: boolean; text: string }[]; asked: { ready: boolean } | null; projectId: string | null; startedTaskId: string | null; waiting: number; replying: boolean }>("ceoDiscussLoad", { chatId });
+  callCore<{ messages: { id: string; you: boolean; text: string; files?: CeoFile[] }[]; asked: { ready: boolean } | null; projectId: string | null; startedTaskId: string | null; waiting: number; replying: boolean }>("ceoDiscussLoad", { chatId });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;

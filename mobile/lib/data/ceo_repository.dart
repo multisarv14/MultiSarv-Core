@@ -580,13 +580,13 @@ class CeoRepository {
   /// DEV-000246: one message of the new-chat conversation. `taskId` is set when a yes created the ticket and started Sarvi.
   /// DEV-000258: `queued` = Sarvi was still replying, so the message was saved and goes with the next turn;
   /// `empty` = a [flush] found nothing waiting. Pass [flush] with an empty [text] to send what waits.
-  Future<({String reply, bool asked, bool ready, String? taskId, bool queued, bool empty})> discuss(String chatId, String text, String? projectId, {bool flush = false, List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+  /// DEV-000264: [files] = what was attached to this message ([upload] first); Sarvi reads them while it talks.
+  Future<({String reply, bool asked, bool ready, String? taskId, bool queued, bool empty})> discuss(String chatId, String text, String? projectId, {bool flush = false, List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
       'chatId': chatId,
       if (text.isNotEmpty) 'text': text,
       if (flush) 'flush': true,
       'projectId': projectId,
-      'fileNames': fileNames,
       if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
       'effort': ?effort,
@@ -615,7 +615,7 @@ class CeoRepository {
       messages: [
         if (msgs is List)
           for (final m in msgs)
-            if (m is Map) (you: m['you'] == true, text: '${m['text'] ?? ''}'),
+            if (m is Map) (you: m['you'] == true, text: '${m['text'] ?? ''}', files: [for (final f in (m['files'] as List? ?? const [])) if (f is Map) CeoFile.fromMap(f)]),
       ],
       asked: asked is Map ? (ready: asked['ready'] == true) : null,
       projectId: r['projectId'] as String?,
@@ -640,12 +640,11 @@ class CeoRepository {
 
   /// DEV-000246: one message in the chat of an existing task. `true` = it was a yes and the work went to Sarvi.
   /// DEV-000258: while Sarvi works or replies the server saves the message (see [pending]); [flush] sends what waits.
-  Future<bool> discussTask(String taskId, String text, {bool flush = false, List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+  Future<bool> discussTask(String taskId, String text, {bool flush = false, List<CeoFile> files = const [], String? model, String? effort, bool startAfterReset = false}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
       'taskId': taskId,
       if (text.isNotEmpty) 'text': text,
       if (flush) 'flush': true,
-      'fileNames': fileNames,
       if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
       'effort': ?effort,
@@ -678,7 +677,7 @@ class CeoRepository {
 typedef CeoQueued = ({String id, String text, String? byName});
 
 /// DEV-000258: one saved talk opened again.
-typedef CeoLoadedChat = ({List<({bool you, String text})> messages, ({bool ready})? asked, String? projectId, String? startedTaskId, int waiting, bool replying});
+typedef CeoLoadedChat = ({List<({bool you, String text, List<CeoFile> files})> messages, ({bool ready})? asked, String? projectId, String? startedTaskId, int waiting, bool replying});
 
 /// DEV-000258: a saved talk of the Sarvi page (new chat).
 class CeoSavedChat {
