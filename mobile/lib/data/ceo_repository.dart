@@ -571,10 +571,13 @@ class CeoRepository {
   Future<String> fileUrl(String path) => FirebaseStorage.instance.ref(path).getDownloadURL();
 
   /// DEV-000246: one message of the new-chat conversation. `taskId` is set when a yes created the ticket and started Sarvi.
-  Future<({String reply, bool asked, bool ready, String? taskId})> discuss(String chatId, String text, String? projectId, {List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+  /// DEV-000258: `queued` = Sarvi was still replying, so the message was saved and goes with the next turn;
+  /// `empty` = a [flush] found nothing waiting. Pass [flush] with an empty [text] to send what waits.
+  Future<({String reply, bool asked, bool ready, String? taskId, bool queued, bool empty})> discuss(String chatId, String text, String? projectId, {bool flush = false, List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
       'chatId': chatId,
-      'text': text,
+      if (text.isNotEmpty) 'text': text,
+      if (flush) 'flush': true,
       'projectId': projectId,
       'fileNames': fileNames,
       if (startAfterReset) 'startAfterReset': true,
@@ -582,14 +585,59 @@ class CeoRepository {
       'effort': ?effort,
       if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
     });
-    return (reply: '${r['reply'] ?? ''}', asked: r['asked'] == true, ready: r['ready'] == true, taskId: r['taskId'] as String?);
+    return (reply: '${r['reply'] ?? ''}', asked: r['asked'] == true, ready: r['ready'] == true, taskId: r['taskId'] as String?, queued: r['queued'] == true, empty: r['empty'] == true);
   }
 
+  /// DEV-000258: the signed-in user's own saved Sarvi-page talks, newest first.
+  Future<List<CeoSavedChat>> chats() async {
+    final r = await callCore<Map<Object?, Object?>>('ceoDiscussChats', {});
+    final list = r['chats'];
+    return [
+      if (list is List)
+        for (final c in list)
+          if (c is Map) CeoSavedChat.fromMap(c),
+    ];
+  }
+
+  /// DEV-000258: one saved talk, to open it again.
+  Future<CeoLoadedChat> loadChat(String chatId) async {
+    final r = await callCore<Map<Object?, Object?>>('ceoDiscussLoad', {'chatId': chatId});
+    final msgs = r['messages'];
+    final asked = r['asked'];
+    return (
+      messages: [
+        if (msgs is List)
+          for (final m in msgs)
+            if (m is Map) (you: m['you'] == true, text: '${m['text'] ?? ''}'),
+      ],
+      asked: asked is Map ? (ready: asked['ready'] == true) : null,
+      projectId: r['projectId'] as String?,
+      startedTaskId: r['startedTaskId'] as String?,
+      waiting: (r['waiting'] as num?)?.toInt() ?? 0,
+      replying: r['replying'] == true,
+    );
+  }
+
+  /// DEV-000258: messages sent while Sarvi works or replies on a task — saved on the server, oldest first.
+  Stream<List<CeoQueued>> pending(String taskId) => AppEnv.db
+      .collection('ceoTasks')
+      .doc(taskId)
+      .collection('pending')
+      .orderBy('at')
+      .snapshots()
+      .map((s) => [for (final d in s.docs) (id: d.id, text: '${d.data()['text'] ?? ''}', byName: d.data()['byName'] as String?)]);
+
+  /// DEV-000258: take back one waiting message of a task.
+  Future<void> removePending(String taskId, String id) => callCore<Object?>('ceoDiscuss', {'taskId': taskId, 'removeQueued': id});
+
+
   /// DEV-000246: one message in the chat of an existing task. `true` = it was a yes and the work went to Sarvi.
-  Future<bool> discussTask(String taskId, String text, {List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
+  /// DEV-000258: while Sarvi works or replies the server saves the message (see [pending]); [flush] sends what waits.
+  Future<bool> discussTask(String taskId, String text, {bool flush = false, List<CeoFile> files = const [], List<String> fileNames = const [], String? model, String? effort, bool startAfterReset = false}) async {
     final r = await callCore<Map<Object?, Object?>>('ceoDiscuss', {
       'taskId': taskId,
-      'text': text,
+      if (text.isNotEmpty) 'text': text,
+      if (flush) 'flush': true,
       'fileNames': fileNames,
       if (startAfterReset) 'startAfterReset': true,
       'model': ?model,
@@ -617,4 +665,29 @@ class CeoRepository {
     'effort': ?effort,
     if (files.isNotEmpty) 'files': [for (final f in files) f.toMap()],
   });
+}
+
+/// DEV-000258: a message waiting for Sarvi on a task.
+typedef CeoQueued = ({String id, String text, String? byName});
+
+/// DEV-000258: one saved talk opened again.
+typedef CeoLoadedChat = ({List<({bool you, String text})> messages, ({bool ready})? asked, String? projectId, String? startedTaskId, int waiting, bool replying});
+
+/// DEV-000258: a saved talk of the Sarvi page (new chat).
+class CeoSavedChat {
+  const CeoSavedChat({required this.chatId, required this.title, required this.updatedAt, this.projectId, this.startedTaskId, this.waiting = 0});
+  factory CeoSavedChat.fromMap(Map<Object?, Object?> m) => CeoSavedChat(
+    chatId: '${m['chatId'] ?? ''}',
+    title: '${m['title'] ?? ''}',
+    projectId: m['projectId'] as String?,
+    updatedAt: DateTime.fromMillisecondsSinceEpoch((m['updatedAt'] as num?)?.toInt() ?? 0),
+    startedTaskId: m['startedTaskId'] as String?,
+    waiting: (m['waiting'] as num?)?.toInt() ?? 0,
+  );
+  final String chatId;
+  final String title;
+  final String? projectId;
+  final DateTime updatedAt;
+  final String? startedTaskId;
+  final int waiting;
 }
