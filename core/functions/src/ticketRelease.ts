@@ -124,7 +124,7 @@ export const ticketSendBack = callable<{ id?: string; text?: string }>(async (re
     return { ok: true };
   }
   const st = String((await db.collection("ceoTasks").doc(task.id).get()).get("status"));
-  if (!["preview", "approved", "failed", "done"].includes(st)) fail("failed-precondition", "ceoBusy");
+  if (!["preview", "approved", "failed", "done", "waitingYou"].includes(st)) fail("failed-precondition", "ceoBusy");
   // `changes` starts Sarvi on the same branch; the task leaves the deploy queue by itself (it is no longer approved).
   await taskAction(task.id, "changes", text, null, me.name);
   await db.collection("ceoTasks").doc(task.id).update({ makeLive: FieldValue.delete() });

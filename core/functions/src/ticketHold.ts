@@ -12,9 +12,9 @@ const RUNNING = ["routing", "working", "deploying", "releasing"];
 /** Statuses that need a new task: nothing is left to continue. */
 const ENDED = ["rejected", "deployed"];
 /** Statuses a `changes` action can continue on the same branch (same list as `ALLOWED.changes` in ceo.ts). */
-const CONTINUABLE = ["preview", "approved", "failed", "done"];
+const CONTINUABLE = ["preview", "approved", "failed", "done", "waitingYou"];
 /** Statuses `reject` (Discard) is allowed from (same list as `ALLOWED.reject` in ceo.ts). */
-const DISCARDABLE = ["needsProject", "preview", "approved", "failed"];
+const DISCARDABLE = ["needsProject", "preview", "approved", "failed", "waitingYou"];
 
 const busy = (t: HoldTask) => !!t.pending || !!t.needsRunner || RUNNING.includes(String(t.status));
 
@@ -50,7 +50,17 @@ export function discardPlan(task: HoldTask | null, confirmed: boolean): "reject"
  */
 export function questionOpen(task: (HoldTask & { askCeo?: unknown; blockedCommand?: unknown }) | null): boolean {
   if (!task) return false;
-  return (task.status === "failed" && !!task.askCeo) || (task.status === "done" && !!task.blockedCommand);
+  // DEV-000260: `waitingYou` is the runner's mid-work question; `failed` + askCeo = tasks that asked before it existed.
+  return ((task.status === "waitingYou" || task.status === "failed") && !!task.askCeo) || (task.status === "done" && !!task.blockedCommand);
+}
+
+/**
+ * DEV-000260: the text to send Sarvi when a chat message answers its open question — even a short "yes" / "no" (a run
+ * needs 3+ characters, so a bare "no" says what it means). null = not an answer: talk it over first.
+ */
+export function questionAnswer(task: Parameters<typeof questionOpen>[0], text: string, said: "yes" | "no" | null): string | null {
+  if (!said || !questionOpen(task)) return null;
+  return text.trim().length >= 3 ? text : said === "yes" ? "yes" : "no, do not do that step";
 }
 
 /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { discardPlan, holdPlan, resumePlan, questionOpen, mayMessage } from "./ticketHold.js";
+import { discardPlan, holdPlan, resumePlan, questionAnswer, questionOpen, mayMessage } from "./ticketHold.js";
 
 test("an open question takes a message from Master only (Send back / resume would answer it)", () => {
   const asked = { status: "failed", askCeo: "Delete the old data?" };
@@ -50,4 +50,23 @@ test("an open yes / no question takes a short answer", () => {
   assert.equal(questionOpen({ status: "done" }), false);
   assert.equal(questionOpen({ status: "preview", blockedCommand: "old" }), false);
   assert.equal(questionOpen(null), false);
+});
+
+test("DEV-000260: a task waiting for your answer is a question, not a failure", () => {
+  const waiting = { status: "waitingYou", askCeo: "Delete the old data?" };
+  assert.equal(questionOpen(waiting), true);
+  assert.equal(mayMessage(waiting, false), false);
+  assert.equal(resumePlan(waiting), "continue"); // the answer continues the same task / branch
+  assert.equal(discardPlan(waiting, true), "reject");
+  assert.equal(holdPlan(waiting), "none");
+});
+
+test("DEV-000260: a short chat answer to the open question goes to Sarvi as it is meant", () => {
+  const waiting = { status: "waitingYou", askCeo: "Delete the old data?" };
+  assert.equal(questionAnswer(waiting, "yes", "yes"), "yes");
+  assert.equal(questionAnswer(waiting, "no", "no"), "no, do not do that step");
+  assert.equal(questionAnswer(waiting, "ho", "yes"), "yes");
+  assert.equal(questionAnswer(waiting, "nako", "no"), "nako");
+  assert.equal(questionAnswer(waiting, "make it blue", null), null);
+  assert.equal(questionAnswer({ status: "preview" }, "yes", "yes"), null);
 });

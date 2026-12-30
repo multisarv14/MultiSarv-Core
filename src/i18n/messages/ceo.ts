@@ -472,6 +472,16 @@ export const ceoMsgs = defineMessages({
   "ceo.f.search": { en: "Search chats", hi: "Search chats", mr: "Search chats", gu: "Search chats" },
   "ceo.next.waitLimit": { en: "Restarts after limit reset", hi: "Restarts after limit reset", mr: "Restarts after limit reset", gu: "Restarts after limit reset" },
   "ceo.status.waitingLimit": { en: "Waiting for limit reset", hi: "Waiting for limit reset", mr: "Waiting for limit reset", gu: "Waiting for limit reset" },
+  // DEV-000260: Sarvi asked a question mid-work and waits (not failed); the answer continues the same work.
+  "ceo.status.waitingYou": { en: "Waiting for your answer", hi: "आपके जवाब का इंतज़ार", mr: "तुमच्या उत्तराची वाट", gu: "તમારા જવાબની રાહ" },
+  "ceo.ask.yes": { en: "Yes", hi: "हाँ", mr: "हो", gu: "હા" },
+  "ceo.ask.no": { en: "No", hi: "नहीं", mr: "नाही", gu: "ના" },
+  "ceo.ask.kept": {
+    en: "Nothing risky was done. The work so far is kept, and Sarvi continues from here after your answer. To answer another way, type it below.",
+    hi: "कोई जोखिम भरा काम नहीं किया गया। अब तक का काम सुरक्षित है, और आपके जवाब के बाद Sarvi यहीं से आगे करेगी। अलग जवाब देना हो तो नीचे लिखें।",
+    mr: "धोकादायक काहीही केलं नाही. आत्तापर्यंतचं काम जपून ठेवलं आहे, आणि तुमच्या उत्तरानंतर Sarvi इथूनच पुढे करेल. वेगळं उत्तर द्यायचं असेल तर खाली लिहा.",
+    gu: "કંઈ જોખમી કર્યું નથી. અત્યાર સુધીનું કામ સાચવેલું છે, અને તમારા જવાબ પછી Sarvi અહીંથી જ આગળ કરશે. જુદો જવાબ આપવો હોય તો નીચે લખો.",
+  },
   "ceo.waitLimit.at": {
     en: "The Claude limit resets at {time}. Sarvi then continues from where it stopped. Nothing is deployed automatically.",
     hi: "The Claude limit resets at {time}. Sarvi then continues from where it stopped. Nothing is deployed automatically.",

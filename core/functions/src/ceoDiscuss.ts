@@ -20,7 +20,7 @@ import { applyRules, rulesPrompt } from "./discussRules.js";
 import { dataFor, LANGUAGE, MODEL, rulesOf, type Turn } from "./sarviChat.js";
 import { brandName, db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
 import { addQueued, BUSY_MS, joinTexts, MAX_QUEUED, type Queued, queuedOf, replying, taskBusy } from "./discussQueue.js";
-import { mayMessage, questionOpen } from "./ticketHold.js";
+import { mayMessage, questionAnswer, questionOpen } from "./ticketHold.js";
 import { isAck } from "./tickets.js";
 
 const TURNS = 20;
@@ -217,7 +217,15 @@ async function answerTask(req: CallableRequest<Data>, by: Awaited<ReturnType<typ
     await ref.set(free, { merge: true });
     return { reply: "", asked: false, ready: false, started: true };
   }
-  // Nothing new to agree on: the answer to Sarvi's own yes / no question, a plain "ok / done", or "check limit".
+  // DEV-000260: the answer to Sarvi's own mid-work question (even a bare "no") goes straight back to the same run.
+  const answered = !said ? questionAnswer(task as never, text, answerIn(text)) : null;
+  if (answered) {
+    // It starts work, so the panel's choices (and "start after the reset") go with it, as with a yes to a proposal.
+    await forward(answered, { model, effort, voice, startAfterReset });
+    await ref.set(free, { merge: true });
+    return { reply: "", asked: false, ready: false, started: true };
+  }
+  // Nothing new to agree on: a plain "ok / done", or "check limit".
   if (!said && text.length >= 3 && (isAck(text) || (questionOpen(task as never) && answerIn(text)) || (task.status === "waitingLimit" && CHECK_LIMIT.test(text)))) {
     await forward(text, {});
     await ref.set(free, { merge: true });

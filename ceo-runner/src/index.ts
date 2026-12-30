@@ -30,7 +30,7 @@ import { releaseLines } from "./releaseLine.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
 import { matchProject } from "./router.ts";
 import { sandboxMissing, sandboxOn } from "./sandbox.ts";
-import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, type YesRecord } from "./selfcheck.ts";
+import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, workSoFar, type YesRecord } from "./selfcheck.ts";
 import { formatChecks, READY_RULE, readinessOf, type Readiness } from "./ready.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
@@ -78,6 +78,8 @@ interface Task {
   askCeo?: string | null;
   /** DEV-000262: why Sarvi said its last run is not ready (the ticket went to Hold, not Review). */
   notReady?: string | null;
+  /** DEV-000260: what Sarvi had done when it asked (its reply, short) — given to a fresh session if the old one is gone. */
+  askWork?: string | null;
   /** DEV-000173: every recorded CEO answer to such a question (a risky step never runs without one). */
   ceoYes?: YesRecord[];
   /** Ticket raised from this command: rewrite its title + description in short English once. */
@@ -128,6 +130,8 @@ class Ctx {
   continued = false;
   /** What the start-of-job merge had to resolve — told to the agent with its next prompt. */
   mergeNote = "";
+  /** DEV-000260: the answered question's context — added only when the agent starts a fresh session (the old one is gone). */
+  answerNote = "";
   private lines: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** File-wise changes shown live in the chat. */
@@ -280,7 +284,8 @@ async function dispatch(ctx: Ctx) {
       return work(ctx, task.command, task.files);
     case "changes":
       // Durusti = shiknyachi sandhi: niyam adhi save, mag tyach niyamansobat kaam. (Not again on a limit restart.)
-      if (!ctx.resumed) await study(ctx, "changes");
+      // DEV-000260: a plain "yes" to Sarvi's own question carries no correction — nothing to learn, go straight on.
+      if (!ctx.resumed && !(task.askCeo && isYes(task.pending!.text ?? ""))) await study(ctx, "changes");
       return work(ctx, (await answerYes(ctx, task.pending!.text ?? "")) + (task.pending!.text ?? ""), task.pending!.files);
     case "approve":
       return approve(ctx);
@@ -494,7 +499,9 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     : "";
   const merged = ctx.mergeNote;
   ctx.mergeNote = "";
-  const input = spoken + cont + merged + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}` : prompt);
+  const answered = ctx.answerNote;
+  ctx.answerNote = "";
+  const input = spoken + cont + merged + (had && !resume ? `Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\n${answered}Now: ${prompt}` : prompt);
   if (!resume) {
     ctx.task.sessionId = sessionId;
     await ctx.set({ sessionId });
@@ -513,7 +520,7 @@ async function agent(ctx: Ctx, p: Project, dir: string, prompt: string): Promise
     await ctx.set({ sessionId: fresh });
     res = await runAgent({
       cwd: dir,
-      prompt: `${merged}Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\nNow: ${prompt}`,
+      prompt: `${merged}Original command: ${ctx.task.command}\n\n(The branch already contains earlier work for it.)\n\n${answered}Now: ${prompt}`,
       system,
       sessionId: fresh,
       resume: false,
@@ -592,7 +599,7 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   ctx.checkStop();
   // DEV-000173: the agent stopped at a risky step and asked the CEO — nothing more runs until the yes is recorded.
   const asked = askedYes(res.text);
-  if (asked) return holdForYes(ctx, p, dir, asked, instruction);
+  if (asked) return holdForYes(ctx, p, dir, asked, instruction, res.text);
   // DEV-000168: the checks include a dry run of changed Firestore / Storage rules and indexes (compiled by Firebase).
   const checkAll = async () => {
     ctx.step("Running the checks");
@@ -610,7 +617,7 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   ctx.checkStop();
   if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
   const askedLate = askedYes(res.text);
-  if (askedLate) return holdForYes(ctx, p, dir, askedLate, instruction);
+  if (askedLate) return holdForYes(ctx, p, dir, askedLate, instruction, res.text);
 
   // DEV-000173: self-review against the ticket. A requirement that is "not done" gets one more agent pass.
   ctx.log("📋 requirements tapasat ahe");
@@ -623,7 +630,7 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
     res = await agent(ctx, p, dir, `A review against the ticket found these requirements NOT done. Do them now (do not disable checks):\n${missing.join("\n")}`);
     ctx.checkStop();
     const again = askedYes(res.text);
-    if (again) return holdForYes(ctx, p, dir, again, instruction);
+    if (again) return holdForYes(ctx, p, dir, again, instruction, res.text);
     failed = await checkAll();
     if (failed) throw new Error(`Checks pass zale nahit:\n${failed}`);
     ctx.step("Checking against the ticket");
@@ -631,7 +638,7 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   }
   // A risky step found in the change (not just one the agent asked about) also needs a recorded CEO yes.
   if (review?.risky.length && !(ctx.task.ceoYes ?? []).length) {
-    return holdForYes(ctx, p, dir, `This change contains risky steps: ${review.risky.join("; ")}. Do you approve them (yes / no)?`, instruction);
+    return holdForYes(ctx, p, dir, `This change contains risky steps: ${review.risky.join("; ")}. Do you approve them (yes / no)?`, instruction, res.text);
   }
 
   ctx.step("Saving the work");
@@ -710,15 +717,17 @@ const plainChange = (text: string) => /(?:^|\n)\W*What changed\W*([\s\S]*?)(?:\n
 // ── Ask the CEO before a risky step (DEV-000173) ──────────────────────
 
 /**
- * Keep the work so far on the task branch (not production) and wait for the CEO. The ticket goes to
- * Hold - Waiting for You; the CEO's comment is the answer (see `answerYes`).
+ * Keep the work so far on the task branch (not production) and wait for the CEO. DEV-000260: the task waits as
+ * `waitingYou` (not failed) and the ticket goes to Hold - Waiting for You. The CEO's answer comes back as a "changes"
+ * action: `answerYes` records it and the next job resumes the same Claude session (`sessions.ts`) on the same branch.
  */
-async function holdForYes(ctx: Ctx, p: Project, dir: string, question: string, instruction: string) {
+async function holdForYes(ctx: Ctx, p: Project, dir: string, question: string, instruction: string, said: string) {
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 60)} (waiting for CEO yes)`).catch((e) => ctx.log(`⚠ wip commit: ${e.message}`));
   await saveTaskBranch(p, dir, ctx.id, ctx.log).catch((e) => ctx.log(`⚠ wip push: ${e.message}`));
   ctx.stopLog();
-  await ctx.set({ status: "failed", progress: null, pending: null, askCeo: question });
-  await ctx.say("system", `❓ Sarvi needs your yes before a risky step:\n${question}\n\nNothing risky was done. Reply "yes" on the ticket to allow it, or "no" (or other instructions) to do it another way.`, { error: true });
+  const askWork = workSoFar(said);
+  await ctx.set({ status: "waitingYou", progress: null, pending: null, askCeo: question, askWork, branch: branchOf(ctx.id) });
+  await ctx.say("ceo", `❓ Waiting for your answer:\n${question}\n\nNothing risky was done; the work so far is kept on the task branch. Answer "yes" to allow it, or "no" (or other instructions) to do it another way, and Sarvi continues from here.`);
 }
 
 /**
@@ -746,13 +755,16 @@ async function answerYes(ctx: Ctx, reply: string): Promise<string> {
   if (!question) return "";
   const yes = isYes(reply);
   const record: YesRecord = { question, answer: yes ? "yes" : "no", at: new Date().toISOString() };
+  // Only a fresh session needs this (a resumed one remembers): what was done, and where it is kept.
+  ctx.answerNote = `Before this message you stopped to ask the CEO a question. Your work so far is committed on branch ${branchOf(ctx.id)}${ctx.task.askWork ? `. What you had said then:\n${ctx.task.askWork}` : "."}\n\n`;
   ctx.task.askCeo = null;
+  ctx.task.askWork = null;
   if (yes) ctx.task.ceoYes = [...(ctx.task.ceoYes ?? []), record];
-  await ctx.set({ askCeo: null, ...(yes ? { ceoYes: ctx.task.ceoYes } : {}) });
+  await ctx.set({ askCeo: null, askWork: null, ...(yes ? { ceoYes: ctx.task.ceoYes } : {}) });
   await ctx.say("system", yes ? `✔ CEO yes recorded for: ${question}` : `✖ No yes recorded for: ${question} — Sarvi will not do that step.`);
   return yes
-    ? `The CEO answered YES to your question "${question}". You may now do exactly that step and nothing riskier.\n\n`
-    : `The CEO did NOT say yes to your question "${question}". Do NOT do that step. Follow the CEO's reply below instead.\n\n`;
+    ? `The CEO answered YES to your question "${question}". You may now do exactly that step and nothing riskier. Continue the work from where you stopped; do not redo finished work.\n\n`
+    : `The CEO did NOT say yes to your question "${question}". Do NOT do that step. Follow the CEO's reply below instead, continuing from where you stopped.\n\n`;
 }
 
 // ── Safe deploy (DEV-000168) ─────────────────────────────────────────

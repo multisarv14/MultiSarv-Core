@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 // The modules under test load the Admin SDK, which needs a credential path to import. It is never read: no call is made.
 process.env.GOOGLE_APPLICATION_CREDENTIALS = "/nonexistent";
-const { askedYes, isYes } = await import("./selfcheck.ts");
+const { askedYes, isYes, workSoFar } = await import("./selfcheck.ts");
 const { isInfraError, isRulesFile, publishesRules, splitRules, withIndexes } = await import("./release.ts");
 
 test("only a clear yes counts as the CEO's yes", () => {
@@ -15,6 +15,11 @@ test("only a clear yes counts as the CEO's yes", () => {
 test("the agent's question is read from the marker line only", () => {
   assert.equal(askedYes("Stopped.\nCEO_YES_NEEDED: Delete the old data?"), "Delete the old data?");
   assert.equal(askedYes("Should I delete the old data?"), null);
+});
+
+test("DEV-000260: the work so far is kept without the question line", () => {
+  assert.equal(workSoFar("Added the new screen.\nCEO_YES_NEEDED: Delete the old data?"), "Added the new screen.");
+  assert.equal(workSoFar("CEO_YES_NEEDED: Delete the old data?"), null);
 });
 
 test("rules and index files are recognised", () => {

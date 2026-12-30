@@ -23,6 +23,8 @@ export type CeoStatus =
   | "failed"
   /** Claude usage limit reached — Sarvi restarts by itself after `limitResetAt` (never deploys). */
   | "waitingLimit"
+  /** DEV-000260: Sarvi asked a question mid-work (`askCeo`) and waits; the answer continues the same work. */
+  | "waitingYou"
   | "done";
 
 export type CeoAction = "pick" | "changes" | "approve" | "retryDeploy" | "deployApproved" | "reject" | "apk" | "live" | "cancel" | "retryNow" | "discardFile" | "stop";
@@ -71,6 +73,8 @@ export const CEO_TICKET_STATUS: Record<CeoStatus, TicketStatus> = {
   failed: "hold",
   // Own label in the Sarvi views ("Waiting for limit reset · time"); the ticket stays In Process, never Hold.
   waitingLimit: "inProcess",
+  // DEV-000260: Sarvi's question mid-work — the ticket is Hold - Waiting for you (own label "Waiting for your answer" here).
+  waitingYou: "hold",
 };
 
 /**
@@ -127,6 +131,8 @@ export interface CeoTask {
   stopRequested: boolean;
   /** DEV-000231: Sarvi asked a yes / no question and waits — only Master may answer it (server `questionOpen`). */
   asking: boolean;
+  /** DEV-000260: Sarvi's open question (risky step / decision), shown plainly with Yes / No. `null` = none. */
+  askCeo: string | null;
   status: CeoStatus;
   /** Cloud job ne ajun uchalli nahi. */
   waiting: boolean;
@@ -229,7 +235,8 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   effort: str(d.effort),
   modelUsed: str(d.modelUsed),
   stopRequested: d.stopRequested === true,
-  asking: (d.status === "failed" && !!d.askCeo) || (d.status === "done" && !!d.blockedCommand),
+  asking: ((d.status === "waitingYou" || d.status === "failed") && !!d.askCeo) || (d.status === "done" && !!d.blockedCommand),
+  askCeo: d.status === "waitingYou" || d.status === "failed" ? str(d.askCeo) : null,
   waiting: d.needsRunner === true,
   match: (d.match as CeoTask["match"]) ?? null,
   previewUrl: str(d.previewUrl),

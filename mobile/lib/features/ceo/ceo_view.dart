@@ -1328,6 +1328,9 @@ class _TaskChatState extends State<_TaskChat> {
   /// DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
   bool get _asked => _events?.lastOrNull?.ask ?? false;
 
+  /// DEV-000260: Sarvi stopped mid-work with a question; the answer continues the same work (same branch and session).
+  bool get _answering => widget.task.status == 'waitingYou' && widget.task.askCeo != null;
+
   @override
   void initState() {
     super.initState();
@@ -1456,7 +1459,7 @@ class _TaskChatState extends State<_TaskChat> {
   Future<void> _act(String action, {String? text, String? projectId, bool? afterReset, bool flush = false}) async {
     // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
     // 5-hour limit warning is asked then.
-    final asked = _asked && !flush;
+    final asked = (_asked || _answering) && !flush;
     if (action == 'changes' && !flush) _paused = false;
     if (action == 'changes' && asked && text != 'no' && afterReset == null) {
       afterReset = await askLimit(context, widget.usage);
@@ -1634,7 +1637,7 @@ class _TaskChatState extends State<_TaskChat> {
           icon: const Icon(Icons.rocket_launch_outlined, size: 16),
           label: const Text('Retry deploy'),
         ),
-      if (widget.ticket == null && !task.busy && const {'preview', 'approved', 'failed'}.contains(task.status))
+      if (widget.ticket == null && !task.busy && const {'preview', 'approved', 'failed', 'waitingYou'}.contains(task.status))
         TextButton.icon(
           onPressed: _acting != null
               ? null
@@ -1679,11 +1682,45 @@ class _TaskChatState extends State<_TaskChat> {
                     // DEV-000259: what Sarvi did, kept after the run (collapsed under the result).
                     if (!task.busy && !_hidden && task.steps.isNotEmpty) _StepsCard(steps: task.steps),
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
-                    if (!task.busy && const {'preview', 'failed', 'deployed'}.contains(task.status))
+                    if (!task.busy && const {'preview', 'failed', 'deployed', 'waitingYou'}.contains(task.status))
                       ChangesCard(changes: _changes, live: false, summary: _hidden ? null : task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
                   ],
                 ),
         ),
+        if (_answering && !task.busy)
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.all(Sp.md),
+            decoration: BoxDecoration(
+              color: Colors.orange.withValues(alpha: .08),
+              borderRadius: BorderRadius.circular(Rad.lg),
+              border: Border.all(color: Colors.orange.withValues(alpha: .4)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Waiting for your answer', style: Ty.title.copyWith(color: Wa.text(context))),
+                const SizedBox(height: 4),
+                Text(task.askCeo!, style: Ty.body.copyWith(color: Wa.text(context))),
+                const SizedBox(height: 4),
+                Text(
+                  'Nothing risky was done. The work so far is kept, and Sarvi continues from here after your answer. To answer another way, type it below.',
+                  style: Ty.caption.copyWith(color: Wa.muted(context)),
+                ),
+                const SizedBox(height: 8),
+                if (_masterOnlyAnswer || _hidden)
+                  Text(errorText('core.err.sarviMasterApproves'), style: Ty.caption.copyWith(color: Wa.muted(context)))
+                else
+                  Wrap(
+                    spacing: Sp.sm,
+                    children: [
+                      FilledButton(onPressed: _acting != null ? null : () => _act('changes', text: 'yes'), child: const Text('Yes')),
+                      OutlinedButton(onPressed: _acting != null ? null : () => _act('changes', text: 'no'), child: const Text('No')),
+                    ],
+                  ),
+              ],
+            ),
+          ),
         if (!task.busy && task.status == 'needsProject')
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -1797,7 +1834,7 @@ class _TaskChatState extends State<_TaskChat> {
           enabled: !_hidden && !_masterOnlyAnswer && (_canChange || task.busy || waiting),
           queueMode: (!_canChange || _acting == 'changes') && !waiting,
           sending: false,
-          min: _asked ? 1 : 3,
+          min: _asked || _answering ? 1 : 3,
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,

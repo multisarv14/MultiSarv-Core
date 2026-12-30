@@ -402,7 +402,7 @@ export const isAck = (text: string) => ACK.test(text.trim().replace(/[.!,\s]+$/g
 /** Runner ajun kaam karat ahe — navin action nako. */
 const ceoBusy = (t: CeoTask) => !!t.pending || !!t.needsRunner || ["routing", "working", "deploying", "releasing"].includes(String(t.status));
 /** Ya status nantar navin task lagto. */
-const ceoEnded = (t: CeoTask | null) => !t || ["rejected", "failed", "deployed", "done"].includes(String(t.status));
+const ceoEnded = (t: CeoTask | null) => !t || ["rejected", "failed", "deployed", "done", "waitingYou"].includes(String(t.status));
 
 /** Firestore fields for a status change: the hold reason is stored only while the ticket is on Hold. */
 export const statusPatch = (to: Status, reason?: HoldReason) => ({
@@ -683,18 +683,18 @@ async function ceoChanges(ref: FirebaseFirestore.DocumentReference, me: AdminDoc
   if (!answering && ask.length < 3) return false;
   // Hold is silent, except a Hold that Sarvi's own failed run put there: a comment there retries it.
   // A Hold from "Sarvi replied / asked" (task done) is the owner's turn to answer, so a comment there continues the work.
-  if (t.status === "hold" && task?.status !== "failed" && task?.status !== "done") return false;
+  if (t.status === "hold" && task?.status !== "failed" && task?.status !== "done" && task?.status !== "waitingYou") return false;
   // A plain "ok / done / theek ahe" answers Sarvi — it is not a new instruction and must never start a task.
   if (!answering && isAck(ask)) {
     await ceoSay(ref, "👍 Noted.");
     return true;
   }
   // No task, or the last one ended (discarded / deployed): the comment starts a new Sarvi task.
-  if (ceoEnded(task) && !(task && ["failed", "done"].includes(String(task.status)))) {
+  if (ceoEnded(task) && !(task && ["failed", "done", "waitingYou"].includes(String(task.status)))) {
     await startCeo(ref, by, ask.slice(0, 4000));
     return true;
   }
-  if (!task || ceoBusy(task) || !["preview", "failed", "done"].includes(String(task.status))) {
+  if (!task || ceoBusy(task) || !["preview", "failed", "done", "waitingYou"].includes(String(task.status))) {
     // Not actionable right now, but the Sarvi chat screen must still show what was said on the ticket.
     if (task) await db.collection("ceoTasks").doc(task.id).collection("events").add({ role: "you", text: ask.slice(0, 4000), byName: by.name, mirrored: true, at: now() });
     if (task && ceoBusy(task)) {
@@ -890,6 +890,21 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         .join("\n\n");
       break;
     }
+    case "waitingYou":
+      // DEV-000260: Sarvi stopped mid-work to ask (a risky step or a decision). Not a failure: Hold - Waiting for You. The
+      // work so far is on the task branch, and the answer continues the same run (same branch and Claude session).
+      to = t.status === "live" || t.status === "closed" || (t.status === "hold" && (t as { holdReason?: unknown }).holdReason === "waitingYou") ? null : "hold";
+      reason = "waitingYou";
+      headline = "Sarvi Needs Your Answer";
+      text = [
+        "❓ Waiting for your answer — Sarvi stopped before a step that needs your yes. Nothing risky was done; the work so far is kept.",
+        fromChat ? "Master can see the question in the Sarvi chat." : typeof after.askCeo === "string" ? after.askCeo.slice(0, 1500) : "",
+        'Answer with a comment on this ticket: "yes" to allow it, or "no" / other instructions to do it another way. Sarvi continues from where it stopped.',
+        link,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      break;
     case "done":
       // Sarvi replied without changing code (an answer, a check or a plan) — not a failure. The CEO reads it in UAT.
       if (before.status !== "working") return;
@@ -924,11 +939,11 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
   if (after.status === "preview" && after.previewUrl) {
     const r = after.uatReport as { tested?: boolean; passed?: number; failed?: number } | undefined;
     await ref.update({ uat: { previewUrl: after.previewUrl, tested: r?.tested === true, passed: r?.passed ?? 0, failed: r?.failed ?? 0 } });
-  } else if (after.status === "working" || after.status === "failed") {
+  } else if (after.status === "working" || after.status === "failed" || after.status === "waitingYou") {
     await ref.update({ uat: FieldValue.delete() });
   }
   // DEV-000220: what Sarvi is waiting on (a question, a blocked command, an answer) is shown on the ticket.
-  if (after.status === "done" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
+  if (after.status === "done" || after.status === "waitingYou" || (after.status === "failed" && after.stopped !== true && after.cancelled !== true)) {
     // `sarviAsk` is on the ticket itself, which others read: from a chat it only says where to look.
     const ask = fromChat
       ? "Sarvi is waiting for Master. Master can see the question in the Sarvi chat."
@@ -951,7 +966,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
     line: `Sarvi:${text.split("\n")[0]}`,
     extra: typeof after.createdBy === "string" ? [after.createdBy] : [],
   });
-  if (after.status === "preview" || after.status === "failed" || after.status === "done") await runQueued(ref, event.params.id);
+  if (after.status === "preview" || after.status === "failed" || after.status === "done" || after.status === "waitingYou") await runQueued(ref, event.params.id);
 });
 
 /**
@@ -969,6 +984,7 @@ const TICKET_FOR_TASK: Record<string, Status[] | undefined> = {
   deployed: ["live", "approved", "closed"],
   failed: ["hold"],
   waitingLimit: ["inProcess"],
+  waitingYou: ["hold"],
 };
 
 /**
@@ -992,10 +1008,10 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
     const want = ok[0];
     out.push({ id: d.id, from: have, to: want, task: String(task.status) });
     if (dry) continue;
-    const reason: HoldReason = "fixError";
+    const reason: HoldReason = task.status === "waitingYou" ? "waitingYou" : "fixError";
     await d.ref.update({ ...statusPatch(want, reason), updatedBy: CEO_PERSON, updatedAt: now() });
     await logMove(d.ref, CEO_PERSON, have, want, reason);
-    if (want === "hold") await ceoSay(d.ref, "✘ Sarvi's last run failed — the ticket is on Hold so both show the same status. Comment here to retry.");
+    if (want === "hold" && task.status !== "waitingYou") await ceoSay(d.ref, "✘ Sarvi's last run failed — the ticket is on Hold so both show the same status. Comment here to retry.");
   }
   return { dryRun: dry, changed: out };
 });
