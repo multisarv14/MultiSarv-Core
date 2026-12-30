@@ -92,3 +92,28 @@ test("no effect returns the result of a scroll call", () => {
   assert.ok(files.includes("src/pages/master/Ceo.tsx"));
   assert.deepEqual(files.flatMap((f) => scrollReturningEffects(f, readFileSync(`${root}/${f}`, "utf8"))), []);
 });
+
+// DEV-000263: Sarvi's replies render as a chat app shows them (same rules as the mobile app), and the live timer text.
+test("Sarvi chat: markdown replies, copy text and elapsed time", async () => {
+  const { parseMarkdown, parseInline, markdownPlain, elapsedText, SarviMarkdown } = await load("/src/pages/master/SarviMarkdown.tsx");
+  const blocks = parseMarkdown("# Plan\nFirst line\nsecond line\n\n- one\n  - two\n1. first\n2) second\n```dart\nfinal x = 1;\n```\n> note\n---\nend");
+  assert.deepEqual(
+    blocks.map((b) => `${b.kind}${b.indent ? `/${b.indent}` : ""}${b.number ? `#${b.number}` : ""}:${b.text}`),
+    ["h1:Plan", "p:First line\nsecond line", "ul:one", "ul/1:two", "ol#1:first", "ol#2:second", "code:final x = 1;", "quote:note", "hr:", "p:end"],
+  );
+  assert.equal(parseMarkdown("```\n\x1B[1mlog")[0].text, "log");
+  assert.deepEqual(parseInline("**Done** and *now* `npm test`"), [{ text: "Done", bold: true }, { text: " and " }, { text: "now", italic: true }, { text: " " }, { text: "npm test", code: true }]);
+  assert.equal(parseInline("ceo_view.dart and 2 * 3 * 4").length, 1);
+  assert.equal(parseInline("open https://core.multisarv.com/ceo.")[1].link, "https://core.multisarv.com/ceo");
+  assert.ok(parseInline("[x](javascript:alert(1))").every((s) => !s.link));
+  assert.equal(markdownPlain("## Done\n- **one**\n- two\n\nSee [it](https://a.b/c)"), "Done\n\n• one\n• two\n\nSee it (https://a.b/c)");
+  assert.equal(elapsedText(12_000), "12s");
+  assert.equal(elapsedText(179_000), "2 min");
+  assert.equal(elapsedText(65 * 60_000), "1 h 5 min");
+  assert.equal(elapsedText(-5), "0s");
+  const html = renderToStaticMarkup(createElement(SarviMarkdown, { text: "## काय केलं\n- **Saved** <b>x</b>\n[site](https://a.b)" }));
+  assert.match(html, /role="heading"[^>]*>.*काय केलं/);
+  assert.match(html, /<strong class="font-semibold">Saved<\/strong>/);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.match(html, /<a href="https:\/\/a\.b" target="_blank" rel="noreferrer noopener"/);
+});

@@ -23,7 +23,6 @@ test("DEV-000252: a plain question never becomes a ticket; a request still does"
     assert.equal(isPlainQuestion(q), true, q);
   for (const w of [
     "Can you add a Clear button to the filter?",
-    "Fix the login crash",
     "Home page var count card add kar",
     "Why is this still red, please fix it",
     "Ticket list madhe status column badal",
@@ -74,7 +73,6 @@ test("DEV-000263: only the owner's own words telling Sarvi to do it may start wo
     "yes do it",
     "ho kar",
     "हो, कर",
-    "Fix the login crash",
     "Home page var count card add kar",
     "ok, sagla kar",
   ])
@@ -95,6 +93,11 @@ test("DEV-000263: only the owner's own words telling Sarvi to do it may start wo
     "Ticket chi status kay ahe?",
     "I am thinking about a search box",
     "search box pahije",
+    "Fix the login crash",
+    "start karu nako",
+    "don't start yet",
+    "atta nako, nantar kar",
+    "थांब, अजून नको",
   ])
     assert.equal(isInstruction(q), false, q);
 });

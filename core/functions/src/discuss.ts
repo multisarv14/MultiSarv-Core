@@ -82,9 +82,15 @@ const GO = word(
  */
 export function isInstruction(text: string): boolean {
   const s = text.trim().replace(/\s+/g, " ");
-  if (s.length < 2 || isGreeting(s) || isPlainQuestion(s)) return false;
-  return GO.test(s) || ORDERED.test(s);
+  if (s.length < 2 || isGreeting(s) || isPlainQuestion(s) || NOT_YET.test(s)) return false;
+  // An English order alone ("Fix the login crash") is still talk: the owner discusses first and says when to start.
+  return GO.test(s);
 }
+
+/** "don't start yet", "nako", "thamb", "abhi mat" — the owner holds the work back. */
+const NOT_YET = word(
+  "don'?t|do not|dont|not yet|wait|hold|stop|nako|naka|nakos|nahi|thamb|thamba|ruk|ruko|mat|abhi nahi|atta nako|नको|नका|नाही|थांब|थांबा|रुको|मत|अभी नहीं",
+);
 
 const QUESTION = /[?？]|(?<![\p{L}\p{M}])(?:ka|kya|का|क्या)[\s.!।]*$/iu;
 const TICKET = /(?<![\p{L}\p{M}])(?:ticket|tiket|tikit|टिकट|तिकीट|तिकिट|टिकिट)/iu;
