@@ -130,6 +130,7 @@ class CeoTask {
       ticketId = _str(d.data()?['ticketId']),
       masterChat = d.data()?['masterChat'] == true,
       byName = _str(d.data()?['byName']),
+      createdBy = _str(d.data()?['createdBy']),
       status = '${d.data()?['status'] ?? 'routing'}',
       waiting = d.data()?['needsRunner'] == true,
       candidates = [for (final c in ((d.data()?['match'] as Map?)?['candidates'] as List? ?? const [])) '$c'],
@@ -205,6 +206,9 @@ class CeoTask {
 
   /// Name of the admin who started the task (author of its first message).
   final String? byName;
+
+  /// DEV-000265: uid of the admin who started it (to open the newest chat of this user).
+  final String? createdBy;
   final String status;
   final bool waiting;
   final List<String> candidates;
@@ -550,6 +554,38 @@ class CeoRepository {
     return c.stream;
   }
 
+  /// DEV-000265: one task by id — for a chat older than the newest 100 (the last chat, a link in a message).
+  Stream<CeoTask?> task(String id) => AppEnv.db.collection('ceoTasks').doc(id).snapshots().map((d) => d.exists ? CeoTask.fromDoc(d) : null);
+
+  /// DEV-000265: the Sarvi chat this user had open last — `admins/{uid}/prefs/sarviLast` (firestore.rules), same doc as
+  /// the web, so the phone and the web open the same chat.
+  DocumentReference<Map<String, dynamic>>? get _lastRef {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid == null ? null : AppEnv.db.collection('admins').doc(uid).collection('prefs').doc('sarviLast');
+  }
+
+  Future<SarviLast?> readLast() async {
+    final d = (await _lastRef?.get())?.data();
+    final kind = d?['kind'];
+    final id = d?['id'];
+    return (kind == 'task' || kind == 'talk') && id is String && id.isNotEmpty ? (kind: kind as String, id: id) : null;
+  }
+
+  String _lastSaved = '';
+
+  /// Remembers the open chat (best effort: a failed write only means the next open falls back to the newest chat).
+  void saveLast(String kind, String id) {
+    final ref = _lastRef;
+    final key = '${ref?.path}|$kind|$id';
+    if (ref == null || !_safeId.hasMatch(id) || key == _lastSaved) return;
+    _lastSaved = key;
+    ref.set({'kind': kind, 'id': id, 'at': FieldValue.serverTimestamp()}).catchError((Object _) {
+      _lastSaved = '';
+    });
+  }
+
+  static final _safeId = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
   Stream<List<CeoEvent>> events(String taskId) =>
       AppEnv.db.collection('ceoTasks').doc(taskId).collection('events').orderBy('at').snapshots().map((s) => s.docs.map(CeoEvent.fromDoc).toList());
 
@@ -615,8 +651,17 @@ class CeoRepository {
       messages: [
         if (msgs is List)
           for (final m in msgs)
-            if (m is Map) (you: m['you'] == true, text: '${m['text'] ?? ''}', files: [for (final f in (m['files'] as List? ?? const [])) if (f is Map) CeoFile.fromMap(f)]),
+            if (m is Map)
+              (
+                you: m['you'] == true,
+                text: '${m['text'] ?? ''}',
+                files: [for (final f in (m['files'] as List? ?? const [])) if (f is Map) CeoFile.fromMap(f)],
+                // DEV-000265: the time the server saved the message (null on an older server).
+                at: m['at'] is num ? DateTime.fromMillisecondsSinceEpoch((m['at'] as num).toInt()) : null,
+              ),
       ],
+      title: (r['title'] as String?) ?? '',
+      ticketId: r['ticketId'] as String?,
       asked: asked is Map ? (ready: asked['ready'] == true) : null,
       projectId: r['projectId'] as String?,
       startedTaskId: r['startedTaskId'] as String?,
@@ -677,17 +722,44 @@ class CeoRepository {
 typedef CeoQueued = ({String id, String text, String? byName});
 
 /// DEV-000258: one saved talk opened again.
-typedef CeoLoadedChat = ({List<({bool you, String text, List<CeoFile> files})> messages, ({bool ready})? asked, String? projectId, String? startedTaskId, int waiting, bool replying});
+typedef CeoLoadedChat = ({List<({bool you, String text, List<CeoFile> files, DateTime? at})> messages, String title, String? ticketId, ({bool ready})? asked, String? projectId, String? startedTaskId, int waiting, bool replying});
+
+/// DEV-000265: the Sarvi chat a user had open last. [kind] is `task` or `talk`.
+typedef SarviLast = ({String kind, String id});
+
+/// DEV-000265: which chat to open when Sarvi opens — the one open last, else the newest talk or task chat of this user
+/// (a talk that raised a ticket opens that ticket's task chat). Same rules as web `pickSarviResume` (src/lib/sarviResume.ts).
+/// [tasks]: each task's id, who started it and its last activity (`updatedAt ?? createdAt`).
+SarviLast? pickSarviResume(SarviLast? last, List<CeoSavedChat> talks, List<({String id, String? createdBy, DateTime? at})> tasks, String? uid) {
+  if (last != null) return last;
+  SarviLast? best;
+  var bestAt = 0;
+  void offer(int at, SarviLast target) {
+    if (at > 0 && at > bestAt) {
+      bestAt = at;
+      best = target;
+    }
+  }
+
+  for (final c in talks) {
+    offer(c.updatedAt.millisecondsSinceEpoch, c.startedTaskId != null ? (kind: 'task', id: c.startedTaskId!) : (kind: 'talk', id: c.chatId));
+  }
+  for (final t in tasks) {
+    if (uid != null && t.createdBy == uid) offer(t.at?.millisecondsSinceEpoch ?? 0, (kind: 'task', id: t.id));
+  }
+  return best;
+}
 
 /// DEV-000258: a saved talk of the Sarvi page (new chat).
 class CeoSavedChat {
-  const CeoSavedChat({required this.chatId, required this.title, required this.updatedAt, this.projectId, this.startedTaskId, this.waiting = 0});
+  const CeoSavedChat({required this.chatId, required this.title, required this.updatedAt, this.projectId, this.startedTaskId, this.ticketId, this.waiting = 0});
   factory CeoSavedChat.fromMap(Map<Object?, Object?> m) => CeoSavedChat(
     chatId: '${m['chatId'] ?? ''}',
     title: '${m['title'] ?? ''}',
     projectId: m['projectId'] as String?,
     updatedAt: DateTime.fromMillisecondsSinceEpoch((m['updatedAt'] as num?)?.toInt() ?? 0),
     startedTaskId: m['startedTaskId'] as String?,
+    ticketId: m['ticketId'] as String?,
     waiting: (m['waiting'] as num?)?.toInt() ?? 0,
   );
   final String chatId;
@@ -695,5 +767,8 @@ class CeoSavedChat {
   final String? projectId;
   final DateTime updatedAt;
   final String? startedTaskId;
+
+  /// DEV-000265: the Dev ticket the talk raised (it stays in the list with this chip; a tap opens the task chat).
+  final String? ticketId;
   final int waiting;
 }

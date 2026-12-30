@@ -53,6 +53,26 @@ class _CeoViewState extends State<CeoView> {
   /// "New chat" starts a fresh conversation.
   int _round = 0;
 
+  /// DEV-000265: the saved talk shown on the New chat screen (null = a fresh chat) and its first line (the title).
+  String? _talk;
+  String? _talkTitle;
+
+  /// DEV-000265: the owner's saved talks — "Earlier talks" and the drawer's "Chats" share them.
+  List<CeoSavedChat>? _talks;
+
+  /// DEV-000265: Sarvi opens on the chat the owner was in last; until that is known a spinner shows.
+  bool _resuming = true;
+
+  /// The owner chose something themselves: a late "open the last chat" must not override it.
+  bool _acted = false;
+
+  /// A selected task older than the newest 100 (the last chat, a link in a message), read by id.
+  CeoTask? _direct;
+  StreamSubscription<CeoTask?>? _directSub;
+
+  /// The selected task could not be read (gone, or no access): the New chat screen shows instead of a spinner.
+  bool _directGone = false;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +94,8 @@ class _CeoViewState extends State<CeoView> {
       )
       ..add(_repo.hasKey().listen((v) => setState(() => _hasKey = v), onError: (_) {}))
       ..add(_repo.usage().listen((v) => setState(() => _usage = v), onError: (_) {}));
+    _refreshTalks();
+    _resume();
   }
 
   @override
@@ -81,12 +103,112 @@ class _CeoViewState extends State<CeoView> {
     for (final s in _subs) {
       s.cancel();
     }
+    _directSub?.cancel();
     super.dispose();
   }
 
-  CeoTask? get _task => _tasks?.where((x) => x.id == _selected).firstOrNull;
+  void _refreshTalks() {
+    _repo.chats().then((v) {
+      if (mounted) setState(() => _talks = v);
+    }, onError: (_) {
+      if (mounted) setState(() => _talks ??= const []);
+    });
+  }
 
-  void _open(String? id) => setState(() => _selected = id);
+  /// DEV-000265: the chat the owner was in last (saved per user on the server, same as the web), else their newest
+  /// talk or task chat.
+  Future<void> _resume() async {
+    SarviLast? target;
+    try {
+      target = await _repo.readLast().timeout(const Duration(seconds: 6));
+      if (target == null) {
+        final talks = await _repo.chats().timeout(const Duration(seconds: 8));
+        final tasks = [for (final t in _tasks ?? const <CeoTask>[]) (id: t.id, createdBy: t.createdBy, at: t.updatedAt ?? t.createdAt)];
+        target = pickSarviResume(null, talks, tasks, locator<SessionService>().me.uid);
+      }
+    } catch (_) {
+      // Offline or slow: a fresh chat, as before.
+    }
+    if (!mounted) return;
+    final to = _acted ? null : target;
+    setState(() => _resuming = false);
+    if (to?.kind == 'task') {
+      _show(to!.id);
+    } else if (to != null) {
+      setState(() {
+        _talk = to.id;
+        _talkTitle = _talks?.where((c) => c.chatId == to.id).firstOrNull?.title;
+        _round++;
+      });
+    }
+  }
+
+  CeoTask? get _task => _tasks?.where((x) => x.id == _selected).firstOrNull ?? (_direct?.id == _selected ? _direct : null);
+
+  /// Shows a task chat and remembers it (the next open, on the phone or the web, starts here).
+  void _show(String? id) {
+    setState(() {
+      _selected = id;
+      if (id != null) {
+        _talk = null;
+        _talkTitle = null;
+      }
+    });
+    _directSub?.cancel();
+    _directSub = null;
+    _directGone = false;
+    if (id == null) return;
+    _repo.saveLast('task', id);
+    if (_tasks?.any((x) => x.id == id) ?? false) return;
+    _directSub = _repo.task(id).listen((v) {
+      if (mounted) {
+        setState(() {
+          _direct = v;
+          _directGone = v == null;
+        });
+      }
+    }, onError: (_) {
+      if (mounted) setState(() => _directGone = true);
+    });
+  }
+
+  void _open(String? id) {
+    _acted = true;
+    _show(id);
+  }
+
+  /// DEV-000265: a saved talk; one that raised a ticket opens that ticket's task chat.
+  void _openTalk(CeoSavedChat c) {
+    if (c.startedTaskId != null) return _open(c.startedTaskId);
+    _acted = true;
+    setState(() {
+      _selected = null;
+      _talk = c.chatId;
+      _talkTitle = c.title;
+      _round++;
+    });
+    _repo.saveLast('talk', c.chatId);
+  }
+
+  /// The New chat screen's own talk got its id on the server (its first message) or was opened again.
+  void _onTalk(String? id, String? title) {
+    if (!mounted) return;
+    setState(() {
+      _talk = id;
+      _talkTitle = id == null ? null : (title ?? _talkTitle);
+    });
+    if (id != null) _repo.saveLast('talk', id);
+  }
+
+  /// DEV-000265: a same-app link in a Sarvi message: a task opens its chat here, a Dev ticket its page.
+  void _openApp(String path) {
+    final to = appTarget(path);
+    if (to?.task != null) {
+      _open(to!.task);
+    } else if (to?.ticket != null) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => TicketDetailView(id: to!.ticket!)));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,15 +227,22 @@ class _CeoViewState extends State<CeoView> {
             IconButton(
               tooltip: 'New chat',
               icon: const Icon(Icons.edit_square),
-              onPressed: () => setState(() {
-                _selected = null;
-                _round++;
-              }),
+              onPressed: () {
+                _acted = true;
+                _show(null);
+                setState(() {
+                  _talk = null;
+                  _talkTitle = null;
+                  _round++;
+                });
+                _refreshTalks();
+              },
             ),
           ],
         ),
         title: Text(
-          task == null ? 'Sarvi' : _clean(task.command),
+          // DEV-000265: a reopened talk shows its first line, not "Sarvi".
+          task != null ? _clean(task.command) : ((_talkTitle ?? '').trim().isEmpty ? 'Sarvi' : _talkTitle!.trim().split('\n').first),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Ty.screenTitle.copyWith(color: Wa.text(context)),
@@ -127,13 +256,19 @@ class _CeoViewState extends State<CeoView> {
             builder: (dc) => _ChatList(
               repo: _repo,
               tasks: _tasks,
+              talks: _talks ?? const [],
               tickets: _tickets,
               projects: _projects,
               selected: _selected,
+              selectedTalk: task == null ? _talk : null,
               usage: _usage,
               onSelect: (id) {
                 Navigator.of(dc).pop();
                 _open(id);
+              },
+              onTalk: (c) {
+                Navigator.of(dc).pop();
+                _openTalk(c);
               },
             ),
           ),
@@ -141,9 +276,25 @@ class _CeoViewState extends State<CeoView> {
       ),
       body: SafeArea(
         top: false,
-        child: task == null
-            ? _NewChat(key: ValueKey(_round), repo: _repo, projects: _projects, hasKey: _hasKey, usage: _usage, onSent: _open)
-            : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
+        child: SarviAppLinks(
+          onOpen: _openApp,
+          child: _resuming || (_selected != null && task == null && !_directGone)
+              ? const LoadingState()
+              : task == null
+              ? _NewChat(
+                  key: ValueKey(_round),
+                  repo: _repo,
+                  projects: _projects,
+                  hasKey: _hasKey,
+                  usage: _usage,
+                  initialTalk: _talk,
+                  talks: _talks,
+                  onTalk: _onTalk,
+                  onTalksChanged: _refreshTalks,
+                  onSent: _open,
+                )
+              : _TaskChat(key: ValueKey(task.id), repo: _repo, task: task, ticket: task.ticketId == null ? null : _tickets[task.ticketId], projects: _projects, usage: _usage, queueTotal: CeoTask.queuePositions(_tasks ?? const <CeoTask>[])[task.id]?.total),
+        ),
       ),
     );
   }
@@ -205,10 +356,26 @@ const _noProject = '__none';
 const _barTabs = {TicketTab.readyForApproval, TicketTab.approved, TicketTab.live, TicketTab.hold, TicketTab.waitingYou};
 
 class _ChatList extends StatefulWidget {
-  const _ChatList({required this.repo, required this.tasks, required this.tickets, required this.projects, required this.selected, required this.usage, required this.onSelect});
+  const _ChatList({
+    required this.repo,
+    required this.tasks,
+    required this.talks,
+    required this.tickets,
+    required this.projects,
+    required this.selected,
+    required this.selectedTalk,
+    required this.usage,
+    required this.onSelect,
+    required this.onTalk,
+  });
   final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoTask>? tasks;
+
+  /// DEV-000265: the owner's saved talks, listed under "Chats" with the chat-only tasks, newest activity first.
+  final List<CeoSavedChat> talks;
+  final String? selectedTalk;
+  final void Function(CeoSavedChat c) onTalk;
 
   /// Dev tickets by id — the status source of every row.
   final Map<String, Ticket> tickets;
@@ -446,6 +613,47 @@ class _ChatListState extends State<_ChatList> {
     );
   }
 
+  /// DEV-000265: one saved talk under "Chats": its first line, then a "Ticket DEV-…" chip when it raised one, project, age.
+  Widget _talkRow(CeoSavedChat c) {
+    final muted = Wa.muted(context);
+    final on = c.chatId == widget.selectedTalk || (c.startedTaskId != null && c.startedTaskId == selected);
+    final age = _ago(c.updatedAt);
+    return Material(
+      color: on ? Wa.accent.withValues(alpha: .08) : Colors.transparent,
+      child: InkWell(
+        onTap: () => widget.onTalk(c),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Sp.touch),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.side, vertical: Sp.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(c.title.isEmpty ? 'Untitled talk' : c.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: Ty.title.copyWith(color: Wa.text(context))),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Icon(Icons.chat_bubble_outline, size: 13, color: muted),
+                    const SizedBox(width: 4),
+                    if (c.startedTaskId != null) ...[TalkTicketChip(ticketId: c.ticketId), const SizedBox(width: 6)],
+                    Expanded(
+                      child: Text(
+                        [if (c.startedTaskId == null) 'Talk', if (c.waiting > 0) '${c.waiting} waiting', c.projectId == null ? 'No project' : _projectName(projects, c.projectId), if (age.isNotEmpty) age].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Ty.caption.copyWith(color: muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final all = widget.tasks;
@@ -484,10 +692,24 @@ class _ChatListState extends State<_ChatList> {
       for (final t in all ?? const <CeoTask>[])
         if (!isTicketRow(t) && _inSearch(t) && _inProject(t, _project)) t,
     ]..sort((a, b) => (b.updatedAt ?? b.createdAt ?? DateTime(0)).compareTo(a.updatedAt ?? a.createdAt ?? DateTime(0)));
+    // DEV-000265: "Chats" = the saved talks (today's included) and the Sarvi tasks with no ticket, in ONE list sorted by
+    // last activity. A talk that raised a ticket stays here with its ticket chip and opens that ticket's chat.
+    final q = _q.trim().toLowerCase();
+    final talkRows = [
+      for (final c in widget.talks)
+        if ((_project.isEmpty || (_project == _noProject ? c.projectId == null : c.projectId == _project)) &&
+            (q.isEmpty || c.title.toLowerCase().contains(q) || (c.ticketId ?? '').toLowerCase().contains(q)))
+          c,
+    ];
+    final chatItems = <({DateTime at, Widget Function() build})>[
+      for (final t in chatRows) (at: t.updatedAt ?? t.createdAt ?? DateTime(0), build: () => _row(t)),
+      for (final c in talkRows) (at: c.updatedAt, build: () => _talkRow(c)),
+    ]..sort((a, b) => b.at.compareTo(a.at));
     final tabCount = {for (final p in TicketPick.values) p: rowsFor(p, _project).length};
     // Not chosen yet = the first button that has chats (never an empty one); the owner's own choice stays.
     final tab = _chosen ?? TicketPick.first((p) => tabCount[p] ?? 0);
-    final tabRows = _chats ? [for (final t in chatRows) (task: t as CeoTask?, ticket: null as Ticket?)] : rowsFor(tab, _project);
+    final tabRows = _chats ? const <({CeoTask? task, Ticket? ticket})>[] : rowsFor(tab, _project);
+    final empty = _chats ? chatItems.isEmpty : tabRows.isEmpty;
     // Same project list as the Tickets screen (shared directory + any project a chat or ticket still uses).
     final projectChips = [
       ('', 'All projects'),
@@ -557,14 +779,14 @@ class _ChatListState extends State<_ChatList> {
           _chats = false;
           _chosen = p;
         })),
-        // Chats = Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above.
+        // Chats = saved talks + Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above.
         Padding(
           padding: const EdgeInsets.fromLTRB(Sp.side, 0, Sp.side, Sp.xs),
           child: Align(
             alignment: Alignment.centerLeft,
             child: ChoiceChip(
               visualDensity: VisualDensity.compact,
-              label: Text('Chats ${chatRows.length}'),
+              label: Text('Chats ${chatItems.length}'),
               selected: _chats,
               onSelected: (v) => setState(() => _chats = v),
             ),
@@ -577,9 +799,9 @@ class _ChatListState extends State<_ChatList> {
               Positioned.fill(
                 child: all == null
               ? const LoadingState()
-              : all.isEmpty && widget.tickets.isEmpty
+              : all.isEmpty && widget.tickets.isEmpty && widget.talks.isEmpty
               ? const EmptyState(icon: Icons.smart_toy_outlined, title: 'No commands yet')
-              : tabRows.isEmpty
+              : empty
               // One empty message only (never empty sections), with a button to each other tab that has chats.
               ? EmptyState(
                   icon: Icons.inbox_outlined,
@@ -600,7 +822,10 @@ class _ChatListState extends State<_ChatList> {
               : ListView(
                   padding: const EdgeInsets.only(bottom: fabClearance),
                   children: [
-                    for (final r in tabRows) r.task != null ? _row(r.task!) : _ticketRow(r.ticket!),
+                    if (_chats)
+                      for (final x in chatItems) x.build()
+                    else
+                      for (final r in tabRows) r.task != null ? _row(r.task!) : _ticketRow(r.ticket!),
                   ],
                 ),
               ),
@@ -961,12 +1186,34 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
 /// DEV-000246: Sarvi talks first, project optional. The server asks before it creates the ticket, and only a yes
 /// starts the work (`ceoDiscuss`).
 class _NewChat extends StatefulWidget {
-  const _NewChat({super.key, required this.repo, required this.projects, required this.hasKey, required this.usage, required this.onSent});
+  const _NewChat({
+    super.key,
+    required this.repo,
+    required this.projects,
+    required this.hasKey,
+    required this.usage,
+    required this.onSent,
+    required this.initialTalk,
+    required this.talks,
+    required this.onTalk,
+    required this.onTalksChanged,
+  });
   final CeoUsage? usage;
   final CeoRepository repo;
   final List<CeoProject> projects;
   final bool hasKey;
   final void Function(String id) onSent;
+
+  /// DEV-000265: the saved talk to show (the last one, or one picked in the list); null = a fresh chat.
+  final String? initialTalk;
+
+  /// DEV-000265: the owner's saved talks (shared with the drawer); null = still loading.
+  final List<CeoSavedChat>? talks;
+
+  /// DEV-000265: the talk on screen got its id on the server (its first message) or was opened again: remember it.
+  /// `(null, null)` = the talk could not be opened (a fresh chat shows).
+  final void Function(String? id, String? title) onTalk;
+  final VoidCallback onTalksChanged;
 
   @override
   State<_NewChat> createState() => _NewChatState();
@@ -998,6 +1245,9 @@ class _NewChatState extends State<_NewChat> {
   List<CeoDraft> _drafts = const [];
   String _chatId = '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
 
+  /// DEV-000265: opening a saved talk — a spinner, not the welcome screen, until its messages are here.
+  bool _opening = false;
+
   final _turns = <_Turn>[];
 
   /// Calls in flight. The box never locks: a message sent meanwhile is saved and waits (DEV-000258).
@@ -1012,7 +1262,9 @@ class _NewChatState extends State<_NewChat> {
   /// After an error nothing is flushed by itself until the next message.
   bool _paused = false;
   Timer? _flush;
-  List<CeoSavedChat>? _saved;
+
+  /// DEV-000258 / DEV-000265: earlier talks — every one, newest first; a talk that raised a ticket stays, with its ticket.
+  List<CeoSavedChat>? get _saved => widget.talks?.take(6).toList();
 
   int get _waiting => _turns.where((t) => t.waiting).length;
 
@@ -1024,9 +1276,18 @@ class _NewChatState extends State<_NewChat> {
       final away = _scroll.hasClients && _scroll.offset > 240;
       if (away != _away) setState(() => _away = away);
     });
-    widget.repo.chats().then((v) {
-      if (mounted) setState(() => _saved = [for (final c in v) if (c.startedTaskId == null) c].take(6).toList());
-    }, onError: (_) {});
+    final talk = widget.initialTalk;
+    if (talk != null) {
+      _chatId = talk;
+      _opening = true;
+      _reload(talk).then((ok) {
+        if (!mounted) return;
+        setState(() => _opening = false);
+        // Gone or not this user's: a fresh chat instead (nothing is shown as an error on the first screen).
+        if (!ok) widget.onTalk(null, null);
+        _scheduleFlush();
+      });
+    }
   }
 
   @override
@@ -1054,11 +1315,11 @@ class _NewChatState extends State<_NewChat> {
       setState(() {
         _chatId = id;
         _project = c.projectId ?? _project;
-        // Keep the times of messages sent on this screen (the server list has none).
+        // DEV-000265: each message keeps the time the server saved; a message sent on this screen keeps its own.
         final times = {for (final t in _turns) if (t.at != null) '${t.you}|${t.text}': t.at};
         _turns
           ..clear()
-          ..addAll([for (final m in c.messages) _Turn(you: m.you, text: m.text, files: m.files, saved: true, at: times['${m.you}|${m.text}'])]);
+          ..addAll([for (final m in c.messages) _Turn(you: m.you, text: m.text, files: m.files, saved: true, at: times['${m.you}|${m.text}'] ?? m.at)]);
         // The last `waiting` messages the user sent after Sarvi's last reply still wait.
         var n = c.waiting;
         for (var i = _turns.length - 1; i >= 0 && n > 0; i--) {
@@ -1067,6 +1328,7 @@ class _NewChatState extends State<_NewChat> {
           n--;
         }
       });
+      widget.onTalk(id, c.title.isNotEmpty ? c.title : c.messages.where((m) => m.you).firstOrNull?.text);
       return true;
     } catch (_) {
       return false;
@@ -1131,12 +1393,15 @@ class _NewChatState extends State<_NewChat> {
     var turn = text == null
         ? null
         : _Turn(you: true, text: text, waiting: _replying > 0, at: DateTime.now(), files: [for (final d in sending) CeoFile(path: '', name: d.name, type: lookupMimeType(d.name) ?? '', size: d.size)]);
+    final first = turn != null && _turns.isEmpty;
     setState(() {
       if (turn != null) _turns.add(turn!);
       if (_replying == 0) _replyingSince = DateTime.now();
       _replying++;
     });
     if (turn != null) _toLatest();
+    // DEV-000265: the talk is saved on the server with its first message: remember it; its first line is its title.
+    if (first) widget.onTalk(_chatId, text);
     void replace(_Turn next) {
       final i = turn == null ? -1 : _turns.indexOf(turn!);
       turn = next;
@@ -1174,6 +1439,7 @@ class _NewChatState extends State<_NewChat> {
       if (r.taskId != null) {
         // DEV-000263: the one-line "Raised DEV-… and started: …" (it is also the last message of the task's chat).
         if (r.reply.isNotEmpty) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.reply)));
+        widget.onTalksChanged();
         widget.onSent(r.taskId!);
         return;
       }
@@ -1190,6 +1456,7 @@ class _NewChatState extends State<_NewChat> {
         }
         if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, _Turn(you: false, text: r.reply, at: DateTime.now(), saved: true));
       });
+      widget.onTalksChanged();
     } catch (e) {
       if (!mounted) return;
       _paused = true;
@@ -1293,6 +1560,8 @@ class _NewChatState extends State<_NewChat> {
               ],
             ),
           )
+        else if (_opening)
+          const Expanded(child: LoadingState())
         else
           Expanded(
             child: Center(
@@ -1333,7 +1602,10 @@ class _NewChatState extends State<_NewChat> {
                           leading: Icon(Icons.chat_bubble_outline, size: 18, color: Wa.muted(context)),
                           title: Text(c.title.isEmpty ? 'Untitled talk' : c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                           subtitle: Text(c.waiting > 0 ? '${_ago(c.updatedAt)} · ${c.waiting} waiting' : _ago(c.updatedAt), style: Ty.caption.copyWith(color: Wa.muted(context))),
+                          // DEV-000265: a talk that raised a ticket stays listed with its ticket; a tap opens that ticket's chat.
+                          trailing: c.startedTaskId == null ? null : TalkTicketChip(ticketId: c.ticketId),
                           onTap: () async {
+                            if (c.startedTaskId != null) return widget.onSent(c.startedTaskId!);
                             final ok = await _reload(c.chatId);
                             if (!mounted) return;
                             if (ok) {
@@ -1501,8 +1773,8 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
-    final p = _scroll.position;
-    final away = p.maxScrollExtent - p.pixels > 240;
+    // DEV-000265: the list is reversed, so 0 is the newest message.
+    final away = _scroll.position.pixels > 240;
     if (away != _away) setState(() => _away = away);
   }
 
@@ -1584,12 +1856,13 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
   }
 
   /// To the newest message. Without [force] it stays put while the owner reads further up.
+  /// DEV-000265: the list is reversed (offset 0 = the newest message at the bottom), so a chat opens at the bottom and
+  /// stays there while replies, markdown and pictures lay out late — no jump to a `maxScrollExtent` measured too early.
   void _toEnd({bool force = false, bool jump = false}) {
     if (_away && !force) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scroll.hasClients) return;
-      final end = _scroll.position.maxScrollExtent;
-      jump ? _scroll.jumpTo(end) : _scroll.animateTo(end, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      if (!_scroll.hasClients || _scroll.offset == 0) return;
+      jump ? _scroll.jumpTo(0) : _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
     });
   }
 
@@ -1851,11 +2124,13 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
               ? const LoadingState()
               : Stack(
                   children: [
+                    // DEV-000265: reversed, so the newest message is at the bottom from the first frame.
                     ListView(
                   controller: _scroll,
+                  reverse: true,
                   keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  children: [
+                  children: <Widget>[
                     if (_hidden) Center(child: Text(errorText('core.err.sarviChatMaster'),textAlign: TextAlign.center, style: Ty.small.copyWith(color: Wa.muted(context)))),
                     if (_chat.isNotEmpty)
                       for (final c in TicketRepository.merged(_thread, _chat)) CommentTile(c)
@@ -1895,7 +2170,7 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
                     if (task.busy && task.status == 'working') ChangesCard(changes: _changes, live: true),
                     if (!task.busy && const {'preview', 'failed', 'deployed', 'waitingYou'}.contains(task.status))
                       ChangesCard(changes: _changes, live: false, summary: _hidden ? null : task.changeSummary, onDiscard: task.status == 'preview' && _acting == null ? _discardFile : null),
-                  ],
+                  ].reversed.toList(),
                     ),
                     Positioned(right: 12, bottom: 8, child: JumpToLatest(visible: _away, onTap: () => _toEnd(force: true))),
                   ],

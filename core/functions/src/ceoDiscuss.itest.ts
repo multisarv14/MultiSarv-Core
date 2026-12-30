@@ -203,6 +203,13 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.equal(again.taskId, taskRef.id);
     assert.match(again.reply, new RegExp(`^Already raised ${ticket.id} from this chat\\. Nothing new was started`));
     assert.deepEqual([await count("tickets"), await count("ceoTasks")], [1, 1]);
+    // DEV-000265: the talk stays in the talks list with its ticket, and opens again with its title and times.
+    const list = (await ceoDiscussChats.run({ auth: { uid: UID, token: { superAdmin: true } }, data: {}, rawRequest: {}, acceptsStreaming: false } as never)) as { chats: { chatId: string; title: string; startedTaskId: string | null; ticketId: string | null }[] };
+    const talk = list.chats.find((c) => c.chatId === chatId);
+    assert.deepEqual([talk?.title, talk?.startedTaskId, talk?.ticketId], ["hi", taskRef.id, ticket.id]);
+    const back = (await ceoDiscussLoad.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId }, rawRequest: {}, acceptsStreaming: false } as never)) as { title: string; ticketId: string | null; messages: { at: number | null }[] };
+    assert.deepEqual([back.title, back.ticketId], ["hi", ticket.id]);
+    assert.ok(back.messages.length > 0 && back.messages.every((m) => typeof m.at === "number" && m.at > 0));
     for (const d of (await taskRef.collection("pending").get()).docs) await d.ref.delete();
     await db.collection("admins").doc(UID).update({ projectAccess: ["multisarv"] });
   });

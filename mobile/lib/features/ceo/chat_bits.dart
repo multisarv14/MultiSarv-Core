@@ -153,3 +153,20 @@ class ReplyFooter extends StatelessWidget {
     );
   }
 }
+
+/// DEV-000265: "Ticket DEV-000265" on a talk that raised its ticket (a tap on the row opens that ticket's task chat).
+class TalkTicketChip extends StatelessWidget {
+  const TalkTicketChip({super.key, required this.ticketId});
+  final String? ticketId;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+    decoration: BoxDecoration(color: Wa.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
+    child: Text(
+      ticketId == null ? 'Ticket raised' : 'Ticket $ticketId',
+      maxLines: 1,
+      style: Ty.caption.copyWith(color: Wa.accent, fontWeight: FontWeight.w600),
+    ),
+  );
+}

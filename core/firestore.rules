@@ -64,6 +64,18 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // DEV-000265: the Sarvi chat this user had open last (a task or a talk), so the web and the app open there next.
+      // Only their own, only this one small doc, and only these three fields.
+      match /prefs/{prefId} {
+        allow read: if request.auth != null && request.auth.uid == uid;
+        allow create, update: if request.auth != null && request.auth.uid == uid && prefId == 'sarviLast' && hasSarvi()
+          && request.resource.data.keys().hasOnly(['kind', 'id', 'at'])
+          && request.resource.data.kind in ['task', 'talk']
+          && request.resource.data.id is string && request.resource.data.id.matches('^[A-Za-z0-9_-]{1,64}$')
+          && request.resource.data.at == request.time;
+        allow delete: if false;
+      }
+
       // Super Admin → Notifications — fakt swatahcha inbox; "vachla" (isRead) evdhach badal.
       match /inbox/{noticeId} {
         allow read: if request.auth != null && request.auth.uid == uid;

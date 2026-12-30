@@ -479,15 +479,28 @@ interface SavedChat {
   projectId: string | null;
   updatedAt: number;
   startedTaskId: string | null;
+  /** DEV-000265: the Dev ticket the talk raised (shown as a chip; a tap opens that ticket's task chat). */
+  ticketId: string | null;
   waiting: number;
 }
 
-/** DEV-000258: the user's own saved talks of the Sarvi page, newest first. */
+/** DEV-000265: the Dev ticket of each started task, read in one round trip (a task without one, or gone, is null). */
+async function ticketsOf(taskIds: string[]): Promise<Map<string, string | null>> {
+  const ids = [...new Set(taskIds)];
+  if (!ids.length) return new Map();
+  const snaps = await db.getAll(...ids.map((id) => db.collection("ceoTasks").doc(id)));
+  return new Map(snaps.map((d) => [d.id, (d.get("ticketId") as string | undefined) ?? null]));
+}
+
+/**
+ * DEV-000258: the user's own saved talks of the Sarvi page, newest first.
+ * DEV-000265: a talk that raised a ticket stays in the list (with its ticket), so it never disappears.
+ */
 export const ceoDiscussChats = onCall(async (req) => {
   const by = await requireSarvi(req);
   const snap = await db.collection("ceoDiscuss").where("uid", "==", by.uid).limit(200).get();
   const prefix = `${by.uid}_`;
-  const chats: SavedChat[] = snap.docs
+  const rows = snap.docs
     .filter((d) => d.id.startsWith(prefix) && !d.id.startsWith(`${prefix}task-`))
     .map((d) => {
       const turns = (d.get("turns") ?? []) as Turn[];
@@ -505,6 +518,8 @@ export const ceoDiscussChats = onCall(async (req) => {
     .filter((c) => c.title)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 30);
+  const tickets = await ticketsOf(rows.flatMap((c) => (c.startedTaskId ? [c.startedTaskId] : [])));
+  const chats: SavedChat[] = rows.map((c) => ({ ...c, ticketId: c.startedTaskId ? (tickets.get(c.startedTaskId) ?? null) : null }));
   return { chats };
 });
 
@@ -516,13 +531,25 @@ export const ceoDiscussLoad = onCall<{ chatId?: string }>(async (req) => {
   const ref = db.collection("ceoDiscuss").doc(`${by.uid}_${chatId}`);
   const doc = await ref.get();
   if (!doc.exists) fail("not-found", "ceoBadAction");
-  const msgs = (await ref.collection("messages").orderBy("at").limit(400).get()).docs.map((d) => ({ id: d.id, you: d.get("you") === true, text: String(d.get("text") ?? ""), ...withFiles(filesOf(d.get("files"))) }));
+  // DEV-000265: each message with its time (millis; every saved message has one), so a reopened talk shows times.
+  const msgs = (await ref.collection("messages").orderBy("at").limit(400).get()).docs.map((d) => ({
+    id: d.id,
+    you: d.get("you") === true,
+    text: String(d.get("text") ?? ""),
+    at: (d.get("at") as { toMillis?: () => number } | undefined)?.toMillis?.() ?? null,
+    ...withFiles(filesOf(d.get("files"))),
+  }));
+  const startedTaskId = (doc.get("startedTaskId") as string | undefined) ?? null;
+  const turns = (doc.get("turns") ?? []) as Turn[];
   return {
     messages: msgs,
+    // DEV-000265: the header of a reopened talk shows its first line, and a started talk names its ticket.
+    title: titleOf(String(doc.get("title") ?? turns.find((x) => x.role === "user")?.text ?? msgs.find((m) => m.you)?.text ?? "")),
+    ticketId: startedTaskId ? ((await ticketsOf([startedTaskId])).get(startedTaskId) ?? null) : null,
     // DEV-000263: Sarvi never waits for a yes to start, so there is no open question (older chats included).
     asked: null,
     projectId: (doc.get("projectId") as string | undefined) ?? null,
-    startedTaskId: (doc.get("startedTaskId") as string | undefined) ?? null,
+    startedTaskId,
     waiting: queuedOf(doc.get("inbox")).length,
     replying: replying(doc.get("busyUntil"), Date.now()),
   };

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { apkVersionFlags } from "./apkVersion.ts";
 import { channelOf, channelsToDelete, hostingSite, type Channel } from "./channels.ts";
 import { bucket, BUCKET, db } from "./firebase.ts";
 import { fetchCopyFiles, isAndroidFile, requireEnvFiles, type Project } from "./projects.ts";
@@ -181,12 +182,15 @@ export async function buildApk(p: Project, dir: string, taskId: string, kind: "p
       if (missing.length) log(`⚠ signing file missing (${missing.join(", ")}): this APK is signed with the DEBUG key, so it cannot go to the Play Store. Upload it with: npm run upload-file -- ${p.id} <file>`);
     }
   }
-  log(`📦 flutter build apk --release${abi}`);
+  // DEV-000265: a higher build number every time (so the APK installs as an update and its build shows in the app).
+  const pubspec = path.join(appDir, "pubspec.yaml");
+  const version = apkVersionFlags(fs.existsSync(pubspec) ? fs.readFileSync(pubspec, "utf8") : null);
+  log(`📦 flutter build apk --release${abi}${version}`);
   // GitHub runners share IPs: Maven Central / Gradle Plugin Portal sometimes answer 429 (Too Many Requests) and
   // Gradle gives up at once. Network errors get two more tries after a pause; other build errors fail right away.
   for (let attempt = 1; ; attempt++) {
     try {
-      await run(`flutter build apk --release${abi}`, appDir);
+      await run(`flutter build apk --release${abi}${version}`, appDir);
       break;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

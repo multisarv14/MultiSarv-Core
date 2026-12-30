@@ -12,7 +12,8 @@ import { cn } from "@/lib/utils";
  */
 
 export type MdBlock = { kind: "h1" | "h2" | "h3" | "p" | "ul" | "ol" | "code" | "quote" | "hr"; text: string; indent?: number; number?: string };
-export type MdSpan = { text: string; bold?: boolean; italic?: boolean; code?: boolean; link?: string };
+/** `link` = a web address (opens in a new tab); `app` = a same-app path (DEV-000265: a Sarvi task chat or a Dev ticket). */
+export type MdSpan = { text: string; bold?: boolean; italic?: boolean; code?: boolean; link?: string; app?: string };
 
 const ANSI = /(?:\x1B)?\[(?:\d{1,3}(?:;\d{1,3})*)?[mK]/g;
 const FENCE = /^\s*```/;
@@ -89,22 +90,29 @@ export function parseMarkdown(source: string): MdBlock[] {
   return out;
 }
 
-// Order matters: code first (nothing inside it is read), then links, bold, italic, bare addresses.
+// Order matters: code first (nothing inside it is read), then links, bold, italic, bare addresses, then the same-app
+// paths (DEV-000265): "/ceo?task=<id>" and a Dev ticket id ("DEV-000123"). Only these two become in-app links.
 const INLINE =
-  /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?![\s*])([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?![\s_])([^_\n]+?)_(?![\w_])|(https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"])/g;
+  /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|\/ceo\?task=[A-Za-z0-9_-]{1,64})\)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?![\s*])([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?![\s_])([^_\n]+?)_(?![\w_])|(https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"])|(?<![\w/=?&-])(\/ceo\?task=[A-Za-z0-9_-]{1,64})(?![\w-])|(?<![\w/-])(DEV-\d{3,8})(?![\w-])/g;
+
+/** The in-app page of a Dev ticket id. */
+export const ticketPath = (id: string) => `/dev-tickets/${id}`;
 
 /** Inline marks of one block. Unpaired markers stay as written. */
 export function parseInline(text: string, bold = false, italic = false): MdSpan[] {
   const out: MdSpan[] = [];
   let at = 0;
-  const plain = (s: string) => s && out.push({ text: s, ...(bold && { bold }), ...(italic && { italic }) });
+  const marks = { ...(bold && { bold }), ...(italic && { italic }) };
+  const plain = (s: string) => s && out.push({ text: s, ...marks });
   for (const m of text.matchAll(INLINE)) {
     plain(text.slice(at, m.index));
-    if (m[1] != null) out.push({ text: m[1], code: true, ...(bold && { bold }), ...(italic && { italic }) });
-    else if (m[2] != null) out.push({ text: m[2], link: m[3], ...(bold && { bold }), ...(italic && { italic }) });
+    if (m[1] != null) out.push({ text: m[1], code: true, ...marks });
+    else if (m[2] != null) out.push(m[3].startsWith("/") ? { text: m[2], app: m[3], ...marks } : { text: m[2], link: m[3], ...marks });
     else if (m[4] != null || m[5] != null) out.push(...parseInline(m[4] ?? m[5], true, italic));
     else if (m[6] != null || m[7] != null) out.push(...parseInline(m[6] ?? m[7], bold, true));
-    else out.push({ text: m[8], link: m[8], ...(bold && { bold }), ...(italic && { italic }) });
+    else if (m[8] != null) out.push({ text: m[8], link: m[8], ...marks });
+    else if (m[9] != null) out.push({ text: m[9], app: m[9], ...marks });
+    else out.push({ text: m[10], app: ticketPath(m[10]), ...marks });
     at = m.index + m[0].length;
   }
   plain(text.slice(at));
@@ -131,7 +139,10 @@ export function markdownPlain(source: string): string {
   return out;
 }
 
-function Inline({ text }: { text: string }) {
+/** DEV-000265: opens a same-app path in the app (no page reload); without it the link is a plain in-app address. */
+type OnApp = ((path: string) => void) | undefined;
+
+function Inline({ text, onApp }: { text: string; onApp?: OnApp }) {
   return (
     <>
       {parseInline(text).map((s, i) => {
@@ -144,6 +155,22 @@ function Inline({ text }: { text: string }) {
               {node}
             </a>
           );
+        else if (s.app) {
+          const path = s.app;
+          node = (
+            <a
+              href={path}
+              onClick={(e) => {
+                if (!onApp || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                onApp(path);
+              }}
+              className="font-medium text-accent underline underline-offset-2 hover:opacity-80"
+            >
+              {node}
+            </a>
+          );
+        }
         return <span key={i}>{node}</span>;
       })}
     </>
@@ -173,8 +200,11 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
   );
 }
 
-/** Renders a reply. Paragraph line breaks stay; long code scrolls sideways; links open in a new tab. */
-export function SarviMarkdown({ text, className }: { text: string; className?: string }) {
+/**
+ * Renders a reply. Paragraph line breaks stay; long code scrolls sideways; links open in a new tab.
+ * DEV-000265: a Sarvi task path or a Dev ticket id is tappable and opens in the app through `onApp`.
+ */
+export function SarviMarkdown({ text, className, onApp }: { text: string; className?: string; onApp?: OnApp }) {
   const blocks = parseMarkdown(text);
   return (
     <div className={cn("space-y-2 leading-relaxed break-words", className)}>
@@ -186,7 +216,7 @@ export function SarviMarkdown({ text, className }: { text: string; className?: s
           case "h3":
             return (
               <p key={key} role="heading" aria-level={Number(b.kind[1]) + 2} className={cn("font-semibold", b.kind === "h1" ? "text-lg" : b.kind === "h2" ? "text-base" : "text-[15px]")}>
-                <Inline text={b.text} />
+                <Inline text={b.text} onApp={onApp} />
               </p>
             );
           case "hr":
@@ -201,7 +231,7 @@ export function SarviMarkdown({ text, className }: { text: string; className?: s
           case "quote":
             return (
               <blockquote key={key} className="border-l-[3px] border-border pl-3 whitespace-pre-wrap text-muted">
-                <Inline text={b.text} />
+                <Inline text={b.text} onApp={onApp} />
               </blockquote>
             );
           case "ul":
@@ -210,14 +240,14 @@ export function SarviMarkdown({ text, className }: { text: string; className?: s
               <div key={key} className={cn("flex gap-2", (blocks[i - 1]?.kind === "ul" || blocks[i - 1]?.kind === "ol") && "-mt-1.5")} style={{ paddingLeft: `${(b.indent ?? 0) * 1.25}rem` }}>
                 <span className={cn("shrink-0 text-muted", b.kind === "ol" ? "min-w-5" : "w-3")}>{b.kind === "ol" ? `${b.number}.` : b.indent ? "◦" : "•"}</span>
                 <span className="min-w-0 flex-1 whitespace-pre-wrap">
-                  <Inline text={b.text} />
+                  <Inline text={b.text} onApp={onApp} />
                 </span>
               </div>
             );
           default:
             return (
               <p key={key} className="whitespace-pre-wrap">
-                <Inline text={b.text} />
+                <Inline text={b.text} onApp={onApp} />
               </p>
             );
         }

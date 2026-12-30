@@ -27,17 +27,42 @@ class MdBlock {
   String toString() => '$kind${indent > 0 ? '/$indent' : ''}${number != null ? '#$number' : ''}:$text';
 }
 
-/// One run of inline text. [link] is an http(s) address only.
+/// One run of inline text. [link] is an http(s) address only. [app] is a same-app path (DEV-000265): a Sarvi task
+/// chat (`/ceo?task=<id>`) or a Dev ticket (`/dev-tickets/DEV-000123`).
 class MdSpan {
-  const MdSpan(this.text, {this.bold = false, this.italic = false, this.code = false, this.link});
+  const MdSpan(this.text, {this.bold = false, this.italic = false, this.code = false, this.link, this.app});
   final String text;
   final bool bold;
   final bool italic;
   final bool code;
   final String? link;
+  final String? app;
 
   @override
-  String toString() => '${bold ? 'B' : ''}${italic ? 'I' : ''}${code ? 'C' : ''}${link != null ? 'L' : ''}:$text';
+  String toString() => '${bold ? 'B' : ''}${italic ? 'I' : ''}${code ? 'C' : ''}${link != null ? 'L' : ''}${app != null ? 'A($app)' : ''}:$text';
+}
+
+/// DEV-000265: the in-app page of a Dev ticket id (same path as the web).
+String ticketPath(String id) => '/dev-tickets/$id';
+
+/// DEV-000265: the task id of a Sarvi task path, or the ticket id of a Dev ticket path; null for anything else.
+({String? task, String? ticket})? appTarget(String path) {
+  final task = RegExp(r'^/ceo\?task=([A-Za-z0-9_-]{1,64})$').firstMatch(path)?.group(1);
+  if (task != null) return (task: task, ticket: null);
+  final ticket = RegExp(r'^/dev-tickets/(DEV-\d{3,8})$').firstMatch(path)?.group(1);
+  return ticket == null ? null : (task: null, ticket: ticket);
+}
+
+/// DEV-000265: what a tap on a same-app link does (the Sarvi screen opens the task chat or the ticket). Without one
+/// above it, such a link is shown but does nothing.
+class SarviAppLinks extends InheritedWidget {
+  const SarviAppLinks({super.key, required this.onOpen, required super.child});
+  final void Function(String path) onOpen;
+
+  static void Function(String path)? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<SarviAppLinks>()?.onOpen;
+
+  @override
+  bool updateShouldNotify(SarviAppLinks old) => old.onOpen != onOpen;
 }
 
 final _ansi = RegExp(r'(?:\x1B)?\[(?:\d{1,3}(?:;\d{1,3})*)?[mK]');
@@ -130,17 +155,20 @@ List<MdBlock> parseMarkdown(String source) {
   return out;
 }
 
-// Order matters: code first (nothing inside it is read), then links, bold, italic, bare addresses.
+// Order matters: code first (nothing inside it is read), then links, bold, italic, bare addresses, then the same-app
+// paths (DEV-000265): "/ceo?task=<id>" and a Dev ticket id ("DEV-000123"). Only these two become in-app links.
 final _inlineToken = RegExp(
   r'`([^`\n]+)`'
-  r'|\[([^\]\n]+)\]\((https?://[^\s)]+)\)'
+  r'|\[([^\]\n]+)\]\((https?://[^\s)]+|/ceo\?task=[A-Za-z0-9_-]{1,64})\)'
   r'|\*\*(.+?)\*\*'
   r'|__(.+?)__'
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)\*(?![\w*])'
   r'|(?<![\w_])_(?![\s_])([^_\n]+?)_(?![\w_])'
   r"|(https?://[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'"
   '"'
-  r'])',
+  r'])'
+  r'|(?<![\w/=?&-])(/ceo\?task=[A-Za-z0-9_-]{1,64})(?![\w-])'
+  r'|(?<![\w/-])(DEV-\d{3,8})(?![\w-])',
 );
 
 /// Inline marks of one block. Unpaired markers stay as written.
@@ -152,13 +180,18 @@ List<MdSpan> parseInline(String text, {bool bold = false, bool italic = false}) 
     if (m.group(1) != null) {
       out.add(MdSpan(m.group(1)!, bold: bold, italic: italic, code: true));
     } else if (m.group(2) != null) {
-      out.add(MdSpan(m.group(2)!, bold: bold, italic: italic, link: m.group(3)));
+      final to = m.group(3)!;
+      out.add(to.startsWith('/') ? MdSpan(m.group(2)!, bold: bold, italic: italic, app: to) : MdSpan(m.group(2)!, bold: bold, italic: italic, link: to));
     } else if (m.group(4) != null || m.group(5) != null) {
       out.addAll(parseInline(m.group(4) ?? m.group(5)!, bold: true, italic: italic));
     } else if (m.group(6) != null || m.group(7) != null) {
       out.addAll(parseInline(m.group(6) ?? m.group(7)!, bold: bold, italic: true));
-    } else {
+    } else if (m.group(8) != null) {
       out.add(MdSpan(m.group(8)!, bold: bold, italic: italic, link: m.group(8)));
+    } else if (m.group(9) != null) {
+      out.add(MdSpan(m.group(9)!, bold: bold, italic: italic, app: m.group(9)));
+    } else {
+      out.add(MdSpan(m.group(10)!, bold: bold, italic: italic, app: ticketPath(m.group(10)!)));
     }
     at = m.end;
   }
@@ -215,6 +248,7 @@ class _SarviMarkdownState extends State<SarviMarkdown> {
 
   TextSpan _spans(String text, TextStyle base) {
     final color = Wa.text(context);
+    final onApp = SarviAppLinks.of(context);
     return TextSpan(
       style: base,
       children: [
@@ -227,18 +261,22 @@ class _SarviMarkdownState extends State<SarviMarkdown> {
               fontFamily: s.code ? 'monospace' : null,
               fontSize: s.code ? (base.fontSize ?? 14) * .92 : null,
               backgroundColor: s.code ? Wa.surface2(context) : null,
-              color: s.link != null ? Wa.accent : color,
-              decoration: s.link != null ? TextDecoration.underline : null,
+              color: s.link != null || s.app != null ? Wa.accent : color,
+              decoration: s.link != null || s.app != null ? TextDecoration.underline : null,
               decorationColor: Wa.accent,
             ),
-            recognizer: s.link == null ? null : _tap(s.link!),
+            recognizer: s.link != null
+                ? _tap(() => _open(s.link!))
+                : s.app != null && onApp != null
+                ? _tap(() => onApp(s.app!))
+                : null,
           ),
       ],
     );
   }
 
-  TapGestureRecognizer _tap(String url) {
-    final r = TapGestureRecognizer()..onTap = () => _open(url);
+  TapGestureRecognizer _tap(VoidCallback run) {
+    final r = TapGestureRecognizer()..onTap = run;
     _taps.add(r);
     return r;
   }

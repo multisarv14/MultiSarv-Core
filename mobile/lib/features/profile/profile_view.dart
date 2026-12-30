@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/locator.dart';
 import '../../app/theme.dart';
 import '../../app/ui.dart';
+import '../../core/app_version.dart';
 import '../../core/backend.dart';
 import '../../data/chat_repository.dart';
 import '../../data/corporate_repository.dart';
@@ -267,6 +268,11 @@ class _ProfileViewState extends State<ProfileView> {
           const SizedBox(height: Sp.xl),
           _Group(
             children: [_Tile(icon: Icons.logout_rounded, title: 'Log out', danger: true, onTap: _signOut)],
+          ),
+          // DEV-000265: which APK this is (the number goes up with every build).
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: Sp.lg),
+            child: Text(appVersionLabel(), textAlign: TextAlign.center, style: Ty.caption.copyWith(color: Wa.muted(context))),
           ),
         ],
       ),
