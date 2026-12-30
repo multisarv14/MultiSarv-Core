@@ -113,22 +113,6 @@ export const useRegResources = () =>
   useQuery(q<{ integrations: Record<string, string>; projects: { id: string; name: string }[]; resources: Resource[]; mismatches: { projectId: string; name: string; issues: string[] }[] }>(["resources"], "regResources"));
 export const useRegHistory = (f: Record<string, string>) => useQuery(q<{ rows: Activity[]; more: boolean; last: string | null }>(["history", f], "regHistory", f));
 
-export type ChecklistStatus = "done" | "missing" | "na" | "notChecked";
-export interface ChecklistItem {
-  key: string;
-  label: string;
-  status: ChecklistStatus;
-  detail: string;
-  manual: { status: "done" | "missing" | "na"; note: string; byName: string; at: string | null } | null;
-}
-export interface ChecklistProject {
-  id: string;
-  name: string;
-  items: ChecklistItem[];
-}
-export const useRegChecklist = () => useQuery(q<{ projects: ChecklistProject[] }>(["checklist"], "regChecklist"));/** Hand entry (super admin). `status: ""` clears it. */
-export const setChecklistItem = (projectId: string, key: string, status: "done" | "missing" | "na" | "", note: string) => callCore<{ ok: boolean }>("regChecklistSet", { projectId, key, status, note });
-
 export function useRegRefresh() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: [KEY] });
