@@ -29,6 +29,7 @@ export const LIVE_ONLY = new Set([
   "createAdmin",
   "updateAdmin",
   "adminResetPassword",
+  "adminSetPassword",
   "deleteAdmin",
   // Dusrya projects che panels / keys (NOAI, SocietySarv, Garage Guru …).
   "getProjectToken",

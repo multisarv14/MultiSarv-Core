@@ -117,3 +117,16 @@ test("Sarvi chat: markdown replies, copy text and elapsed time", async () => {
   assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
   assert.match(html, /<a href="https:\/\/a\.b" target="_blank" rel="noreferrer noopener"/);
 });
+
+test("Set password: same rules as the server, and only Master gets the form", async () => {
+  const { passwordProblem } = await load("/src/lib/password.ts");
+  assert.equal(passwordProblem("abcd1234"), null);
+  assert.equal(passwordProblem("a b c d 1 2"), null);
+  assert.equal(passwordProblem("short1"), "core.err.weakPassword");
+  assert.equal(passwordProblem("x".repeat(129)), "core.err.weakPassword");
+  assert.equal(passwordProblem(" abcd1234"), "core.err.passwordSpaces");
+  const users = readFileSync(`${root}src/pages/master/Users.tsx`, "utf8");
+  assert.match(users, /canSet=\{me\.role === "master"\}/);
+  // The form that calls `adminSetPassword` is drawn only when `canSet`.
+  assert.match(users, /\{canSet && \(\s*<form/);
+});
