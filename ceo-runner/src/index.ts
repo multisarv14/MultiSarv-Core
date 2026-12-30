@@ -30,6 +30,7 @@ import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRul
 import { matchProject } from "./router.ts";
 import { sandboxMissing, sandboxOn } from "./sandbox.ts";
 import { askedYes, formatChecklist, isYes, RISKY_RULE, selfReview, type YesRecord } from "./selfcheck.ts";
+import { formatChecks, READY_RULE, readinessOf, type Readiness } from "./ready.ts";
 import { formatReport, testPreview, uatFields } from "./uat.ts";
 import { restoreSession, saveSession } from "./sessions.ts";
 import { projectHistory, summarize, type ProjectHistory } from "./summaries.ts";
@@ -72,6 +73,8 @@ interface Task {
   manualSteps?: string[];
   /** DEV-000173: the risky step Sarvi stopped at and is waiting for the CEO's yes / no on. */
   askCeo?: string | null;
+  /** DEV-000262: why Sarvi said its last run is not ready (the ticket went to Hold, not Review). */
+  notReady?: string | null;
   /** DEV-000173: every recorded CEO answer to such a question (a risky step never runs without one). */
   ceoYes?: YesRecord[];
   /** Ticket raised from this command: rewrite its title + description in short English once. */
@@ -416,6 +419,7 @@ function systemPrompt(p: Project, mine: ProjectHistory[], lessons: string, codeM
     "- Your work is re-checked against every point of the ticket. Do every point; if you could not test something, say so plainly instead of claiming it works.",
     "- Finish with a short summary in the same language as the command: what changed, which files, and how to test it.",
     "- Start that summary with the line `What changed:` followed by 1-4 short lines in everyday words (no file names, no code terms), then a blank line.",
+    READY_RULE,
     codeMap ? "- A code map of this repo is below. Start from it: open only the files you need and use Grep / Glob to find the rest. Do not read the whole repo." : "",
     lessons,
     codeMap ? `\n${codeMap}` : "",
@@ -528,7 +532,7 @@ function startResolver(ctx: Ctx, p: Project): ConflictResolver {
 
 async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   const p = ctx.project();
-  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null, rolledBack: null });
+  await ctx.set({ status: "working", pending: null, progress: null, previewUrl: null, apkUrl: null, stopped: false, approvedAt: null, rolledBack: null, notReady: null });
   // New round → the live list starts empty (the final diff of the earlier round is replaced below).
   await clearChanges(ctx.ref).catch(() => {});
   const dir = await taskWorktree(p, ctx.id, ctx.log, startResolver(ctx, p));
@@ -576,6 +580,10 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
   await commitAll(dir, `ceo: ${instruction.replace(/\s+/g, " ").slice(0, 72)}`);
   await saveTaskBranch(p, dir, ctx.id, ctx.log);
   const stat = (await diffStat(p, dir)).trim();
+  // DEV-000262: Sarvi said the changed work is not ready (or a check it ran failed): never Review, the CEO is asked (Hold).
+  // No code change keeps its own path below (it never goes to Review).
+  const readiness = readinessOf(res.text);
+  if (stat && readiness.ready === false) return holdNotReady(ctx, readiness, res.text);
   if (!stat) {
     // Uttar / tapasni / plan — code badal nahi. He apayash nahi: "done" (ticket UAT la jato, CEO vachun close karto).
     // Pahile he "failed" hota, mhanun pratyek uttar ticket var "Hold / Fix error" dakhavat hota.
@@ -622,6 +630,8 @@ async function work(ctx: Ctx, instruction: string, attachments?: CeoFile[]) {
     [
       res.text,
       "```\n" + stat + "\n```",
+      // DEV-000262: Sarvi's own "Checks run" list is in its reply above; say so plainly when it ran none.
+      readiness.ready !== null && !readiness.checks.length ? "⚠ Sarvi listed no tests or checks of its own for this change." : "",
       formatChecklist(review),
       formatReport(uat),
       ...notes.map((n) => `⚠ ${n.slice(0, 1500)}`),
@@ -647,6 +657,22 @@ async function holdForYes(ctx: Ctx, p: Project, dir: string, question: string, i
   ctx.stopLog();
   await ctx.set({ status: "failed", progress: null, pending: null, askCeo: question });
   await ctx.say("system", `❓ Sarvi needs your yes before a risky step:\n${question}\n\nNothing risky was done. Reply "yes" on the ticket to allow it, or "no" (or other instructions) to do it another way.`, { error: true });
+}
+
+/**
+ * DEV-000262: Sarvi itself says the work is not ready (`READY: no`, or a check it ran failed). The work is already on
+ * the task branch; the ticket goes to Hold with the reason in plain words instead of to Review. The CEO's next comment
+ * continues the same task.
+ */
+async function holdNotReady(ctx: Ctx, r: Readiness, text: string) {
+  ctx.stopLog();
+  await ctx.say("ceo", text);
+  await ctx.say(
+    "system",
+    `⏸ Sarvi says this work is not ready, so it did not go to Review.\nReason: ${r.reason}\n\n${formatChecks(r.checks)}\n\nThe work so far is kept on the task branch (nothing is live). Comment on the ticket with what to do next (for example "fix it and continue"), and Sarvi continues.`,
+    { error: true },
+  );
+  await ctx.set({ status: "failed", progress: null, pending: null, notReady: r.reason });
 }
 
 /**
