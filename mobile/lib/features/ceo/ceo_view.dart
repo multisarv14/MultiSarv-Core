@@ -217,29 +217,10 @@ class _CeoViewState extends State<CeoView> {
       backgroundColor: Wa.bg(context),
       appBar: AppBar(
         titleSpacing: 0,
-        // No Back button (DEV-000166): New chat on the left, the chats menu on the right (end drawer). System back still
-        // closes the drawer first (Scaffold does that itself), otherwise it leaves this screen.
+        // DEV-000265: like the Claude app: the chats menu on the left (drawer), the title, New chat on the right.
+        // System back still closes the drawer first (Scaffold does that itself), otherwise it leaves this screen.
         automaticallyImplyLeading: false,
-        leadingWidth: Sp.touch + Sp.sm,
-        leading: Row(
-          children: [
-            const SizedBox(width: Sp.xs),
-            IconButton(
-              tooltip: 'New chat',
-              icon: const Icon(Icons.edit_square),
-              onPressed: () {
-                _acted = true;
-                _show(null);
-                setState(() {
-                  _talk = null;
-                  _talkTitle = null;
-                  _round++;
-                });
-                _refreshTalks();
-              },
-            ),
-          ],
-        ),
+        leading: Builder(builder: (c) => IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu_rounded), onPressed: () => Scaffold.of(c).openDrawer())),
         title: Text(
           // DEV-000265: a reopened talk shows its first line, not "Sarvi".
           task != null ? _clean(task.command) : ((_talkTitle ?? '').trim().isEmpty ? 'Sarvi' : _talkTitle!.trim().split('\n').first),
@@ -247,9 +228,25 @@ class _CeoViewState extends State<CeoView> {
           overflow: TextOverflow.ellipsis,
           style: Ty.screenTitle.copyWith(color: Wa.text(context)),
         ),
-        actions: [Builder(builder: (c) => IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu_rounded), onPressed: () => Scaffold.of(c).openEndDrawer()))],
+        actions: [
+          IconButton(
+            tooltip: 'New chat',
+            icon: const Icon(Icons.edit_square),
+            onPressed: () {
+              _acted = true;
+              _show(null);
+              setState(() {
+                _talk = null;
+                _talkTitle = null;
+                _round++;
+              });
+              _refreshTalks();
+            },
+          ),
+          const SizedBox(width: Sp.xs),
+        ],
       ),
-      endDrawer: Drawer(
+      drawer: Drawer(
         backgroundColor: Wa.bg(context),
         child: SafeArea(
           child: Builder(

@@ -268,7 +268,7 @@ export const ceoMsgs = defineMessages({
     mr: "Key सेव्ह झाली — नवीन कमांड हिच्याने चालतील",
     gu: "Key સેવ થઈ — નવા કમાન્ડ આનાથી ચાલશે",
   },
-  "ceo.backToList": { en: "Back", hi: "वापस", mr: "मागे", gu: "પાછા" },
+  "ceo.backToList": { en: "Chats", hi: "चैट्स", mr: "चॅट्स", gu: "ચેટ્સ" },
   "ceo.usage.account": { en: "Account", hi: "अकाउंट", mr: "अकाउंट", gu: "એકાઉન્ટ" },
   "ceo.usage.accountNone": {
     en: "Account name not reported by Claude",

@@ -1,5 +1,5 @@
 import {
-  ArrowLeft,
+  Menu,
   ArrowUp,
   Brain,
   Check,
@@ -403,7 +403,20 @@ export function Ceo() {
     </>
   );
   // Phone var header madhe jaga nahi — chat chya patti madhe "⋯" menu.
-  const more = wide ? null : (
+  const startNew = () => {
+    select(null);
+    setRound((n) => n + 1);
+    refreshTalks();
+  };
+  // DEV-000265: like the Claude app: the chats list on the left of the header, New chat as a small pen on the right.
+  const newChatButton = (
+    <Button variant="ghost" size="icon" className="md:hidden" aria-label={t("ceo.newChat")} title={t("ceo.newChat")} onClick={startNew}>
+      <SquarePen className="size-4" />
+    </Button>
+  );
+  const more = wide ? newChatButton : (
+    <>
+    {newChatButton}
     <MoreMenu
       dot={noKey}
       items={[
@@ -411,6 +424,7 @@ export function Ceo() {
         ...(master ? [{ icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => navigate("/settings/sarvi"), dot: noKey }] : []),
       ]}
     />
+    </>
   );
 
   return (
@@ -440,11 +454,7 @@ export function Ceo() {
           )}
         >
           <ChatList
-            onNew={() => {
-              select(null);
-              setRound((n) => n + 1);
-              refreshTalks();
-            }}
+            onNew={startNew}
             onClose={() => setListOpen(false)}
             tasks={tasks}
             talks={talks ?? []}
@@ -1203,7 +1213,7 @@ function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void
       )}
     >
       <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t("ceo.backToList")} title={t("ceo.backToList")} onClick={onHistory}>
-        <ArrowLeft className="size-4" />
+        <Menu className="size-4" />
       </Button>
       <div className="min-w-0 flex-1">{children}</div>
       {more}
@@ -1854,7 +1864,7 @@ function ChatListBody({
           title={t("ceo.newChat")}
           aria-label={t("ceo.newChat")}
           onClick={onNew}
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition hover:opacity-90"
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-text"
         >
           <SquarePen className="size-4" />
         </button>
