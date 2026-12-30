@@ -12,9 +12,10 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { getStorage } from "firebase-admin/storage";
 
 import { moveInQueue } from "./deployQueue.js";
+import { isPlainQuestion } from "./discuss.js";
 import { githubHeaders } from "./githubToken.js";
 import { pushTo } from "./push.js";
-import { callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
+import { brandName, callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
 import { questionOpen } from "./ticketHold.js";
 
 export type CeoStatus =
@@ -281,12 +282,15 @@ export async function prepareCommand(by: Awaited<ReturnType<typeof requireSarvi>
   const startAt = data.startAfterReset === true ? await fiveHourResetOrFail() : undefined;
   return async (chat) => {
     const id = await createTask(owner, command, { chat, projectId: pid, files, model: choice(data.model, CEO_MODELS), effort: choice(data.effort, CEO_EFFORTS), voice: data.voice === true, startAt });
-    // Every Sarvi task gets a Dev ticket. A ticket failure never blocks the task.
-    try {
-      const { raiseTicketForCommand } = await import("./tickets.js");
-      await raiseTicketForCommand(owner, command, pid!, id, !!chat?.length);
-    } catch (err) {
-      logger.warn("auto dev ticket failed", { id, err });
+    // Every Sarvi task gets a Dev ticket, except a plain question (DEV-000252): it stays a chat. A talk the user said yes
+    // to always gets one — the ticket keeps that chat. A ticket failure never blocks the task.
+    if (chat?.length || !isPlainQuestion(command)) {
+      try {
+        const { raiseTicketForCommand } = await import("./tickets.js");
+        await raiseTicketForCommand(owner, command, pid!, id, !!chat?.length);
+      } catch (err) {
+        logger.warn("auto dev ticket failed", { id, err });
+      }
     }
     if (!startAt) await dispatchCloud(id, true);
     return id;
@@ -399,7 +403,7 @@ export const ceoProjectList = callable(async (req) => {
     .filter((d) => projectAllowed(by.me, String(d.get("ticketProjectId") || d.id)))
     .map((d) => ({
       id: d.id,
-      name: String(d.get("name") ?? d.id),
+      name: brandName(String(d.get("name") ?? d.id)),
       type: d.get("type") ?? null,
       context: String(d.get("context") ?? ""),
       branch: String(d.get("branch") ?? "main"),

@@ -125,9 +125,14 @@ export interface Column<T> {
   hideMd?: boolean;
   /** Aadvya scroll madhe davikade chiktun rahto (udaharanartha ID). */
   sticky?: boolean;
+  /** Shown only on wide screens (below 2xl hidden). */
+  hideXl?: boolean;
+  /** Stays on the right edge while the table scrolls sideways (Action), so its buttons are never cut off. */
+  stickyEnd?: boolean;
 }
 
-const colClass = <T,>(c: Column<T>) => cn(c.hideSm && "hidden md:table-cell", c.hideMd && "hidden xl:table-cell", c.sticky && "sticky left-0 z-[1] bg-surface");
+const colClass = <T,>(c: Column<T>) =>
+  cn(c.hideSm && "hidden md:table-cell", c.hideMd && "hidden xl:table-cell", c.hideXl && "hidden 2xl:table-cell", c.sticky && "sticky left-0 z-[1] bg-surface", c.stickyEnd && "sticky right-0 z-[1] bg-surface");
 
 export function DataTable<T>({
   columns,
@@ -184,7 +189,7 @@ export function DataTable<T>({
                   className={cn(
                     "px-3 py-2.5 text-[11px] font-semibold sm:px-4 tracking-wide whitespace-nowrap text-muted uppercase",
                     colClass(c),
-                    c.sticky && "bg-surface-2",
+                    (c.sticky || c.stickyEnd) && "bg-surface-2",
                     c.className,
                   )}
                 >
@@ -213,7 +218,7 @@ export function DataTable<T>({
                     {columns.map((c) => (
                       <td
                         key={c.key}
-                        className={cn("px-3 py-3 align-middle sm:px-4", colClass(c), c.sticky && onRowClick && "group-hover:bg-surface-2", c.className)}
+                        className={cn("px-3 py-3 align-middle sm:px-4", colClass(c), (c.sticky || c.stickyEnd) && onRowClick && "group-hover:bg-surface-2", c.className)}
                       >
                         {c.cell(row)}
                       </td>

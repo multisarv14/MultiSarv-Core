@@ -15,7 +15,7 @@ import { copyTaskChat } from "./ticketChat.js";
 import { getProject, MULTISARV_ID } from "./projects.js";
 import { discardPlan, holdPlan, resumePlan, questionOpen, mayMessage } from "./ticketHold.js";
 import { pushTo } from "./push.js";
-import { releaseOf } from "./releaseStage.js";
+import { closeWaitsFor, releaseOf, webIsOut } from "./releaseStage.js";
 import { allowedProjectIds, callable, db, FieldValue, fail, hasModule, hasSarvi, isMaster, isSuperRole, loadAdmin, now, projectAllowed, requireMaster, str, type AdminDoc } from "./shared.js";
 
 const KINDS = {
@@ -751,6 +751,13 @@ async function runQueued(ref: FirebaseFirestore.DocumentReference, taskId: strin
   }
 }
 
+/** DEV-000252: only the true test result — "Testing done" is said only when a browser test ran and passed. */
+function testLine(r: { tested?: boolean; failed?: number } | undefined) {
+  if (!r) return "";
+  if (r.tested !== true) return "Not tested automatically — check the preview yourself before you approve.";
+  return r.failed ? `Automatic test: ${r.failed} check(s) failed — look at them before you approve.` : "Testing done, please approve.";
+}
+
 /** CEO task cha status badalla → tyachya ticket var status + comment + notification. */
 export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) => {
   const before = event.data?.before.data();
@@ -823,7 +830,7 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
         after.apkUrl && `Preview APK: ${after.apkUrl}`,
         quoted("ceo").slice(0, 3000),
         // DEV-000179: Sarvi already tested the preview — the report is in `last("ceo")`; ask for the approval.
-        after.uatReport ? "Testing done, please approve." : "",
+        testLine(after.uatReport),
         'Open the preview, then: comment what to change (Sarvi replies here) · move to Approved to approve · Hold to pause (work is kept) · Discard to delete the work.',
         link,
       ]
@@ -859,7 +866,8 @@ export const onCeoTaskTicket = onDocumentUpdated("ceoTasks/{id}", async (event) 
       const rolled = before.status === "deploying" && after.rolledBack === true;
       // Make Live (`ticketRelease.ts`): any failed step leaves the ticket Pending with the reason on it — never half-live.
       const makeLive = before.status === "deploying" && !!after.makeLive;
-      to = makeLive || after.stopped === true || after.cancelled === true ? null : rolled ? (t.status === "inProcess" ? null : "inProcess") : t.status === "hold" ? null : "hold";
+      // A failed APK build never pulls a Live / Closed ticket back to Hold (DEV-000252).
+      to = makeLive || after.stopped === true || after.cancelled === true || t.status === "live" || t.status === "closed" ? null : rolled ? (t.status === "inProcess" ? null : "inProcess") : t.status === "hold" ? null : "hold";
       // DEV-000173: Sarvi stopped at a risky step and asked for the owner's yes / no — that is Waiting for You, not an error.
       const asking = typeof after.askCeo === "string" && after.askCeo !== "";
       reason = asking ? "waitingYou" : before.status === "releasing" ? "liveFailed" : "fixError";
@@ -992,7 +1000,7 @@ export const syncCeoTicketStatus = callable<{ dryRun?: boolean }>(async (req) =>
   return { dryRun: dry, changed: out };
 });
 
-/** DEV-000233: the release is out — Approved → Live. */
+/** DEV-000233: the release is out — Approved → Live (DEV-000252: `onTicketMadeLive` then closes it). */
 async function goLive(ref: FirebaseFirestore.DocumentReference) {
   const moved = await db.runTransaction(async (tx) => {
     if ((await tx.get(ref)).get("status") !== "approved") return false;
@@ -1002,6 +1010,47 @@ async function goLive(ref: FirebaseFirestore.DocumentReference) {
   if (!moved) return;
   await logMove(ref, CEO_PERSON, "approved", "live");
   await ceoSay(ref, "🚀 Live — the release is out.");
+}
+
+/** Closes a Live ticket (DEV-000252: every ticket closes by itself once it is live). */
+async function autoClose(ref: FirebaseFirestore.DocumentReference, why: string) {
+  const closed = await db.runTransaction(async (tx) => {
+    if ((await tx.get(ref)).get("status") !== "live") return false;
+    tx.update(ref, { ...statusPatch("closed"), apkLater: FieldValue.delete(), makeLiveRunning: false, updatedBy: CEO_PERSON, updatedAt: now() });
+    return true;
+  });
+  if (!closed) return;
+  await logMove(ref, CEO_PERSON, "live", "closed");
+  await ceoSay(ref, `✔ Closed automatically — ${why}`);
+}
+
+/** A Live ticket closes now, or stays Live while its release or APK is still missing (`closeWaitsFor`). */
+export async function settleLiveTicket(ref: FirebaseFirestore.DocumentReference) {
+  const t = (await ref.get()).data();
+  if (!t || t.status !== "live") return;
+  const task = await ceoTaskOf(t);
+  if (!closeWaitsFor(task as unknown as Record<string, unknown> | null, t.apkChoice)) await autoClose(ref, "it is live.");
+}
+
+/**
+ * DEV-000252 (owner's yes): repairs stuck tickets, old ones too. Approved with the website out and no unbuilt APK → Live
+ * (`onTicketMadeLive` then closes it); already Live with nothing left → Closed. Only ticket statuses change: nothing is
+ * merged, built or deployed.
+ */
+export async function settleReleasedTickets() {
+  const snap = await db.collection("tickets").where("status", "in", ["approved", "live"]).get();
+  for (const d of snap.docs) {
+    try {
+      if (d.get("status") === "live") {
+        await settleLiveTicket(d.ref);
+        continue;
+      }
+      const task = (await ceoTaskOf(d.data())) as unknown as Record<string, unknown> | null;
+      if (task && webIsOut(task) && task.apkPending !== true) await goLive(d.ref);
+    } catch (err) {
+      logger.warn("ticket settle failed", { id: d.id, err });
+    }
+  }
 }
 
 /**
@@ -1026,6 +1075,9 @@ export const onCeoTaskRelease = onDocumentUpdated("ceoTasks/{id}", async (event)
   // tickets stayed Approved. Only at the moment of release (pending → live): older tickets are left alone, and a status
   // change is `onCeoTaskTicket`'s job, not this one's.
   if (before.status === after.status && b.web === "pending" && a.web === "live" && t.status === "approved") await goLive(ref);
+  // DEV-000252: also when the last thing it waited for is released without that step (nothing for the website, or its APK
+  // was just built). Not while its APK is still unbuilt.
+  else if (before.status === after.status && (b.web === "pending" || b.apk === "pending") && t.status === "approved" && webIsOut(after) && after.apkPending !== true) await goLive(ref);
   // DEV-000220: the APK link lives on the ticket too, so Download APK shows on every ticket that has one.
   await ref.update({
     release: { web: a.web, apk: a.apk },
@@ -1363,6 +1415,8 @@ export const sweepStuckSarviTickets = onSchedule({ schedule: "every 10 minutes",
   } catch (err) {
     logger.warn("stuck Sarvi ticket sweep failed", { err });
   }
+  // DEV-000252: the same 10-minute run repairs stuck and finished tickets (no extra scheduler job).
+  await settleReleasedTickets().catch((err) => logger.warn("released ticket sweep failed", { err }));
   await repairDev000233().catch((err) => logger.warn("DEV-000233 status repair failed", { err }));
 });
 

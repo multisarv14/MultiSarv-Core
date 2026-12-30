@@ -2,6 +2,7 @@ import { collection, onSnapshot } from "firebase/firestore";
 import { useSyncExternalStore } from "react";
 
 import { BUILT_IN_PROJECTS, PROJECT_STATUSES, PROJECT_TEMPLATES, type ProjectDef } from "@/config/projects";
+import { brandName } from "@/lib/brandName";
 import { core } from "@/lib/firebase";
 
 import { toDate } from "./session";
@@ -36,7 +37,7 @@ const details = (d: Record<string, unknown>): Partial<ProjectDef> => ({
 const toDef = (id: string, d: Record<string, unknown>): ProjectDef => ({
   ...details(d),
   id,
-  name: String(d.name ?? id),
+  name: brandName(String(d.name ?? id)),
   tagline: String(d.tagline ?? ""),
   accent: String(d.accent ?? "#6366f1"),
   region: String(d.region ?? "asia-south1"),
@@ -68,7 +69,7 @@ export function startProjects(): () => void {
         return {
           ...p,
           ...details(o),
-          name: (o.name as string) || p.name,
+          name: brandName((o.name as string) || p.name),
           tagline: (o.tagline as string) ?? p.tagline,
           accent: (o.accent as string) || p.accent,
           vapidKey: (o.vapidKey as string) || p.vapidKey,
