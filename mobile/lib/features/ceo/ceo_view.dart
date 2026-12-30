@@ -981,9 +981,6 @@ class _NewChatState extends State<_NewChat> {
   Timer? _flush;
   List<CeoSavedChat>? _saved;
 
-  /// Sarvi's question waiting for a yes; `ready` = it names the project.
-  ({bool ready})? _asked;
-
   int get _waiting => _turns.where((t) => t.waiting).length;
 
   @override
@@ -1014,7 +1011,6 @@ class _NewChatState extends State<_NewChat> {
       setState(() {
         _chatId = id;
         _project = c.projectId ?? _project;
-        _asked = c.asked;
         _turns
           ..clear()
           ..addAll([for (final m in c.messages) (you: m.you, text: m.text, waiting: false, files: m.files)]);
@@ -1051,20 +1047,14 @@ class _NewChatState extends State<_NewChat> {
   Future<void> _send([String? tapped]) async {
     final text = (tapped ?? _text.text).trim();
     if (text.isEmpty) return;
-    var after = false;
-    final yes = _asked != null && text != 'no' && _replying == 0 && _waiting == 0;
-    // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
-    if (yes) {
-      final choice = await askLimit(context, widget.usage);
-      if (choice == null || !mounted) return;
-      after = choice;
-    }
+    // DEV-000263: no "Shall I start?" any more. When the owner tells Sarvi to start, the server starts it at once (after
+    // the reset when the 5-hour limit is nearly full) and answers in one line.
     if (tapped == null) _text.clear();
     _paused = false;
     // DEV-000264: what is in the box goes with this message, as with Claude.
     final sending = _drafts;
     if (sending.isNotEmpty) setState(() => _drafts = const []);
-    await _call(text, after: after, sending: sending);
+    await _call(text, sending: sending);
   }
 
   /// [text] null = send what waits. [sending] = files attached to this message.
@@ -1109,6 +1099,8 @@ class _NewChatState extends State<_NewChat> {
       );
       if (!mounted) return;
       if (r.taskId != null) {
+        // DEV-000263: the one-line "Raised DEV-… and started: …" (it is also the last message of the task's chat).
+        if (r.reply.isNotEmpty) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.reply)));
         widget.onSent(r.taskId!);
         return;
       }
@@ -1124,7 +1116,6 @@ class _NewChatState extends State<_NewChat> {
         for (var i = 0; i <= upTo; i++) {
           if (_turns[i].waiting) _turns[i] = (you: true, text: _turns[i].text, waiting: false, files: _turns[i].files);
         }
-        if (!r.empty) _asked = r.asked ? (ready: r.ready) : null;
         if (!r.empty && r.reply.isNotEmpty) _turns.insert(upTo + 1, (you: false, text: r.reply, waiting: false, files: const <CeoFile>[]));
       });
     } catch (e) {
@@ -1151,7 +1142,6 @@ class _NewChatState extends State<_NewChat> {
 
   @override
   Widget build(BuildContext context) {
-    final asked = _asked;
     return Column(
       children: [
         if (_turns.isNotEmpty)
@@ -1162,17 +1152,6 @@ class _NewChatState extends State<_NewChat> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               children: [
                 if (_replying > 0) const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
-                if (_replying == 0 && _waiting == 0 && asked != null && (asked.ready || _project != null))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Wrap(
-                      spacing: Sp.sm,
-                      children: [
-                        FilledButton(onPressed: () => _send('yes'), child: const Text('Yes, create ticket and start')),
-                        OutlinedButton(onPressed: () => _send('no'), child: const Text('No')),
-                      ],
-                    ),
-                  ),
                 for (final x in _turns.reversed)
                   if (x.you && x.waiting)
                     Opacity(
@@ -1225,7 +1204,7 @@ class _NewChatState extends State<_NewChat> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Talk it over with Sarvi first. A ticket is created and work starts only after you say yes, and nothing is deployed without your approval.',
+                      'Talk it over with Sarvi first. When you tell Sarvi to raise the ticket or start, it does, and nothing is deployed without your approval.',
                       textAlign: TextAlign.center,
                       style: Ty.body.copyWith(color: Wa.muted(context)),
                     ),
@@ -1363,9 +1342,6 @@ class _TaskChatState extends State<_TaskChat> {
   bool _paused = false;
   Timer? _flushTimer;
 
-  /// DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
-  bool get _asked => _events?.lastOrNull?.ask ?? false;
-
   /// DEV-000260: Sarvi stopped mid-work with a question; the answer continues the same work (same branch and session).
   bool get _answering => widget.task.status == 'waitingYou' && widget.task.askCeo != null;
 
@@ -1499,9 +1475,9 @@ class _TaskChatState extends State<_TaskChat> {
   CeoProject? get _project => widget.projects.where((p) => p.id == widget.task.projectId).firstOrNull;
 
   Future<void> _act(String action, {String? text, String? projectId, bool? afterReset, bool flush = false}) async {
-    // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
-    // 5-hour limit warning is asked then.
-    final asked = (_asked || _answering) && !flush;
+    // A message is talked over first (`ceoDiscuss`). The answer to Sarvi's mid-work question starts work, so the 5-hour
+    // limit warning is asked then. DEV-000263: work the owner tells Sarvi to do waits for the reset on the server.
+    final asked = _answering && !flush;
     if (action == 'changes' && !flush) _paused = false;
     if (action == 'changes' && asked && text != 'no' && afterReset == null) {
       afterReset = await askLimit(context, widget.usage);
@@ -1705,17 +1681,6 @@ class _TaskChatState extends State<_TaskChat> {
                       for (final c in TicketRepository.merged(_thread, _chat)) CommentTile(c)
                     else
                       for (final e in events) _Message(e: e, owner: task.byName, youText: _youText(e), onOpen: (f) => _openFile(f)),
-                    if (_asked && _acting == null && (_canChange || task.status == 'waitingLimit'))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Wrap(
-                          spacing: Sp.sm,
-                          children: [
-                            FilledButton(onPressed: () => _act('changes', text: 'yes'), child: const Text('Yes, start')),
-                            OutlinedButton(onPressed: () => _act('changes', text: 'no'), child: const Text('No')),
-                          ],
-                        ),
-                      ),
                     if (!task.busy && _acting == 'changes') const Row(children: [_Avatar(), SizedBox(width: 12), _Dots()]),
                     if (task.busy)
                       _Thinking(
@@ -1878,7 +1843,7 @@ class _TaskChatState extends State<_TaskChat> {
           enabled: !_hidden && !_masterOnlyAnswer && (_canChange || task.busy || waiting),
           queueMode: (!_canChange || _acting == 'changes') && !waiting,
           sending: false,
-          min: _asked || _answering ? 1 : 3,
+          min: _answering ? 1 : 3,
           tools: PickChips(pick: _pick, usedModel: task.modelUsed),
           onStop: task.stoppable ? () => _act('stop') : null,
           stopping: _acting == 'stop' || task.stopRequested,

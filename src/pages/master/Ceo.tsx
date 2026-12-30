@@ -1083,8 +1083,6 @@ function NewChat({
   useEffect(() => setProjectId(defaultProject), [defaultProject]);
   /** `waiting` (DEV-000258): saved on the server, Sarvi answers it with its next reply. */
   const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean; files?: SentFile[] }[]>([]);
-  /** Sarvi's question waiting for a yes; `ready` = it names the project. */
-  const [asked, setAsked] = useState<{ ready: boolean } | null>(null);
   /** DEV-000258: replies being written (the box stays open meanwhile). */
   const [replying, setReplying] = useState(0);
   const [chatId, setChatId] = useState<string>(() => crypto.randomUUID());
@@ -1121,13 +1119,12 @@ function NewChat({
     },
   });
 
-  const limit = useLimitGate();
-  // 5-hour limit nearly full → ask first (Start after reset / Start anyway), never start silently.
+  // DEV-000263: no "Shall I start?" any more. When the owner tells Sarvi to start, the server starts it at once (after
+  // the reset when the 5-hour limit is nearly full) and answers in one line.
   const send = (spoken?: string) => {
     const text = (spoken ?? command).trim();
     if (!text) return;
-    if (asked && replying === 0) limit.gate((afterReset) => void say(text, afterReset));
-    else void say(text, false);
+    void say(text, false);
   };
 
   /** Puts the talk on screen exactly as the server has it (after an error, or when a talk is opened again). */
@@ -1146,7 +1143,6 @@ function NewChat({
     });
     setChatId(id);
     setTurns(rows.reverse());
-    setAsked(r.asked);
     if (r.projectId) setProjectId(r.projectId);
   };
 
@@ -1183,6 +1179,8 @@ function NewChat({
       if (r.taskId) {
         drafts.clear();
         if (viaVoice) markVoiceHandoff();
+        // DEV-000263: the one-line "Raised DEV-… and started: …" (it is also the last message of the task's chat).
+        if (r.reply) toast.success(r.reply);
         onSent(r.taskId);
         return;
       }
@@ -1194,7 +1192,6 @@ function NewChat({
         const done = x.map((y, i) => (i <= upTo ? { ...y, waiting: false } : y));
         return r.empty || !r.reply ? done : [...done, { id: crypto.randomUUID(), you: false, text: r.reply }];
       });
-      if (!r.empty) setAsked(r.asked ? { ready: r.ready } : null);
     } catch (err) {
       toast.error(errorMessage(err));
       setPaused(true);
@@ -1236,7 +1233,6 @@ function NewChat({
 
   return (
     <>
-      {limit.dialog}
       <ChatTop onHistory={onHistory} more={more}>
         <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
       </ChatTop>
@@ -1261,16 +1257,6 @@ function NewChat({
               <li className="animate-rise flex items-center gap-3">
                 <CeoAvatar />
                 <Typing />
-              </li>
-            )}
-            {replying === 0 && !waitingCount && asked && (asked.ready || projectId) && (
-              <li className="flex flex-wrap gap-2 pl-11">
-                <Button size="sm" onClick={() => send("yes")}>
-                  {t("ceo.discuss.yes")}
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => say("no", false)}>
-                  {t("ceo.discuss.no")}
-                </Button>
               </li>
             )}
             <li ref={end} />
@@ -1981,8 +1967,6 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   /** A reply failed: waiting messages go again with the next message, not in a loop. */
   const [paused, setPaused] = useState(false);
   const limit = useLimitGate();
-  // DEV-000246: Sarvi asked "shall I start this?" and waits for the answer.
-  const asked = events?.at(-1)?.ask === true;
   // DEV-000260: Sarvi stopped mid-work with a question; the answer continues the same work (same branch and session).
   const answering = task.status === "waitingYou" && !!task.askCeo;
   const end = useRef<HTMLDivElement>(null);
@@ -1992,9 +1976,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
   }, [events?.length, thread?.length, task.progress]);
 
   const act = async (action: CeoAction, extra: { text?: string; flush?: boolean; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
-    // A message is talked over first (`ceoDiscuss`); only the answer to Sarvi's question can start work, so the
-    // 5-hour limit warning is asked then.
-    if (action === "changes" && !extra.flush && (asked || answering) && extra.text !== "no" && extra.startAfterReset === undefined) {
+    // A message is talked over first (`ceoDiscuss`). The answer to Sarvi's mid-work question starts work, so the 5-hour
+    // limit warning is asked then. DEV-000263: work the owner tells Sarvi to do waits for the reset on the server.
+    if (action === "changes" && !extra.flush && answering && extra.text !== "no" && extra.startAfterReset === undefined) {
       limit.gate((afterReset) => void act(action, { ...extra, startAfterReset: afterReset }));
       return;
     }
@@ -2080,7 +2064,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     events: events ?? undefined,
     busy,
     onText: (text) => {
-      if (hidden || text.length < (asked ? 1 : 3)) return;
+      if (hidden || text.length < (answering ? 1 : 3)) return;
       if (canChange && !acting) void act("changes", { text, voice: true });
       else if (stoppable || acting === "changes") {
         queue(text);
@@ -2088,11 +2072,6 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
       } else voice.say(t("ceo.voice.say.nothing"));
     },
     onIntent: (intent: VoiceIntent, text: string) => {
-      // The answer to Sarvi's "shall I start?": the server gets the words as spoken and decides what is a yes.
-      if (!confirm && asked && canChange && !acting && (intent === "yes" || intent === "no")) {
-        void act("changes", { text, voice: true });
-        return null;
-      }
       // Destructive actions: the spoken command only opens the confirm dialog; "yes" (or a tap) confirms.
       if (confirm === "approve" || confirm === "reject") {
         if (intent === "yes") {
@@ -2116,6 +2095,11 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         case "run":
           if (canChange && !acting && changes.trim().length >= 3) {
             void act("changes", { text: changes.trim(), voice: true });
+            return null;
+          }
+          // DEV-000263: a spoken "go ahead" / "do it" tells Sarvi to start what was agreed in the chat.
+          if (canChange && !acting) {
+            void act("changes", { text, voice: true });
             return null;
           }
           break;
@@ -2264,16 +2248,6 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
           {!busy && ["preview", "approved", "failed", "deployed", "waitingYou"].includes(task.status) && (
             <li id="sarvi-changes">
               <ChangesPanel taskId={task.id} live={false} canDiscard={task.status === "preview"} summary={hidden ? undefined : (task.changeSummary ?? task.summary)} />
-            </li>
-          )}
-          {asked && !acting && (canChange || waiting) && (
-            <li className="flex flex-wrap gap-2 pl-11">
-              <Button size="sm" onClick={() => act("changes", { text: "yes" })}>
-                {t("ceo.discuss.start")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => act("changes", { text: "no" })}>
-                {t("ceo.discuss.no")}
-              </Button>
             </li>
           )}
           <div ref={end} />
@@ -2451,7 +2425,7 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
         onChange={setChanges}
         onSend={() => (waiting ? sendWhileWaiting() : canChange && acting !== "changes" ? act("changes", { text: changes.trim() }) : queue())}
         sending={false}
-        min={asked || answering ? 1 : 3}
+        min={answering ? 1 : 3}
         drafts={drafts}
         autoFocus
         voice={<VoiceControl voice={voice} />}
