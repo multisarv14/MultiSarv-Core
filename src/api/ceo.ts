@@ -189,6 +189,13 @@ export interface CeoEvent {
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
 
+/** DEV-000258: a message that waits for Sarvi (saved on the server). */
+export interface CeoQueued {
+  id: string;
+  text: string;
+  byName: string | null;
+}
+
 const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   id,
   command: String(d.command ?? ""),
@@ -379,6 +386,23 @@ export const useCeoTasks = (max = 200) => {
 };
 
 /** `hidden`: a Master-only thread and the reader is not Master — nothing is asked for (the rules would refuse). */
+/**
+ * DEV-000258: messages sent while Sarvi works or replies — saved on the server (`ceoTasks/{id}/pending`) and talked
+ * over together when Sarvi is free. Oldest first.
+ */
+export const useCeoPending = (taskId: string, hidden = false) =>
+  useLive<CeoQueued[]>(
+    (set) => {
+      if (hidden) {
+        set([]);
+        return () => {};
+      }
+      return onSnapshot(query(collection(core().db, "ceoTasks", taskId, "pending"), orderBy("at", "asc")), (snap) =>
+        set(snap.docs.map((d) => ({ id: d.id, text: str(d.get("text")) ?? "", byName: str(d.get("byName")) }))), showError);
+    },
+    [taskId, hidden],
+  );
+
 export const useCeoEvents = (taskId: string, hidden = false) =>
   useLive<CeoEvent[]>(
     (set) => {
@@ -468,8 +492,32 @@ export const useCeoChanges = (taskId: string) =>
  * DEV-000246: one message to Sarvi — new chat (`chatId`; `taskId` in the answer = a yes created the ticket) or the chat
  * of an existing task (`taskId` in; `started` = a yes sent the work to Sarvi).
  */
-export const discussCeo = (data: { chatId?: string; taskId?: string; text: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean }, pick?: CeoPick) =>
-  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean }>("ceoDiscuss", { ...data, ...(pick?.model && { model: pick.model }), ...(pick?.effort && { effort: pick.effort }) });
+export const discussCeo = (
+  data: { chatId?: string; taskId?: string; text?: string; flush?: boolean; removeQueued?: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean },
+  pick?: CeoPick,
+) =>
+  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean; queued?: boolean; empty?: boolean }>("ceoDiscuss", {
+    ...data,
+    ...(pick?.model && { model: pick.model }),
+    ...(pick?.effort && { effort: pick.effort }),
+  });
+
+/** DEV-000258: a saved talk of the Sarvi page (new chat), newest first. */
+export interface CeoSavedChat {
+  chatId: string;
+  title: string;
+  projectId: string | null;
+  updatedAt: number;
+  startedTaskId: string | null;
+  waiting: number;
+}
+
+/** DEV-000258: the signed-in user's own saved talks. */
+export const listCeoChats = () => callCore<{ chats: CeoSavedChat[] }>("ceoDiscussChats", {}).then((r) => r.chats);
+
+/** DEV-000258: one saved talk, to open it again. */
+export const loadCeoChat = (chatId: string) =>
+  callCore<{ messages: { id: string; you: boolean; text: string }[]; asked: { ready: boolean } | null; projectId: string | null; startedTaskId: string | null; waiting: number; replying: boolean }>("ceoDiscussLoad", { chatId });
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;
