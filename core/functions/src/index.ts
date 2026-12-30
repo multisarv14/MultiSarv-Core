@@ -9,6 +9,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { type CallableRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 
+import { newPasswordProblem, setPasswordTargetProblem, signOutAfterSet } from "./adminPassword.js";
 import { parseRoleId } from "./roles.js";
 import { getProject, listProjects, MULTISARV_ID, panelUid, PROJECT_SECRETS, projectAuth, type CoreProject } from "./projects.js";
 import {
@@ -330,6 +331,34 @@ export const adminResetPassword = callable<{ uid?: string }>(async (req) => {
     .catch(() => auth.generatePasswordResetLink(user!.email!));
   await audit(by, "passwordReset", { uid, email: user!.email });
   return { email: user!.email, link };
+});
+
+/**
+ * Master only: set a new password for a Core user (Settings → Users → key button → "Set password").
+ * The password goes straight to Firebase Auth. It is never logged, stored in Firestore, put in the audit log or returned.
+ * Other users are signed out of every device afterwards, so only the new password works.
+ */
+export const adminSetPassword = callable<{ uid?: string; password?: string }>(async (req) => {
+  const by = await requireMaster(req);
+  const uid = str(req.data.uid, "badUid", 1, 128);
+  const password = req.data.password;
+  const bad = newPasswordProblem(password);
+  if (bad) fail("invalid-argument", bad);
+  const target = await loadAdmin(uid);
+  const user = target ? await auth.getUser(uid).catch(() => null) : null;
+  const problem = setPasswordTargetProblem(uid, { exists: !!target && !!user, email: user?.email, disabled: user?.disabled });
+  if (problem) fail(problem === "adminNotFound" ? "not-found" : "failed-precondition", problem);
+
+  await auth.updateUser(uid, { password: password as string }).catch((e: { code?: string }) => {
+    // Only the code goes on: the error object can carry the request.
+    if (e.code === "auth/invalid-password") fail("invalid-argument", "weakPassword");
+    logger.error("adminSetPassword: Auth update failed", { uid, code: e.code ?? "unknown" });
+    fail("internal", "passwordSetFailed");
+  });
+  const signedOut = signOutAfterSet(by.uid, uid);
+  if (signedOut) await auth.revokeRefreshTokens(uid);
+  await audit(by, "passwordSet", { uid, email: user!.email }, { signedOut });
+  return { ok: true, email: user!.email, signedOut };
 });
 
 export const deleteAdmin = callable<{ uid?: string }>(async (req) => {

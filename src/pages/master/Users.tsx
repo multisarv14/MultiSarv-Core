@@ -1,9 +1,11 @@
-import { sendPasswordResetEmail } from "firebase/auth";
+import { sendPasswordResetEmail, signInWithEmailAndPassword } from "firebase/auth";
 import {
   Activity,
   Check,
   Copy,
   Crown,
+  Eye,
+  EyeOff,
   KeyRound,
   Layers,
   Link2,
@@ -36,6 +38,7 @@ import { MASTER_EMAIL, useAdmin, type AdminProfile, type AdminRole } from "@/con
 import { getLang, t, tMaybe } from "@/i18n";
 import { ago, dateTime, num } from "@/lib/format";
 import { callCore, core, errorMessage } from "@/lib/firebase";
+import { passwordProblem } from "@/lib/password";
 import { cn, copyText } from "@/lib/utils";
 
 import { shownName, useAdmins, useAudit, useProjectOptions, type AuditRow } from "./admins";
@@ -191,7 +194,7 @@ export function Users() {
         />
       )}
 
-      <ResetPasswordDialog target={resetting} onClose={() => setResetting(null)} />
+      <ResetPasswordDialog target={resetting} canSet={me.role === "master"} selfUid={me.uid} onClose={() => setResetting(null)} />
       <AdminEditor target={editing} onClose={() => setEditing(null)} self={me.uid} roles={roles} />
       <ConfirmDialog
         open={!!removing}
@@ -397,18 +400,25 @@ function UsersTable({ list, roles, meUid, busy, onEdit, onAccess, onToggle, onSa
   );
 }
 
-const ACTION_ICON: Record<string, typeof UserPlus> = { create: UserPlus, update: Pencil, delete: UserX, passwordReset: LockKeyhole, roleChange: Crown, projectAccessUpdate: Layers, sarviGrant: KeyRound };
+const ACTION_ICON: Record<string, typeof UserPlus> = { create: UserPlus, update: Pencil, delete: UserX, passwordReset: LockKeyhole, passwordSet: LockKeyhole, roleChange: Crown, projectAccessUpdate: Layers, sarviGrant: KeyRound };
 
 /**
- * Super admin → password reset: reset email (Firebase Auth) pathavto ani
- * share karnyasathi link pan deto (admin / super admin donhi sathi).
+ * Password for one user. Master: set a new password right here (`adminSetPassword`, Master-only on the server too).
+ * Super admin and Master: send a reset email (Firebase Auth) or make a reset link to share (`adminResetPassword`).
  */
-function ResetPasswordDialog({ target, onClose }: { target: AdminProfile | null; onClose: () => void }) {
-  const [busy, setBusy] = useState<"email" | "link" | null>(null);
+function ResetPasswordDialog({ target, canSet, selfUid, onClose }: { target: AdminProfile | null; canSet: boolean; selfUid: string; onClose: () => void }) {
+  const [busy, setBusy] = useState<"email" | "link" | "set" | null>(null);
   const [result, setResult] = useState<{ link: string; emailed: boolean } | null>(null);
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  // Kept only in this dialog (for Copy), cleared when it closes.
+  const [setDone, setSetDone] = useState<{ email: string; password: string; signedOut: boolean } | null>(null);
 
   useEffect(() => {
-    if (target) setResult(null);
+    setResult(null);
+    setSetDone(null);
+    setPassword("");
+    setShow(false);
   }, [target]);
 
   const run = async (mode: "email" | "link") => {
@@ -430,15 +440,35 @@ function ResetPasswordDialog({ target, onClose }: { target: AdminProfile | null;
     }
   };
 
+  const pwProblem = passwordProblem(password);
+  const setNow = async () => {
+    if (!target || pwProblem) return;
+    setBusy("set");
+    try {
+      const { email, signedOut } = await callCore<{ email: string; signedOut: boolean }>("adminSetPassword", { uid: target.uid, password });
+      // Own account: Auth may end this session after a password change, so sign in again with the new one.
+      if (target.uid === selfUid) await signInWithEmailAndPassword(core().auth, email, password).catch(() => {});
+      setSetDone({ email, password, signedOut });
+      setPassword("");
+      toast.success(t("setpw.done", { name: target.name }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const done = !!result || !!setDone;
+
   return (
     <Modal
       open={!!target}
       onClose={busy ? () => {} : onClose}
       size="md"
-      title={t("reset.title")}
+      title={canSet ? t("setpw.title") : t("reset.title")}
       description={target ? `${target.name} · ${target.email}` : undefined}
       footer={
-        result ? (
+        done ? (
           <Button variant="primary" onClick={onClose}>
             {t("act.close")}
           </Button>
@@ -447,14 +477,36 @@ function ResetPasswordDialog({ target, onClose }: { target: AdminProfile | null;
             <Button icon={<Link2 className="size-3.5" />} loading={busy === "link"} disabled={!!busy} onClick={() => run("link")}>
               {t("reset.linkOnly")}
             </Button>
-            <Button variant="primary" icon={<Mail className="size-3.5" />} loading={busy === "email"} disabled={!!busy} onClick={() => run("email")}>
+            <Button variant={canSet ? undefined : "primary"} icon={<Mail className="size-3.5" />} loading={busy === "email"} disabled={!!busy} onClick={() => run("email")}>
               {t("reset.sendEmail")}
             </Button>
           </>
         )
       }
     >
-      {result ? (
+      {setDone ? (
+        <div className="animate-pop space-y-3">
+          <p className="text-sm text-emerald-600 dark:text-emerald-400">{t("setpw.done", { name: target?.name ?? "" })}</p>
+          <p className="text-sm text-muted">{setDone.signedOut ? t("setpw.signedOut") : t("setpw.self")}</p>
+          <div className="rounded-xl border border-border bg-surface-2/60 p-3 font-mono text-sm">
+            <p className="truncate">{setDone.email}</p>
+            <p className="truncate">{show ? setDone.password : "•".repeat(setDone.password.length)}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button icon={show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />} onClick={() => setShow((v) => !v)}>
+              {show ? t("setpw.hide") : t("setpw.show")}
+            </Button>
+            <Button
+              icon={<Copy className="size-3.5" />}
+              onClick={async () => {
+                if (await copyText(`${location.origin}${import.meta.env.BASE_URL}\n${setDone.email}\n${setDone.password}`)) toast.success(t("act.copied"));
+              }}
+            >
+              {t("access.created.copy")}
+            </Button>
+          </div>
+        </div>
+      ) : result ? (
         <div className="animate-pop space-y-3">
           {result.emailed && <p className="text-sm text-emerald-600 dark:text-emerald-400">{t("reset.sent", { email: target?.email ?? "" })}</p>}
           <div>
@@ -473,7 +525,60 @@ function ResetPasswordDialog({ target, onClose }: { target: AdminProfile | null;
           </div>
         </div>
       ) : (
-        <p className="text-sm leading-relaxed text-muted">{t("reset.desc")}</p>
+        <div className="space-y-4">
+          {canSet && (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void setNow();
+              }}
+            >
+              <Label hint={t("setpw.hint")}>{t("setpw.label")}</Label>
+              <div className="flex gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Input
+                    icon={<KeyRound className="size-4" />}
+                    type={show ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    maxLength={128}
+                    className="pr-9 font-mono"
+                    aria-label={t("setpw.label")}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShow((v) => !v)}
+                    className="absolute inset-y-0 right-2 flex items-center text-muted hover:text-fg"
+                    title={show ? t("setpw.hide") : t("setpw.show")}
+                    aria-label={show ? t("setpw.hide") : t("setpw.show")}
+                  >
+                    {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+                <Button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setPassword(genPassword());
+                    setShow(true);
+                  }}
+                  icon={<Sparkles className="size-3.5" />}
+                >
+                  {t("access.editor.generate")}
+                </Button>
+              </div>
+              {password && pwProblem && <p className="text-xs text-rose-500">{t(pwProblem)}</p>}
+              <p className="text-xs text-muted">{target?.uid === selfUid ? t("setpw.selfNote") : t("setpw.note")}</p>
+              <Button type="submit" variant="primary" icon={<LockKeyhole className="size-3.5" />} loading={busy === "set"} disabled={!!busy || !!pwProblem}>
+                {t("setpw.button")}
+              </Button>
+            </form>
+          )}
+          {canSet && <div className="border-t border-border" />}
+          <p className="text-sm leading-relaxed text-muted">{t("reset.desc")}</p>
+        </div>
       )}
     </Modal>
   );
