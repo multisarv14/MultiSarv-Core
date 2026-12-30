@@ -290,11 +290,35 @@ function deployError(cmd: string, code: number, out: string): Error {
   return new Error(`\`${cmd}\` fail (${code}): ${(bad[0] ?? lines[0] ?? "").slice(0, 200)}\nFirst errors:\n${first}\nLast lines:\n${last}`);
 }
 
+/**
+ * Safety net for a name the function list got wrong: Firebase stops the WHOLE command with "No function matches the
+ * filter: core:testApi" when one `--only functions:core:x` names a function the codebase does not export. Returns the
+ * command without those filters (null = the output names none of them, or nothing is left to deploy: "" ).
+ */
+export function dropUnmatched(cmd: string, out: string): { cmd: string; dropped: string[] } | null {
+  const bad = [...out.matchAll(/No function matches the filter:?\s*["'`]?([\w:-]+)/gi)].map((m) => m[1]);
+  const only = onlyList(cmd);
+  if (!bad.length || !only) return null;
+  const dropped = only.filter((o) => bad.some((b) => o === `functions:${b}` || o.endsWith(`:${b}`)));
+  if (!dropped.length) return null;
+  const rest = only.filter((o) => !dropped.includes(o));
+  return { cmd: rest.length ? withOnly(cmd, rest) : "", dropped };
+}
+
 /** Run one deploy command. A quota / 429 / RESOURCE_EXHAUSTED failure waits 90 s and retries the same command up to 3 times. */
 async function runDeploy(cmd: string, dir: string, log: Log): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0, skips = 0; ; attempt++) {
     const r = await sh(cmd, dir);
     if (r.code === 0) return;
+    const fixed = skips < 5 ? dropUnmatched(cmd, r.out) : null;
+    if (fixed) {
+      skips++;
+      log(`⚠ not exported by the functions codebase, so not deployed: ${fixed.dropped.join(", ")} — the same deploy again without them`);
+      if (!fixed.cmd) return;
+      cmd = fixed.cmd;
+      attempt--;
+      continue;
+    }
     // DEV-000206 (2): GitHub Actions keeps only the tail of a long output, so the FIRST error lines are written to the log here.
     log(`✘ deploy failed (exit ${r.code}) — first error lines:\n${firstErrors(r.out)}`);
     if (attempt >= QUOTA_RETRIES || !QUOTA_RE.test(r.out)) throw deployError(cmd, r.code, r.out);

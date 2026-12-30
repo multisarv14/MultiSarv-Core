@@ -68,3 +68,15 @@ test("deploy-all lists only functions that index.ts exports (testApi stopped DEV
   assert.deepEqual(allFunctionNames(root, "core")?.sort(), ["aOne", "bOne", "onChat", "own"]);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test("a function Firebase does not know is dropped from the deploy, not the whole deploy stopped", async () => {
+  const { dropUnmatched } = await import("./release.ts");
+  const cmd = "cd core && firebase deploy --only functions:core:regOverview,functions:core:testApi,firestore:indexes --project multisarv-core";
+  const out = "\u001b[1mError:\u001b[22m No function matches the filter: core:testApi";
+  assert.deepEqual(dropUnmatched(cmd, out), {
+    cmd: "cd core && firebase deploy --only functions:core:regOverview,firestore:indexes --project multisarv-core",
+    dropped: ["functions:core:testApi"],
+  });
+  assert.equal(dropUnmatched(cmd, "Error: Failed to update function regOverview"), null);
+  assert.deepEqual(dropUnmatched("firebase deploy --only functions:core:testApi --project p", out), { cmd: "", dropped: ["functions:core:testApi"] });
+});
