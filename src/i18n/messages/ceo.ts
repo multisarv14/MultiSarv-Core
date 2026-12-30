@@ -388,6 +388,12 @@ export const ceoMsgs = defineMessages({
     mr: "हे पासवर्ड किंवा key सारखे दिसते. Sarvi ते कधीच साठवत नाही — काढून पुन्हा प्रयत्न करा.",
     gu: "આ પાસવર્ડ અથવા key જેવું લાગે છે. Sarvi તેને ક્યારેય સ્ટોર કરતું નથી — કાઢીને ફરી પ્રયત્ન કરો.",
   },
+  "core.err.ceoRulesFull": {
+    en: "30 rules are saved already. Remove one first.",
+    hi: "30 नियम पहले से सेव हैं। पहले एक हटाएँ।",
+    mr: "30 नियम आधीच सेव्ह आहेत. आधी एक काढा.",
+    gu: "30 નિયમો પહેલેથી સેવ છે. પહેલા એક કાઢો.",
+  },
   "core.err.ceoBadProject": { en: "Unknown project.", hi: "अज्ञात प्रोजेक्ट।", mr: "अनोळखी प्रोजेक्ट.", gu: "અજાણ્યો પ્રોજેક્ટ." },
   "core.err.ceoBadTask": { en: "Command not found.", hi: "कमांड नहीं मिला।", mr: "कमांड सापडला नाही.", gu: "કમાન્ડ મળ્યો નહીં." },
   "core.err.ceoBadAction": {

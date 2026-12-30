@@ -320,19 +320,27 @@ async function answerRelease(ctx: Ctx, p: Waiting, chatId: string, message: Fire
 
 export const rulesOf = async (uid: string) => (await db.collection("sarviChatRules").where("uid", "==", uid).limit(50).get()).docs.map((d) => ({ id: d.id, text: String(d.get("text") ?? "") }));
 
-/** "remember this" / "forget this". */
-async function saveRules(ctx: Ctx, remember: string[], forget: string[]) {
+/** "remember this" / "forget this". Also used by the Sarvi page (DEV-000261, discussRules.ts): `saved` / `removed` are the rule texts. */
+export async function saveRules(ctx: Pick<Ctx, "uid">, remember: string[], forget: string[]) {
   const notes: string[] = [];
+  const saved: string[] = [];
+  const removed: string[] = [];
   for (const id of forget) {
     // Only the user's own rules can match.
-    if ((await rulesOf(ctx.uid)).some((r) => r.id === id)) await db.collection("sarviChatRules").doc(id).delete();
-    else notes.push("I could not find that saved rule.");
+    const rule = (await rulesOf(ctx.uid)).find((r) => r.id === id);
+    if (rule) {
+      await db.collection("sarviChatRules").doc(id).delete();
+      removed.push(rule.text);
+    } else notes.push("I could not find that saved rule.");
   }
   for (const text of remember) {
     if ((await rulesOf(ctx.uid)).length >= 30) notes.push("30 rules are saved already. Tell me which one to forget.");
-    else await db.collection("sarviChatRules").add({ uid: ctx.uid, text: text.slice(0, 400), at: now() });
+    else {
+      await db.collection("sarviChatRules").add({ uid: ctx.uid, text: text.slice(0, 400), at: now() });
+      saved.push(text.slice(0, 400));
+    }
   }
-  return notes;
+  return { notes, saved, removed };
 }
 
 // ── Claude Code ──────────────────────────────────────────────────────
@@ -375,7 +383,7 @@ async function converse(ctx: Ctx, turns: Turn[]): Promise<ReleaseReply> {
   ].join("\n");
   const answer = splitAction(await askClaudeCode({ key, model: MODEL, system: systemPrompt(ctx.me, rules), prompt }));
   const { text, remember, forget } = splitRules(answer.text);
-  const notes = await saveRules(ctx, remember, forget);
+  const { notes } = await saveRules(ctx, remember, forget);
   if (answer.action) {
     const question = await questionFor(ctx, answer.action);
     const more = (question.pending || question.release) && answer.found > 1 ? "\n(One change at a time — ask me for the next one after this.)" : "";

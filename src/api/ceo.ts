@@ -812,6 +812,42 @@ export const useCeoMemory = () =>
     [],
   );
 
+/** DEV-000261: standing rules Master taught Sarvi in chat ("remember this"), Core Chat and the Sarvi page. */
+export interface SarviChatRule {
+  id: string;
+  text: string;
+  at: Date | null;
+}
+
+/** Master's own rules, newest first (sorted here: no composite index needed). Others get an empty list. */
+export const useSarviChatRules = () => {
+  const master = useIsMaster();
+  const uid = core().auth.currentUser?.uid ?? null;
+  return useLive<SarviChatRule[]>(
+    (set) => {
+      if (!master || !uid) {
+        set([]);
+        return () => {};
+      }
+      return onSnapshot(
+        query(collection(core().db, "sarviChatRules"), where("uid", "==", uid), limit(50)),
+        (snap) =>
+          set(
+            snap.docs
+              .map((d) => ({ id: d.id, text: String(d.get("text") ?? ""), at: toDate(d.get("at")) }))
+              .sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0)),
+          ),
+        showError,
+      );
+    },
+    [master, uid],
+  );
+};
+
+export const addSarviChatRule = (text: string) => callCore("ceoKnow", { action: "addRule", text });
+export const editSarviChatRule = (id: string, text: string) => callCore("ceoKnow", { action: "editRule", id, text });
+export const deleteSarviChatRule = (id: string) => callCore("ceoKnow", { action: "deleteRule", id });
+
 export const addCeoMemory = (about: "you" | "company", text: string) => callCore("ceoKnow", { action: "add", about, text });
 export const editCeoMemory = (about: "you" | "company", id: string, text: string) => callCore("ceoKnow", { action: "edit", about, id, text });
 export const deleteCeoMemory = (about: "you" | "company", id: string) => callCore("ceoKnow", { action: "delete", about, id });
