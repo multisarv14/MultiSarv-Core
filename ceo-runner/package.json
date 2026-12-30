@@ -16,7 +16,8 @@
     "usage":"node --env-file-if-exists=.env src/usage.ts",
     "cloud-fail":"node src/cloud-fail.ts",
     "rename-core": "node --env-file-if-exists=.env src/rename-core.ts",
-    "seed-projects": "node --env-file-if-exists=.env src/seed-projects.ts"
+    "seed-projects": "node --env-file-if-exists=.env src/seed-projects.ts",
+    "deploy-main": "node --env-file-if-exists=.env src/deploy-main.ts"
   },
   "dependencies": {
     "firebase-admin": "^14.5.0",
