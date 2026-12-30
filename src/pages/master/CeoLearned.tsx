@@ -6,11 +6,14 @@ import { toast } from "sonner";
 import {
   addCeoLesson,
   addCeoMemory,
+  addSarviChatRule,
   clearCeoTopic,
   deleteCeoLesson,
   deleteCeoMemory,
+  deleteSarviChatRule,
   editCeoLesson,
   editCeoMemory,
+  editSarviChatRule,
   learnCeoNow,
   pinCeoLesson,
   setCeoTopic,
@@ -20,10 +23,12 @@ import {
   useCeoMemory,
   useCeoProjects,
   useCeoTasks,
+  useSarviChatRules,
   type CeoKind,
   type CeoLesson,
   type CeoMemory,
   type CeoProject,
+  type SarviChatRule,
   type TopicStatus,
 } from "@/api/ceo";
 import { PageHeader } from "@/components/ui/data";
@@ -730,6 +735,8 @@ function AboutTab({ about, all }: { about: "you" | "company"; all?: ProjectLearn
         </section>
       )}
 
+      {you && master && <ChatRules />}
+
       {edit && <EditMemory m={edit} onClose={() => setEdit(null)} />}
       <ConfirmDialog
         open={!!del}
@@ -761,6 +768,86 @@ function EditMemory({ m, onClose }: { m: CeoMemory; onClose: () => void }) {
       }
     >
       <Textarea rows={4} value={text} maxLength={300} onChange={(e) => setText(e.target.value)} />
+    </Modal>
+  );
+}
+
+/** DEV-000261: rules taught in chat ("remember this" in Core Chat or on the Sarvi page). Master's own; Master only. */
+function ChatRules() {
+  const rules = useSarviChatRules();
+  const { busy, act } = useAct();
+  const [text, setText] = useState("");
+  const [edit, setEdit] = useState<SarviChatRule | null>(null);
+  const [del, setDel] = useState<SarviChatRule | null>(null);
+  return (
+    <section>
+      <h3 className="mb-2 text-sm font-semibold">Rules you gave Sarvi in chat</h3>
+      <p className="mb-2 text-xs text-muted">Saved when you tell Sarvi "remember this" in Core Chat or on the Sarvi page. Sarvi follows them in both chats and in its work. Up to 30.</p>
+      {!rules ? (
+        <Skeleton className="h-16" />
+      ) : !rules.length ? (
+        <p className="text-sm text-muted">Nothing saved yet.</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {rules.map((r) => (
+            <li key={r.id} className="flex items-start gap-2 px-3 py-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <p className="break-words">{r.text}</p>
+                <p className="mt-1 text-xs text-muted">Told in chat · {dateTime(r.at)}</p>
+              </div>
+              <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEdit(r)}>
+                <Pencil className="size-4" />
+              </Button>
+              <Button size="sm" variant="ghost" aria-label="Delete" title="Delete" onClick={() => setDel(r)}>
+                <Trash2 className="size-4" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="mt-3 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim().length >= 3) act("add", () => addSarviChatRule(text.trim()), () => setText(""));
+        }}
+      >
+        <Input value={text} maxLength={400} placeholder="e.g. Always run the tests before saying it is done" onChange={(e) => setText(e.target.value)} />
+        <Button type="submit" variant="secondary" loading={busy === "add"} disabled={text.trim().length < 3} icon={<Plus className="size-4" />}>
+          Add
+        </Button>
+      </form>
+      {edit && <EditChatRule r={edit} onClose={() => setEdit(null)} />}
+      <ConfirmDialog
+        open={!!del}
+        onClose={() => setDel(null)}
+        onConfirm={() => del && act(del.id, () => deleteSarviChatRule(del.id), () => setDel(null))}
+        title="Delete this rule?"
+        description={del?.text}
+        confirmLabel="Delete"
+        tone="danger"
+        loading={!!del && busy === del.id}
+      />
+    </section>
+  );
+}
+
+function EditChatRule({ r, onClose }: { r: SarviChatRule; onClose: () => void }) {
+  const [text, setText] = useState(r.text);
+  const { busy, act } = useAct();
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Correct this rule"
+      description="Never write passwords or keys here."
+      footer={
+        <Button variant="primary" loading={busy === "save"} disabled={text.trim().length < 3} onClick={() => act("save", () => editSarviChatRule(r.id, text.trim()), onClose)}>
+          Save
+        </Button>
+      }
+    >
+      <Textarea rows={4} value={text} maxLength={400} onChange={(e) => setText(e.target.value)} />
     </Modal>
   );
 }

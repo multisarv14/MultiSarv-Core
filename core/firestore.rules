@@ -275,6 +275,11 @@ service cloud.firestore {
       allow read: if hasSarvi();
       allow write: if false;
     }
+    // DEV-000261: rules Master taught Sarvi in chat ("remember this"); Master reads their own (written by functions).
+    match /sarviChatRules/{ruleId} {
+      allow read: if isMaster() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
     // Sagalya projects la lagu niyam.
     match /ceoLessons/{lessonId} {
       allow read: if hasSarvi();

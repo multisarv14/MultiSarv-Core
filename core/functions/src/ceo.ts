@@ -557,6 +557,21 @@ export const ceoKnow = callable<{
     await ref.set({ status, note: opt(req.data.note), nextStep: opt(req.data.nextStep), needs: opt(req.data.needs), source: "manual", byName: by.me.name, updatedAt: now() });
     return { ok: true };
   }
+  // DEV-000261: rules Master taught Sarvi in Core Chat or on the Sarvi page ("remember this"), `sarviChatRules`.
+  if (action === "addRule" || action === "editRule" || action === "deleteRule") {
+    const rules = db.collection("sarviChatRules");
+    if (action === "addRule") {
+      if ((await rules.where("uid", "==", by.uid).limit(30).get()).size >= 30) fail("resource-exhausted", "ceoRulesFull");
+      const ref = await rules.add({ uid: by.uid, text: safeText(req.data.text, 3, 400), at: now() });
+      return { id: ref.id };
+    }
+    const ref = rules.doc(str(req.data.id, "ceoBadAction", 1, 64));
+    // Only the caller's own rules.
+    if ((await ref.get()).get("uid") !== by.uid) fail("not-found", "ceoBadAction");
+    if (action === "deleteRule") await ref.delete();
+    else await ref.update({ text: safeText(req.data.text, 3, 400), editedBy: by.me.name, updatedAt: now() });
+    return { ok: true };
+  }
   const about = oneOf(req.data.about, ["you", "company"] as const);
   if (!about) fail("invalid-argument", "ceoBadAction");
   const col = db.collection("ceoMemory");

@@ -165,8 +165,16 @@ export async function memoryPrompt(projectId: string | null): Promise<string> {
         });
       })
     : Promise.resolve([] as string[]);
-  const [you, company, list] = await Promise.all([about("you"), about("company"), checklist]);
+  // DEV-000261: rules the CEO taught Sarvi in chat ("remember this", Core Chat and the Sarvi page). Only Master can
+  // save them (functions sarviChat.ts / discussRules.ts / ceoKnow), so every one is the CEO's. Newest first.
+  const chatRules = safeRead("sarviChatRules", async () => {
+    const snap = await db.collection("sarviChatRules").limit(50).get();
+    const at = (d: (typeof snap.docs)[number]) => (d.get("at") as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    return [...snap.docs].sort((a, b) => at(b) - at(a)).map((d) => String(d.get("text") ?? ""));
+  });
+  const [you, company, list, rules] = await Promise.all([about("you"), about("company"), checklist, chatRules]);
   return [
+    noteSection("Standing rules from the CEO (told in chat; follow them):", rules),
     noteSection("About the CEO (notes from the CEO):", you),
     noteSection("About MultiSarv (notes from the CEO):", company),
     noteSection("Project checklist (set by the CEO for this project):", list),
