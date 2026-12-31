@@ -51,3 +51,26 @@ test("DEV-000264: the answer of stream-json output is its result line", () => {
   assert.throws(() => answerOf(1, `${JSON.stringify({ type: "system" })}\n${JSON.stringify({ type: "result", is_error: true, result: "Could not process image" })}\n`, ""), /exit 1: Could not process image/);
   assert.throws(() => answerOf(0, JSON.stringify({ type: "system", subtype: "init" }), ""), /exit 0/);
 });
+
+test("DEV-000265: a look-only run offers Read, Grep, Glob and WebSearch, nothing else, confined to the workspace", async () => {
+  const { eyesArgs, eyesDeny, EYES_TOOLS } = await import("./claudeCode.js");
+  const args = eyesArgs("/tmp/sarvi-claude");
+  const flag = (name: string) => args[args.indexOf(name) + 1];
+  assert.deepEqual([...EYES_TOOLS], ["Read", "Grep", "Glob", "WebSearch"]);
+  assert.equal(flag("--tools"), "Read,Grep,Glob,WebSearch");
+  assert.equal(flag("--allowedTools"), "Read,Grep,Glob,WebSearch");
+  assert.equal(flag("--permission-mode"), "dontAsk");
+  assert.ok(args.includes("--restricted"));
+  for (const t of ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "Task"]) assert.ok(flag("--disallowedTools").split(",").includes(t), t);
+  const settings = JSON.parse(flag("--settings")) as { permissions: { allow: string[]; deny: string[]; defaultMode: string } };
+  assert.deepEqual(settings.permissions.allow, ["Read", "Grep", "Glob", "WebSearch"]);
+  assert.equal(settings.permissions.defaultMode, "dontAsk");
+  const deny = eyesDeny("/tmp/sarvi-claude");
+  assert.deepEqual(settings.permissions.deny, deny);
+  for (const d of ["Read(//proc/**)", "Read(//etc/**)", "Read(//tmp/sarvi-claude/**)"]) assert.ok(deny.includes(d), d);
+  // The function's own source folder (lib/ and src/) and the git folders next to the workspace.
+  assert.ok(deny.some((d) => d.endsWith("/functions/**)")), deny.join(" "));
+  assert.ok(deny.some((d) => d.endsWith("/sarvi-eyes/git/**)")), deny.join(" "));
+  // Write tools never appear, not even as allowed.
+  assert.ok(!args.join(" ").match(/--tools (Bash|Edit|Write)/));
+});

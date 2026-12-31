@@ -1,6 +1,6 @@
 // DEV-000235: core/firestore.rules — who may read and write what.
 import { assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { after, before, test } from "node:test";
 import { as, seed, setup } from "./setup.js";
 
@@ -83,6 +83,29 @@ test("own notification: only 'read' can be changed", async () => {
   await assertFails(updateDoc(notice("lead"), { isRead: true }));
   await assertFails(updateDoc(notice("dev"), { title: "y" }));
   await assertSucceeds(updateDoc(notice("dev"), { isRead: true }));
+});
+
+// DEV-000265: the Sarvi chat a user had open last — their own small doc, nothing else.
+test("last-open Sarvi chat: only the user's own, one doc, three fields", async () => {
+  const last = (uid, owner = uid, id = "sarviLast") => doc(db(uid), `admins/${owner}/prefs/${id}`);
+  const ok = (over = {}) => ({ kind: "task", id: "YwJ3cDtyTARpQgsuP2H8", at: serverTimestamp(), ...over });
+  await assertSucceeds(setDoc(last("sarvi"), ok()));
+  await assertSucceeds(setDoc(last("sarvi"), ok({ kind: "talk", id: "0b5d6c1e-2f3a-4b5c-8d9e-0f1a2b3c4d5e" })));
+  await assertSucceeds(getDoc(last("sarvi")));
+  await assertSucceeds(setDoc(last("master"), ok()));
+  // Someone else's, another doc, more fields, a bad kind / id / time, without Sarvi access, signed out: refused.
+  await assertFails(getDoc(last("master", "sarvi")));
+  await assertFails(setDoc(last("master", "sarvi"), ok()));
+  await assertFails(setDoc(last("sarvi", "sarvi", "other"), ok()));
+  await assertFails(setDoc(last("sarvi"), ok({ extra: 1 })));
+  await assertFails(setDoc(last("sarvi"), ok({ kind: "ticket" })));
+  await assertFails(setDoc(last("sarvi"), ok({ id: "../../x" })));
+  await assertFails(setDoc(last("sarvi"), ok({ id: "x".repeat(65) })));
+  await assertFails(setDoc(last("sarvi"), ok({ at: new Date(0) })));
+  await assertFails(setDoc(last("dev"), ok()));
+  await assertFails(setDoc(last("gone"), ok()));
+  await assertFails(setDoc(doc(as(env, null).firestore(), "admins/sarvi/prefs/sarviLast"), ok()));
+  await assertFails(deleteDoc(last("sarvi")));
 });
 
 test("service account keys and unknown paths are closed to everyone", async () => {

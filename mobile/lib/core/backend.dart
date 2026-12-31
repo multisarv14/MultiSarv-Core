@@ -11,9 +11,13 @@ final _functions = FirebaseFunctions.instanceFor(region: coreRegion);
 /// Default 70s — tevdha vel button var spinner nako; cold start pan yat basto.
 final _callOptions = HttpsCallableOptions(timeout: const Duration(seconds: 30));
 
-/// Dummy data (testSeed) 9 min paryant chalu shakto.
-HttpsCallableOptions _testOptions(String fn) =>
-    fn == 'testSeed' ? HttpsCallableOptions(timeout: const Duration(minutes: 9)) : _callOptions;
+/// Dummy data (testSeed) 9 min paryant chalu shakto. DEV-000265: Sarvi's chat may first look in Core's data, code and
+/// logs (server limit 300 s), so `ceoDiscuss` waits as long as the server does.
+HttpsCallableOptions _testOptions(String fn) => switch (fn) {
+      'testSeed' => HttpsCallableOptions(timeout: const Duration(minutes: 9)),
+      'ceoDiscuss' => HttpsCallableOptions(timeout: const Duration(seconds: 310)),
+      _ => _callOptions,
+    };
 
 const _unreachable = "Couldn't reach the server. Check your connection and try again.";
 
@@ -24,7 +28,7 @@ Future<T> callCore<T>(String name, [Map<String, dynamic> data = const {}]) async
     // Test mode: ekach `testApi` (server var test database) — live functions la call nahi.
     final res = AppEnv.test
         ? await _functions.httpsCallable('testApi', options: _testOptions(name)).call<dynamic>({'fn': name, 'data': data})
-        : await _functions.httpsCallable(name, options: _callOptions).call<dynamic>(data);
+        : await _functions.httpsCallable(name, options: name == 'ceoDiscuss' ? _testOptions(name) : _callOptions).call<dynamic>(data);
     return res.data as T;
   } on FirebaseFunctionsException catch (e) {
     if (e.code == 'unavailable' || e.code == 'deadline-exceeded') throw AppError(_unreachable);

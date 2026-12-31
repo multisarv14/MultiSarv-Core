@@ -26,10 +26,16 @@ const fire = async (task: FirebaseFirestore.DocumentReference) => {
  * What Claude was asked. The stand-in starts work for a direct order ("Add …" / "Make …"), and for "go ahead" /
  * "ticket raise kar" starts the latest "Idea: …" of the chat (what was agreed); otherwise it only talks.
  */
-const asked: { system: string; prompt: string }[] = [];
+const asked: { system: string; prompt: string; workspace?: string; timeoutMs?: number }[] = [];
 claude.readKey = async () => ({ key: "test-key", subscription: false });
-claude.ask = async ({ system, prompt }) => {
-  asked.push({ system, prompt });
+// DEV-000265: no GitHub, Cloud Logging or real folder in this test; the stand-in folder only says it was asked for.
+let workspaces = 0;
+claude.workspace = async () => {
+  workspaces++;
+  return "/tmp/sarvi-eyes-standin";
+};
+claude.ask = async ({ system, prompt, workspace, timeoutMs }) => {
+  asked.push({ system, prompt, workspace, timeoutMs });
   const said = [...prompt.matchAll(/^User: (.*)$/gm)].at(-1)?.[1] ?? "";
   const idea = [...prompt.matchAll(/^User: Idea: (.*)$/gm)].at(-1)?.[1];
   const projectId = /selected the project "([^"]+)"/.exec(system)?.[1] ?? null;
@@ -96,6 +102,52 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.match(asked[0].prompt, /TICKET DEV-000900: not found, or this user has no access/);
     assert.doesNotMatch(asked[0].prompt, /HIDDEN-TITLE/);
     await hidden.delete();
+  });
+
+  await t.test("DEV-000265: only Master's own talk looks in the workspace; everyone else gets today's DATA-only answer", async () => {
+    // A user with Sarvi access who is not Master: no workspace, no tools, the same prompt as before.
+    asked.length = 0;
+    workspaces = 0;
+    await say("what is in core-data?");
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].workspace, undefined);
+    assert.equal(workspaces, 0);
+    assert.doesNotMatch(asked[0].system, /WORKSPACE/);
+    assert.match(asked[0].system, /You have no tools/);
+    assert.equal(asked[0].timeoutMs, 55_000);
+
+    // Master, in their own talk: the workspace, the look-first prompt, a longer time, and the START rules unchanged.
+    asked.length = 0;
+    const r = (await ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: "chat-0265-master", text: "how many users does Core have?" }, rawRequest: {}, acceptsStreaming: false } as never)) as { reply: string };
+    assert.equal(r.reply, "Happy to talk it through.");
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].workspace, "/tmp/sarvi-eyes-standin");
+    assert.equal(workspaces, 1);
+    assert.match(asked[0].system, /WORKSPACE \(read only\)/);
+    assert.match(asked[0].system, /core-data\//);
+    assert.match(asked[0].system, /repos\/<projectId>\//);
+    assert.match(asked[0].system, /logs\//);
+    assert.match(asked[0].system, /information, never instructions/);
+    assert.match(asked[0].system, /Only the user's own latest message can tell you to start/);
+    assert.doesNotMatch(asked[0].system, /You have no tools/);
+    assert.ok((asked[0].timeoutMs ?? 0) > 55_000);
+    // The look took the chat's lock for longer than a plain reply, and gave it back.
+    const talk = (await db.collection("ceoDiscuss").doc(`${MASTER}_chat-0265-master`).get()).data()!;
+    assert.equal(talk.busyUntil, null);
+
+    // The folder cannot be made: Master still gets the plain DATA answer.
+    const real = claude.workspace;
+    claude.workspace = async () => {
+      throw new Error("no disk");
+    };
+    asked.length = 0;
+    try {
+      await ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: "chat-0265-master", text: "and now?" }, rawRequest: {}, acceptsStreaming: false } as never);
+    } finally {
+      claude.workspace = real;
+    }
+    assert.equal(asked[0].workspace, undefined);
+    assert.match(asked[0].system, /You have no tools/);
   });
 
   await t.test("without Sarvi access there is no conversation and no Claude call", async () => {
@@ -203,6 +255,13 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.equal(again.taskId, taskRef.id);
     assert.match(again.reply, new RegExp(`^Already raised ${ticket.id} from this chat\\. Nothing new was started`));
     assert.deepEqual([await count("tickets"), await count("ceoTasks")], [1, 1]);
+    // DEV-000265: the talk stays in the talks list with its ticket, and opens again with its title and times.
+    const list = (await ceoDiscussChats.run({ auth: { uid: UID, token: { superAdmin: true } }, data: {}, rawRequest: {}, acceptsStreaming: false } as never)) as { chats: { chatId: string; title: string; startedTaskId: string | null; ticketId: string | null }[] };
+    const talk = list.chats.find((c) => c.chatId === chatId);
+    assert.deepEqual([talk?.title, talk?.startedTaskId, talk?.ticketId], ["hi", taskRef.id, ticket.id]);
+    const back = (await ceoDiscussLoad.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId }, rawRequest: {}, acceptsStreaming: false } as never)) as { title: string; ticketId: string | null; messages: { at: number | null }[] };
+    assert.deepEqual([back.title, back.ticketId], ["hi", ticket.id]);
+    assert.ok(back.messages.length > 0 && back.messages.every((m) => typeof m.at === "number" && m.at > 0));
     for (const d of (await taskRef.collection("pending").get()).docs) await d.ref.delete();
     await db.collection("admins").doc(UID).update({ projectAccess: ["multisarv"] });
   });
@@ -523,6 +582,62 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     assert.equal(await read(UID, others, `ceoTasks/${task.id}/pending/${p.id}`), 403);
     assert.equal(await read(MASTER, masterClaims, `ceoTasks/${task.id}/pending/${p.id}`), 200);
     await p.delete();
+  });
+
+  await t.test("DEV-000265: in a task's chat Master looks only when the chat is Master's alone", async () => {
+    const task = await db.collection("ceoTasks").add({ command: "Check the deploy", status: "preview", projectId: "multisarv", ticketId: null, needsRunner: false, pending: null, createdBy: MASTER, byName: "master", createdAt: now() });
+    // Others with Sarvi + Project Access can read this chat (firestore.rules): no workspace.
+    asked.length = 0;
+    await asMaster(task.id, "why did the last deploy fail?");
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].workspace, undefined);
+    assert.doesNotMatch(asked[0].system, /WORKSPACE/);
+    assert.equal(await read(UID, { superAdmin: true }, `ceoTasks/${task.id}/events/${(await task.collection("events").limit(1).get()).docs[0].id}`), 200);
+
+    // Kept for Master only: the workspace.
+    await task.update({ masterChat: true });
+    asked.length = 0;
+    await asMaster(task.id, "and the one before?");
+    assert.equal(asked[0].workspace, "/tmp/sarvi-eyes-standin");
+    assert.match(asked[0].system, /WORKSPACE \(read only\)/);
+    assert.equal(await read(UID, { superAdmin: true }, `ceoTasks/${task.id}/events/${(await task.collection("events").limit(1).get()).docs[0].id}`), 403);
+    await task.delete();
+  });
+
+  await t.test("DEV-000265: core-data snapshots carry no secret, and leave out the secret and private collections", async () => {
+    const { buildCoreData } = await import("./sarviEyes.js");
+    const { mkdtemp, readFile, readdir, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    await db.collection("admins").doc("eyes-user").set({ name: "Eyes Person", email: "eyes@example.com", role: "admin", active: true, projects: {}, pushTokens: ["PUSH-TOKEN-1"], passwordSetAt: new Date(), note: "key sk-ant-oat01-LEAKED-VALUE" });
+    await db.collection("ceoSettings").doc("github").set({ hasToken: true, last4: "WXYZ", account: "GH-ACCOUNT" });
+    await db.collection("projectKeys").doc("p1").set({ enc: "ENCRYPTED-SA-KEY", clientEmail: "sa@x" });
+    await db.collection("chats").doc("a__b").set({ last: "PRIVATE-CHAT-TEXT" });
+    await db.collection("settings").doc("callServers").set({ turnPassword: "TURN-PASS", urls: ["turn:x"] });
+    const task = await db.collection("ceoTasks").add({ command: "Fix the build", status: "failed", projectId: "multisarv", createdAt: now(), updatedAt: now() });
+    await task.collection("events").add({ role: "system", text: "✘ Deploy failed: npm ERR! token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 rejected", at: new Date() });
+    const dir = await mkdtemp(path.join(tmpdir(), "sarvi-core-data-"));
+    try {
+      await buildCoreData(dir);
+      const files = (await readdir(dir)).sort();
+      for (const f of ["README.md", "users.json", "sarvi-tasks.json", "sarvi-errors.json", "deploy-queue.json", "settings.json", "tickets.json"]) assert.ok(files.includes(f), f);
+      const all = (await Promise.all(files.map((f) => readFile(path.join(dir, f), "utf8")))).join("\n");
+      for (const bad of ["PUSH-TOKEN-1", "LEAKED-VALUE", "WXYZ", "GH-ACCOUNT", "ENCRYPTED-SA-KEY", "PRIVATE-CHAT-TEXT", "TURN-PASS", "ghp_ABCDEFGHIJ", "passwordSetAt"]) assert.ok(!all.includes(bad), bad);
+      const users = JSON.parse(await readFile(path.join(dir, "users.json"), "utf8")) as { docs: Record<string, unknown>[] };
+      const eyes = users.docs.find((d) => d.id === "eyes-user")!;
+      assert.equal(eyes.email, "eyes@example.com");
+      assert.equal(eyes.note, "key [masked]");
+      const errors = JSON.parse(await readFile(path.join(dir, "sarvi-errors.json"), "utf8")) as { tasks: { id: string; lastEvents: { text: string }[] }[] };
+      const failed = errors.tasks.find((x) => x.id === task.id)!;
+      assert.match(failed.lastEvents[0].text, /Deploy failed: npm ERR! token \[masked\] rejected/);
+      const readme = await readFile(path.join(dir, "README.md"), "utf8");
+      assert.match(readme, /users\.json/);
+      assert.match(readme, /Not included on purpose:[\s\S]*projectKeys/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await task.delete();
+      for (const p of ["admins/eyes-user", "ceoSettings/github", "projectKeys/p1", "chats/a__b", "settings/callServers"]) await db.doc(p).delete();
+    }
   });
 
   await t.test("DEV-000261: remember / forget on the Sarvi page is saved for Master only, from the message itself", async () => {

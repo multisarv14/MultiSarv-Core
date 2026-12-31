@@ -1,5 +1,5 @@
 import {
-  ArrowLeft,
+  Menu,
   ArrowUp,
   Brain,
   Check,
@@ -14,6 +14,7 @@ import {
   Globe,
   ImageIcon,
   KeyRound,
+  MessageSquare,
   Layers,
   Monitor,
   MoreHorizontal,
@@ -30,7 +31,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -57,6 +58,8 @@ import {
   discussCeo,
   listCeoChats,
   loadCeoChat,
+  readSarviLast,
+  saveSarviLast,
   setCeoClaudeKey,
   uploadCeoFiles,
   useCeoClaude,
@@ -104,6 +107,7 @@ import { KIND_META, PICK_TABS, TICKET_PICKS, byDeployNumber, firstPick, tabOfTic
 import { Entry as ThreadEntry } from "@/pages/master/tickets/TicketDetail";
 import { findTicketProject } from "@/context/projects";
 import { cn } from "@/lib/utils";
+import { pickSarviResume, type ResumeTarget } from "@/lib/sarviResume";
 
 /** Sarvi tasks show the same statuses (label + colour) as Dev / Client tickets. */
 /** `waitingLimit` reads "Waiting for limit reset · 10:10 pm" (the reset time Claude reported); the rest use the ticket wording. */
@@ -292,28 +296,93 @@ export function Ceo() {
   const claude = useCeoClaude();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
+  // DEV-000265: a saved talk (new chat) open on screen, so it is remembered and can be opened from the list.
+  const talkId = selectedId ? null : params.get("talk");
   // A chat older than the loaded list (or opened from a link) is read by id, so a click always opens its chat.
   const inList = tasks?.find((x) => x.id === selectedId) ?? null;
   const direct = useCeoTask(selectedId && tasks && !inList ? selectedId : null);
   const selected = inList ?? direct ?? null;
   const navigate = useNavigate();
+  const me = useAdmin();
   const [open, setOpen] = useState<"new" | null>(null);
   const [history, setHistory] = useState(false);
-  // Phone: the task list is the first screen; a task (or a new chat) opens on tap and "Back" returns to the list.
+  // Phone: the chat is the first screen (DEV-000265: the last chat opens, like the Claude app); the list is one tap away
+  // (the back arrow) and closes again when a chat is picked.
   const phone = usePhone();
-  const [composing, setComposing] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
   // "New chat" starts a fresh conversation.
   const [round, setRound] = useState(0);
-  const listFirst = phone && !selectedId && !composing;
+  const listFirst = phone && listOpen;
+  /** The owner chose something themselves: a late "open the last chat" must not override it. */
+  const acted = useRef(false);
+
+  // DEV-000265: the owner's saved talks — "Earlier talks" on the New chat screen and the side "Chats" list share them.
+  const [talks, setTalks] = useState<CeoSavedChat[] | null>(null);
+  const refreshTalks = useCallback(() => {
+    listCeoChats().then(setTalks, () => setTalks((x) => x ?? []));
+  }, []);
+  useEffect(() => {
+    refreshTalks();
+    window.addEventListener("focus", refreshTalks);
+    return () => window.removeEventListener("focus", refreshTalks);
+  }, [refreshTalks]);
+
+  // DEV-000265: opening Sarvi lands on the chat the owner was in last (saved per user on the server, so the web and the
+  // app agree), else their newest talk or task chat. A link with ?task= / ?talk= opens that one instead.
+  const [resuming, setResuming] = useState(() => !params.get("task") && !params.get("talk"));
+  const tasksNow = useRef(tasks);
+  tasksNow.current = tasks;
+  useEffect(() => {
+    if (!resuming) return;
+    let live = true;
+    const done = (target: ResumeTarget | null) => {
+      if (!live) return;
+      live = false;
+      if (target && !acted.current) setParams(target.kind === "task" ? { task: target.id } : { talk: target.id }, { replace: true });
+      setResuming(false);
+    };
+    const timer = setTimeout(() => done(null), 8000);
+    void (async () => {
+      const last = await readSarviLast().catch(() => null);
+      if (last) return done(last);
+      const list = await listCeoChats().catch(() => [] as CeoSavedChat[]);
+      done(pickSarviResume(null, list, tasksNow.current ?? [], me.uid));
+    })();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Remember the chat on screen (the next open, on the web or the app, starts here).
+  useEffect(() => {
+    if (selectedId) saveSarviLast("task", selectedId);
+    else if (talkId) saveSarviLast("talk", talkId);
+  }, [selectedId, talkId]);
+
   const select = (id: string | null) => {
+    acted.current = true;
     setHistory(false);
-    setComposing(false);
+    setListOpen(false);
     setParams(id ? { task: id } : {}, { replace: !id });
   };
-  const backToList = () => {
-    setComposing(false);
+  /** Opens a saved talk (its own screen; a talk that raised a ticket opens that ticket's task chat). */
+  const openTalk = (c: { chatId: string; startedTaskId: string | null }) => {
+    if (c.startedTaskId) return select(c.startedTaskId);
+    acted.current = true;
     setHistory(false);
-    setParams({});
+    setListOpen(false);
+    setRound((n) => n + 1);
+    setParams({ talk: c.chatId });
+  };
+  /** The New chat screen's own talk: in the address (no reload of the screen), so it is remembered. */
+  const setTalk = (id: string | null) => {
+    if (id === talkId) return;
+    setParams(id ? { talk: id } : {}, { replace: true });
+  };
+  const backToList = () => {
+    setHistory(false);
+    setListOpen(true);
   };
   const close = () => setOpen(null);
   const sent = (id: string) => {
@@ -334,7 +403,20 @@ export function Ceo() {
     </>
   );
   // Phone var header madhe jaga nahi — chat chya patti madhe "⋯" menu.
-  const more = wide ? null : (
+  const startNew = () => {
+    select(null);
+    setRound((n) => n + 1);
+    refreshTalks();
+  };
+  // DEV-000265: like the Claude app: the chats list on the left of the header, New chat as a small pen on the right.
+  const newChatButton = (
+    <Button variant="ghost" size="icon" className="md:hidden" aria-label={t("ceo.newChat")} title={t("ceo.newChat")} onClick={startNew}>
+      <SquarePen className="size-4" />
+    </Button>
+  );
+  const more = wide ? newChatButton : (
+    <>
+    {newChatButton}
     <MoreMenu
       dot={noKey}
       items={[
@@ -342,6 +424,7 @@ export function Ceo() {
         ...(master ? [{ icon: <Settings className="size-4" />, label: t("ceo.settings"), onClick: () => navigate("/settings/sarvi"), dot: noKey }] : []),
       ]}
     />
+    </>
   );
 
   return (
@@ -371,16 +454,15 @@ export function Ceo() {
           )}
         >
           <ChatList
-            onNew={() => {
-              select(null);
-              setComposing(true);
-              setRound((n) => n + 1);
-            }}
-            onClose={backToList}
+            onNew={startNew}
+            onClose={() => setListOpen(false)}
             tasks={tasks}
+            talks={talks ?? []}
             projects={projects ?? []}
             selectedId={selectedId}
+            selectedTalk={talkId}
             onSelect={select}
+            onTalk={openTalk}
             filters={filters}
             onFilter={setFilter}
             canMore={!!tasks && tasks.length >= max}
@@ -392,7 +474,11 @@ export function Ceo() {
         <div className={cn("animate-fade absolute inset-0 z-10 bg-black/30 md:hidden", !history && "hidden")} onClick={() => setHistory(false)} />
 
         <section className={cn("flex min-w-0 flex-1 flex-col", listFirst && "hidden")}>
-          {selected ? (
+          {resuming ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Spinner />
+            </div>
+          ) : selected ? (
             <TaskChat key={selected.id} task={selected} projects={projects ?? []} onHistory={backToList} more={more} />
           ) : selectedId && !tasks ? (
             <div className="flex flex-1 items-center justify-center">
@@ -404,6 +490,10 @@ export function Ceo() {
               projects={projects ?? []}
               defaultProject={filters.project && filters.project !== NO_PROJECT ? filters.project : ""}
               noKey={noKey}
+              talkId={talkId}
+              onTalk={setTalk}
+              talks={talks}
+              onTalksChanged={refreshTalks}
               onSent={select}
               onHistory={backToList}
               onSettings={() => navigate("/settings/sarvi")}
@@ -1048,26 +1138,44 @@ function Typing() {
 /**
  * DEV-000263: the chat follows new messages only while the owner is at the bottom; scrolled up to read, it stays put and
  * "Jump to latest" shows instead. `follow` changes = something new to show.
+ * DEV-000265: content that grows after it is drawn (markdown, pictures, a list that loads late) keeps the chat at the
+ * bottom too, so a chat always opens on its newest message. `box` is a callback ref (the box may appear later).
  */
 function useStick(follow: unknown[]) {
-  const box = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const box = useCallback((node: HTMLDivElement | null) => {
+    ref.current = node;
+    setEl(node);
+  }, []);
   const [away, setAway] = useState(false);
   const awayRef = useRef(false);
   const onScroll = () => {
-    const el = box.current;
-    if (!el) return;
-    const a = el.scrollHeight - el.scrollTop - el.clientHeight > 240;
+    const node = ref.current;
+    if (!node) return;
+    const a = node.scrollHeight - node.scrollTop - node.clientHeight > 240;
     awayRef.current = a;
     setAway(a);
   };
   const toEnd = (smooth = true) => {
-    const el = box.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    const node = ref.current;
+    if (node) node.scrollTo({ top: node.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   };
   useEffect(() => {
     if (!awayRef.current) toEnd(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, follow);
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const pin = () => {
+      if (!awayRef.current) el.scrollTop = el.scrollHeight;
+    };
+    const watch = new ResizeObserver(pin);
+    watch.observe(el);
+    for (const child of Array.from(el.children)) watch.observe(child);
+    pin();
+    return () => watch.disconnect();
+  }, [el]);
   return { box, away, onScroll, toEnd };
 }
 
@@ -1105,7 +1213,7 @@ function ChatTop({ onHistory, desktop, more, children }: { onHistory: () => void
       )}
     >
       <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t("ceo.backToList")} title={t("ceo.backToList")} onClick={onHistory}>
-        <ArrowLeft className="size-4" />
+        <Menu className="size-4" />
       </Button>
       <div className="min-w-0 flex-1">{children}</div>
       {more}
@@ -1121,6 +1229,10 @@ function NewChat({
   projects,
   defaultProject,
   noKey,
+  talkId,
+  onTalk,
+  talks,
+  onTalksChanged,
   onSent,
   onHistory,
   onSettings,
@@ -1129,6 +1241,13 @@ function NewChat({
   projects: CeoProject[];
   defaultProject: string;
   noKey: boolean;
+  /** DEV-000265: the saved talk to show (the last one, or one picked in a list); null = a fresh chat. */
+  talkId: string | null;
+  /** DEV-000265: the talk on screen got its id on the server (its first message) or was opened: remember it. */
+  onTalk: (id: string | null) => void;
+  /** DEV-000265: the owner's saved talks (shared with the side list); null = still loading. */
+  talks: CeoSavedChat[] | null;
+  onTalksChanged: () => void;
   onSent: (id: string) => void;
   onHistory: () => void;
   onSettings: () => void;
@@ -1143,21 +1262,20 @@ function NewChat({
   const [turns, setTurns] = useState<{ id: string; you: boolean; text: string; waiting?: boolean; files?: SentFile[]; at?: Date; saved?: boolean }[]>([]);
   /** DEV-000258: replies being written (the box stays open meanwhile). */
   const [replying, setReplying] = useState(0);
-  const [chatId, setChatId] = useState<string>(() => crypto.randomUUID());
+  const [chatId, setChatId] = useState<string>(() => talkId ?? crypto.randomUUID());
+  const chatIdRef = useRef(chatId);
+  chatIdRef.current = chatId;
+  /** DEV-000265: the talk's first line (header) once it has one; the server's title for a reopened talk. */
+  const [title, setTitle] = useState<string | null>(null);
   /** A reply failed: waiting messages are sent again with the user's next message, not in a loop. */
   const [paused, setPaused] = useState(false);
-  // DEV-000258: the user's earlier talks, to open one again.
-  const [saved, setSaved] = useState<CeoSavedChat[] | null>(null);
-  useEffect(() => {
-    if (turns.length) return;
-    let live = true;
-    listCeoChats()
-      .then((x) => live && setSaved(x))
-      .catch(() => live && setSaved([]));
-    return () => {
-      live = false;
-    };
-  }, [turns.length]);
+  // DEV-000258 / DEV-000265: the user's earlier talks, to open one again — every one, newest first; a talk that raised
+  // a ticket stays with its ticket and opens that ticket's chat.
+  const saved = talks;
+  /** Opening a saved talk: a spinner, not the welcome screen, until its messages are here. */
+  const [opening, setOpening] = useState(!!talkId);
+  const navigate = useNavigate();
+  const openApp = (path: string) => navigate(path);
   const stick = useStick([turns, replying]);
   /** DEV-000263: since when Sarvi has been replying ("Sarvi is replying · 8s"). */
   const [replyingSince, setReplyingSince] = useState<Date | null>(null);
@@ -1209,13 +1327,28 @@ function NewChat({
       return { ...m, waiting, files: m.files };
     });
     setChatId(id);
-    // Keep the times of messages sent on this screen (the server list has none).
+    chatIdRef.current = id;
+    // DEV-000265: each message keeps the time the server saved; a message sent on this screen keeps its own.
     setTurns((old) => {
       const times = new Map(old.filter((x) => x.at).map((x) => [`${x.you}|${x.text}`, x.at]));
-      return rows.reverse().map((m) => ({ ...m, saved: true, at: times.get(`${m.you}|${m.text}`) }));
+      return rows.reverse().map(({ at, ...m }) => ({ ...m, saved: true, at: times.get(`${m.you}|${m.text}`) ?? (at ? new Date(at) : undefined) }));
     });
+    setTitle(r.title || r.messages.find((m) => m.you)?.text || null);
     if (r.projectId) setProjectId(r.projectId);
+    onTalk(id);
   };
+  // DEV-000265: open the talk the page was given (the last one, a list tap, or the address), once per talk.
+  useEffect(() => {
+    if (!talkId || (talkId === chatIdRef.current && turns.length)) return;
+    setOpening(true);
+    reload(talkId)
+      .catch(() => {
+        // Gone or not this user's: a fresh chat instead (nothing is shown as an error on the first screen).
+        if (chatIdRef.current === talkId) onTalk(null);
+      })
+      .finally(() => setOpening(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [talkId]);
 
   /** One call to Sarvi; `text` null = answer what is waiting (flush). `sending`: files attached to this message. */
   const call = async (text: string | null, afterReset: boolean, turnId?: string, sending: Draft[] = []) => {
@@ -1249,6 +1382,7 @@ function NewChat({
       );
       if (r.taskId) {
         drafts.clear();
+        onTalksChanged();
         if (viaVoice) markVoiceHandoff();
         // DEV-000263: the one-line "Raised DEV-… and started: …" (it is also the last message of the task's chat).
         if (r.reply) toast.success(r.reply);
@@ -1266,6 +1400,7 @@ function NewChat({
         const done = x.map((y, i) => (i <= upTo ? { ...y, waiting: false, saved: true } : y));
         return r.empty || !r.reply ? done : [...done, { id: crypto.randomUUID(), you: false, text: r.reply, at: new Date(), saved: true }];
       });
+      onTalksChanged();
     } catch (err) {
       failed(err);
       setPaused(true);
@@ -1292,6 +1427,11 @@ function NewChat({
     const turn = { id: crypto.randomUUID(), you: true, text, waiting: replying > 0, at: new Date(), saved: false, ...(files.length && { files }) };
     setPaused(false);
     setTurns((x) => [...x, turn]);
+    // DEV-000265: the talk is saved on the server with this message: remember it, and its first line is its title.
+    if (!turns.length) {
+      setTitle((v) => v ?? text);
+      onTalk(chatId);
+    }
     stick.toEnd();
     setCommand("");
     drafts.drop(sending);
@@ -1309,8 +1449,11 @@ function NewChat({
 
   return (
     <>
-      <ChatTop onHistory={onHistory} more={more}>
-        <p className="truncate text-sm font-semibold md:hidden">{t("ceo.newChat")}</p>
+      {/* DEV-000265: a talk shows its first line (on every screen size); a fresh chat says "New chat" (phone only). */}
+      <ChatTop onHistory={onHistory} more={more} desktop={!!title}>
+        <p className={cn("truncate text-sm font-semibold", !title && "md:hidden")} title={title ?? undefined}>
+          {title ? title.split("\n")[0] : t("ceo.newChat")}
+        </p>
       </ChatTop>
       {turns.length ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1328,7 +1471,7 @@ function NewChat({
                 <li key={x.id} className="animate-rise flex items-start gap-3">
                   <CeoAvatar />
                   <div className="min-w-0 flex-1 pt-1 text-sm">
-                    <SarviMarkdown text={x.text} />
+                    <SarviMarkdown text={x.text} onApp={openApp} />
                     <ReplyFooter at={x.at} text={x.text} />
                   </div>
                 </li>
@@ -1347,6 +1490,10 @@ function NewChat({
         </div>
         <JumpToLatest visible={stick.away} onClick={() => stick.toEnd()} />
         </div>
+      ) : opening ? (
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner />
+        </div>
       ) : (
         <div className="animate-fade flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
           <SarviLogo className="size-16" />
@@ -1361,26 +1508,24 @@ function NewChat({
               <KeyRound className="size-3.5" /> {t("ceo.needKeyShort")}
             </button>
           )}
-          {!!saved?.filter((c) => !c.startedTaskId).length && (
+          {!!saved?.length && (
             <div className="mt-8 w-full max-w-md text-left">
               <p className="px-1 pb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("ceo.talks.title")}</p>
               <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
-                {saved
-                  .filter((c) => !c.startedTaskId)
-                  .slice(0, 6)
-                  .map((c) => (
-                    <li key={c.chatId}>
-                      <button
-                        type="button"
-                        onClick={() => void reload(c.chatId).catch((err) => toast.error(errorMessage(err)))}
-                        className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-surface-2"
-                      >
-                        <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                        {c.waiting > 0 && <span className="shrink-0 rounded-full bg-accent/10 px-2 text-[11px] font-medium text-accent">{t("ceo.talks.waiting", { n: c.waiting })}</span>}
-                        <span className="shrink-0 text-[11px] text-muted">{ago(new Date(c.updatedAt))}</span>
-                      </button>
-                    </li>
-                  ))}
+                {saved.slice(0, 6).map((c) => (
+                  <li key={c.chatId}>
+                    <button
+                      type="button"
+                      onClick={() => (c.startedTaskId ? onSent(c.startedTaskId) : void reload(c.chatId).catch((err) => toast.error(errorMessage(err))))}
+                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-surface-2"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                      {c.startedTaskId && <TalkTicketChip id={c.ticketId ?? null} />}
+                      {c.waiting > 0 && <span className="shrink-0 rounded-full bg-accent/10 px-2 text-[11px] font-medium text-accent">{t("ceo.talks.waiting", { n: c.waiting })}</span>}
+                      <span className="shrink-0 text-[11px] text-muted">{ago(new Date(c.updatedAt))}</span>
+                    </button>
+                  </li>
+                ))}
               </ul>
             </div>
           )}
@@ -1420,6 +1565,11 @@ function NewChat({
   );
 }
 
+/** DEV-000265: "Ticket DEV-000265" on a talk that raised its ticket (a tap on the row opens that ticket's chat). */
+const TalkTicketChip = ({ id }: { id: string | null }) => (
+  <span className="shrink-0 rounded-full bg-accent/10 px-2 text-[11px] font-medium whitespace-nowrap text-accent">{id ? t("ceo.talks.ticket", { id }) : t("ceo.talks.started")}</span>
+);
+
 const CeoAvatar = ({ busy }: { busy?: boolean }) => (
   <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-accent">
     <SarviLogo className="size-6" />
@@ -1433,9 +1583,13 @@ type ChatListProps = {
   onNew: () => void;
   onClose: () => void;
   tasks: CeoTask[] | null;
+  /** DEV-000265: the owner's saved talks, listed under "Chats" with the chat-only tasks, newest activity first. */
+  talks: CeoSavedChat[];
   projects: CeoProject[];
   selectedId: string | null;
+  selectedTalk: string | null;
   onSelect: (id: string) => void;
+  onTalk: (c: CeoSavedChat) => void;
   filters: { project: string };
   onFilter: (patch: Partial<{ project: string }>) => void;
   canMore: boolean;
@@ -1454,9 +1608,12 @@ function ChatList(props: ChatListProps) {
 function ChatListBody({
   loading,
   tasks,
+  talks,
   projects,
   selectedId,
+  selectedTalk,
   onSelect,
+  onTalk,
   filters,
   onFilter,
   canMore,
@@ -1546,7 +1703,20 @@ function ChatListBody({
     .filter((x) => !isTicketRow(x) && matchesSearch(x) && inProject(x, filters.project))
     .map((x): Row => ({ task: x, ticket: null, tab: taskTab(x, null) }))
     .sort((a, b) => rowTime(b) - rowTime(a));
+  // DEV-000265: "Chats" = the saved talks (today's included) and the Sarvi tasks with no ticket, in ONE list sorted by
+  // last activity. A talk that raised a ticket stays here with its ticket chip and opens that ticket's chat.
+  const talkRows = talks.filter(
+    (c) =>
+      (!filters.project || (filters.project === NO_PROJECT ? !c.projectId : c.projectId === filters.project)) &&
+      (!q || c.title.toLowerCase().includes(q) || (c.ticketId ?? "").toLowerCase().includes(q)),
+  );
+  type ChatItem = { at: number; key: string; node: () => ReactNode };
+  const chatItems: ChatItem[] = [
+    ...chatRows.map((r): ChatItem => ({ at: rowTime(r), key: r.task!.id, node: () => renderRow(r) })),
+    ...talkRows.map((c): ChatItem => ({ at: c.updatedAt, key: `talk-${c.chatId}`, node: () => renderTalk(c) })),
+  ].sort((a, b) => b.at - a.at);
   const tabRows = showChats ? chatRows : rowsFor(view, filters.project);
+  const listEmpty = showChats ? !chatItems.length : !tabRows.length;
 
   // Deploy queue: number of every approved / deploying task in its project's queue (1..N), in the order they deploy.
   const queue = queuePositions(tasks);
@@ -1587,6 +1757,25 @@ function ChatListBody({
           </p>
         </button>
         {BAR_TABS.includes(tab) && <MakeLiveBar ticket={ticket} className="px-2.5 pb-1.5" />}
+      </li>
+    );
+  };
+
+  // DEV-000265: one saved talk under "Chats": its first line, ticket chip when it raised one, project and age.
+  const renderTalk = (c: CeoSavedChat) => {
+    const on = c.chatId === selectedTalk || (!!c.startedTaskId && c.startedTaskId === selectedId);
+    return (
+      <li key={`talk-${c.chatId}`} className="group relative">
+        <button className={cn("w-full min-w-0 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface", on && "bg-surface shadow-card")} onClick={() => onTalk(c)} title={c.title}>
+          <p className="line-clamp-2 text-[13px] leading-snug break-words">{c.title}</p>
+          <p className="flex items-center gap-1 text-[11px] leading-snug text-muted">
+            <MessageSquare className="size-3 shrink-0" />
+            {c.startedTaskId ? <TalkTicketChip id={c.ticketId ?? null} /> : <span className="shrink-0 font-medium">{t("ceo.talks.talk")}</span>}
+            {c.waiting > 0 && <span className="shrink-0 font-medium text-accent">· {t("ceo.talks.waiting", { n: c.waiting })}</span>}
+            <span className="truncate">· {projectName(projects, c.projectId) ?? t("ceo.f.noProject")}</span>
+            <span className="shrink-0">· {ago(new Date(c.updatedAt))}</span>
+          </p>
+        </button>
       </li>
     );
   };
@@ -1675,7 +1864,7 @@ function ChatListBody({
           title={t("ceo.newChat")}
           aria-label={t("ceo.newChat")}
           onClick={onNew}
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition hover:opacity-90"
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-text"
         >
           <SquarePen className="size-4" />
         </button>
@@ -1770,14 +1959,14 @@ function ChatListBody({
             setView(p);
           }}
         />
-        {/* Chats = Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above. */}
+        {/* Chats = saved talks + Sarvi tasks with no ticket (chat-only, Learn, new project). Not tickets, so never in the counts above. */}
         <button
           type="button"
           aria-pressed={showChats}
           onClick={() => setShowChats((s) => !s)}
           className={cn("mb-2 inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs font-semibold", showChats ? "border-[#475569] bg-[#475569] text-white" : "border-[#475569] bg-surface-2 text-text hover:bg-border")}
         >
-          {t("ceo.f.chats")} <span className="tabular-nums">{chatRows.length}</span>
+          {t("ceo.f.chats")} <span className="tabular-nums">{chatItems.length}</span>
         </button>
       </div>
       {loading ? (
@@ -1786,11 +1975,11 @@ function ChatListBody({
             <Skeleton key={i} className="h-10" />
           ))}
         </div>
-      ) : !tasks.length && !(devTickets ?? []).length ? (
+      ) : !tasks.length && !(devTickets ?? []).length && !talks.length ? (
         <p className="px-4 py-3 text-xs text-muted">{t("ceo.empty")}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {!tabRows.length ? (
+          {listEmpty ? (
             // One empty message only (never empty sections), with a button to each other tab that has chats.
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2.5 py-3 text-xs text-muted">
               <span>{filters.project ? t("ceo.f.nothingFor", { name: current.name }) : t("tickets.nothingHere")}</span>
@@ -1801,7 +1990,7 @@ function ChatListBody({
               ))}
             </div>
           ) : (
-            <ul className="space-y-0.5">{tabRows.map(renderRow)}</ul>
+            <ul className="space-y-0.5">{showChats ? chatItems.map((x) => x.node()) : tabRows.map(renderRow)}</ul>
           )}
           {canMore && (
             <div className="p-1">
@@ -1876,6 +2065,7 @@ function runStartedAt(task: CeoTask, events: CeoEvent[] | null | undefined, seen
 }
 
 function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]; owner: string | null }) {
+  const navigate = useNavigate();
   if (e.role === "you") {
     const text =
       !e.action || e.action === "changes"
@@ -1917,7 +2107,7 @@ function EventItem({ e, projects, owner }: { e: CeoEvent; projects: CeoProject[]
       <CeoAvatar />
       <div className="min-w-0 flex-1 pt-1 text-sm leading-relaxed break-words">
         {/* DEV-000263: headings, lists, bold, code and links as a chat app shows them. */}
-        <SarviMarkdown text={e.text ?? ""} />
+        <SarviMarkdown text={e.text ?? ""} onApp={(path) => navigate(path)} />
         {e.link && (
           <a href={e.link} className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-accent">
             <Download className="size-4" /> {t("ceo.downloadApk")}

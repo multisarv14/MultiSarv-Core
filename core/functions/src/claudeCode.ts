@@ -3,11 +3,16 @@
  * credential (`CEO_CLAUDE_API_KEY`) as the Sarvi page's cloud runner (ceo-runner/src/claude.ts, auth.ts).
  * It gets NO tools (`--tools ""`, no MCP, no settings files): it can only write text, so a chat message cannot
  * create a ticket or change code.
+ * DEV-000265: with `workspace` (Master only, sarviEyes.ts) it may LOOK — Read, Grep and Glob in that folder, plus WebSearch, nothing
+ * else (`eyesArgs`): no shell, no edit or write, no web, no agents, no MCP; file tools confined to the folder.
  */
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { maskText } from "./eyesMask.js";
 
 /** The native program the `@anthropic-ai/claude-code` install puts in place (the name is `.exe` on Linux too). */
 const binary = () => path.join(path.dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-code/package.json")), "bin", "claude.exe");
@@ -29,6 +34,8 @@ export async function askClaudeCode(opts: {
    * any block the message goes as `--input-format stream-json`, the only way Claude Code takes a picture with no tools.
    */
   blocks?: Block[];
+  /** DEV-000265: the read-only folder Sarvi may look in (Read / Grep / Glob only). None = no tools at all. */
+  workspace?: string;
 }): Promise<string> {
   const home = path.join(tmpdir(), "sarvi-claude");
   // Only what Claude Code needs — nothing else of the function's environment reaches it.
@@ -40,27 +47,28 @@ export async function askClaudeCode(opts: {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     ...(opts.baseUrl ? { ANTHROPIC_BASE_URL: opts.baseUrl } : {}),
     ...(opts.key.subscription ? { CLAUDE_CODE_OAUTH_TOKEN: opts.key.key } : { ANTHROPIC_API_KEY: opts.key.key }),
+    ...(opts.workspace ? EYES_ENV : {}),
   };
   const blocks = opts.blocks ?? [];
   const args = [
     "-p",
     ...(blocks.length ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
     "--model", opts.model,
-    "--effort", "low",
-    "--tools", "",
+    "--effort", opts.workspace ? "medium" : "low",
+    ...(opts.workspace ? eyesArgs(home) : ["--tools", ""]),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources", "",
     "--no-session-persistence",
     "--system-prompt", opts.system.replaceAll("@", "\uFF20"),
   ];
-  const timeoutMs = opts.timeoutMs ?? 90_000;
+  const timeoutMs = opts.timeoutMs ?? (opts.workspace ? EYES_TIMEOUT_MS : 90_000);
   // Claude Code reads the file behind `@/some/path` in a prompt even with no tools (`/proc/self/environ` holds the
   // token). Chat and ticket text is other people's text: no `@` reaches the program; the reply gets it back.
   const prompt = blocks.length ? userLine(opts.prompt, blocks) : opts.prompt.replaceAll("@", AT);
 
   const { code, out, err } = await new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
-    const p = spawn(binary(), args, { cwd: tmpdir(), env, timeout: timeoutMs, killSignal: "SIGKILL" });
+    const p = spawn(binary(), args, { cwd: opts.workspace ?? tmpdir(), env, timeout: timeoutMs, killSignal: "SIGKILL" });
     let out = "";
     let err = "";
     p.stdout.on("data", (c: Buffer) => (out += c.toString()));
@@ -72,12 +80,58 @@ export async function askClaudeCode(opts: {
     p.stdin.end(prompt);
   });
   // The token is never printed: not in the reply, not in an error.
-  const hide = (text: string) => redact(text.replaceAll(opts.key.key, "sk-ant-***"));
+  const hide = (text: string) => {
+    const t = redact(text.replaceAll(opts.key.key, "sk-ant-***"));
+    // DEV-000265: what Sarvi read cannot carry a credential into the reply.
+    return opts.workspace ? maskText(t) : t;
+  };
   try {
     return hide(answerOf(code, out, err)).replaceAll(AT, "@");
   } catch (e) {
     throw new Error(hide((e as Error).message));
   }
+}
+
+/** DEV-000265: how long a run that may look in the workspace can take (the callable allows 300 s). */
+export const EYES_TIMEOUT_MS = 200_000;
+/** DEV-000265: the only tools of a run with a workspace. WebSearch (Anthropic's own search) lets Sarvi read current
+ * web results, as Claude does; WebFetch stays denied, so no page or address of Sarvi's choosing is ever opened. */
+export const EYES_TOOLS = ["Read", "Grep", "Glob", "WebSearch"] as const;
+/** Every other tool is named as denied too, in case a new version adds one to the default set. */
+const DENIED_TOOLS = ["Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "Task", "Agent", "TodoWrite", "ExitPlanMode", "SlashCommand", "Skill", "PowerShell"];
+/** DEV-000265: no CLAUDE.md of a copied repo becomes instructions, no memory, no file mentions, no git notes. */
+const EYES_ENV = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: "1",
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  CLAUDE_CODE_MAX_TURNS: "30",
+};
+
+/** Folders a look must never reach, as absolute-path permission rules (`//` = from the file system root). */
+export function eyesDeny(home: string): string[] {
+  const src = path.dirname(fileURLToPath(import.meta.url));
+  const dirs = ["/proc", "/etc", "/sys", "/dev", "/root", home, path.dirname(src), path.join(tmpdir(), "sarvi-eyes", "git"), path.join(tmpdir(), "sarvi-eyes", "git-home")];
+  return [...new Set(dirs)].map((d) => `Read(/${d.replace(/\/$/, "")}/**)`);
+}
+
+/**
+ * DEV-000265: the flags of a look-only run. `--tools` offers only Read / Grep / Glob / WebSearch; `--allowedTools` lets them run
+ * without a prompt; `dontAsk` refuses anything else; `--restricted` confines the file tools to the working directory
+ * (symlinks out of it included) and ignores settings files; the deny rules (`--settings`) also refuse the system,
+ * home, function source and git folders by path.
+ */
+export function eyesArgs(home: string): string[] {
+  const settings = { permissions: { allow: [...EYES_TOOLS], deny: eyesDeny(home), defaultMode: "dontAsk" } };
+  return [
+    "--tools", EYES_TOOLS.join(","),
+    "--allowedTools", EYES_TOOLS.join(","),
+    "--disallowedTools", DENIED_TOOLS.join(","),
+    "--permission-mode", "dontAsk",
+    "--restricted",
+    "--settings", JSON.stringify(settings),
+  ];
 }
 
 /** Full-width "at" sign — reads the same, is not a file mention. */

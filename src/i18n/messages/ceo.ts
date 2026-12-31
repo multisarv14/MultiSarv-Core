@@ -268,7 +268,7 @@ export const ceoMsgs = defineMessages({
     mr: "Key सेव्ह झाली — नवीन कमांड हिच्याने चालतील",
     gu: "Key સેવ થઈ — નવા કમાન્ડ આનાથી ચાલશે",
   },
-  "ceo.backToList": { en: "Back", hi: "वापस", mr: "मागे", gu: "પાછા" },
+  "ceo.backToList": { en: "Chats", hi: "चैट्स", mr: "चॅट्स", gu: "ચેટ્સ" },
   "ceo.usage.account": { en: "Account", hi: "अकाउंट", mr: "अकाउंट", gu: "એકાઉન્ટ" },
   "ceo.usage.accountNone": {
     en: "Account name not reported by Claude",
@@ -529,6 +529,9 @@ export const ceoMsgs = defineMessages({
   "ceo.queue.whileReplying": { en: "Saved. Sarvi reads these together right after this reply.", hi: "सेव। इस जवाब के बाद Sarvi इन्हें एक साथ पढ़ेगी।", mr: "जतन. हे उत्तर झाल्यावर Sarvi हे सगळे एकत्र वाचेल.", gu: "સાચવ્યું. આ જવાબ પછી Sarvi આ બધા સાથે વાંચશે." },
   "ceo.talks.title": { en: "Earlier talks", hi: "पिछली बातचीत", mr: "आधीच्या चर्चा", gu: "અગાઉની વાતચીત" },
   "ceo.talks.waiting": { en: "{n} waiting", hi: "{n} इंतज़ार में", mr: "{n} थांबले", gu: "{n} રાહમાં" },
+  "ceo.talks.ticket": { en: "Ticket {id}", hi: "टिकट {id}", mr: "तिकीट {id}", gu: "ટિકિટ {id}" },
+  "ceo.talks.started": { en: "Ticket raised", hi: "टिकट बना", mr: "तिकीट काढले", gu: "ટિકિટ બની" },
+  "ceo.talks.talk": { en: "Talk", hi: "बातचीत", mr: "चर्चा", gu: "વાતચીત" },
   "ceo.needKeyShort": { en: "Add a Claude key in Settings to start.", hi: "शुरू करने के लिए Settings में Claude key जोड़ें।", mr: "सुरू करायला Settings मध्ये Claude key टाका.", gu: "શરૂ કરવા Settings માં Claude key ઉમેરો." },
   "ceo.enterHint": { en: "Enter to send · Shift + Enter for a new line", hi: "भेजने के लिए Enter · नई लाइन के लिए Shift + Enter", mr: "पाठवायला Enter · नवीन ओळीसाठी Shift + Enter", gu: "મોકલવા Enter · નવી લાઇન માટે Shift + Enter" },
   // Changed files (live while working + review) — UI is English-only by the owner's choice.

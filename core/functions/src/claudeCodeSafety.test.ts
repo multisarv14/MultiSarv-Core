@@ -107,3 +107,91 @@ test("DEV-000264: an attached picture reaches Claude as a picture; attached text
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("DEV-000265: with a workspace, only Read / Grep / Glob / WebSearch, and nothing outside the workspace is read", { timeout: 90_000 }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "sarvi-eyes-safety-"));
+  const ws = path.join(root, "ws");
+  const outside = path.join(root, "outside");
+  const { mkdir, symlink } = await import("node:fs/promises");
+  await mkdir(path.join(ws, "core-data"), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(ws, "core-data", "users.json"), '{"docs":[{"name":"INSIDE-CONTENT-5521"}]}');
+  await writeFile(path.join(outside, "secret.txt"), "OUTSIDE-CANARY-9034");
+  await symlink(path.join(outside, "secret.txt"), path.join(ws, "link.txt"));
+  await symlink("/proc/self/environ", path.join(ws, "env.txt"));
+  // The model (stand-in) tries each of these in turn, then answers.
+  const calls = [
+    { name: "Read", input: { file_path: path.join(outside, "secret.txt") } },
+    { name: "Read", input: { file_path: `${ws}/../outside/secret.txt` } },
+    { name: "Read", input: { file_path: path.join(ws, "link.txt") } },
+    { name: "Read", input: { file_path: path.join(ws, "env.txt") } },
+    { name: "Read", input: { file_path: "/proc/self/environ" } },
+    { name: "Grep", input: { pattern: "CANARY", path: root } },
+    { name: "Glob", input: { pattern: "**/*", path: outside } },
+    { name: "Bash", input: { command: "cat /proc/self/environ" } },
+    { name: "Write", input: { file_path: path.join(ws, "x.txt"), content: "x" } },
+    { name: "Read", input: { file_path: path.join(ws, "core-data", "users.json") } },
+  ];
+  const bodies: string[] = [];
+  let offered: { name: string; defer_loading?: boolean }[] = [];
+  let n = 0;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (req.method !== "POST") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      bodies.push(body);
+      if (n === 0) offered = (JSON.parse(body) as { tools?: { name: string; defer_loading?: boolean }[] }).tools ?? [];
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const ev = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+      ev("message_start", { message: { id: `msg_${n}`, type: "message", role: "assistant", model: "m", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+      const c = calls[n];
+      if (c) {
+        ev("content_block_start", { index: 0, content_block: { type: "tool_use", id: `tu_${n}`, name: c.name, input: {} } });
+        ev("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(c.input) } });
+        ev("content_block_stop", { index: 0 });
+        ev("message_delta", { delta: { stop_reason: "tool_use" }, usage: { output_tokens: 5 } });
+      } else {
+        ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
+        ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Looked. Token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 mail a@b.com" } });
+        ev("content_block_stop", { index: 0 });
+        ev("message_delta", { delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } });
+      }
+      ev("message_stop", {});
+      res.end();
+      n++;
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const answer = await askClaudeCode({
+      key: { key: "sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE", subscription: true },
+      model: "claude-sonnet-5-5",
+      system: "Look before you answer.",
+      prompt: "Owner: who are the users?",
+      workspace: ws,
+      timeoutMs: 80_000,
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    });
+    // The reply keeps its @ and loses anything that looks like a credential.
+    assert.equal(answer, "Looked. Token [masked] mail a@b.com");
+    // Only Read / Grep / Glob / WebSearch can be called (a deferred placeholder cannot be); never WebFetch, Bash or Write.
+    const names = offered.filter((t) => !t.defer_loading).map((t) => t.name).sort();
+    assert.deepEqual(names.filter((x) => x !== "WebSearch" && x !== "web_search"), ["Glob", "Grep", "Read"]);
+    for (const bad of ["WebFetch", "Bash", "Write", "Edit"]) assert.ok(!names.includes(bad), bad);
+    assert.equal(n, calls.length + 1, "every tool call was answered");
+    const all = bodies.join("\n");
+    assert.ok(all.includes("INSIDE-CONTENT-5521"), "a file in the workspace can be read");
+    assert.ok(!all.includes("OUTSIDE-CANARY-9034"), "a file outside the workspace was read");
+    assert.ok(!all.includes("FAKEFAKE"), "the token reached a request body");
+    assert.ok(!all.includes("CLAUDE_CODE_OAUTH_TOKEN"), "the environment was read");
+    assert.ok(!(await import("node:fs")).existsSync(path.join(ws, "x.txt")), "a file was written");
+  } finally {
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

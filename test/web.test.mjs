@@ -118,6 +118,40 @@ test("Sarvi chat: markdown replies, copy text and elapsed time", async () => {
   assert.match(html, /<a href="https:\/\/a\.b" target="_blank" rel="noreferrer noopener"/);
 });
 
+// DEV-000265: Sarvi opens on the last chat (else the newest of this user's), and same-app links in messages are tappable.
+test("Sarvi: the chat to open, and in-app links in messages", async () => {
+  const { pickSarviResume } = await load("/src/lib/sarviResume.ts");
+  const at = (ms) => new Date(ms);
+  const talks = [
+    { chatId: "talk-old", updatedAt: 1_000, startedTaskId: null },
+    { chatId: "talk-ticket", updatedAt: 5_000, startedTaskId: "taskFromTalk" },
+  ];
+  const tasks = [
+    { id: "mine", createdBy: "u1", updatedAt: at(3_000), createdAt: at(100) },
+    { id: "someoneElse", createdBy: "u2", updatedAt: at(9_000), createdAt: at(100) },
+  ];
+  assert.deepEqual(pickSarviResume({ kind: "talk", id: "saved" }, talks, tasks, "u1"), { kind: "talk", id: "saved" });
+  // A talk that raised a ticket opens that ticket's task chat; another user's task never counts.
+  assert.deepEqual(pickSarviResume(null, talks, tasks, "u1"), { kind: "task", id: "taskFromTalk" });
+  assert.deepEqual(pickSarviResume(null, talks.slice(0, 1), tasks, "u1"), { kind: "task", id: "mine" });
+  assert.deepEqual(pickSarviResume(null, talks.slice(0, 1), [], "u1"), { kind: "talk", id: "talk-old" });
+  assert.equal(pickSarviResume(null, [], tasks, null), null);
+
+  const { parseInline, SarviMarkdown, ticketPath } = await load("/src/pages/master/SarviMarkdown.tsx");
+  assert.deepEqual(parseInline("Sarvi task: /ceo?task=YwJ3cDtyTARpQgsuP2H8."), [{ text: "Sarvi task: " }, { text: "/ceo?task=YwJ3cDtyTARpQgsuP2H8", app: "/ceo?task=YwJ3cDtyTARpQgsuP2H8" }, { text: "." }]);
+  assert.deepEqual(parseInline("Raised DEV-000265 and started"), [{ text: "Raised " }, { text: "DEV-000265", app: ticketPath("DEV-000265") }, { text: " and started" }]);
+  assert.deepEqual(parseInline("**DEV-000265**")[0], { text: "DEV-000265", bold: true, app: "/dev-tickets/DEV-000265" });
+  assert.deepEqual(parseInline("[open it](/ceo?task=abc123)"), [{ text: "open it", app: "/ceo?task=abc123" }]);
+  // Not same-app paths: another path, a longer id, part of a word, an address on another site, code.
+  for (const text of ["/settings?task=abc", "XDEV-000265", "DEV-000265x", "https://evil.example/ceo?task=abc", "`DEV-000265`", "[x](/admin)"])
+    assert.ok(parseInline(text).every((x) => !x.app), text);
+  assert.equal(parseInline("https://core.multisarv.com/ceo?task=abc")[0].link, "https://core.multisarv.com/ceo?task=abc");
+  const html = renderToStaticMarkup(createElement(SarviMarkdown, { text: "See DEV-000265 or /ceo?task=abc" }));
+  assert.match(html, /<a href="\/dev-tickets\/DEV-000265" class="[^"]*">DEV-000265<\/a>/);
+  assert.match(html, /<a href="\/ceo\?task=abc" class="[^"]*">\/ceo\?task=abc<\/a>/);
+  assert.doesNotMatch(html, /target="_blank"/);
+});
+
 test("Set password: same rules as the server, and only Master gets the form", async () => {
   const { passwordProblem } = await load("/src/lib/password.ts");
   assert.equal(passwordProblem("abcd1234"), null);

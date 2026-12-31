@@ -1,4 +1,4 @@
-import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import { collection, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -115,6 +115,8 @@ export interface CeoTask {
   masterChat: boolean;
   /** Name of the admin who started the task (author of the first message). */
   byName: string | null;
+  /** DEV-000265: uid of the admin who started it (to open the newest chat of this user). */
+  createdBy: string | null;
   /** `command` · `addProject` (juna repo) · `newProject`. */
   kind: "command" | "addProject" | "newProject" | "learn";
   /** Cost (USD) Claude reported for a `learn` run. `null` = not reported — never estimated. */
@@ -226,6 +228,7 @@ const toTask = (id: string, d: Record<string, unknown>): CeoTask => ({
   projectId: str(d.projectId),
   ticketId: str(d.ticketId),
   byName: str(d.byName),
+  createdBy: str(d.createdBy),
   status: (d.status as CeoStatus) ?? "routing",
   kind: d.kind === "addProject" || d.kind === "newProject" || d.kind === "learn" ? d.kind : "command",
   costUsd: typeof d.costUsd === "number" ? d.costUsd : null,
@@ -523,11 +526,16 @@ export const discussCeo = (
   data: { chatId?: string; taskId?: string; text?: string; flush?: boolean; removeQueued?: string; projectId?: string | null; files?: CeoFile[]; fileNames?: string[]; voice?: boolean; startAfterReset?: boolean },
   pick?: CeoPick,
 ) =>
-  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean; queued?: boolean; empty?: boolean }>("ceoDiscuss", {
-    ...data,
-    ...(pick?.model && { model: pick.model }),
-    ...(pick?.effort && { effort: pick.effort }),
-  });
+  callCore<{ reply: string; asked: boolean; ready: boolean; taskId?: string; started?: boolean; queued?: boolean; empty?: boolean }>(
+    "ceoDiscuss",
+    {
+      ...data,
+      ...(pick?.model && { model: pick.model }),
+      ...(pick?.effort && { effort: pick.effort }),
+    },
+    // DEV-000265: Master's Sarvi looks in code, data and logs before answering, which can take a few minutes.
+    { timeout: 300_000 },
+  );
 
 /** DEV-000258: a saved talk of the Sarvi page (new chat), newest first. */
 export interface CeoSavedChat {
@@ -536,15 +544,50 @@ export interface CeoSavedChat {
   projectId: string | null;
   updatedAt: number;
   startedTaskId: string | null;
+  /** DEV-000265: the Dev ticket the talk raised (it stays in the list with this chip; a tap opens the task chat). */
+  ticketId?: string | null;
   waiting: number;
 }
 
 /** DEV-000258: the signed-in user's own saved talks. */
 export const listCeoChats = () => callCore<{ chats: CeoSavedChat[] }>("ceoDiscussChats", {}).then((r) => r.chats);
 
-/** DEV-000258: one saved talk, to open it again. */
+/** DEV-000258: one saved talk, to open it again. DEV-000265: with its title, ticket and each message's time (millis). */
 export const loadCeoChat = (chatId: string) =>
-  callCore<{ messages: { id: string; you: boolean; text: string; files?: CeoFile[] }[]; asked: { ready: boolean } | null; projectId: string | null; startedTaskId: string | null; waiting: number; replying: boolean }>("ceoDiscussLoad", { chatId });
+  callCore<{
+    messages: { id: string; you: boolean; text: string; at?: number | null; files?: CeoFile[] }[];
+    title?: string;
+    ticketId?: string | null;
+    asked: { ready: boolean } | null;
+    projectId: string | null;
+    startedTaskId: string | null;
+    waiting: number;
+    replying: boolean;
+  }>("ceoDiscussLoad", { chatId });
+
+/** DEV-000265: the Sarvi chat this user had open last — `admins/{uid}/prefs/sarviLast` (firestore.rules), same as the app. */
+export type SarviLast = { kind: "task" | "talk"; id: string };
+const lastRef = () => {
+  const uid = core().auth.currentUser?.uid;
+  return uid ? doc(core().db, "admins", uid, "prefs", "sarviLast") : null;
+};
+export async function readSarviLast(): Promise<SarviLast | null> {
+  const ref = lastRef();
+  if (!ref) return null;
+  const d = (await getDoc(ref)).data();
+  return (d?.kind === "task" || d?.kind === "talk") && typeof d.id === "string" && d.id ? { kind: d.kind, id: d.id } : null;
+}
+let lastSaved = "";
+/** Remembers the open chat (best effort: a failed write only means the next open falls back to the newest chat). */
+export function saveSarviLast(kind: SarviLast["kind"], id: string) {
+  const ref = lastRef();
+  const key = `${ref?.path}|${kind}|${id}`;
+  if (!ref || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || key === lastSaved) return;
+  lastSaved = key;
+  setDoc(ref, { kind, id, at: serverTimestamp() }).catch(() => {
+    lastSaved = "";
+  });
+}
 
 /** Storage rules sobat same. */
 export const CEO_MAX_FILE = 25 * 1024 * 1024;
