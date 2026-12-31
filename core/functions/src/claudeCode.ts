@@ -37,6 +37,8 @@ export async function askClaudeCode(opts: {
   blocks?: Block[];
   /** DEV-000265: the read-only folder Sarvi may look in (Read / Grep / Glob only). None = no tools at all. */
   workspace?: string;
+  /** DEV-000265: the reply so far, while Claude writes it (word by word, as in Claude). Credentials are hidden. */
+  onPartial?: (text: string) => void;
 }): Promise<string> {
   const home = path.join(tmpdir(), "sarvi-claude");
   // Only what Claude Code needs — nothing else of the function's environment reaches it.
@@ -53,7 +55,9 @@ export async function askClaudeCode(opts: {
   const blocks = opts.blocks ?? [];
   const args = [
     "-p",
-    ...(blocks.length ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
+    ...(blocks.length ? ["--input-format", "stream-json"] : []),
+    ...(blocks.length || opts.onPartial ? ["--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
+    ...(opts.onPartial ? ["--include-partial-messages"] : []),
     "--model", opts.model,
     "--effort", opts.workspace ? "medium" : "low",
     ...(opts.workspace ? eyesArgs(home, opts.workspace) : ["--tools", ""]),
@@ -68,11 +72,40 @@ export async function askClaudeCode(opts: {
   // token). Chat and ticket text is other people's text: no `@` reaches the program; the reply gets it back.
   const prompt = blocks.length ? userLine(opts.prompt, blocks) : opts.prompt.replaceAll("@", AT);
 
+  // The token is never printed: not in the reply, not in an error.
+  const hide = (text: string) => {
+    const t = redact(text.replaceAll(opts.key.key, "sk-ant-***"));
+    // DEV-000265: what Sarvi read cannot carry a credential into the reply.
+    return opts.workspace ? maskText(t) : t;
+  };
+  // DEV-000265: the reply so far, from `--include-partial-messages` lines.
+  let partial = "";
+  let rest = "";
+  const feed = (chunk: string) => {
+    if (!opts.onPartial) return;
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop() ?? "";
+    for (const line of lines) {
+      const next = partialOf(partial, line);
+      if (next !== null && next !== partial) {
+        partial = next;
+        try {
+          opts.onPartial(hide(partial).replaceAll(AT, "@"));
+        } catch {
+          /* showing the draft never stops the reply */
+        }
+      }
+    }
+  };
   const { code, out, err } = await new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
     const p = spawn(binary(), args, { cwd: opts.workspace ?? tmpdir(), env, timeout: timeoutMs, killSignal: "SIGKILL" });
     let out = "";
     let err = "";
-    p.stdout.on("data", (c: Buffer) => (out += c.toString()));
+    p.stdout.on("data", (c: Buffer) => {
+      const text = c.toString();
+      out += text;
+      feed(text);
+    });
     p.stderr.on("data", (c: Buffer) => (err = (err + c.toString()).slice(-2000)));
     p.on("error", (e) => reject(new Error(`Claude Code did not start: ${redact(e.message)}`)));
     p.on("close", (c, signal) => resolve({ code: c ?? 1, out, err: signal ? `stopped by ${signal} (time limit ${timeoutMs / 1000}s or out of memory) ${err}` : err }));
@@ -80,12 +113,6 @@ export async function askClaudeCode(opts: {
     p.stdin.on("error", () => {});
     p.stdin.end(prompt);
   });
-  // The token is never printed: not in the reply, not in an error.
-  const hide = (text: string) => {
-    const t = redact(text.replaceAll(opts.key.key, "sk-ant-***"));
-    // DEV-000265: what Sarvi read cannot carry a credential into the reply.
-    return opts.workspace ? maskText(t) : t;
-  };
   try {
     return hide(answerOf(code, out, err)).replaceAll(AT, "@");
   } catch (e) {
@@ -184,6 +211,23 @@ export function userLine(prompt: string, blocks: Block[]): string {
     }),
   ];
   return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
+}
+
+/**
+ * DEV-000265: one `stream-json` line with partial messages → the reply text so far (null = the line changes nothing).
+ * A new assistant message (after Claude looked at files) starts the text again, so only the answer being written shows.
+ */
+export function partialOf(sofar: string, line: string): string | null {
+  if (!line.startsWith("{")) return null;
+  try {
+    const x = JSON.parse(line) as { type?: string; event?: { type?: string; delta?: { type?: string; text?: string } } };
+    if (x.type !== "stream_event" || !x.event) return null;
+    if (x.event.type === "message_start") return "";
+    if (x.event.type === "content_block_delta" && x.event.delta?.type === "text_delta" && typeof x.event.delta.text === "string") return sofar + x.event.delta.text;
+  } catch {
+    /* not a whole JSON line */
+  }
+  return null;
 }
 
 /** The last `result` line of `--output-format stream-json` (DEV-000264); null when there is none. */

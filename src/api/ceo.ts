@@ -344,6 +344,26 @@ export const useCeoProjects = () => {
   );
 };
 
+/**
+ * DEV-000265: Sarvi's reply while it is being written (word by word, as in Claude). `key` = the chat id of a new chat,
+ * or `task-<id>` for a task's chat; null = not listening (Sarvi is not replying).
+ */
+export function useSarviDraft(key: string | null): string {
+  const s = useSession();
+  const uid = s.status === "ready" ? s.profile.uid : null;
+  const [text, setText] = useState("");
+  useEffect(() => {
+    setText("");
+    if (!key || !uid) return;
+    return onSnapshot(
+      doc(core().db, "sarviDrafts", `${uid}_${key}`),
+      (snap) => setText(snap.exists() ? String(snap.get("text") ?? "") : ""),
+      () => setText(""),
+    );
+  }, [key, uid]);
+  return text;
+}
+
 /** One chat by id — for a chat opened from a link or a row that is older than the newest `max` of the list. */
 export const useCeoTask = (id: string | null) =>
   useLive<CeoTask | null>(

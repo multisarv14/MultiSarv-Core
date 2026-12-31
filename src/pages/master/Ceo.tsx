@@ -70,6 +70,7 @@ import {
   useCeoTask,
   useCeoTasks,
   useCeoUsage,
+  useSarviDraft,
   taskTab,
   type CeoAction,
   type CeoEvent,
@@ -1303,6 +1304,8 @@ function NewChat({
   const [replyingSince, setReplyingSince] = useState<Date | null>(null);
   useEffect(() => setReplyingSince(replying > 0 ? (d) => d ?? new Date() : null), [replying]);
   const drafts = useDrafts();
+  // DEV-000265: the reply so far while Sarvi writes it.
+  const draft = useSarviDraft(replying > 0 ? chatId : null);
   const [pick, setPick] = usePick();
   // Sarvi's replies, for voice mode to read aloud.
   const replies = useMemo(() => turns.filter((x) => !x.you).map((x) => ({ id: x.id, role: "ceo", text: x.text }) as CeoEvent), [turns]);
@@ -1499,15 +1502,27 @@ function NewChat({
                 </li>
               ),
             )}
-            {replying > 0 && (
-              <li className="animate-rise flex items-center gap-3">
-                <CeoAvatar busy />
-                <Typing />
-                <span className="text-xs font-medium text-muted">
-                  <Ticking label={t("ceo.replying")} since={replyingSince} />
-                </span>
-              </li>
-            )}
+            {replying > 0 &&
+              (draft ? (
+                // DEV-000265: the reply as Sarvi writes it, word by word.
+                <li className="animate-rise flex items-start gap-3">
+                  <CeoAvatar busy />
+                  <div className="min-w-0 flex-1 pt-1 text-sm">
+                    <SarviMarkdown text={draft} onApp={openApp} />
+                    <span className="text-xs font-medium text-muted">
+                      <Ticking label={t("ceo.replying")} since={replyingSince} />
+                    </span>
+                  </div>
+                </li>
+              ) : (
+                <li className="animate-rise flex items-center gap-3">
+                  <CeoAvatar busy />
+                  <Typing />
+                  <span className="text-xs font-medium text-muted">
+                    <Ticking label={t("ceo.replying")} since={replyingSince} />
+                  </span>
+                </li>
+              ))}
           </ul>
         </div>
         <JumpToLatest visible={stick.away} onClick={() => stick.toEnd()} />

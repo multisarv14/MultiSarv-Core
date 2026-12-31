@@ -292,6 +292,11 @@ service cloud.firestore {
       allow read: if isMaster() && resource.data.uid == request.auth.uid;
       allow write: if false;
     }
+    // DEV-000265: Sarvi's reply while it is being written (word by word); only its owner reads it, functions write it.
+    match /sarviDrafts/{id} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
     // DEV-000265: Sarvi reminders ("remind me …"), saved and sent by functions only (discussSchedule.ts).
     match /sarviSchedules/{id} {
       allow read, write: if false;

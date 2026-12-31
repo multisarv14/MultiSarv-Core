@@ -752,4 +752,25 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       claude.ask = before;
     }
   });
+
+  await t.test("DEV-000265: the reply shows while it is written, then the draft is gone", async () => {
+    const before = claude.ask;
+    let seen = "";
+    claude.ask = async ({ onPartial, system, prompt }) => {
+      asked.push({ system, prompt });
+      onPartial?.("Core has");
+      onPartial?.("Core has 9 users.\nSTART: {}");
+      await new Promise((r) => setTimeout(r, 900));
+      seen = String((await db.collection("sarviDrafts").doc(`${MASTER}_chat-0265-draft`).get()).get("text") ?? "");
+      return "Core has 9 users.";
+    };
+    try {
+      const r = (await ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: "chat-0265-draft", text: "how many users?" }, rawRequest: {}, acceptsStreaming: false } as never)) as { reply: string };
+      assert.equal(r.reply, "Core has 9 users.");
+      assert.equal(seen, "Core has 9 users.");
+      assert.equal((await db.collection("sarviDrafts").doc(`${MASTER}_chat-0265-draft`).get()).exists, false);
+    } finally {
+      claude.ask = before;
+    }
+  });
 });

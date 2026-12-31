@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { answerOf, redact, splitRules } from "./claudeCode.js";
+import { partialOf } from "./claudeCode.js";
 
 test("answer text is returned", () => {
   assert.equal(answerOf(0, JSON.stringify({ result: " Hello ", is_error: false }), ""), "Hello");
@@ -76,4 +77,17 @@ test("DEV-000265: a look-only run offers Read, Grep, Glob and WebSearch, nothing
   assert.ok(deny.some((d) => d.endsWith("/sarvi-eyes/git/**)")), deny.join(" "));
   // Write tools never appear, not even as allowed.
   assert.ok(!args.join(" ").match(/--tools (Bash|Edit|Write)/));
+});
+
+test("DEV-000265: the reply so far, from partial stream lines; a new message starts it again", () => {
+  const ev = (event: object) => JSON.stringify({ type: "stream_event", event });
+  const delta = (text: string) => ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+  let s = "";
+  for (const line of [ev({ type: "message_start" }), delta("Let me "), delta("look."), JSON.stringify({ type: "assistant", message: {} }), ev({ type: "message_start" }), delta("Core has "), delta("9 users.")]) {
+    const next = partialOf(s, line);
+    if (next !== null) s = next;
+  }
+  assert.equal(s, "Core has 9 users.");
+  assert.equal(partialOf("x", "not json"), null);
+  assert.equal(partialOf("x", ev({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{" } })), null);
 });

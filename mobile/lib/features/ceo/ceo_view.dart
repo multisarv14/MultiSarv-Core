@@ -1254,6 +1254,7 @@ class _NewChatState extends State<_NewChat> {
 
   /// DEV-000263: since when Sarvi has been replying (for "Sarvi is replying · 8s").
   DateTime? _replyingSince;
+  Stream<String>? _draft;
 
   /// The owner scrolled up: show "Jump to latest".
   bool _away = false;
@@ -1395,7 +1396,11 @@ class _NewChatState extends State<_NewChat> {
     final first = turn != null && _turns.isEmpty;
     setState(() {
       if (turn != null) _turns.add(turn!);
-      if (_replying == 0) _replyingSince = DateTime.now();
+      if (_replying == 0) {
+        _replyingSince = DateTime.now();
+        // DEV-000265: the reply as Sarvi writes it, word by word.
+        _draft = CeoRepository().draft(_chatId);
+      }
       _replying++;
     });
     if (turn != null) _toLatest();
@@ -1474,7 +1479,10 @@ class _NewChatState extends State<_NewChat> {
       if (mounted) {
         setState(() {
           _replying--;
-          if (_replying == 0) _replyingSince = null;
+          if (_replying == 0) {
+            _replyingSince = null;
+            _draft = null;
+          }
         });
         _scheduleFlush();
       }
@@ -1568,17 +1576,41 @@ class _NewChatState extends State<_NewChat> {
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   children: [
                     if (_replying > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          children: [
-                            const _Avatar(),
-                            const SizedBox(width: 12),
-                            const _Dots(),
-                            const SizedBox(width: 10),
-                            Expanded(child: TickingText(label: 'Sarvi is replying', since: _replyingSince)),
-                          ],
-                        ),
+                      StreamBuilder<String>(
+                        stream: _draft,
+                        builder: (context, snap) {
+                          final draft = (snap.data ?? '').trim();
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: draft.isEmpty
+                                ? Row(
+                                    children: [
+                                      const _Avatar(),
+                                      const SizedBox(width: 12),
+                                      const _Dots(),
+                                      const SizedBox(width: 10),
+                                      Expanded(child: TickingText(label: 'Sarvi is replying', since: _replyingSince)),
+                                    ],
+                                  )
+                                // DEV-000265: the reply so far, as Sarvi writes it.
+                                : Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const _Avatar(),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            SarviMarkdown(text: draft),
+                                            TickingText(label: 'Sarvi is replying', since: _replyingSince),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          );
+                        },
                       ),
                     for (final x in _turns.reversed)
                       if (x.you && x.waiting) Opacity(opacity: .6, child: _you(x)) else if (x.you) _you(x) else _sarvi(x),
