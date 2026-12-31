@@ -108,7 +108,7 @@ test("DEV-000264: an attached picture reaches Claude as a picture; attached text
   }
 });
 
-test("DEV-000265: with a workspace, only Read / Grep / Glob, and nothing outside the workspace is read", { timeout: 90_000 }, async () => {
+test("DEV-000265: with a workspace, only Read / Grep / Glob / WebSearch, and nothing outside the workspace is read", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "sarvi-eyes-safety-"));
   const ws = path.join(root, "ws");
   const outside = path.join(root, "outside");
@@ -179,8 +179,10 @@ test("DEV-000265: with a workspace, only Read / Grep / Glob, and nothing outside
     });
     // The reply keeps its @ and loses anything that looks like a credential.
     assert.equal(answer, "Looked. Token [masked] mail a@b.com");
-    // Only Read / Grep / Glob can be called (a deferred placeholder cannot be).
-    assert.deepEqual(offered.filter((t) => !t.defer_loading).map((t) => t.name).sort(), ["Glob", "Grep", "Read"]);
+    // Only Read / Grep / Glob / WebSearch can be called (a deferred placeholder cannot be); never WebFetch, Bash or Write.
+    const names = offered.filter((t) => !t.defer_loading).map((t) => t.name).sort();
+    assert.deepEqual(names.filter((x) => x !== "WebSearch" && x !== "web_search"), ["Glob", "Grep", "Read"]);
+    for (const bad of ["WebFetch", "Bash", "Write", "Edit"]) assert.ok(!names.includes(bad), bad);
     assert.equal(n, calls.length + 1, "every tool call was answered");
     const all = bodies.join("\n");
     assert.ok(all.includes("INSIDE-CONTENT-5521"), "a file in the workspace can be read");

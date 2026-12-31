@@ -52,18 +52,18 @@ test("DEV-000264: the answer of stream-json output is its result line", () => {
   assert.throws(() => answerOf(0, JSON.stringify({ type: "system", subtype: "init" }), ""), /exit 0/);
 });
 
-test("DEV-000265: a look-only run offers Read, Grep and Glob, nothing else, confined to the workspace", async () => {
+test("DEV-000265: a look-only run offers Read, Grep, Glob and WebSearch, nothing else, confined to the workspace", async () => {
   const { eyesArgs, eyesDeny, EYES_TOOLS } = await import("./claudeCode.js");
   const args = eyesArgs("/tmp/sarvi-claude");
   const flag = (name: string) => args[args.indexOf(name) + 1];
-  assert.deepEqual([...EYES_TOOLS], ["Read", "Grep", "Glob"]);
-  assert.equal(flag("--tools"), "Read,Grep,Glob");
-  assert.equal(flag("--allowedTools"), "Read,Grep,Glob");
+  assert.deepEqual([...EYES_TOOLS], ["Read", "Grep", "Glob", "WebSearch"]);
+  assert.equal(flag("--tools"), "Read,Grep,Glob,WebSearch");
+  assert.equal(flag("--allowedTools"), "Read,Grep,Glob,WebSearch");
   assert.equal(flag("--permission-mode"), "dontAsk");
   assert.ok(args.includes("--restricted"));
-  for (const t of ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"]) assert.ok(flag("--disallowedTools").split(",").includes(t), t);
+  for (const t of ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "Task"]) assert.ok(flag("--disallowedTools").split(",").includes(t), t);
   const settings = JSON.parse(flag("--settings")) as { permissions: { allow: string[]; deny: string[]; defaultMode: string } };
-  assert.deepEqual(settings.permissions.allow, ["Read", "Grep", "Glob"]);
+  assert.deepEqual(settings.permissions.allow, ["Read", "Grep", "Glob", "WebSearch"]);
   assert.equal(settings.permissions.defaultMode, "dontAsk");
   const deny = eyesDeny("/tmp/sarvi-claude");
   assert.deepEqual(settings.permissions.deny, deny);

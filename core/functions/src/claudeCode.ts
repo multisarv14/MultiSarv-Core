@@ -3,7 +3,7 @@
  * credential (`CEO_CLAUDE_API_KEY`) as the Sarvi page's cloud runner (ceo-runner/src/claude.ts, auth.ts).
  * It gets NO tools (`--tools ""`, no MCP, no settings files): it can only write text, so a chat message cannot
  * create a ticket or change code.
- * DEV-000265: with `workspace` (Master only, sarviEyes.ts) it may LOOK — Read, Grep and Glob in that folder, nothing
+ * DEV-000265: with `workspace` (Master only, sarviEyes.ts) it may LOOK — Read, Grep and Glob in that folder, plus WebSearch, nothing
  * else (`eyesArgs`): no shell, no edit or write, no web, no agents, no MCP; file tools confined to the folder.
  */
 import { spawn } from "node:child_process";
@@ -94,10 +94,11 @@ export async function askClaudeCode(opts: {
 
 /** DEV-000265: how long a run that may look in the workspace can take (the callable allows 300 s). */
 export const EYES_TIMEOUT_MS = 200_000;
-/** DEV-000265: the only tools of a run with a workspace. */
-export const EYES_TOOLS = ["Read", "Grep", "Glob"] as const;
+/** DEV-000265: the only tools of a run with a workspace. WebSearch (Anthropic's own search) lets Sarvi read current
+ * web results, as Claude does; WebFetch stays denied, so no page or address of Sarvi's choosing is ever opened. */
+export const EYES_TOOLS = ["Read", "Grep", "Glob", "WebSearch"] as const;
 /** Every other tool is named as denied too, in case a new version adds one to the default set. */
-const DENIED_TOOLS = ["Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "ExitPlanMode", "SlashCommand", "Skill", "PowerShell"];
+const DENIED_TOOLS = ["Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "Task", "Agent", "TodoWrite", "ExitPlanMode", "SlashCommand", "Skill", "PowerShell"];
 /** DEV-000265: no CLAUDE.md of a copied repo becomes instructions, no memory, no file mentions, no git notes. */
 const EYES_ENV = {
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
@@ -116,7 +117,7 @@ export function eyesDeny(home: string): string[] {
 }
 
 /**
- * DEV-000265: the flags of a look-only run. `--tools` offers only Read / Grep / Glob; `--allowedTools` lets them run
+ * DEV-000265: the flags of a look-only run. `--tools` offers only Read / Grep / Glob / WebSearch; `--allowedTools` lets them run
  * without a prompt; `dontAsk` refuses anything else; `--restricted` confines the file tools to the working directory
  * (symlinks out of it included) and ignores settings files; the deny rules (`--settings`) also refuse the system,
  * home, function source and git folders by path.
