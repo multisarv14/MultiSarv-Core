@@ -7,6 +7,7 @@
  * else (`eyesArgs`): no shell, no edit or write, no web, no agents, no MCP; file tools confined to the folder.
  */
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -55,7 +56,7 @@ export async function askClaudeCode(opts: {
     ...(blocks.length ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
     "--model", opts.model,
     "--effort", opts.workspace ? "medium" : "low",
-    ...(opts.workspace ? eyesArgs(home) : ["--tools", ""]),
+    ...(opts.workspace ? eyesArgs(home, opts.workspace) : ["--tools", ""]),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources", "",
@@ -109,11 +110,28 @@ const EYES_ENV = {
   CLAUDE_CODE_MAX_TURNS: "30",
 };
 
-/** Folders a look must never reach, as absolute-path permission rules (`//` = from the file system root). */
-export function eyesDeny(home: string): string[] {
+/**
+ * Folders a look must never reach, as absolute-path permission rules (`//` = from the file system root). A folder that
+ * holds the workspace itself is never denied (on the server the function's source folder can be a parent of /tmp's
+ * neighbours, or even `/`): denying it would deny every read, which is what happened on 31 Dec 2026.
+ */
+export function eyesDeny(home: string, workspace: string): string[] {
   const src = path.dirname(fileURLToPath(import.meta.url));
   const dirs = ["/proc", "/etc", "/sys", "/dev", "/root", home, path.dirname(src), path.join(tmpdir(), "sarvi-eyes", "git"), path.join(tmpdir(), "sarvi-eyes", "git-home")];
-  return [...new Set(dirs)].map((d) => `Read(/${d.replace(/\/$/, "")}/**)`);
+  // The workspace by its own path and by its real one (on the server /tmp may be a link into another folder).
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const ws = [path.resolve(workspace), real(workspace)];
+  const holdsWorkspace = (d: string) => {
+    const rs = [path.resolve(d), real(d)];
+    return rs.some((r) => r === "/" || ws.some((w) => w === r || w.startsWith(`${r}/`)));
+  };
+  return [...new Set(dirs.map((d) => d.replace(/\/$/, "")))].filter((d) => d && !holdsWorkspace(d)).map((d) => `Read(/${d}/**)`);
 }
 
 /**
@@ -122,8 +140,8 @@ export function eyesDeny(home: string): string[] {
  * (symlinks out of it included) and ignores settings files; the deny rules (`--settings`) also refuse the system,
  * home, function source and git folders by path.
  */
-export function eyesArgs(home: string): string[] {
-  const settings = { permissions: { allow: [...EYES_TOOLS], deny: eyesDeny(home), defaultMode: "dontAsk" } };
+export function eyesArgs(home: string, workspace: string): string[] {
+  const settings = { permissions: { allow: [...EYES_TOOLS], deny: eyesDeny(home, workspace), defaultMode: "dontAsk" } };
   return [
     "--tools", EYES_TOOLS.join(","),
     "--allowedTools", EYES_TOOLS.join(","),
