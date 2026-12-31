@@ -37,6 +37,8 @@ export async function askClaudeCode(opts: {
   blocks?: Block[];
   /** DEV-000265: the read-only folder Sarvi may look in (Read / Grep / Glob only). None = no tools at all. */
   workspace?: string;
+  /** DEV-000265 (browser): sites the user named in their latest message; WebFetch may open pages on these only. */
+  webDomains?: string[];
   /** DEV-000265: the reply so far, while Claude writes it (word by word, as in Claude). Credentials are hidden. */
   onPartial?: (text: string) => void;
 }): Promise<string> {
@@ -60,7 +62,7 @@ export async function askClaudeCode(opts: {
     ...(opts.onPartial ? ["--include-partial-messages"] : []),
     "--model", opts.model,
     "--effort", opts.workspace ? "medium" : "low",
-    ...(opts.workspace ? eyesArgs(home, opts.workspace) : ["--tools", ""]),
+    ...(opts.workspace ? eyesArgs(home, opts.workspace, opts.webDomains ?? []) : ["--tools", ""]),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources", "",
@@ -167,16 +169,37 @@ export function eyesDeny(home: string, workspace: string): string[] {
  * (symlinks out of it included) and ignores settings files; the deny rules (`--settings`) also refuse the system,
  * home, function source and git folders by path.
  */
-export function eyesArgs(home: string, workspace: string): string[] {
-  const settings = { permissions: { allow: [...EYES_TOOLS], deny: eyesDeny(home, workspace), defaultMode: "dontAsk" } };
+export function eyesArgs(home: string, workspace: string, webDomains: string[] = []): string[] {
+  // DEV-000265 (browser): WebFetch only for the sites the user named, by permission rule; any other page is refused.
+  const web = webDomains.map((d) => `WebFetch(domain:${d})`);
+  const tools = [...EYES_TOOLS, ...(web.length ? ["WebFetch"] : [])];
+  const denied = web.length ? DENIED_TOOLS.filter((t) => t !== "WebFetch") : DENIED_TOOLS;
+  const settings = { permissions: { allow: [...EYES_TOOLS, ...web], deny: eyesDeny(home, workspace), defaultMode: "dontAsk" } };
   return [
-    "--tools", EYES_TOOLS.join(","),
-    "--allowedTools", EYES_TOOLS.join(","),
-    "--disallowedTools", DENIED_TOOLS.join(","),
+    "--tools", tools.join(","),
+    "--allowedTools", [...EYES_TOOLS, ...web].join(","),
+    "--disallowedTools", denied.join(","),
     "--permission-mode", "dontAsk",
     "--restricted",
     "--settings", JSON.stringify(settings),
   ];
+}
+
+/**
+ * DEV-000265 (browser): the public sites a message names ("check https://multisarv.com/about", "realtyconnect.web.app
+ * var bagh"), at most 5, lower case. Local, private and bare-IP addresses are never included.
+ */
+export function namedSites(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?![a-z0-9-])/gi)) {
+    const host = m[1].toLowerCase().replace(/^www\./, "");
+    if (/^(localhost|.*\.local|.*\.internal|metadata\.google\.internal)$/.test(host)) continue;
+    // File names a message may mention (ceo.ts, users.json) are not sites.
+    if (!m[0].startsWith("http") && /\.(ts|tsx|js|json|md|dart|yaml|yml|txt|png|jpg|pdf|apk|py|sh|css|html)$/.test(host)) continue;
+    if (!out.includes(host)) out.push(host);
+    if (out.length >= 5) break;
+  }
+  return out;
 }
 
 /** Full-width "at" sign — reads the same, is not a file mention. */

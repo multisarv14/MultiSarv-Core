@@ -91,3 +91,17 @@ test("DEV-000265: the reply so far, from partial stream lines; a new message sta
   assert.equal(partialOf("x", "not json"), null);
   assert.equal(partialOf("x", ev({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{" } })), null);
 });
+
+test("DEV-000265: browser: only the sites the message names may be opened", async () => {
+  const { namedSites, eyesArgs } = await import("./claudeCode.js");
+  assert.deepEqual(namedSites("check https://www.MultiSarv.com/about and realtyconnect.web.app, not ceo.ts or users.json"), ["multisarv.com", "realtyconnect.web.app"]);
+  assert.deepEqual(namedSites("http://localhost:3000 and metadata.google.internal"), []);
+  assert.deepEqual(namedSites("how many users?"), []);
+  const none = eyesArgs("/tmp/h", "/tmp/sarvi-eyes/ws");
+  assert.ok(none[none.indexOf("--disallowedTools") + 1].split(",").includes("WebFetch"));
+  const some = eyesArgs("/tmp/h", "/tmp/sarvi-eyes/ws", ["multisarv.com"]);
+  assert.ok(some[some.indexOf("--tools") + 1].split(",").includes("WebFetch"));
+  assert.ok(!some[some.indexOf("--disallowedTools") + 1].split(",").includes("WebFetch"));
+  assert.match(some[some.indexOf("--allowedTools") + 1], /WebFetch\(domain:multisarv\.com\)/);
+  assert.match(some[some.indexOf("--settings") + 1], /WebFetch\(domain:multisarv\.com\)/);
+});
