@@ -30,7 +30,7 @@ export const MODEL = "claude-sonnet-5-5";
 const HISTORY = 10;
 /** Reply language of Sarvi, the same on the Sarvi page (ceoDiscuss.ts) and in Core Chat. */
 export const LANGUAGE =
-  'LANGUAGE: go by the user\'s latest message. Marathi, in Devanagari or Roman letters (also mixed with English words): reply in simple spoken Marathi written in Devanagari script, never in Roman letters; ids, names and technical words may stay in English. English: reply in English. Any other language: reply in that language. If the message is too short to tell ("ok", a ticket id), keep the language of the chat so far. This covers only what you say to the user: ticket titles, descriptions, comments, proposed work and app button or page names are always in English.';
+  'LANGUAGE: go by the user\'s latest message. Marathi, in Devanagari or Roman letters (also mixed with English words): reply in simple spoken Marathi written in Devanagari script, never in Roman letters; ids, names and technical words may stay in English. Never guess anyone\'s gender: in Marathi use the respectful neutral form ("तुम्ही", "सांगा", "करू शकता", "पाठवलं"), never gendered forms like "करतेस", "करतोस", "शकतेस", "केलीस", "केलास". Use everyday words, and say a technical word in plain words the first time. English: reply in English. Any other language: reply in that language. If the message is too short to tell ("ok", a ticket id), keep the language of the chat so far. This covers only what you say to the user: ticket titles, descriptions, comments, proposed work and app button or page names are always in English.';
 /** Ticket lines given to Claude per kind (the counts always cover every ticket). */
 const OPEN_ROWS = 150;
 const DONE_ROWS = 20;
@@ -465,3 +465,27 @@ export const onSarviChatMessage = onDocumentCreated(
     }
   },
 );
+
+/**
+ * DEV-000265 (morning brief): the short summary a "brief" reminder sends (discussSchedule.ts). Built from data only, no
+ * Claude call: what waits for this person, what is open, and Sarvi's Claude usage.
+ */
+export async function briefText(uid: string): Promise<string> {
+  const me = await loadAdmin(uid);
+  if (!me?.active) return "";
+  const ctx = { uid, me } as unknown as Ctx;
+  const rows = hasModule(me, "devTickets", "view") ? ((await listDevTickets.run(asUser(ctx, { kind: "dev" }))) as Row[]) : [];
+  const open = rows.filter((t) => t.status !== "closed" && t.status !== "live");
+  const waiting = open.filter(needsOwner);
+  const counts: Record<string, number> = {};
+  for (const t of open) counts[statusText(t)] = (counts[statusText(t)] ?? 0) + 1;
+  const today = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
+  return [
+    `☀️ Sarvi brief, ${today}`,
+    waiting.length ? `Waiting for you (${waiting.length}):` : "Nothing is waiting for you.",
+    ...waiting.slice(0, 5).map((t) => `- ${t.id}: ${t.title ?? ""}`),
+    ...(waiting.length > 5 ? [`- and ${waiting.length - 5} more`] : []),
+    open.length ? `Open tickets: ${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(", ")}` : "No open tickets.",
+    (await usageText()).replace("SARVI CLAUDE USAGE: ", "Claude usage: ").replace(/ The owner's own .*$/, ""),
+  ].join("\n");
+}

@@ -19,6 +19,7 @@ import {
   Monitor,
   MoreHorizontal,
   Paperclip,
+  Pencil,
   RefreshCw,
   Rocket,
   Search,
@@ -1198,9 +1199,22 @@ function ReplyFooter({ at, text }: { at: Date | null | undefined; text: string }
 }
 
 /** The owner's message: time + ✓ once the server has it (a clock while it is sending). */
-function SentMark({ at, saved }: { at: Date | null | undefined; saved: boolean }) {
+function SentMark({ at, saved, text, onEdit }: { at: Date | null | undefined; saved: boolean; text?: string; onEdit?: () => void }) {
   return (
     <span className="mt-1 flex items-center gap-1 pr-2 text-[11px] text-muted">
+      {/* DEV-000265: like Claude, a sent message can be copied, or put back in the box to change and send again. */}
+      {text && <CopyButton text={text} />}
+      {onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          aria-label={t("ceo.editResend")}
+          title={t("ceo.editResend")}
+          className="inline-flex size-7 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-text"
+        >
+          <Pencil className="size-3.5" />
+        </button>
+      )}
       {at && <span title={dateTime(at)}>{clockOrDayIst(at)}</span>}
       {saved ? (
         <Check className="size-3 text-accent" aria-label={t("ceo.sent")} />
@@ -1472,7 +1486,7 @@ function NewChat({
                 <li key={x.id} className={cn("animate-rise flex flex-col items-end", x.waiting && "opacity-70")}>
                   {!!x.files?.length && <SentFiles files={x.files} />}
                   <div className="max-w-[85%] rounded-3xl bg-surface-2 px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap sm:max-w-[75%]">{x.text}</div>
-                  {x.at && <SentMark at={x.at} saved={!!x.saved} />}
+                  {x.at && <SentMark at={x.at} saved={!!x.saved} text={x.text} onEdit={x.saved ? () => setCommand(x.text) : undefined} />}
                   {x.waiting && <span className="mt-1 pr-2 text-[11px] text-muted">{t("ceo.queue.saved")}</span>}
                 </li>
               ) : (

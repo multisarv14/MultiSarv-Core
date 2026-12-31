@@ -7,6 +7,7 @@ import 'package:mime/mime.dart';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/locator.dart';
@@ -231,7 +232,8 @@ class _CeoViewState extends State<CeoView> {
         actions: [
           IconButton(
             tooltip: 'New chat',
-            icon: const Icon(Icons.edit_square),
+            // DEV-000265: a thin outline pen like the Claude app (Icons.edit_square is a heavy filled box).
+            icon: _NewChatIcon(color: Wa.text(context)),
             onPressed: () {
               _acted = true;
               _show(null);
@@ -1485,11 +1487,15 @@ class _NewChatState extends State<_NewChat> {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         _SentFiles(files: x.files, onOpen: _openFile),
-        _Bubble(
-          text: x.text,
-          by: x.at == null ? null : istClockOrDay(x.at),
-          state: x.saved ? _Sent.saved : _Sent.sending,
-          bottom: x.waiting ? 4 : 14,
+        // DEV-000265: like Claude, press and hold a sent message to copy it, or to change it and send it again.
+        GestureDetector(
+          onLongPress: x.saved ? () => _youActions(x) : null,
+          child: _Bubble(
+            text: x.text,
+            by: x.at == null ? null : istClockOrDay(x.at),
+            state: x.saved ? _Sent.saved : _Sent.sending,
+            bottom: x.waiting ? 4 : 14,
+          ),
         ),
         if (x.waiting)
           Padding(
@@ -1498,6 +1504,31 @@ class _NewChatState extends State<_NewChat> {
           ),
       ],
     );
+  }
+
+  Future<void> _youActions(_Turn x) async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(leading: const Icon(Icons.copy_rounded), title: const Text('Copy'), onTap: () => Navigator.pop(c, 'copy')),
+            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Edit and send again'), onTap: () => Navigator.pop(c, 'edit')),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    if (pick == 'copy') {
+      await Clipboard.setData(ClipboardData(text: x.text));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+    } else {
+      _text
+        ..text = x.text
+        ..selection = TextSelection.collapsed(offset: x.text.length);
+    }
   }
 
   Widget _sarvi(_Turn x) => Padding(
@@ -2681,4 +2712,56 @@ class _StepsCard extends StatelessWidget {
       children: [_StepList(steps: steps)],
     ),
   );
+}
+
+
+/// DEV-000265: New chat as a thin outline "square and pen" (the web's lucide SquarePen), drawn so no icon package is needed.
+class _NewChatIcon extends StatelessWidget {
+  const _NewChatIcon({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(size: const Size(22, 22), painter: _NewChatPainter(color));
+}
+
+class _NewChatPainter extends CustomPainter {
+  _NewChatPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    Offset p(double x, double y) => Offset(x * s, y * s);
+    final r = Radius.circular(2 * s);
+    // The open box: top edge stops where the pen begins, right edge starts half way down.
+    final box = Path()
+      ..moveTo(12 * s, 3 * s)
+      ..lineTo(5 * s, 3 * s)
+      ..arcToPoint(p(3, 5), radius: r, clockwise: false)
+      ..lineTo(3 * s, 19 * s)
+      ..arcToPoint(p(5, 21), radius: r, clockwise: false)
+      ..lineTo(19 * s, 21 * s)
+      ..arcToPoint(p(21, 19), radius: r, clockwise: false)
+      ..lineTo(21 * s, 12 * s);
+    // The pen, tip down-left.
+    final pen = Path()
+      ..moveTo(18.4 * s, 2.6 * s)
+      ..arcToPoint(p(21.4, 5.6), radius: Radius.circular(1.5 * s))
+      ..lineTo(12.4 * s, 14.6 * s)
+      ..lineTo(8.9 * s, 15.6 * s)
+      ..lineTo(9.9 * s, 12.1 * s)
+      ..close();
+    canvas
+      ..drawPath(box, paint)
+      ..drawPath(pen, paint);
+  }
+
+  @override
+  bool shouldRepaint(_NewChatPainter old) => old.color != color;
 }
