@@ -31,6 +31,7 @@ import { addQueued, BUSY_MS, joinTexts, MAX_QUEUED, type Queued, queuedOf, reply
 import { mayMessage, questionAnswer, questionOpen } from "./ticketHold.js";
 import { isAck } from "./tickets.js";
 import { eyesFor, sarviWorkspace } from "./sarviEyes.js";
+import { webPagesPrompt } from "./webPages.js";
 
 const TURNS = 20;
 
@@ -157,8 +158,10 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
   if (!key) fail("failed-precondition", "ceoKeyMissing");
   const attached = attachedOf(turns);
   const begun = Date.now();
-  const [rules, data, blocks, workspace, reminders] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns), readAttached(attached), workspaceFor(eyes), where ? remindersOf(uid) : Promise.resolve(null)]);
-  const prompt = ["DATA (read just now):", data, "", "CHAT (oldest first):", ...turns.map((t) => `${t.role === "user" ? "User" : "Sarvi"}: ${t.role === "user" ? t.text : dropStartAsk(t.text)}${namesOf(t.files)}`), "", "Write Sarvi's reply to the user's latest message."].join("\n");
+  // DEV-000265 (browser): Master's look opens the pages their own latest message names, in a real browser.
+  const said0 = turns.at(-1)?.text ?? "";
+  const [rules, data, blocks, workspace, reminders, pages] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns), readAttached(attached), workspaceFor(eyes), where ? remindersOf(uid) : Promise.resolve(null), eyes ? webPagesPrompt(said0) : Promise.resolve("")]);
+  const prompt = ["DATA (read just now):", data, "", ...(pages ? [pages, ""] : []), "CHAT (oldest first):", ...turns.map((t) => `${t.role === "user" ? "User" : "Sarvi"}: ${t.role === "user" ? t.text : dropStartAsk(t.text)}${namesOf(t.files)}`), "", "Write Sarvi's reply to the user's latest message."].join("\n");
   // DEV-000265: for Master's own debugging only ("why can't you read the workspace?"): where it is and what is denied.
   const eyesNote = workspace ? `WORKSPACE CHECK (say only when asked why a read failed): folder ${workspace}, real path ${safeReal(workspace)}; denied folders: ${eyesDeny(path.join(tmpdir(), "sarvi-claude"), workspace).join(" ")}` : "";
   // DEV-000265 (browser): Master's look may open pages, only on the sites their own latest message names.
