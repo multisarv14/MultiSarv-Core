@@ -292,6 +292,10 @@ service cloud.firestore {
       allow read: if isMaster() && resource.data.uid == request.auth.uid;
       allow write: if false;
     }
+    // DEV-000265: Sarvi reminders ("remind me …"), saved and sent by functions only (discussSchedule.ts).
+    match /sarviSchedules/{id} {
+      allow read, write: if false;
+    }
     // Sagalya projects la lagu niyam.
     match /ceoLessons/{lessonId} {
       allow read: if hasSarvi();

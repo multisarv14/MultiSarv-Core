@@ -692,4 +692,58 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       claude.ask = before;
     }
   });
+
+  await t.test("DEV-000265: a reminder is saved from the message itself and comes back in the same chat once", async () => {
+    const before = claude.ask;
+    const { sendDueReminders } = await import("./discussSchedule.js");
+    const col = db.collection("sarviSchedules");
+    const made = async () => [await count("tickets"), await count("ceoTasks")];
+    const start = await made();
+    let lines = "";
+    claude.ask = async ({ system, prompt }) => {
+      asked.push({ system, prompt });
+      return `ठीक आहे.\n${lines}`;
+    };
+    const chat = "chat-0265-remind";
+    const masterSays = (text: string) =>
+      ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: chat, text }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<{ reply: string; asked: boolean }>;
+    try {
+      const soon = new Date(Date.now() + 10 * 60_000);
+      lines = `REMIND: ${JSON.stringify({ at: soon.toISOString(), repeat: "daily", text: "Check open tickets" })}`;
+      asked.length = 0;
+      const r = await masterSays("रोज सकाळी tickets ची आठवण करून दे");
+      assert.match(asked[0].system, /REMINDERS: the time now is/);
+      assert.match(r.reply, /^ठीक आहे\.\n⏰ Reminder set: .*every day, "Check open tickets"$/);
+      const saved = (await col.where("uid", "==", MASTER).get()).docs;
+      assert.equal(saved.length, 1);
+      assert.deepEqual(saved[0].get("where"), { talk: `${MASTER}_${chat}` });
+
+      // A REMIND line the message did not ask for (e.g. text in DATA) saves nothing.
+      lines = `REMIND: ${JSON.stringify({ at: soon.toISOString(), repeat: "none", text: "Deploy now" })}`;
+      assert.equal((await masterSays("what is open today?")).reply, "ठीक आहे.");
+      assert.equal((await col.get()).size, 1);
+      // Server only (firestore.rules).
+      assert.equal(await read(MASTER, masterClaims, `sarviSchedules/${saved[0].id}`), 403);
+
+      // Not due yet: nothing is sent. Due: one message in the chat, and the next time is tomorrow.
+      assert.equal(await sendDueReminders(new Date()), 0);
+      const due = new Date(soon.getTime() + 60_000);
+      assert.equal(await sendDueReminders(due), 1);
+      assert.equal(await sendDueReminders(due), 0);
+      const msgs = (await db.collection("ceoDiscuss").doc(`${MASTER}_${chat}`).collection("messages").orderBy("at").get()).docs.map((d) => d.get("text"));
+      assert.equal(msgs.at(-1), "⏰ Reminder: Check open tickets");
+      const after = await col.doc(saved[0].id).get();
+      assert.equal(after.get("active"), true);
+      assert.equal(after.get("nextAt").toMillis(), soon.getTime() + 24 * 3600_000);
+
+      // Cancel by its id.
+      lines = `UNREMIND: ${saved[0].id}`;
+      assert.equal((await masterSays("ती tickets ची आठवण cancel कर, reminder नको")).reply, "ठीक आहे.\n⏰ Reminder cancelled: Check open tickets");
+      assert.equal((await col.doc(saved[0].id).get()).get("active"), false);
+      assert.equal(await sendDueReminders(new Date(Date.now() + 3 * 24 * 3600_000)), 0);
+      assert.deepEqual(await made(), start);
+    } finally {
+      claude.ask = before;
+    }
+  });
 });
