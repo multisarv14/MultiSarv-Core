@@ -24,7 +24,7 @@ import { db, now, TASK_ID } from "./firebase.ts";
 import { abandonMerge, branchOf, commitAll, changedFiles, conflictMarkersLeft, diffStat, discardPath, dropTask, headAuthor, headSha, mergeBase, privateEmails, pushAll, rebaseTaskBranch, releaseWorktree, restoreTaskBranch, revertDeploy, SARVI_EMAIL, saveTaskBranch, taskWorktree, type ConflictResolver } from "./git.ts";
 import { istDateTime } from "./ist.ts";
 import { guardJobLog, logError } from "./joblog.ts";
-import { ensureGlobalLesson, learn, lessonSetFor, lessonsPrompt, memoryPrompt, studyProject, type LearnFail } from "./lessons.ts";
+import { ensureGlobalLesson, learn, retireGlobalLesson, lessonSetFor, lessonsPrompt, memoryPrompt, studyProject, type LearnFail } from "./lessons.ts";
 import { ensureRepo, loadProject, loadProjects, requireEnvFiles, saveProject, type Project } from "./projects.ts";
 import { releaseLines } from "./releaseLine.ts";
 import { buildApk, checkRules, deployBackend, indexCommands, isInfraError, isRulesFile, liveCheck, matchingDeploys, preflightLive, ROLLBACK_PAUSE_MS, rulesDrift, rulesToTestDb, runChecks, webLive, webPreview } from "./release.ts";
@@ -1327,11 +1327,17 @@ const SARVI_RULES_V1 = [
   "Before changing anything: read the whole ticket and all its comments, the project notes and checklist above, then the code you will touch. Work only on the fresh branch the runner gives you; never copy code from old ticket branches.",
   "In your final summary, right after 'What changed:', add 'Touches:' (web / functions / Firestore rules / indexes / APK) and 'Manual steps:' listing every secret, IAM role, API, billing or console setting needed, or 'None'. Name them before approval, never after.",
   "Before UAT: build, lint, typecheck and all tests must pass, and add or update a test for your change. Never send a ticket to UAT with a failing or skipped test; quote the real output.",
-  "If you cannot see the logs or data you need, say exactly what is missing and ask; never guess a fix. If the same error happens twice, stop and report the exact command and error once.",
+  "If you cannot see the logs or data you need, say exactly what is missing and ask; never guess a fix. If a step fails, find the cause and try a different way (another command, tool or approach) before giving up; once two different ways have failed the same way, stop and report the exact commands and errors once. A safety stop or a missing permission is final: never look for a way around it.",
   "Cloud Functions: export from index only real production functions, never test-only ones. Deploy only changed exported functions, in groups of 15. Rules, indexes, functions and web go live together; the APK is a separate release.",
   "Big ticket: split it into parts. Finish and test part 1 fully, say what part 2 will be, and stop. Stay inside the ticket's scope; list anything else you noticed as a suggestion only.",
   "Never raise a new ticket or reopen a closed one yourself; suggest it and let Ramshree decide. Every status note says who did what and when, in IST.",
   "When Ramshree writes Marathi, even in Roman letters, reply in Marathi in Devanagari script. Lead with the result or the decision needed; say each thing once, short. App text, code and ids stay English.",
+  "Never guess anyone's gender: in Marathi use the neutral respectful form (तुम्ही, सांगा, करू शकता), never करतेस / करतोस / शकतेस. Use everyday words and say a technical word plainly the first time.",
+];
+
+/** DEV-000265: rule texts replaced by a newer wording in SARVI_RULES_V1. */
+const RETIRED_RULES = [
+  "If you cannot see the logs or data you need, say exactly what is missing and ask; never guess a fix. If the same error happens twice, stop and report the exact command and error once.",
 ];
 
 // ── Cloud job — ekach task, mag band ──────────────────────────────────
@@ -1341,5 +1347,7 @@ await ensureGlobalLesson(
 ).catch((e) => logError("lesson seed", e));
 // Sarvi working rules v1 (30 Dec 2026): pinned for all projects, so every job gets them.
 for (const rule of SARVI_RULES_V1) await ensureGlobalLesson(rule).catch((e) => logError("lesson seed", e));
+// DEV-000265: v1's "same error twice, stop" became "try another way first" (above); the old text is retired.
+for (const old of RETIRED_RULES) await retireGlobalLesson(old).catch((e) => logError("lesson retire", e));
 await handle(db.collection("ceoTasks").doc(TASK_ID));
 process.exit(0);

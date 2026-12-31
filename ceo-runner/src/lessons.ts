@@ -107,6 +107,12 @@ export async function ensureGlobalLesson(text: string) {
   if (!dup.docs.some((d) => d.get("removed") !== true)) await globalCol().add({ text, kind: "rule", topic: null, source: "runner", outcome: "approved", pinned: true, createdAt: now() });
 }
 
+/** DEV-000265: a runner rule replaced by a newer wording is marked removed (kept for history), matched by exact text. */
+export async function retireGlobalLesson(text: string) {
+  const old = await globalCol().where("text", "==", text).limit(5).get();
+  for (const d of old.docs) if (d.get("removed") !== true && d.get("source") === "runner") await d.ref.update({ removed: true, removedAt: now() });
+}
+
 /** System prompt cha bhag. */
 export function lessonsPrompt(set: LessonSet): string {
   const { lessons, left } = set;
