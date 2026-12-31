@@ -360,6 +360,12 @@ export function Ceo() {
     else if (talkId) saveSarviLast("talk", talkId);
   }, [selectedId, talkId]);
 
+  /**
+   * The talk the New chat screen got for itself (its first message): changing to it must not restart the screen. Any
+   * other talk in the address (a list tap, the last chat, or none after New chat) gets a fresh screen, so New chat
+   * never keeps showing the talk that was open.
+   */
+  const ownTalk = useRef<string | null>(null);
   const select = (id: string | null) => {
     acted.current = true;
     setHistory(false);
@@ -378,6 +384,7 @@ export function Ceo() {
   /** The New chat screen's own talk: in the address (no reload of the screen), so it is remembered. */
   const setTalk = (id: string | null) => {
     if (id === talkId) return;
+    ownTalk.current = id;
     setParams(id ? { talk: id } : {}, { replace: true });
   };
   const backToList = () => {
@@ -404,6 +411,7 @@ export function Ceo() {
   );
   // Phone var header madhe jaga nahi — chat chya patti madhe "⋯" menu.
   const startNew = () => {
+    ownTalk.current = null;
     select(null);
     setRound((n) => n + 1);
     refreshTalks();
@@ -486,7 +494,7 @@ export function Ceo() {
             </div>
           ) : (
             <NewChat
-              key={round}
+              key={`${round}|${talkId && talkId !== ownTalk.current ? talkId : "own"}`}
               projects={projects ?? []}
               defaultProject={filters.project && filters.project !== NO_PROJECT ? filters.project : ""}
               noKey={noKey}
