@@ -557,6 +557,19 @@ class CeoRepository {
   /// DEV-000265: one task by id — for a chat older than the newest 100 (the last chat, a link in a message).
   Stream<CeoTask?> task(String id) => AppEnv.db.collection('ceoTasks').doc(id).snapshots().map((d) => d.exists ? CeoTask.fromDoc(d) : null);
 
+  /// DEV-000265: Sarvi's reply while it is being written (word by word) — `sarviDrafts/{uid}_{key}`, read by its owner
+  /// only (firestore.rules). `key` = the new chat's id, or `task-<id>`. Empty when there is none.
+  Stream<String> draft(String key) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const Stream.empty();
+    return AppEnv.db
+        .collection('sarviDrafts')
+        .doc('${uid}_$key')
+        .snapshots()
+        .map((d) => d.exists ? (d.data()?['text'] as String? ?? '') : '')
+        .handleError((_) {});
+  }
+
   /// DEV-000265: the Sarvi chat this user had open last — `admins/{uid}/prefs/sarviLast` (firestore.rules), same doc as
   /// the web, so the phone and the web open the same chat.
   DocumentReference<Map<String, dynamic>>? get _lastRef {

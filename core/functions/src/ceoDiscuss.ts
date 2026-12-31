@@ -165,7 +165,10 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
   const started = Date.now();
   // Under the app's 70 s callable limit. DEV-000265: a look may take longer (the callable allows 300 s).
   const budget = workspace ? Math.max(60_000, Math.min(EYES_TIMEOUT_MS, EYES_BUDGET_MS - (started - begun))) : 55_000;
-  const ask = (parts: Block[], timeoutMs: number) => claude.ask({ key: key!, model: MODEL, system, prompt, timeoutMs, ...(parts.length && { blocks: parts }), ...(workspace && { workspace }) });
+  // DEV-000265: the reply shows word by word while Claude writes it (`sarviDrafts`, read by its owner only).
+  const draft = where ? draftWriter(uid, "taskId" in where ? `${uid}_task-${where.taskId}` : where.talk) : null;
+  const ask = (parts: Block[], timeoutMs: number) =>
+    claude.ask({ key: key!, model: MODEL, system, prompt, timeoutMs, ...(parts.length && { blocks: parts }), ...(workspace && { workspace }), ...(draft && { onPartial: draft.write }) });
   let answer: string;
   try {
     answer = await ask(blocks, budget).catch(async (err) => {
@@ -178,6 +181,8 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
   } catch (err) {
     logger.error("sarvi discuss failed", { error: redact(String((err as Error)?.message ?? err)) });
     return fail("unavailable", "ceoDiscuss");
+  } finally {
+    await draft?.done();
   }
   // DEV-000261: saves what the latest message asked to remember / forget, and drops those lines from the reply.
   const said = turns.at(-1)?.text ?? "";
@@ -185,6 +190,43 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
   const found = splitProposal(await applyRules(uid, me, said, await applyReminders(uid, said, answer, where)));
   // DEV-000263: whatever the model wrote, the reply never asks whether to raise a ticket or start.
   return { ...found, text: dropStartAsk(found.text) };
+}
+
+/** Lines the app turns into actions; never shown while the reply is being written. */
+const CONTROL = /^\s*[*_`]*(START|REMEMBER|FORGET|REMIND|UNREMIND)[*_`]*\s*:.*$/gm;
+
+/**
+ * DEV-000265: writes the reply so far to `sarviDrafts/{id}` at most every 600 ms (the app shows it in place of the
+ * typing dots), and deletes it when the reply is saved. Never fails the reply.
+ */
+export function draftWriter(uid: string, id: string) {
+  const ref = db.collection("sarviDrafts").doc(id);
+  let last = 0;
+  let pending: string | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  let chain: Promise<unknown> = Promise.resolve();
+  const flush = () => {
+    timer = null;
+    if (pending === null) return;
+    const text = pending.replace(CONTROL, "").trim().slice(0, 20_000);
+    pending = null;
+    last = Date.now();
+    chain = chain.then(() => ref.set({ uid, text, at: now() })).catch((err) => logger.warn("sarvi draft not saved", { error: String((err as Error)?.message ?? err) }));
+  };
+  return {
+    write(text: string) {
+      pending = text;
+      if (timer) return;
+      timer = setTimeout(flush, Math.max(0, 600 - (Date.now() - last)));
+    },
+    async done() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      pending = null;
+      await chain;
+      await ref.delete().catch(() => {});
+    },
+  };
 }
 
 interface Data {
