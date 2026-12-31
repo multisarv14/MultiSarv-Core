@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { dropStartAsk, isInstruction, splitProposal, startedLine, type Proposal } from "./discuss.js";
 import { applyRules, rulesPrompt } from "./discussRules.js";
+import { applyReminders, remindersOf, remindersPrompt, type Reminder, type Where } from "./discussSchedule.js";
 import { dataFor, LANGUAGE, MODEL, rulesOf, type Turn } from "./sarviChat.js";
 import { brandName, db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
 import { attachedOf, filesOf, mergeFiles, namesOf, readAttached } from "./discussFiles.js";
@@ -98,7 +99,7 @@ export const EYES_PROMPT = [
   "Secrets were removed before you see them ([masked]). Never look for or reveal a password, token, key, OTP or other secret, and never copy people's personal details from the workspace into a START task.",
 ].join("\n");
 
-function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[], projects: SarviProject[], selected: string | null, files: string[], eyes = false) {
+function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[], projects: SarviProject[], selected: string | null, files: string[], eyes = false, reminders: Reminder[] | null = null) {
   return [
     `You are Sarvi, the chief of staff and coding agent of MultiSarv. You are talking with ${me.name} on the Sarvi page. Today is ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full" })} (IST).`,
     eyes
@@ -118,6 +119,8 @@ function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[], proje
     "REPLY STYLE: short, plain text, the answer first.",
     // DEV-000261: "remember this" / "forget this" (discussRules.ts).
     rulesPrompt(me, rules),
+    // DEV-000265: "remind me …" (discussSchedule.ts).
+    reminders ? remindersPrompt(reminders) : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -147,16 +150,16 @@ async function workspaceFor(eyes: boolean): Promise<string | undefined> {
   }
 }
 
-async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: SarviProject[], selected: string | null, files: string[], about = "", eyes = false) {
+async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: SarviProject[], selected: string | null, files: string[], about = "", eyes = false, where: Where | null = null) {
   const key = await claude.readKey();
   if (!key) fail("failed-precondition", "ceoKeyMissing");
   const attached = attachedOf(turns);
   const begun = Date.now();
-  const [rules, data, blocks, workspace] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns), readAttached(attached), workspaceFor(eyes)]);
+  const [rules, data, blocks, workspace, reminders] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns), readAttached(attached), workspaceFor(eyes), where ? remindersOf(uid) : Promise.resolve(null)]);
   const prompt = ["DATA (read just now):", data, "", "CHAT (oldest first):", ...turns.map((t) => `${t.role === "user" ? "User" : "Sarvi"}: ${t.role === "user" ? t.text : dropStartAsk(t.text)}${namesOf(t.files)}`), "", "Write Sarvi's reply to the user's latest message."].join("\n");
   // DEV-000265: for Master's own debugging only ("why can't you read the workspace?"): where it is and what is denied.
   const eyesNote = workspace ? `WORKSPACE CHECK (say only when asked why a read failed): folder ${workspace}, real path ${safeReal(workspace)}; denied folders: ${eyesDeny(path.join(tmpdir(), "sarvi-claude"), workspace).join(" ")}` : "";
-  const system = [systemPrompt(me, rules, projects, selected, files, !!workspace), blocks.length ? FILES_NOTE : "", about, eyesNote].filter(Boolean).join("\n");
+  const system = [systemPrompt(me, rules, projects, selected, files, !!workspace, reminders), blocks.length ? FILES_NOTE : "", about, eyesNote].filter(Boolean).join("\n");
   const started = Date.now();
   // Under the app's 70 s callable limit. DEV-000265: a look may take longer (the callable allows 300 s).
   const budget = workspace ? Math.max(60_000, Math.min(EYES_TIMEOUT_MS, EYES_BUDGET_MS - (started - begun))) : 55_000;
@@ -175,7 +178,9 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
     return fail("unavailable", "ceoDiscuss");
   }
   // DEV-000261: saves what the latest message asked to remember / forget, and drops those lines from the reply.
-  const found = splitProposal(await applyRules(uid, me, turns.at(-1)?.text ?? "", answer));
+  const said = turns.at(-1)?.text ?? "";
+  // DEV-000265: saves the reminders the latest message asked for, and drops those lines from the reply.
+  const found = splitProposal(await applyRules(uid, me, said, await applyReminders(uid, said, answer, where)));
   // DEV-000263: whatever the model wrote, the reply never asks whether to raise a ticket or start.
   return { ...found, text: dropStartAsk(found.text) };
 }
@@ -357,7 +362,7 @@ async function answerTask(req: CallableRequest<Data>, by: Awaited<ReturnType<typ
   const projects = await sarviProjects(by.me);
   const about = `This chat is about an existing Sarvi task${task.ticketId ? ` of ticket ${task.ticketId}` : ""} (task status: ${task.status}). Original request:\n${String(task.command ?? "").slice(0, 2000)}\nWork the user tells you to do here continues this task; no new ticket is created. Set projectId to null and put only the new work in "task".`;
   // DEV-000265: Master looks in the workspace only in a chat nobody else can read (a Master-only task chat).
-  const found = await converse(by.uid, by.me, [...turns, { role: "user", text, ...withFiles(files) }], projects, String(task.projectId ?? "") || null, fileNames(req.data.fileNames), about, eyesFor(by.me, task));
+  const found = await converse(by.uid, by.me, [...turns, { role: "user", text, ...withFiles(files) }], projects, String(task.projectId ?? "") || null, fileNames(req.data.fileNames), about, eyesFor(by.me, task), { taskId });
   // DEV-000263: work starts only when the owner's own message says so AND Sarvi read it as "do it now".
   const order = told ? found.proposal : null;
   if (!order) {
@@ -504,7 +509,7 @@ async function answerNewChat(req: CallableRequest<Data>, by: Awaited<ReturnType<
   if (which && named) return start(which.task, named.id);
 
   // DEV-000265: Master's own talk (server only) may look in the workspace.
-  const found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames), "", eyesFor(by.me));
+  const found = await converse(by.uid, by.me, turns, projects, selected, fileNames(req.data.fileNames), "", eyesFor(by.me), { talk: ref.id });
   // DEV-000263: work starts only when the owner's own message says so AND Sarvi read it as "do it now".
   const order = isInstruction(text) ? found.proposal : null;
   if (!order) return answer(found.text || "Tell me a little more about what you need.");

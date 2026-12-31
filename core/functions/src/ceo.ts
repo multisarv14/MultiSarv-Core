@@ -14,6 +14,7 @@ import { getStorage } from "firebase-admin/storage";
 import { moveInQueue } from "./deployQueue.js";
 import { isPlainQuestion } from "./discuss.js";
 import { githubHeaders } from "./githubToken.js";
+import { sendDueReminders } from "./discussSchedule.js";
 import { pushTo } from "./push.js";
 import { brandName, callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
 import { questionOpen } from "./ticketHold.js";
@@ -747,6 +748,8 @@ async function heldByDoNotExecute(d: FirebaseFirestore.QueryDocumentSnapshot): P
 
 export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region: "asia-south1", timeoutSeconds: 120 }, async () => {
   // Single-field query (no composite index); the rest is checked here. Queue order = oldest task first.
+  // DEV-000265: Sarvi's reminders ride on this job (no new scheduled function, no new cost). Never throws.
+  await sendDueReminders();
   const waiting = (await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get()).docs
     .filter((d) => d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true)
     .sort((a, b) => ((a.get("createdAt")?.toMillis?.() as number | undefined) ?? 0) - ((b.get("createdAt")?.toMillis?.() as number | undefined) ?? 0));
