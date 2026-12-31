@@ -604,5 +604,6 @@ export const ceoMsgs = defineMessages({
   "ceo.copyFailed": { en: "Could not copy. Select the text and copy it instead.", hi: "Could not copy. Select the text and copy it instead.", mr: "Could not copy. Select the text and copy it instead.", gu: "Could not copy. Select the text and copy it instead." },
   "ceo.sending": { en: "Sending", hi: "Sending", mr: "Sending", gu: "Sending" },
   "ceo.sent": { en: "Sent", hi: "Sent", mr: "Sent", gu: "Sent" },
+  "ceo.editResend": { en: "Edit and send again", hi: "बदलकर फिर भेजें", mr: "बदलून परत पाठवा", gu: "બદલીને ફરી મોકલો" },
   "ceo.noMessages": { en: "No messages in this chat yet.", hi: "No messages in this chat yet.", mr: "No messages in this chat yet.", gu: "No messages in this chat yet." },
 });

@@ -741,6 +741,12 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       assert.equal((await masterSays("ती tickets ची आठवण cancel कर, reminder नको")).reply, "ठीक आहे.\n⏰ Reminder cancelled: Check open tickets");
       assert.equal((await col.doc(saved[0].id).get()).get("active"), false);
       assert.equal(await sendDueReminders(new Date(Date.now() + 3 * 24 * 3600_000)), 0);
+      // A morning brief: a fresh summary is sent at its time, not fixed text.
+      lines = `REMIND: ${JSON.stringify({ at: soon.toISOString(), repeat: "daily", text: "Morning brief", brief: true })}`;
+      assert.match((await masterSays("roj sakali brief de, reminder laav")).reply, /⏰ Reminder set: .*"Morning brief"/);
+      assert.equal(await sendDueReminders(due), 1);
+      const brief = (await db.collection("ceoDiscuss").doc(`${MASTER}_${chat}`).collection("messages").orderBy("at").get()).docs.at(-1)?.get("text");
+      assert.match(String(brief), /^☀️ Sarvi brief, /);
       assert.deepEqual(await made(), start);
     } finally {
       claude.ask = before;
