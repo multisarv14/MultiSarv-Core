@@ -56,6 +56,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- DEV-000265: Sarvi reads its replies aloud (text-to-speech engine, Android 11+). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <!-- Sarvi mic: phone's built-in speech recognition service -->
         <intent>
             <action android:name="android.speech.RecognitionService"/>

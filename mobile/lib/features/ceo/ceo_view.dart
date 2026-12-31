@@ -1552,7 +1552,7 @@ class _NewChatState extends State<_NewChat> {
             children: [
               const SizedBox(height: 4),
               SarviMarkdown(text: x.text),
-              ReplyFooter(time: x.at == null ? null : istClockOrDay(x.at), onCopy: () => copyText(context, markdownPlain(x.text))),
+              ReplyFooter(time: x.at == null ? null : istClockOrDay(x.at), onCopy: () => copyText(context, markdownPlain(x.text)), speak: markdownPlain(x.text)),
             ],
           ),
         ),
@@ -2537,7 +2537,7 @@ class _Message extends StatelessWidget {
                     icon: const Icon(Icons.download, size: 16),
                     label: const Text('Download APK'),
                   ),
-                ReplyFooter(time: 'Sarvi · ${istClockOrDay(e.at)}', onCopy: () => copyText(context, markdownPlain(text))),
+                ReplyFooter(time: 'Sarvi · ${istClockOrDay(e.at)}', onCopy: () => copyText(context, markdownPlain(text)), speak: markdownPlain(text)),
               ],
             ),
           ),

@@ -3,6 +3,7 @@ import 'dart:async';
 // The whole app still imports material.dart (deprecated in this Flutter); this file does the same.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
 import '../../app/theme.dart';
 import '../../data/ceo_repository.dart';
@@ -128,11 +129,44 @@ class JumpToLatest extends StatelessWidget {
   );
 }
 
-/// Under a Sarvi reply: the time and a Copy button.
+/// DEV-000265: reads a Sarvi reply aloud on the phone (Marathi voice for Devanagari text, otherwise English, India).
+/// One reply at a time; a second tap on the same reply stops it. Uses the phone's own voice: free, nothing is sent.
+class SarviSpeaker {
+  static final _tts = FlutterTts();
+  static final playing = ValueNotifier<String?>(null);
+  static bool _ready = false;
+
+  static Future<void> toggle(String text) async {
+    try {
+      if (!_ready) {
+        _ready = true;
+        _tts.setCompletionHandler(() => playing.value = null);
+        _tts.setCancelHandler(() => playing.value = null);
+        _tts.setErrorHandler((_) => playing.value = null);
+        await _tts.setSpeechRate(0.5);
+      }
+      await _tts.stop();
+      if (playing.value == text) {
+        playing.value = null;
+        return;
+      }
+      final marathi = RegExp(r'[\u0900-\u097F]').hasMatch(text);
+      await _tts.setLanguage(marathi ? 'mr-IN' : 'en-IN');
+      playing.value = text;
+      await _tts.speak(text);
+    } catch (_) {
+      playing.value = null;
+    }
+  }
+}
+
+/// Under a Sarvi reply: the time, a Copy button and (DEV-000265) Read aloud.
 class ReplyFooter extends StatelessWidget {
-  const ReplyFooter({super.key, required this.time, required this.onCopy});
+  const ReplyFooter({super.key, required this.time, required this.onCopy, this.speak});
   final String? time;
   final VoidCallback onCopy;
+  /// The reply as plain text, to read aloud; null = no speaker button.
+  final String? speak;
 
   @override
   Widget build(BuildContext context) {
@@ -149,6 +183,18 @@ class ReplyFooter extends StatelessWidget {
           icon: Icon(Icons.copy_rounded, size: 15, color: muted),
           onPressed: onCopy,
         ),
+        if (speak != null && speak!.trim().isNotEmpty)
+          ValueListenableBuilder<String?>(
+            valueListenable: SarviSpeaker.playing,
+            builder: (context, now, _) => IconButton(
+              tooltip: now == speak ? 'Stop' : 'Read aloud',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              padding: EdgeInsets.zero,
+              icon: Icon(now == speak ? Icons.stop_rounded : Icons.volume_up_outlined, size: 16, color: muted),
+              onPressed: () => SarviSpeaker.toggle(speak!),
+            ),
+          ),
       ],
     );
   }
