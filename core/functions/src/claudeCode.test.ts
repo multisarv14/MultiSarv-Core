@@ -54,7 +54,7 @@ test("DEV-000264: the answer of stream-json output is its result line", () => {
 
 test("DEV-000265: a look-only run offers Read, Grep, Glob and WebSearch, nothing else, confined to the workspace", async () => {
   const { eyesArgs, eyesDeny, EYES_TOOLS } = await import("./claudeCode.js");
-  const args = eyesArgs("/tmp/sarvi-claude");
+  const args = eyesArgs("/tmp/sarvi-claude", "/tmp/sarvi-eyes/ws");
   const flag = (name: string) => args[args.indexOf(name) + 1];
   assert.deepEqual([...EYES_TOOLS], ["Read", "Grep", "Glob", "WebSearch"]);
   assert.equal(flag("--tools"), "Read,Grep,Glob,WebSearch");
@@ -65,7 +65,10 @@ test("DEV-000265: a look-only run offers Read, Grep, Glob and WebSearch, nothing
   const settings = JSON.parse(flag("--settings")) as { permissions: { allow: string[]; deny: string[]; defaultMode: string } };
   assert.deepEqual(settings.permissions.allow, ["Read", "Grep", "Glob", "WebSearch"]);
   assert.equal(settings.permissions.defaultMode, "dontAsk");
-  const deny = eyesDeny("/tmp/sarvi-claude");
+  const deny = eyesDeny("/tmp/sarvi-claude", "/tmp/sarvi-eyes/ws");
+  // A folder that holds the workspace is never denied (it would deny every read in the workspace).
+  for (const rule of eyesDeny("/tmp/sarvi-claude", "/workspace/ws")) assert.ok(!rule.startsWith("Read(//workspace/**"), rule);
+  assert.ok(!eyesDeny("/", "/tmp/sarvi-eyes/ws").includes("Read(///**)"));
   assert.deepEqual(settings.permissions.deny, deny);
   for (const d of ["Read(//proc/**)", "Read(//etc/**)", "Read(//tmp/sarvi-claude/**)"]) assert.ok(deny.includes(d), d);
   // The function's own source folder (lib/ and src/) and the git folders next to the workspace.

@@ -17,7 +17,10 @@ import { onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { ceoAction, ceoFiles, CHECK_LIMIT, prepareCommand, requireCeoTask, type CeoFile, type ChatLine } from "./ceo.js";
 import { answerIn } from "./chatActions.js";
 import { readClaudeKey } from "./ceoKey.js";
-import { askClaudeCode, EYES_TIMEOUT_MS, redact, type Block } from "./claudeCode.js";
+import { askClaudeCode, eyesDeny, EYES_TIMEOUT_MS, redact, type Block } from "./claudeCode.js";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { dropStartAsk, isInstruction, splitProposal, startedLine, type Proposal } from "./discuss.js";
 import { applyRules, rulesPrompt } from "./discussRules.js";
 import { dataFor, LANGUAGE, MODEL, rulesOf, type Turn } from "./sarviChat.js";
@@ -151,7 +154,9 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
   const begun = Date.now();
   const [rules, data, blocks, workspace] = await Promise.all([rulesOf(uid), dataFor({ uid, me }, turns), readAttached(attached), workspaceFor(eyes)]);
   const prompt = ["DATA (read just now):", data, "", "CHAT (oldest first):", ...turns.map((t) => `${t.role === "user" ? "User" : "Sarvi"}: ${t.role === "user" ? t.text : dropStartAsk(t.text)}${namesOf(t.files)}`), "", "Write Sarvi's reply to the user's latest message."].join("\n");
-  const system = [systemPrompt(me, rules, projects, selected, files, !!workspace), blocks.length ? FILES_NOTE : "", about].filter(Boolean).join("\n");
+  // DEV-000265: for Master's own debugging only ("why can't you read the workspace?"): where it is and what is denied.
+  const eyesNote = workspace ? `WORKSPACE CHECK (say only when asked why a read failed): folder ${workspace}, real path ${safeReal(workspace)}; denied folders: ${eyesDeny(path.join(tmpdir(), "sarvi-claude"), workspace).join(" ")}` : "";
+  const system = [systemPrompt(me, rules, projects, selected, files, !!workspace), blocks.length ? FILES_NOTE : "", about, eyesNote].filter(Boolean).join("\n");
   const started = Date.now();
   // Under the app's 70 s callable limit. DEV-000265: a look may take longer (the callable allows 300 s).
   const budget = workspace ? Math.max(60_000, Math.min(EYES_TIMEOUT_MS, EYES_BUDGET_MS - (started - begun))) : 55_000;
@@ -598,3 +603,12 @@ export const ceoDiscussLoad = onCall<{ chatId?: string }>(async (req) => {
     replying: replying(doc.get("busyUntil"), Date.now()),
   };
 });
+
+/** The real path of a folder, or the path itself when it cannot be read. */
+function safeReal(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
