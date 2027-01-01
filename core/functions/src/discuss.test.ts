@@ -126,3 +126,12 @@ test("DEV-000263: the one line Sarvi answers when work starts", () => {
   assert.equal(startedLine("DEV-1", "x".repeat(200), null).length < 130, true);
   assert.equal(startedLine("DEV-1", "x".repeat(200), null).includes("...."), false);
 });
+
+test("DEV-000265: parallel work: several START lines, the last is the chat's own, the rest start too (at most 4)", () => {
+  const lines = ["a", "b", "c", "d", "e"].map((x) => `START: {"projectId":"p","task":"Work ${x}"}`).join("\n");
+  const r = splitProposal(`Starting.\n${lines}\nSTART: {"projectId":"p","task":"Work e"}`);
+  assert.equal(r.text, "Starting.");
+  assert.equal(r.proposal?.task, "Work e");
+  assert.deepEqual(r.more.map((p) => p.task), ["Work b", "Work c", "Work d"]);
+  assert.deepEqual(splitProposal('START: {"projectId":"p","task":"Only"}').more, []);
+});
