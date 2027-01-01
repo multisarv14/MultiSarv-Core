@@ -25,10 +25,16 @@ function proposalOf(json: string): Proposal | null {
 }
 
 /** The reply without its `START:` lines, plus the last valid one. */
-export function splitProposal(reply: string): { text: string; proposal: Proposal | null } {
+export function splitProposal(reply: string): { text: string; proposal: Proposal | null; more: Proposal[] } {
   const found = [...reply.matchAll(LINE)].map((m) => proposalOf(m[1].trim())).filter((p): p is Proposal => p !== null);
-  return { text: reply.replace(LINE, "").trim(), proposal: found.at(-1) ?? null };
+  // DEV-000265 (gap 2): several separate pieces of work in one message run side by side, each with its own ticket:
+  // the last START line is the chat's own task (as before), the ones before it (at most MAX_PARALLEL - 1) start too.
+  const uniq = found.filter((p, i) => found.findIndex((q) => q.task === p.task) === i);
+  return { text: reply.replace(LINE, "").trim(), proposal: uniq.at(-1) ?? null, more: uniq.slice(0, -1).slice(-(MAX_PARALLEL - 1)) };
 }
+
+/** DEV-000265 (gap 2): the most tasks one message may start at once. */
+export const MAX_PARALLEL = 4;
 
 const GREETING =
   /^(hi+|hii+|hello+|hey+|namaste|namaskar|नमस्कार|नमस्ते|good (morning|afternoon|evening|night)|how are you|kasa ahes|kashi ahes|kaise ho|thanks?|thank you|dhanyawad|ok(ay)?|theek ahe|thik ahe|👍|🙏)( (sarvi|sir))?$/i;
@@ -116,7 +122,7 @@ export function dropStartAsk(reply: string): string {
 }
 
 /** The first line of the work, short, for the one-line confirmation. */
-const titleOfWork = (task: string) => {
+export const titleOfWork = (task: string) => {
   const line = task.trim().split("\n")[0].trim().replace(/[.!।\s]+$/u, "");
   return line.length > 90 ? `${line.slice(0, 87)}...` : line;
 };

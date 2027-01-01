@@ -781,4 +781,41 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
       claude.ask = before;
     }
   });
+  await t.test("DEV-000265: one message starts several separate pieces of work side by side, each its own task", async () => {
+    const before = claude.ask;
+    claude.ask = async ({ system, prompt }) => {
+      asked.push({ system, prompt });
+      return `Starting both.\nSTART: ${JSON.stringify({ projectId: "multisarv", task: "Add a dark mode switch" })}\nSTART: ${JSON.stringify({ projectId: "multisarv", task: "Add a search box to Users" })}`;
+    };
+    try {
+      const count = async () => (await db.collection("ceoTasks").get()).size;
+      const n = await count();
+      const r = (await ceoDiscuss.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId: "chat-0265-parallel", text: "Add both of these, start kar", projectId: "multisarv", startAfterReset: true }, rawRequest: {}, acceptsStreaming: false } as never)) as { reply: string; taskId?: string };
+      assert.equal(await count(), n + 2);
+      assert.ok(r.taskId);
+      assert.match(r.reply, /Add a search box to Users/);
+      assert.match(r.reply, /Also started side by side: \[[^\]]+\]\(\/ceo\?task=[A-Za-z0-9_-]+\) Add a dark mode switch/);
+    } finally {
+      claude.ask = before;
+    }
+  });
+
+  await t.test("DEV-000265: a document and a draft in a reply become a link and a draft card", async () => {
+    const before = claude.ask;
+    claude.ask = async ({ system, prompt }) => {
+      asked.push({ system, prompt });
+      return "Here it is.\nDOC: Launch plan\n# Week 1\n- Demo\nENDDOC\nDRAFT: email | sumit@example.com | Demo\nHi Sumit,\nSee you Friday.\nENDDRAFT";
+    };
+    try {
+      const r = (await ceoDiscuss.run({ auth: { uid: MASTER, token: masterClaims }, data: { chatId: "chat-0265-docs", text: "make a launch plan doc and a mail to Sumit" }, rawRequest: {}, acceptsStreaming: false } as never)) as { reply: string };
+      const id = /\(\/ceo\?doc=([A-Za-z0-9]+)\)/.exec(r.reply)?.[1];
+      assert.ok(id, r.reply);
+      const d = await db.collection("sarviDocs").doc(id!).get();
+      assert.equal(d.get("uid"), MASTER);
+      assert.equal(d.get("body"), "# Week 1\n- Demo");
+      assert.match(r.reply, /```sarvi-draft\n\{"kind":"email","to":"sumit@example.com","subject":"Demo","body":"Hi Sumit,\\nSee you Friday."\}\n```/);
+    } finally {
+      claude.ask = before;
+    }
+  });
 });
