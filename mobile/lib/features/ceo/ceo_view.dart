@@ -120,6 +120,16 @@ class _CeoViewState extends State<CeoView> {
     _refreshTalks();
   }
 
+  /// DEV-000265: pin a talk as a topic (top of the list, its own notes) or unpin it.
+  Future<void> _topicTalk(CeoSavedChat c) async {
+    try {
+      await _repo.setTopic(c.chatId, !c.topic);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Could not change this chat. Try again.')));
+    }
+    if (mounted) _refreshTalks();
+  }
+
   /// DEV-000265: "Delete chat", as in Claude (asked once in the list); the open talk gives way to a new chat.
   Future<void> _deleteTalk(CeoSavedChat c) async {
     setState(() => _talks = _talks?.where((x) => x.chatId != c.chatId).toList());
@@ -289,6 +299,7 @@ class _CeoViewState extends State<CeoView> {
                 _openTalk(c);
               },
               onDeleteTalk: _deleteTalk,
+              onTopicTalk: _topicTalk,
             ),
           ),
         ),
@@ -387,6 +398,7 @@ class _ChatList extends StatefulWidget {
     required this.onSelect,
     required this.onTalk,
     required this.onDeleteTalk,
+    required this.onTopicTalk,
   });
   final CeoUsage? usage;
   final CeoRepository repo;
@@ -399,6 +411,9 @@ class _ChatList extends StatefulWidget {
 
   /// DEV-000265: "Delete chat" on a long press of a saved talk.
   final void Function(CeoSavedChat c) onDeleteTalk;
+
+  /// DEV-000265: pin / unpin a saved talk as a topic.
+  final void Function(CeoSavedChat c) onTopicTalk;
 
   /// Dev tickets by id — the status source of every row.
   final Map<String, Ticket> tickets;
@@ -636,8 +651,23 @@ class _ChatListState extends State<_ChatList> {
     );
   }
 
-  /// DEV-000265: a long press on a saved talk offers "Delete chat", asked once before it goes.
+  /// DEV-000265: a long press on a saved talk: pin or unpin it as a topic, or delete it (asked once before it goes).
   Future<void> _askDelete(CeoSavedChat c) async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (d) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(leading: Icon(c.topic ? Icons.push_pin_outlined : Icons.push_pin), title: Text(c.topic ? 'Unpin topic' : 'Pin as topic'), onTap: () => Navigator.pop(d, 'topic')),
+            ListTile(leading: const Icon(Icons.delete_outline, color: Colors.red), title: const Text('Delete chat', style: TextStyle(color: Colors.red)), onTap: () => Navigator.pop(d, 'delete')),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    if (pick == 'topic') return widget.onTopicTalk(c);
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -673,7 +703,7 @@ class _ChatListState extends State<_ChatList> {
                 const SizedBox(height: 2),
                 Row(
                   children: [
-                    Icon(Icons.chat_bubble_outline, size: 13, color: muted),
+                    Icon(c.topic ? Icons.push_pin : Icons.chat_bubble_outline, size: 13, color: c.topic ? Wa.accent : muted),
                     const SizedBox(width: 4),
                     if (c.startedTaskId != null) ...[TalkTicketChip(ticketId: c.ticketId), const SizedBox(width: 6)],
                     Expanded(
@@ -741,10 +771,11 @@ class _ChatListState extends State<_ChatList> {
             (q.isEmpty || c.title.toLowerCase().contains(q) || (c.ticketId ?? '').toLowerCase().contains(q)))
           c,
     ];
-    final chatItems = <({DateTime at, Widget Function() build})>[
-      for (final t in chatRows) (at: t.updatedAt ?? t.createdAt ?? DateTime(0), build: () => _row(t)),
-      for (final c in talkRows) (at: c.updatedAt, build: () => _talkRow(c)),
-    ]..sort((a, b) => b.at.compareTo(a.at));
+    // DEV-000265: pinned topics first.
+    final chatItems = <({DateTime at, bool pin, Widget Function() build})>[
+      for (final t in chatRows) (at: t.updatedAt ?? t.createdAt ?? DateTime(0), pin: false, build: () => _row(t)),
+      for (final c in talkRows) (at: c.updatedAt, pin: c.topic, build: () => _talkRow(c)),
+    ]..sort((a, b) => a.pin != b.pin ? (b.pin ? 1 : -1) : b.at.compareTo(a.at));
     final tabCount = {for (final p in TicketPick.values) p: rowsFor(p, _project).length};
     // Not chosen yet = the first button that has chats (never an empty one); the owner's own choice stays.
     final tab = _chosen ?? TicketPick.first((p) => tabCount[p] ?? 0);

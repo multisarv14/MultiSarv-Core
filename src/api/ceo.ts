@@ -567,6 +567,8 @@ export interface CeoSavedChat {
   /** DEV-000265: the Dev ticket the talk raised (it stays in the list with this chip; a tap opens the task chat). */
   ticketId?: string | null;
   waiting: number;
+  /** DEV-000265: pinned as a topic (top of the list, its own notes). */
+  topic?: boolean;
 }
 
 /** DEV-000258: the signed-in user's own saved talks. */
@@ -583,6 +585,9 @@ export interface SarviTodo {
 }
 export const listSarviTodos = () => callCore<{ items: SarviTodo[] }>("ceoTodos", {}).then((r) => r.items);
 export const setSarviTodo = (id: string, state: SarviTodo["state"]) => callCore<{ ok: boolean }>("ceoTodoSet", { id, state });
+
+/** DEV-000265: pin a talk as a topic (top of the list, Sarvi keeps notes for it) or unpin it. */
+export const setCeoChatTopic = (chatId: string, topic: boolean) => callCore<{ ok: boolean }>("ceoDiscussTopic", { chatId, topic });
 
 /** DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost). */
 export const deleteCeoChat = (chatId: string) => callCore<{ ok: boolean }>("ceoDiscussDelete", { chatId });

@@ -679,6 +679,9 @@ class CeoRepository {
   /// DEV-000265: the owner closes one of their own open items.
   Future<void> setTodo(String id, String state) => callCore<Object?>('ceoTodoSet', {'id': id, 'state': state});
 
+  /// DEV-000265: pin a talk as a topic (top of the list, its own notes) or unpin it.
+  Future<void> setTopic(String chatId, bool topic) => callCore<Object?>('ceoDiscussTopic', {'chatId': chatId, 'topic': topic});
+
   /// DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost).
   Future<void> deleteChat(String chatId) => callCore<Object?>('ceoDiscussDelete', {'chatId': chatId});
 
@@ -792,7 +795,7 @@ SarviLast? pickSarviResume(SarviLast? last, List<CeoSavedChat> talks, List<({Str
 
 /// DEV-000258: a saved talk of the Sarvi page (new chat).
 class CeoSavedChat {
-  const CeoSavedChat({required this.chatId, required this.title, required this.updatedAt, this.projectId, this.startedTaskId, this.ticketId, this.waiting = 0});
+  const CeoSavedChat({required this.chatId, required this.title, required this.updatedAt, this.projectId, this.startedTaskId, this.ticketId, this.waiting = 0, this.topic = false});
   factory CeoSavedChat.fromMap(Map<Object?, Object?> m) => CeoSavedChat(
     chatId: '${m['chatId'] ?? ''}',
     title: '${m['title'] ?? ''}',
@@ -801,6 +804,7 @@ class CeoSavedChat {
     startedTaskId: m['startedTaskId'] as String?,
     ticketId: m['ticketId'] as String?,
     waiting: (m['waiting'] as num?)?.toInt() ?? 0,
+    topic: m['topic'] == true,
   );
   final String chatId;
   final String title;
@@ -811,6 +815,9 @@ class CeoSavedChat {
   /// DEV-000265: the Dev ticket the talk raised (it stays in the list with this chip; a tap opens the task chat).
   final String? ticketId;
   final int waiting;
+
+  /// DEV-000265: pinned as a topic (top of the list, Sarvi keeps notes for it).
+  final bool topic;
 }
 
 /// DEV-000265: one open item from chat (not a ticket, not finished in one reply).
