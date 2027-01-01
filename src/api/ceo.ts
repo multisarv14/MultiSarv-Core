@@ -572,6 +572,9 @@ export interface CeoSavedChat {
 /** DEV-000258: the signed-in user's own saved talks. */
 export const listCeoChats = () => callCore<{ chats: CeoSavedChat[] }>("ceoDiscussChats", {}).then((r) => r.chats);
 
+/** DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost). */
+export const deleteCeoChat = (chatId: string) => callCore<{ ok: boolean }>("ceoDiscussDelete", { chatId });
+
 /** DEV-000258: one saved talk, to open it again. DEV-000265: with its title, ticket and each message's time (millis). */
 export const loadCeoChat = (chatId: string) =>
   callCore<{

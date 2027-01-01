@@ -655,6 +655,9 @@ class CeoRepository {
     ];
   }
 
+  /// DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost).
+  Future<void> deleteChat(String chatId) => callCore<Object?>('ceoDiscussDelete', {'chatId': chatId});
+
   /// DEV-000258: one saved talk, to open it again.
   Future<CeoLoadedChat> loadChat(String chatId) async {
     final r = await callCore<Map<Object?, Object?>>('ceoDiscussLoad', {'chatId': chatId});

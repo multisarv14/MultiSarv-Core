@@ -10,7 +10,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsW
 delete process.env.SMTP_URL;
 
 const { db, now } = await import("./shared.js");
-const { ceoDiscuss, ceoDiscussChats, ceoDiscussLoad, claude } = await import("./ceoDiscuss.js");
+const { ceoDiscuss, ceoDiscussChats, ceoDiscussDelete, ceoDiscussLoad, claude } = await import("./ceoDiscuss.js");
 const { onTaskEvent } = await import("./ticketChat.js");
 const { ceoAction } = await import("./ceo.js");
 const { onCeoTaskTicket } = await import("./tickets.js");
@@ -535,6 +535,14 @@ test("Sarvi page chat against Firestore", { timeout: 120_000 }, async (t) => {
     // Another person cannot open this talk.
     await db.collection("admins").doc("other-uid").set({ name: "Other", email: "o@example.com", role: "superAdmin", active: true, sarviAccess: true, projects: {} });
     await assert.rejects(ceoDiscussLoad.run({ auth: { uid: "other-uid", token: { superAdmin: true } }, data: { chatId: chat }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<unknown>, { code: "not-found" });
+    // DEV-000265: "Delete chat": only its owner can; it leaves the list and no longer opens, but is kept (hidden).
+    const del = (uid: string) => ceoDiscussDelete.run({ auth: { uid, token: { superAdmin: true } }, data: { chatId: chat }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<unknown>;
+    await assert.rejects(del("other-uid"), { code: "not-found" });
+    await del(UID);
+    const after = (await ceoDiscussChats.run({ auth: { uid: UID, token: { superAdmin: true } }, data: {}, rawRequest: {}, acceptsStreaming: false } as never)) as { chats: { chatId: string }[] };
+    assert.ok(!after.chats.some((c) => c.chatId === chat));
+    await assert.rejects(ceoDiscussLoad.run({ auth: { uid: UID, token: { superAdmin: true } }, data: { chatId: chat }, rawRequest: {}, acceptsStreaming: false } as never) as Promise<unknown>, { code: "not-found" });
+    assert.equal((await ref.get()).get("hidden"), true);
   });
 
   await t.test("DEV-000258: when Sarvi cannot reply, the message waits and goes with the next one", async () => {

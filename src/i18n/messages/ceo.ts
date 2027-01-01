@@ -532,6 +532,9 @@ export const ceoMsgs = defineMessages({
   "ceo.talks.ticket": { en: "Ticket {id}", hi: "टिकट {id}", mr: "तिकीट {id}", gu: "ટિકિટ {id}" },
   "ceo.talks.started": { en: "Ticket raised", hi: "टिकट बना", mr: "तिकीट काढले", gu: "ટિકિટ બની" },
   "ceo.talks.talk": { en: "Talk", hi: "बातचीत", mr: "चर्चा", gu: "વાતચીત" },
+  "ceo.talks.delete": { en: "Delete chat", hi: "चैट हटाएँ", mr: "चॅट काढून टाका", gu: "ચેટ કાઢી નાખો" },
+  "ceo.talks.deleteSure": { en: "Delete", hi: "हटाएँ", mr: "काढा", gu: "કાઢો" },
+  "ceo.talks.deleteFailed": { en: "Could not delete this chat. Try again.", hi: "यह चैट हट नहीं सकी। फिर से कोशिश करें।", mr: "हा चॅट काढता आला नाही. पुन्हा करून पाहा.", gu: "આ ચેટ કાઢી શકાઈ નહીં. ફરી પ્રયાસ કરો." },
   "ceo.needKeyShort": { en: "Add a Claude key in Settings to start.", hi: "शुरू करने के लिए Settings में Claude key जोड़ें।", mr: "सुरू करायला Settings मध्ये Claude key टाका.", gu: "શરૂ કરવા Settings માં Claude key ઉમેરો." },
   "ceo.enterHint": { en: "Enter to send · Shift + Enter for a new line", hi: "भेजने के लिए Enter · नई लाइन के लिए Shift + Enter", mr: "पाठवायला Enter · नवीन ओळीसाठी Shift + Enter", gu: "મોકલવા Enter · નવી લાઇન માટે Shift + Enter" },
   // Changed files (live while working + review) — UI is English-only by the owner's choice.
