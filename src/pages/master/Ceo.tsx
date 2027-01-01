@@ -58,6 +58,9 @@ import {
   removeCeoClaudeKey,
   discussCeo,
   deleteCeoChat,
+  listSarviTodos,
+  setSarviTodo,
+  type SarviTodo,
   listCeoChats,
   loadCeoChat,
   readSarviLast,
@@ -1558,6 +1561,7 @@ function NewChat({
               <KeyRound className="size-3.5" /> {t("ceo.needKeyShort")}
             </button>
           )}
+          <OpenItems />
           {!!saved?.length && (
             <div className="mt-8 w-full max-w-md text-left">
               <p className="px-1 pb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("ceo.talks.title")}</p>
@@ -2298,6 +2302,46 @@ function StepChecklist({ steps, className }: { steps: CeoStep[]; className?: str
         </li>
       ))}
     </ol>
+  );
+}
+
+/** DEV-000265: Sarvi's open items from chat (like Claude's task list), with a one-tap Done. Hidden when there are none. */
+function OpenItems() {
+  const [items, setItems] = useState<SarviTodo[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    listSarviTodos().then((x) => live && setItems(x), () => live && setItems([]));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!items?.length) return null;
+  const tone = (s: SarviTodo["state"]) => (s === "waitingYou" ? "bg-accent/10 text-accent" : s === "blocked" ? "bg-rose-500/10 text-rose-600" : "bg-surface-2 text-muted");
+  const done = (x: SarviTodo) => {
+    setItems((l) => l?.filter((y) => y.id !== x.id) ?? l);
+    setSarviTodo(x.id, "done").catch((err) => {
+      toast.error(errorMessage(err));
+      setItems((l) => (l ? [x, ...l] : l));
+    });
+  };
+  return (
+    <div className="mt-8 w-full max-w-md text-left">
+      <p className="px-1 pb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("ceo.todos.title")}</p>
+      <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+        {items.slice(0, 8).map((x) => (
+          <li key={x.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{x.title}</span>
+              {x.note && <span className="block truncate text-[11px] text-muted">{x.note}</span>}
+            </span>
+            {x.state !== "done" && <span className={cn("shrink-0 rounded-full px-2 text-[11px] font-medium", tone(x.state))}>{t(`ceo.todos.${x.state}` as MsgKey)}</span>}
+            <button type="button" className="shrink-0 rounded-md p-1 text-muted hover:bg-surface-2 hover:text-emerald-600" aria-label={t("ceo.todos.done")} title={t("ceo.todos.done")} onClick={() => done(x)}>
+              <Check className="size-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

@@ -478,6 +478,14 @@ export async function waitingForOwner(uid: string): Promise<{ id: string; title:
   return rows.filter((t) => t.status !== "closed" && t.status !== "live" && needsOwner(t)).map((t) => ({ id: t.id, title: String(t.title ?? "") }));
 }
 
+/** DEV-000265: the open items from chat (sarviTodos), for the brief. */
+async function openItemsLines(uid: string): Promise<string[]> {
+  const { todosOf } = await import("./sarviTodos.js");
+  const items = await todosOf(uid).catch(() => []);
+  if (!items.length) return [];
+  return [`Open items (${items.length}):`, ...items.slice(0, 5).map((t) => `- ${t.title}${t.note ? ` (${t.note})` : ""}`), ...(items.length > 5 ? [`- and ${items.length - 5} more`] : [])];
+}
+
 export async function briefText(uid: string): Promise<string> {
   const me = await loadAdmin(uid);
   if (!me?.active) return "";
@@ -494,6 +502,7 @@ export async function briefText(uid: string): Promise<string> {
     ...waiting.slice(0, 5).map((t) => `- ${t.id}: ${t.title ?? ""}`),
     ...(waiting.length > 5 ? [`- and ${waiting.length - 5} more`] : []),
     open.length ? `Open tickets: ${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(", ")}` : "No open tickets.",
+    ...(await openItemsLines(uid)),
     (await usageText()).replace("SARVI CLAUDE USAGE: ", "Claude usage: ").replace(/ The owner's own .*$/, ""),
   ].join("\n");
 }
