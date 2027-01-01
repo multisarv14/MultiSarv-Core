@@ -41,6 +41,11 @@ export async function askClaudeCode(opts: {
   webDomains?: string[];
   /** DEV-000265: the reply so far, while Claude writes it (word by word, as in Claude). Credentials are hidden. */
   onPartial?: (text: string) => void;
+  /**
+   * DEV-000265 (gap 1): Sarvi's own browser (click, type, pick, scroll) on these sites only; `submitHost` = the site
+   * where the owner just said yes to sending a form. Only with a workspace.
+   */
+  browserTools?: { sites: string[]; submitHost?: string };
 }): Promise<string> {
   const home = path.join(tmpdir(), "sarvi-claude");
   // Only what Claude Code needs — nothing else of the function's environment reaches it.
@@ -62,7 +67,8 @@ export async function askClaudeCode(opts: {
     ...(opts.onPartial ? ["--include-partial-messages"] : []),
     "--model", opts.model,
     "--effort", opts.workspace ? "medium" : "low",
-    ...(opts.workspace ? eyesArgs(home, opts.workspace, opts.webDomains ?? []) : ["--tools", ""]),
+    ...(opts.workspace ? eyesArgs(home, opts.workspace, opts.webDomains ?? [], !!opts.browserTools?.sites.length) : ["--tools", ""]),
+    ...(opts.workspace && opts.browserTools?.sites.length ? ["--mcp-config", browserMcpConfig(opts.browserTools.sites, opts.browserTools.submitHost)] : []),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources", "",
@@ -169,9 +175,10 @@ export function eyesDeny(home: string, workspace: string): string[] {
  * (symlinks out of it included) and ignores settings files; the deny rules (`--settings`) also refuse the system,
  * home, function source and git folders by path.
  */
-export function eyesArgs(home: string, workspace: string, webDomains: string[] = []): string[] {
+export function eyesArgs(home: string, workspace: string, webDomains: string[] = [], browserTools = false): string[] {
   // DEV-000265 (browser): WebFetch only for the sites the user named, by permission rule; any other page is refused.
-  const web = webDomains.map((d) => `WebFetch(domain:${d})`);
+  // DEV-000265 (gap 1): and Sarvi's own browser tools, which check the sites again themselves.
+  const web = [...webDomains.map((d) => `WebFetch(domain:${d})`), ...(browserTools ? [BROWSER_MCP] : [])];
   const tools = [...EYES_TOOLS, ...(web.length ? ["WebFetch"] : [])];
   const denied = web.length ? DENIED_TOOLS.filter((t) => t !== "WebFetch") : DENIED_TOOLS;
   const settings = { permissions: { allow: [...EYES_TOOLS, ...web], deny: eyesDeny(home, workspace), defaultMode: "dontAsk" } };
@@ -183,6 +190,16 @@ export function eyesArgs(home: string, workspace: string, webDomains: string[] =
     "--restricted",
     "--settings", JSON.stringify(settings),
   ];
+}
+
+/** DEV-000265 (gap 1): the permission rule for every tool of Sarvi's browser server. */
+export const BROWSER_MCP = "mcp__sarvi-browser";
+
+/** DEV-000265 (gap 1): the MCP config that starts Sarvi's browser server (this package's `sarviBrowserMcp.js`). */
+export function browserMcpConfig(sites: string[], submitHost?: string): string {
+  const script = fileURLToPath(new URL("./sarviBrowserMcp.js", import.meta.url));
+  const env: Record<string, string> = { SARVI_SITES: sites.join(","), ...(submitHost && { SARVI_SUBMIT_HOST: submitHost }) };
+  return JSON.stringify({ mcpServers: { "sarvi-browser": { type: "stdio", command: process.execPath, args: [script], env } } });
 }
 
 /**
