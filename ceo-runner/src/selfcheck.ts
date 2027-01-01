@@ -40,7 +40,7 @@ export const workSoFar = (text: string): string | null => text.replace(/^\s*CEO_
 
 /** Prompt rule for every agent run. */
 export const RISKY_RULE =
-  "- RISKY STEPS need the CEO's yes first: deleting data or files, data migration or backfill, changing auth / roles / claims, adding a paid service or paid API, touching secrets / keys / env values, or a store release. Do NOT do such a step. Stop, make no further changes for it, and end your reply with one line: CEO_YES_NEEDED: <one clear yes/no question naming the exact step>. Use the same line, as a yes/no question, when you cannot go on without the CEO's decision (two very different ways and the ticket does not say which). Your work so far is kept and you continue in this same session after the answer. Do not ask for anything else this way.";
+  "- RISKY STEPS need the CEO's yes first: deleting data or files, data migration or backfill, changing auth / roles / claims, adding a paid service or paid API, touching secrets / keys / env values, a store release, sending an email, SMS, WhatsApp or push message to real people, changing billing, IAM or who can see something (making a repo, file or page public), or paying for anything. Do NOT do such a step. Stop, make no further changes for it, and end your reply with one line: CEO_YES_NEEDED: <one clear yes/no question naming the exact step>. Use the same line, as a yes/no question, when you cannot go on without the CEO's decision (two very different ways and the ticket does not say which). Your work so far is kept and you continue in this same session after the answer. Do not ask for anything else this way.";
 
 /** Does the CEO's reply say yes? (English / Hindi / Marathi, Roman or Devanagari.) */
 export function isYes(text: string): boolean {
@@ -59,7 +59,7 @@ export async function selfReview(p: Project, dir: string, ticket: string, instru
         "1. Split the ticket (and its acceptance criteria / DONE WHEN, if any) into separate requirements. Never merge two into one. If the latest instruction below adds or changes points, include them too.",
         "2. For each, status: 'done' = you can point to the code or file in the diff that does it; 'notDone' = missing or only partly done; 'notTested' = code exists but nothing in this run proved it works (no test, no real run, UI not opened, needs live data or a device). A build or typecheck pass alone is NOT proof: use 'notTested' then.",
         "3. evidence: one short sentence with file names (no long quotes).",
-        "4. risky: list every step in the diff, or that the change needs, that is deleting data or files, a data migration or backfill, a change of auth / roles / claims, a new paid service or API, a touch of secrets / keys / env values, or a store release. Plain code edits are not risky. Empty list when none.",
+        "4. risky: list every step in the diff, or that the change needs, that is deleting data or files, a data migration or backfill, a change of auth / roles / claims, a new paid service or API, a touch of secrets / keys / env values, a store release, a message sent to real people, a change of billing, IAM or visibility, or a payment. Plain code edits are not risky. Empty list when none.",
         `\n# Ticket\n${ticket.slice(0, 12_000)}`,
         instruction && instruction !== ticket ? `\n# Latest instruction\n${instruction.slice(0, 4000)}` : "",
         `\n# What the agent said it did\n${summary.slice(0, 4000)}`,
