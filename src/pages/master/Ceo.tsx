@@ -30,6 +30,8 @@ import {
   Square,
   SquarePen,
   Trash2,
+  Pin,
+  PinOff,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -58,6 +60,7 @@ import {
   removeCeoClaudeKey,
   discussCeo,
   deleteCeoChat,
+  setCeoChatTopic,
   listSarviTodos,
   setSarviTodo,
   type SarviTodo,
@@ -422,6 +425,14 @@ export function Ceo() {
     setRound((n) => n + 1);
     refreshTalks();
   };
+  /** DEV-000265: pin a talk as a topic (top of the list, its own notes) or unpin it. */
+  const topicTalk = (c: CeoSavedChat) => {
+    setTalks((x) => x?.map((y) => (y.chatId === c.chatId ? { ...y, topic: !c.topic } : y)) ?? x);
+    setCeoChatTopic(c.chatId, !c.topic).then(refreshTalks, (err) => {
+      toast.error(errorMessage(err));
+      refreshTalks();
+    });
+  };
   /** DEV-000265: "Delete chat", as in Claude; the open talk gives way to a new chat. */
   const deleteTalk = async (c: CeoSavedChat) => {
     setTalks((x) => x?.filter((y) => y.chatId !== c.chatId) ?? x);
@@ -489,6 +500,7 @@ export function Ceo() {
             onSelect={select}
             onTalk={openTalk}
             onDeleteTalk={deleteTalk}
+            onTopicTalk={topicTalk}
             filters={filters}
             onFilter={setFilter}
             canMore={!!tasks && tasks.length >= max}
@@ -1646,6 +1658,8 @@ type ChatListProps = {
   onTalk: (c: CeoSavedChat) => void;
   /** DEV-000265: "Delete chat" on a saved talk (asked once more before it goes). */
   onDeleteTalk: (c: CeoSavedChat) => void;
+  /** DEV-000265: pin / unpin a talk as a topic. */
+  onTopicTalk: (c: CeoSavedChat) => void;
   filters: { project: string };
   onFilter: (patch: Partial<{ project: string }>) => void;
   canMore: boolean;
@@ -1671,6 +1685,7 @@ function ChatListBody({
   onSelect,
   onTalk,
   onDeleteTalk,
+  onTopicTalk,
   filters,
   onFilter,
   canMore,
@@ -1769,11 +1784,12 @@ function ChatListBody({
       (!filters.project || (filters.project === NO_PROJECT ? !c.projectId : c.projectId === filters.project)) &&
       (!q || c.title.toLowerCase().includes(q) || (c.ticketId ?? "").toLowerCase().includes(q)),
   );
-  type ChatItem = { at: number; key: string; node: () => ReactNode };
+  // DEV-000265: pinned topics first.
+  type ChatItem = { at: number; key: string; pin: boolean; node: () => ReactNode };
   const chatItems: ChatItem[] = [
-    ...chatRows.map((r): ChatItem => ({ at: rowTime(r), key: r.task!.id, node: () => renderRow(r) })),
-    ...talkRows.map((c): ChatItem => ({ at: c.updatedAt, key: `talk-${c.chatId}`, node: () => renderTalk(c) })),
-  ].sort((a, b) => b.at - a.at);
+    ...chatRows.map((r): ChatItem => ({ at: rowTime(r), key: r.task!.id, pin: false, node: () => renderRow(r) })),
+    ...talkRows.map((c): ChatItem => ({ at: c.updatedAt, key: `talk-${c.chatId}`, pin: !!c.topic, node: () => renderTalk(c) })),
+  ].sort((a, b) => Number(b.pin) - Number(a.pin) || b.at - a.at);
   const tabRows = showChats ? chatRows : rowsFor(view, filters.project);
   const listEmpty = showChats ? !chatItems.length : !tabRows.length;
 
@@ -1826,14 +1842,24 @@ function ChatListBody({
     return (
       <li key={`talk-${c.chatId}`} className="group relative">
         <button className={cn("w-full min-w-0 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface", on && "bg-surface shadow-card")} onClick={() => onTalk(c)} title={c.title}>
-          <p className="line-clamp-2 text-[13px] leading-snug break-words">{c.title}</p>
+          <p className="line-clamp-2 pr-12 text-[13px] leading-snug break-words">{c.title}</p>
           <p className="flex items-center gap-1 text-[11px] leading-snug text-muted">
-            <MessageSquare className="size-3 shrink-0" />
+            {c.topic ? <Pin className="size-3 shrink-0 text-accent" /> : <MessageSquare className="size-3 shrink-0" />}
             {c.startedTaskId ? <TalkTicketChip id={c.ticketId ?? null} /> : <span className="shrink-0 font-medium">{t("ceo.talks.talk")}</span>}
             {c.waiting > 0 && <span className="shrink-0 font-medium text-accent">· {t("ceo.talks.waiting", { n: c.waiting })}</span>}
             <span className="truncate">· {projectName(projects, c.projectId) ?? t("ceo.f.noProject")}</span>
             <span className="shrink-0">· {ago(new Date(c.updatedAt))}</span>
           </p>
+        </button>
+        {/* DEV-000265: pin as a topic (top of the list, its own notes). */}
+        <button
+          type="button"
+          className={cn("absolute top-1.5 right-8 rounded-md p-1 text-muted opacity-0 transition group-hover:opacity-100 hover:bg-surface-2 hover:text-accent focus:opacity-100", deleting === c.chatId && "hidden")}
+          aria-label={t(c.topic ? "ceo.talks.unpin" : "ceo.talks.pin")}
+          title={t(c.topic ? "ceo.talks.unpin" : "ceo.talks.pin")}
+          onClick={() => onTopicTalk(c)}
+        >
+          {c.topic ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
         </button>
         {/* DEV-000265: Delete chat — the first tap asks, the second deletes. */}
         <button

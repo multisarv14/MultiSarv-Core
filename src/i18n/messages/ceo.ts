@@ -538,6 +538,8 @@ export const ceoMsgs = defineMessages({
   "ceo.todos.working": { en: "Working", hi: "चालू", mr: "चालू", gu: "ચાલુ" },
   "ceo.todos.blocked": { en: "Blocked", hi: "अटका", mr: "अडलं", gu: "અટક્યું" },
   "ceo.todos.done": { en: "Mark done", hi: "पूरा करें", mr: "झालं", gu: "પૂર્ણ" },
+  "ceo.talks.pin": { en: "Pin as topic", hi: "विषय के रूप में पिन करें", mr: "विषय म्हणून pin करा", gu: "વિષય તરીકે પિન કરો" },
+  "ceo.talks.unpin": { en: "Unpin topic", hi: "पिन हटाएँ", mr: "Pin काढा", gu: "પિન હટાવો" },
   "ceo.talks.delete": { en: "Delete chat", hi: "चैट हटाएँ", mr: "चॅट काढून टाका", gu: "ચેટ કાઢી નાખો" },
   "ceo.talks.deleteSure": { en: "Delete", hi: "हटाएँ", mr: "काढा", gu: "કાઢો" },
   "ceo.talks.deleteFailed": { en: "Could not delete this chat. Try again.", hi: "यह चैट हट नहीं सकी। फिर से कोशिश करें।", mr: "हा चॅट काढता आला नाही. पुन्हा करून पाहा.", gu: "આ ચેટ કાઢી શકાઈ નહીં. ફરી પ્રયાસ કરો." },
