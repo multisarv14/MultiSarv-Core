@@ -44,6 +44,10 @@ void main() {
     expect(appTarget('/ceo?task=abc'), (task: 'abc', ticket: null));
     expect(appTarget('/dev-tickets/DEV-000265'), (task: null, ticket: 'DEV-000265'));
     expect(appTarget('/settings'), isNull);
+    // DEV-000265 (gap 6): a document link.
+    expect(docTarget('/ceo?doc=abc123'), 'abc123');
+    expect(docTarget('/ceo?task=abc'), isNull);
+    expect(parseInline('[Plan](/ceo?doc=a1)').single.app, '/ceo?doc=a1');
   });
 
   testWidgets('a tap on an in-app link opens it in the app', (tester) async {

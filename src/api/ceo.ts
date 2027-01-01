@@ -589,6 +589,10 @@ export const setSarviTodo = (id: string, state: SarviTodo["state"]) => callCore<
 /** DEV-000265: pin a talk as a topic (top of the list, Sarvi keeps notes for it) or unpin it. */
 export const setCeoChatTopic = (chatId: string, topic: boolean) => callCore<{ ok: boolean }>("ceoDiscussTopic", { chatId, topic });
 
+/** DEV-000265 (gap 6): a document or page Sarvi made in a chat. */
+export type SarviDoc = { id: string; kind: "doc" | "page"; title: string; body: string; updatedAt: number; versions: number };
+export const getSarviDoc = (id: string) => callCore<SarviDoc>("ceoDoc", { id });
+
 /** DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost). */
 export const deleteCeoChat = (chatId: string) => callCore<{ ok: boolean }>("ceoDiscussDelete", { chatId });
 

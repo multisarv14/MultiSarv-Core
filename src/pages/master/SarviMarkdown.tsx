@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
+import { docIdOf, SarviDocLink } from "./SarviDoc";
+
 /**
  * DEV-000263: Sarvi's replies as a chat app shows them — headings, lists, **bold**, *italic*, `code`, code blocks,
  * quotes and links — plus the small chat pieces (live elapsed time, "Jump to latest", Copy). Dependency-free and the
@@ -93,7 +95,7 @@ export function parseMarkdown(source: string): MdBlock[] {
 // Order matters: code first (nothing inside it is read), then links, bold, italic, bare addresses, then the same-app
 // paths (DEV-000265): "/ceo?task=<id>" and a Dev ticket id ("DEV-000123"). Only these two become in-app links.
 const INLINE =
-  /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|\/ceo\?task=[A-Za-z0-9_-]{1,64})\)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?![\s*])([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?![\s_])([^_\n]+?)_(?![\w_])|(https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"])|(?<![\w/=?&-])(\/ceo\?task=[A-Za-z0-9_-]{1,64})(?![\w-])|(?<![\w/-])(DEV-\d{3,8})(?![\w-])/g;
+  /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|\/ceo\?task=[A-Za-z0-9_-]{1,64}|\/ceo\?doc=[A-Za-z0-9]{1,64})\)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?![\s*])([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?![\s_])([^_\n]+?)_(?![\w_])|(https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"])|(?<![\w/=?&-])(\/ceo\?task=[A-Za-z0-9_-]{1,64})(?![\w-])|(?<![\w/-])(DEV-\d{3,8})(?![\w-])/g;
 
 /** The in-app page of a Dev ticket id. */
 export const ticketPath = (id: string) => `/dev-tickets/${id}`;
@@ -155,6 +157,7 @@ function Inline({ text, onApp }: { text: string; onApp?: OnApp }) {
               {node}
             </a>
           );
+        else if (s.app && docIdOf(s.app)) node = <SarviDocLink id={docIdOf(s.app)!}>{node}</SarviDocLink>;
         else if (s.app) {
           const path = s.app;
           node = (
