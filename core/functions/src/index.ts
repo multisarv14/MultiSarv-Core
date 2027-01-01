@@ -55,6 +55,7 @@ export * from "./ceo.js";
 export * from "./ceoDiscuss.js";
 export * from "./sarviTodos.js";
 export * from "./sarviTopics.js";
+export * from "./sarviDocs.js";
 export * from "./deployQueue.js";
 export * from "./ticketRelease.js";
 export * from "./ceoKey.js";

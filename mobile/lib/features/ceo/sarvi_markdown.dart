@@ -53,6 +53,9 @@ String ticketPath(String id) => '/dev-tickets/$id';
   return ticket == null ? null : (task: null, ticket: ticket);
 }
 
+/// DEV-000265 (gap 6): the id in a Sarvi document link (`/ceo?doc=<id>`), or null.
+String? docTarget(String path) => RegExp(r'^/ceo\?doc=([A-Za-z0-9]{1,64})$').firstMatch(path)?.group(1);
+
 /// DEV-000265: what a tap on a same-app link does (the Sarvi screen opens the task chat or the ticket). Without one
 /// above it, such a link is shown but does nothing.
 class SarviAppLinks extends InheritedWidget {
@@ -159,7 +162,7 @@ List<MdBlock> parseMarkdown(String source) {
 // paths (DEV-000265): "/ceo?task=<id>" and a Dev ticket id ("DEV-000123"). Only these two become in-app links.
 final _inlineToken = RegExp(
   r'`([^`\n]+)`'
-  r'|\[([^\]\n]+)\]\((https?://[^\s)]+|/ceo\?task=[A-Za-z0-9_-]{1,64})\)'
+  r'|\[([^\]\n]+)\]\((https?://[^\s)]+|/ceo\?task=[A-Za-z0-9_-]{1,64}|/ceo\?doc=[A-Za-z0-9]{1,64})\)'
   r'|\*\*(.+?)\*\*'
   r'|__(.+?)__'
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)\*(?![\w*])'

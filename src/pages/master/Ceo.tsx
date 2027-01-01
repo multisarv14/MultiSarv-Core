@@ -103,6 +103,7 @@ import { UsageLine } from "@/components/UsageLine";
 import { StatusBadge as TicketStatusBadge, pickLabel, statusLabel as ticketStatusLabel, statusTone as ticketStatusTone } from "@/pages/master/tickets/shared";
 import { ChangesPanel } from "@/pages/master/CeoChanges";
 import { MicButton, PickChips, usePick } from "@/pages/master/SarviBox";
+import { SarviDocDialog } from "@/pages/master/SarviDoc";
 import { CopyButton, JumpToLatest, markdownPlain, SarviMarkdown, Ticking } from "@/pages/master/SarviMarkdown";
 import { markVoiceHandoff, useSarviVoice, VoiceControl } from "@/pages/master/SarviVoice";
 import type { VoiceIntent } from "@/lib/voice";
@@ -305,6 +306,7 @@ export function Ceo() {
   const claude = useCeoClaude();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("task");
+  const docParam = /^[A-Za-z0-9]{1,64}$/.test(params.get("doc") ?? "") ? params.get("doc") : null;
   // DEV-000265: a saved talk (new chat) open on screen, so it is remembered and can be opened from the list.
   const talkId = selectedId ? null : params.get("talk");
   // A chat older than the loaded list (or opened from a link) is read by id, so a click always opens its chat.
@@ -465,6 +467,19 @@ export function Ceo() {
 
   return (
     <>
+      {/* DEV-000265 (gap 6): a document link opened as an address ("/ceo?doc=<id>", e.g. from the phone app). */}
+      {docParam && (
+        <SarviDocDialog
+          id={docParam}
+          onClose={() =>
+            setParams((p) => {
+              const next = new URLSearchParams(p);
+              next.delete("doc");
+              return next;
+            })
+          }
+        />
+      )}
       <PageHeader
         title={
           <span className="inline-flex items-center gap-2">

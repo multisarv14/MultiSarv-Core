@@ -679,6 +679,9 @@ class CeoRepository {
   /// DEV-000265: the owner closes one of their own open items.
   Future<void> setTodo(String id, String state) => callCore<Object?>('ceoTodoSet', {'id': id, 'state': state});
 
+  /// DEV-000265 (gap 6): a document or page Sarvi made in a chat.
+  Future<SarviDoc> doc(String id) async => SarviDoc.fromMap(await callCore<Map<Object?, Object?>>('ceoDoc', {'id': id}));
+
   /// DEV-000265: pin a talk as a topic (top of the list, its own notes) or unpin it.
   Future<void> setTopic(String chatId, bool topic) => callCore<Object?>('ceoDiscussTopic', {'chatId': chatId, 'topic': topic});
 
@@ -832,4 +835,21 @@ class SarviTodo {
   final String note;
 
   String get stateText => const {'waitingYou': 'Waiting for you', 'waitingOther': 'Waiting on others', 'working': 'Working', 'blocked': 'Blocked'}[state] ?? '';
+}
+
+/// DEV-000265 (gap 6): a document (markdown) or a page (HTML) Sarvi made in a chat.
+class SarviDoc {
+  const SarviDoc({required this.id, required this.page, required this.title, required this.body, required this.updatedAt});
+  factory SarviDoc.fromMap(Map<Object?, Object?> m) => SarviDoc(
+    id: '${m['id'] ?? ''}',
+    page: m['kind'] == 'page',
+    title: '${m['title'] ?? ''}',
+    body: '${m['body'] ?? ''}',
+    updatedAt: DateTime.fromMillisecondsSinceEpoch((m['updatedAt'] as num?)?.toInt() ?? 0),
+  );
+  final String id;
+  final bool page;
+  final String title;
+  final String body;
+  final DateTime updatedAt;
 }

@@ -25,6 +25,7 @@ import 'changes_card.dart';
 import 'chat_bits.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
+import 'sarvi_doc_view.dart';
 import 'sarvi_markdown.dart';
 import '../tickets/make_live_bar.dart';
 import '../tickets/ticket_detail_view.dart' show CommentTile, TicketDetailView;
@@ -241,6 +242,11 @@ class _CeoViewState extends State<CeoView> {
 
   /// DEV-000265: a same-app link in a Sarvi message: a task opens its chat here, a Dev ticket its page.
   void _openApp(String path) {
+    final doc = docTarget(path);
+    if (doc != null) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => SarviDocView(repo: _repo, id: doc)));
+      return;
+    }
     final to = appTarget(path);
     if (to?.task != null) {
       _open(to!.task);
