@@ -2303,6 +2303,7 @@ function StepChecklist({ steps, className }: { steps: CeoStep[]; className?: str
 
 function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects: CeoProject[]; onHistory: () => void; more?: ReactNode }) {
   const admin = useAdmin();
+  const navigate = useNavigate();
   // A Sarvi chat is Master's: others see the task's status here, not its thread or attachments.
   const hidden = task.masterChat && !isMaster(admin);
   const events = useCeoEvents(task.id, hidden);
@@ -2346,7 +2347,9 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
     if (busy && !wasBusy.current) setSeenBusy(new Date());
     wasBusy.current = busy;
   }, [busy]);
-  const stick = useStick([events?.length, thread?.length, task.progress, outgoing.length, acting]);
+  // DEV-000265: the reply so far while Sarvi writes it in this task's chat (as in a new chat).
+  const taskDraft = useSarviDraft(acting === "changes" && !hidden ? `task-${task.id}` : null);
+  const stick = useStick([events?.length, thread?.length, task.progress, outgoing.length, acting, taskDraft.length > 0]);
 
   const act = async (action: CeoAction, extra: { text?: string; flush?: boolean; projectId?: string; voice?: boolean; startAfterReset?: boolean } = {}) => {
     // A message is talked over first (`ceoDiscuss`). The answer to Sarvi's mid-work question starts work, so the 5-hour
@@ -2615,15 +2618,25 @@ function TaskChat({ task, projects, onHistory, more }: { task: CeoTask; projects
             <li className="animate-rise flex gap-3">
               <CeoAvatar busy />
               <div className="min-w-0 flex-1 pt-1.5">
-                <p className="flex items-center gap-2 text-sm font-medium">
-                  {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
-                  <Typing />
-                  {!busy && (
-                    <span className="text-xs text-muted">
+                {!busy && taskDraft ? (
+                  // DEV-000265: the reply as Sarvi writes it, word by word.
+                  <div className="text-sm">
+                    <SarviMarkdown text={taskDraft} onApp={(path) => navigate(path)} />
+                    <span className="text-xs font-medium text-muted">
                       <Ticking label={t("ceo.replying")} since={replyingSince} />
                     </span>
-                  )}
-                </p>
+                  </div>
+                ) : (
+                  <p className="flex items-center gap-2 text-sm font-medium">
+                    {busy && <span className="text-shine">{statusText(task.status, null, task.deployCurrent)}</span>}
+                    <Typing />
+                    {!busy && (
+                      <span className="text-xs text-muted">
+                        <Ticking label={t("ceo.replying")} since={replyingSince} />
+                      </span>
+                    )}
+                  </p>
+                )}
                 {!hidden && busy && task.steps.length > 0 && <StepChecklist steps={task.steps} className="mt-2" />}
                 {!hidden && (task.progress || task.waiting) && busy && (task.steps.length > 0 ? (
                   // DEV-000259: with the checklist, the raw lines stay one tap away.
