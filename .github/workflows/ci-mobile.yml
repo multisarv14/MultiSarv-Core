@@ -1,0 +1,42 @@
+# DEV-000235: checks and tests of the mobile app. No repo secrets and no deploy — read-only.
+# DEV-000265 (GitHub minutes): runs only when its own files change, on pull requests and on main (not on every
+# branch push, which the pull request already checks).
+name: CI mobile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/ci-mobile.yml"
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/ci-mobile.yml"
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: mobile
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        working-directory: mobile
+      - run: flutter test
+        working-directory: mobile

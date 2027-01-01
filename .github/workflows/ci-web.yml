@@ -1,0 +1,60 @@
+# DEV-000235: checks and tests of the web app. No repo secrets and no deploy — read-only.
+# DEV-000265 (GitHub minutes): runs only when its own files change, on pull requests and on main (not on every
+# branch push, which the pull request already checks).
+name: CI web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "test/**"
+      - "scripts/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "core/functions/src/corporateSchema.ts"
+      - ".github/workflows/ci-web.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "public/**"
+      - "test/**"
+      - "scripts/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "core/functions/src/corporateSchema.ts"
+      - ".github/workflows/ci-web.yml"
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run check:i18n
+      - run: npm test
+      - run: npm run build

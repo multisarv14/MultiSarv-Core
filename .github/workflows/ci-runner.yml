@@ -1,0 +1,43 @@
+# DEV-000235: checks and tests of the Sarvi runner. No repo secrets and no deploy — read-only.
+# DEV-000265 (GitHub minutes): runs only when its own files change, on pull requests and on main (not on every
+# branch push, which the pull request already checks).
+name: CI runner
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ceo-runner/**"
+      - ".github/workflows/ci-runner.yml"
+  pull_request:
+    paths:
+      - "ceo-runner/**"
+      - ".github/workflows/ci-runner.yml"
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-runner-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ceo-runner/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: ceo-runner
+      - run: npm run typecheck
+        working-directory: ceo-runner
+      - run: npm test
+        working-directory: ceo-runner

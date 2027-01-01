@@ -145,7 +145,7 @@ class _UsagePanelState extends State<UsagePanel> {
                   u.stale ? 'Stale · last updated ${istTime(u.updatedAt)}' : 'Last updated ${istTime(u.updatedAt)}',
                   style: u.stale ? muted.copyWith(color: Colors.amber.shade700, fontWeight: FontWeight.w500) : muted,
                 ),
-              if (u.stale) Text('Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.', style: muted),
+              if (u.stale) Text('Refreshes by itself every 3 hours (every 25 minutes when usage is 70% or more), or press Refresh. Your own Claude use is not included.', style: muted),
             ],
             if (u.probeError != null && !u.refreshing) Text(u.probeError!, style: muted.copyWith(color: Colors.red.shade600)),
             _limitLine(context),
@@ -159,7 +159,7 @@ class _UsagePanelState extends State<UsagePanel> {
 }
 
 /// ONE small line at the very bottom of the Sarvi and Tickets screens: "5h 42% · Week 18% · Updated 10:12".
-/// Stale (older than 30 min) is marked; tap = refresh. Claude usage belongs to the account, so it does not change with the project filter.
+/// Stale (older than 3.5 hours, or 30 min at 70% or more) is marked; tap = refresh. Claude usage belongs to the account, so it does not change with the project filter.
 class UsageLine extends StatefulWidget {
   const UsageLine({super.key, required this.usage});
   final CeoUsage? usage;

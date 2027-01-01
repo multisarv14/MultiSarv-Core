@@ -305,10 +305,10 @@ export const ceoMsgs = defineMessages({
   "ceo.usage.weekly": { en: "Weekly", hi: "Weekly", mr: "Weekly", gu: "Weekly" },
   "ceo.usage.stale": { en: "Stale · last updated {when}", hi: "Stale · last updated {when}", mr: "Stale · last updated {when}", gu: "Stale · last updated {when}" },
   "ceo.usage.staleNote": {
-    en: "Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.",
-    hi: "Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.",
-    mr: "Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.",
-    gu: "Refreshes by itself every 15 minutes, or press Refresh. Your own Claude use is not included.",
+    en: "Refreshes by itself every 3 hours (every 25 minutes when usage is 70% or more), or press Refresh. Your own Claude use is not included.",
+    hi: "Refreshes by itself every 3 hours (every 25 minutes when usage is 70% or more), or press Refresh. Your own Claude use is not included.",
+    mr: "Refreshes by itself every 3 hours (every 25 minutes when usage is 70% or more), or press Refresh. Your own Claude use is not included.",
+    gu: "Refreshes by itself every 3 hours (every 25 minutes when usage is 70% or more), or press Refresh. Your own Claude use is not included.",
   },
   "ceo.usage.separate": {
     en: "5-hour and weekly are two separate limits. Whichever fills up first stops Sarvi.",

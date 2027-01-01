@@ -118,6 +118,13 @@ export async function dispatchCloud(taskId: string, fresh: boolean) {
  * by the scheduler below, and on demand from the Refresh button.
  */
 const USAGE_STALE_MS = 25 * 60_000;
+/**
+ * DEV-000265 (GitHub minutes): each probe is a GitHub Actions job (at least one billed minute). A low reading is read
+ * again only every 3 hours (running tasks refresh it too); a high one (70% or more) still every 25 minutes, so the
+ * 95% start check always has a fresh number.
+ */
+const USAGE_LOW_STALE_MS = 3 * 60 * 60_000;
+const USAGE_HIGH_PCT = 70;
 const USAGE_PROBE_GRACE_MS = 5 * 60_000;
 
 async function dispatchUsageProbe(limitProbe = false): Promise<boolean> {
@@ -157,7 +164,10 @@ export const ceoUsageRefresh = callable(async (req) => {
   return { started: true };
 });
 
-/** Regular refresh: every 15 minutes, only when the reading is older than 25 min or a window reset after it was read. */
+/**
+ * Regular refresh: checked every 15 minutes; a probe starts only when a window reset after it was read, or the reading
+ * is older than 25 min while a window is at 70% or more, or older than 3 hours otherwise (DEV-000265: fewer minutes).
+ */
 export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "asia-south1", timeoutSeconds: 60 }, async () => {
   if ((await db.collection("ceoSettings").doc("claude").get()).get("hasKey") !== true) return;
   const d = await db.collection("ceoSettings").doc("usage").get();
@@ -168,7 +178,11 @@ export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "
     const r = (d.get(`${k}.resetsAt`)?.toMillis?.() as number | undefined) ?? 0;
     return r > 0 && r < Date.now(); // a finished window is still shown — read again
   });
-  if (Date.now() - updated > USAGE_STALE_MS || passed) await startUsageProbe();
+  const high = ["fiveHour", "sevenDay"].some((k) => {
+    const u = d.get(`${k}.utilization`);
+    return typeof u === "number" && Math.round(u * 100) >= USAGE_HIGH_PCT;
+  });
+  if (Date.now() - updated > (high ? USAGE_STALE_MS : USAGE_LOW_STALE_MS) || passed) await startUsageProbe();
 });
 
 /**

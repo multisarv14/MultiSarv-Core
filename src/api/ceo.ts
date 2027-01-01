@@ -733,22 +733,29 @@ const usageWindow = (v: unknown): CeoUsageWindow | null => {
 export const usagePct = (w: CeoUsageWindow | null | undefined) => (w?.utilization != null ? Math.round(w.utilization * 100) : null);
 /** Normal under 70%, amber from 70%, red from 90%. */
 export const usageTone = (pct: number): "ok" | "amber" | "red" => (pct >= 90 ? "red" : pct >= 70 ? "amber" : "ok");
-/** The backend refreshes every 15 min; a reading older than 30 minutes (or never saved) = stale. */
+/**
+ * A reading is read again every 3 hours when low, every 25 minutes at 70% or more (DEV-000265: fewer GitHub minutes).
+ * Older than that by a margin (or never saved) = stale.
+ */
+const USAGE_LOW_STALE_MS = 3.5 * 60 * 60_000;
 export const USAGE_STALE_MS = 30 * 60_000;
-export const usageStale = (u: CeoUsage | null | undefined) => !u?.updatedAt || Date.now() - u.updatedAt.getTime() > USAGE_STALE_MS;
+const highReading = (u: CeoUsage) => [u.fiveHour, u.sevenDay].some((w) => (usagePct(w) ?? 0) >= 70);
+export const usageStale = (u: CeoUsage | null | undefined) =>
+  !u?.updatedAt || Date.now() - u.updatedAt.getTime() > (highReading(u) ? USAGE_STALE_MS : USAGE_LOW_STALE_MS);
 /**
  * A window reading is old when its reset time already passed (finished window) or Claude itself did not report this
  * window for 30 minutes (DEV-000186: the doc-level "last updated" can be fresh while this window's number is not).
  */
 export const usageOld = (w: CeoUsageWindow | null | undefined) =>
-  !!w && ((!!w.resetsAt && w.resetsAt.getTime() < Date.now()) || (!!w.seenAt && Date.now() - w.seenAt.getTime() > USAGE_STALE_MS));
+  !!w && ((!!w.resetsAt && w.resetsAt.getTime() < Date.now()) || (!!w.seenAt && Date.now() - w.seenAt.getTime() > USAGE_LOW_STALE_MS));
 /** 5-hour window at 95% or more and not reset yet → the reset time (a new task must not start silently). Otherwise null. */
 export const FIVE_HOUR_WARN_PCT = 95;
 export function fiveHourBlock(u: CeoUsage | null | undefined): Date | null {
   const w = u?.fiveHour;
   const pct = usagePct(w);
-  // A stale reading (older than 30 min) never blocks or delays a task: Sarvi must not wait on an old number.
-  return w?.resetsAt && !usageOld(w) && !usageStale(u) && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
+  // A reading older than 30 min never blocks or delays a task: Sarvi must not wait on an old number.
+  const fresh = !!u?.updatedAt && Date.now() - u.updatedAt.getTime() <= USAGE_STALE_MS && (!w?.seenAt || Date.now() - w.seenAt.getTime() <= USAGE_STALE_MS);
+  return w?.resetsAt && w.resetsAt.getTime() > Date.now() && fresh && pct != null && pct >= FIVE_HOUR_WARN_PCT ? w.resetsAt : null;
 }
 
 /** Limit-wait probe (`ceoSettings/limitProbe`): the last real small Claude job tried while tickets wait for the limit. */
