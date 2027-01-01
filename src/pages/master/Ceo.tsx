@@ -57,6 +57,7 @@ import {
   newCeoProject,
   removeCeoClaudeKey,
   discussCeo,
+  deleteCeoChat,
   listCeoChats,
   loadCeoChat,
   readSarviLast,
@@ -418,6 +419,17 @@ export function Ceo() {
     setRound((n) => n + 1);
     refreshTalks();
   };
+  /** DEV-000265: "Delete chat", as in Claude; the open talk gives way to a new chat. */
+  const deleteTalk = async (c: CeoSavedChat) => {
+    setTalks((x) => x?.filter((y) => y.chatId !== c.chatId) ?? x);
+    try {
+      await deleteCeoChat(c.chatId);
+    } catch {
+      toast.error(t("ceo.talks.deleteFailed"));
+    }
+    if (c.chatId === talkId) startNew();
+    else refreshTalks();
+  };
   // DEV-000265: like the Claude app: the chats list on the left of the header, New chat as a small pen on the right.
   const newChatButton = (
     <Button variant="ghost" size="icon" className="md:hidden" aria-label={t("ceo.newChat")} title={t("ceo.newChat")} onClick={startNew}>
@@ -473,6 +485,7 @@ export function Ceo() {
             selectedTalk={talkId}
             onSelect={select}
             onTalk={openTalk}
+            onDeleteTalk={deleteTalk}
             filters={filters}
             onFilter={setFilter}
             canMore={!!tasks && tasks.length >= max}
@@ -1627,6 +1640,8 @@ type ChatListProps = {
   selectedTalk: string | null;
   onSelect: (id: string) => void;
   onTalk: (c: CeoSavedChat) => void;
+  /** DEV-000265: "Delete chat" on a saved talk (asked once more before it goes). */
+  onDeleteTalk: (c: CeoSavedChat) => void;
   filters: { project: string };
   onFilter: (patch: Partial<{ project: string }>) => void;
   canMore: boolean;
@@ -1651,6 +1666,7 @@ function ChatListBody({
   selectedTalk,
   onSelect,
   onTalk,
+  onDeleteTalk,
   filters,
   onFilter,
   canMore,
@@ -1663,6 +1679,8 @@ function ChatListBody({
   const [searchOpen, setSearchOpen] = useState(false);
   /** Task being moved in the deploy queue (its arrows are disabled until the server answers). */
   const [moving, setMoving] = useState<string | null>(null);
+  /** DEV-000265: the talk whose Delete was tapped once (the second tap deletes it). */
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
   const [pickQ, setPickQ] = useState("");
@@ -1812,6 +1830,24 @@ function ChatListBody({
             <span className="truncate">· {projectName(projects, c.projectId) ?? t("ceo.f.noProject")}</span>
             <span className="shrink-0">· {ago(new Date(c.updatedAt))}</span>
           </p>
+        </button>
+        {/* DEV-000265: Delete chat — the first tap asks, the second deletes. */}
+        <button
+          type="button"
+          className={cn(
+            "absolute top-1.5 right-1.5 rounded-md p-1 text-muted opacity-0 transition group-hover:opacity-100 hover:bg-surface-2 hover:text-rose-600 focus:opacity-100",
+            deleting === c.chatId && "bg-rose-600 px-2 text-[11px] font-medium text-white opacity-100 hover:bg-rose-700 hover:text-white",
+          )}
+          aria-label={t("ceo.talks.delete")}
+          title={t("ceo.talks.delete")}
+          onClick={() => {
+            if (deleting !== c.chatId) return setDeleting(c.chatId);
+            setDeleting(null);
+            onDeleteTalk(c);
+          }}
+          onBlur={() => setDeleting((d) => (d === c.chatId ? null : d))}
+        >
+          {deleting === c.chatId ? t("ceo.talks.deleteSure") : <Trash2 className="size-3.5" />}
         </button>
       </li>
     );

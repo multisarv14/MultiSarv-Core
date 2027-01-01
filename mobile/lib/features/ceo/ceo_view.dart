@@ -108,6 +108,34 @@ class _CeoViewState extends State<CeoView> {
     super.dispose();
   }
 
+  /// A fresh New chat screen (the pen in the header, and after the open talk is deleted).
+  void _newChat() {
+    _acted = true;
+    _show(null);
+    setState(() {
+      _talk = null;
+      _talkTitle = null;
+      _round++;
+    });
+    _refreshTalks();
+  }
+
+  /// DEV-000265: "Delete chat", as in Claude (asked once in the list); the open talk gives way to a new chat.
+  Future<void> _deleteTalk(CeoSavedChat c) async {
+    setState(() => _talks = _talks?.where((x) => x.chatId != c.chatId).toList());
+    try {
+      await _repo.deleteChat(c.chatId);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Could not delete this chat. Try again.')));
+    }
+    if (!mounted) return;
+    if (_talk == c.chatId) {
+      _newChat();
+    } else {
+      _refreshTalks();
+    }
+  }
+
   void _refreshTalks() {
     _repo.chats().then((v) {
       if (mounted) setState(() => _talks = v);
@@ -234,16 +262,7 @@ class _CeoViewState extends State<CeoView> {
             tooltip: 'New chat',
             // DEV-000265: a thin outline pen like the Claude app (Icons.edit_square is a heavy filled box).
             icon: _NewChatIcon(color: Wa.text(context)),
-            onPressed: () {
-              _acted = true;
-              _show(null);
-              setState(() {
-                _talk = null;
-                _talkTitle = null;
-                _round++;
-              });
-              _refreshTalks();
-            },
+            onPressed: _newChat,
           ),
           const SizedBox(width: Sp.xs),
         ],
@@ -269,6 +288,7 @@ class _CeoViewState extends State<CeoView> {
                 Navigator.of(dc).pop();
                 _openTalk(c);
               },
+              onDeleteTalk: _deleteTalk,
             ),
           ),
         ),
@@ -366,6 +386,7 @@ class _ChatList extends StatefulWidget {
     required this.usage,
     required this.onSelect,
     required this.onTalk,
+    required this.onDeleteTalk,
   });
   final CeoUsage? usage;
   final CeoRepository repo;
@@ -375,6 +396,9 @@ class _ChatList extends StatefulWidget {
   final List<CeoSavedChat> talks;
   final String? selectedTalk;
   final void Function(CeoSavedChat c) onTalk;
+
+  /// DEV-000265: "Delete chat" on a long press of a saved talk.
+  final void Function(CeoSavedChat c) onDeleteTalk;
 
   /// Dev tickets by id — the status source of every row.
   final Map<String, Ticket> tickets;
@@ -612,6 +636,22 @@ class _ChatListState extends State<_ChatList> {
     );
   }
 
+  /// DEV-000265: a long press on a saved talk offers "Delete chat", asked once before it goes.
+  Future<void> _askDelete(CeoSavedChat c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Delete chat?'),
+        content: Text(c.title.isEmpty ? 'This chat leaves your list.' : '"${c.title}" leaves your list.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(d, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok == true) widget.onDeleteTalk(c);
+  }
+
   /// DEV-000265: one saved talk under "Chats": its first line, then a "Ticket DEV-…" chip when it raised one, project, age.
   Widget _talkRow(CeoSavedChat c) {
     final muted = Wa.muted(context);
@@ -621,6 +661,7 @@ class _ChatListState extends State<_ChatList> {
       color: on ? Wa.accent.withValues(alpha: .08) : Colors.transparent,
       child: InkWell(
         onTap: () => widget.onTalk(c),
+        onLongPress: () => _askDelete(c),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Sp.touch),
           child: Padding(
