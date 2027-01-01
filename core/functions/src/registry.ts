@@ -124,7 +124,7 @@ async function destroyOld(name: string, keep: string | null) {
 }
 
 const cache = new Map<string, { at: number; value: string }>();
-async function readSecret(name: string): Promise<string> {
+export async function readSecret(name: string): Promise<string> {
   const hit = cache.get(name);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.value;
   const res = await sm(smUrl(name, "/versions/latest:access"));
