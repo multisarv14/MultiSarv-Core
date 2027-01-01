@@ -23,8 +23,9 @@ import { GoogleAuth } from "google-auth-library";
 import { logger } from "firebase-functions";
 
 import { readGithubToken } from "./githubToken.js";
+import { buildGoogleApps, buildProjectsData } from "./sarviApps.js";
 import { cut, IST, maskText, maskValue, MASKED } from "./eyesMask.js";
-import { db, isMaster, type AdminDoc } from "./shared.js";
+import { db, isMaster, MASTER_EMAIL, type AdminDoc } from "./shared.js";
 
 // ── Who gets eyes ────────────────────────────────────────────────────
 
@@ -602,7 +603,15 @@ const LOGS_MS = 3 * 60_000;
 /** A chat does not wait longer than this for the folder; what is not ready yet comes with a later message. */
 const BUILD_WAIT_MS = 45_000;
 
+/** DEV-000265 (gap 5): the other apps' data is read every 15 minutes (a few reads per collection). */
+const APPS_MS = 15 * 60_000;
+
+/** DEV-000265 (gap 5): Gmail, Calendar and Drive names of the Master account, every 10 minutes. */
+const GOOGLE_MS = 10 * 60_000;
+
 const parts = {
+  apps: { at: 0, running: null as Promise<void> | null },
+  google: { at: 0, running: null as Promise<void> | null },
   data: { at: 0, running: null as Promise<void> | null },
   logs: { at: 0, running: null as Promise<void> | null },
   repos: { at: 0, running: null as Promise<void> | null },
@@ -632,6 +641,8 @@ const TOP_README = [
   "- core-data/ — Core's Firestore data as JSON (users, projects, Sarvi projects, tickets, Sarvi tasks, Sarvi errors, deploy queue, notices, audit log, project registry, settings). See core-data/README.md.",
   "- repos/<projectId>/ — each Sarvi project's production branch code, with RECENT_COMMITS.md. See repos/README.md.",
   "- logs/ — recent Cloud Functions errors and GitHub Actions runs. See logs/README.md.",
+  "- projects-data/<firebaseProjectId>/ — the other MultiSarv apps' Firestore (RealtySarv, JobSarv, …), a small sample of each collection. See projects-data/README.md.",
+  "- google-apps/ — the owner's Gmail (newest inbox mails), Calendar (2 days back, 14 ahead) and Drive file names, read only. See google-apps/README.md.",
   "",
 ].join("\n");
 
@@ -642,6 +653,8 @@ export async function sarviWorkspace(): Promise<string> {
   const all = Promise.all([
     refresh("data", DATA_MS, () => buildCoreData(path.join(WORKSPACE, "core-data"))),
     refresh("logs", LOGS_MS, () => buildLogs(path.join(WORKSPACE, "logs"))),
+    refresh("apps", APPS_MS, () => buildProjectsData(path.join(WORKSPACE, "projects-data"))),
+    refresh("google", GOOGLE_MS, () => buildGoogleApps(path.join(WORKSPACE, "google-apps"), MASTER_EMAIL)),
     // Repos keep their own 10-minute clock per repo; the list is looked at every minute.
     refresh("repos", DATA_MS, () => buildRepos(WORKSPACE, EYES_ROOT)),
   ]);
