@@ -665,6 +665,20 @@ class CeoRepository {
     ];
   }
 
+  /// DEV-000265: Sarvi's open items from chat (its task list), newest first.
+  Future<List<SarviTodo>> todos() async {
+    final r = await callCore<Map<Object?, Object?>>('ceoTodos', {});
+    final list = r['items'];
+    return [
+      if (list is List)
+        for (final m in list)
+          if (m is Map) SarviTodo.fromMap(m),
+    ];
+  }
+
+  /// DEV-000265: the owner closes one of their own open items.
+  Future<void> setTodo(String id, String state) => callCore<Object?>('ceoTodoSet', {'id': id, 'state': state});
+
   /// DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost).
   Future<void> deleteChat(String chatId) => callCore<Object?>('ceoDiscussDelete', {'chatId': chatId});
 
@@ -797,4 +811,18 @@ class CeoSavedChat {
   /// DEV-000265: the Dev ticket the talk raised (it stays in the list with this chip; a tap opens the task chat).
   final String? ticketId;
   final int waiting;
+}
+
+/// DEV-000265: one open item from chat (not a ticket, not finished in one reply).
+class SarviTodo {
+  const SarviTodo({required this.id, required this.title, required this.state, this.note = ''});
+  factory SarviTodo.fromMap(Map<Object?, Object?> m) => SarviTodo(id: '${m['id'] ?? ''}', title: '${m['title'] ?? ''}', state: '${m['state'] ?? 'waitingYou'}', note: '${m['note'] ?? ''}');
+  final String id;
+  final String title;
+
+  /// waitingYou, waitingOther, working, blocked or done.
+  final String state;
+  final String note;
+
+  String get stateText => const {'waitingYou': 'Waiting for you', 'waitingOther': 'Waiting on others', 'working': 'Working', 'blocked': 'Blocked'}[state] ?? '';
 }

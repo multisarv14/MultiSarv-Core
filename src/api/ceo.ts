@@ -572,6 +572,18 @@ export interface CeoSavedChat {
 /** DEV-000258: the signed-in user's own saved talks. */
 export const listCeoChats = () => callCore<{ chats: CeoSavedChat[] }>("ceoDiscussChats", {}).then((r) => r.chats);
 
+/** DEV-000265: an open item from chat (Sarvi's task list): not a ticket, not finished in one reply. */
+export interface SarviTodo {
+  id: string;
+  title: string;
+  state: "waitingYou" | "waitingOther" | "working" | "blocked" | "done";
+  note: string;
+  chat: string | null;
+  updatedAt: number;
+}
+export const listSarviTodos = () => callCore<{ items: SarviTodo[] }>("ceoTodos", {}).then((r) => r.items);
+export const setSarviTodo = (id: string, state: SarviTodo["state"]) => callCore<{ ok: boolean }>("ceoTodoSet", { id, state });
+
 /** DEV-000265: "Delete chat": the talk leaves the owner's list (kept hidden on the server, never lost). */
 export const deleteCeoChat = (chatId: string) => callCore<{ ok: boolean }>("ceoDiscussDelete", { chatId });
 

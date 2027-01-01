@@ -1307,11 +1307,17 @@ class _NewChatState extends State<_NewChat> {
   /// DEV-000258 / DEV-000265: earlier talks — every one, newest first; a talk that raised a ticket stays, with its ticket.
   List<CeoSavedChat>? get _saved => widget.talks?.take(6).toList();
 
+  /// DEV-000265: Sarvi's open items from chat (shown on the empty New chat screen).
+  List<SarviTodo> _todos = const [];
+
   int get _waiting => _turns.where((t) => t.waiting).length;
 
   @override
   void initState() {
     super.initState();
+    widget.repo.todos().then((v) {
+      if (mounted) setState(() => _todos = v);
+    }, onError: (_) {});
     _scroll.addListener(() {
       // Reversed list: 0 = the newest message.
       final away = _scroll.hasClients && _scroll.offset > 240;
@@ -1691,6 +1697,32 @@ class _NewChatState extends State<_NewChat> {
                         decoration: BoxDecoration(color: Colors.amber.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
                         child: Text('Add a Claude key in the web panel Settings to start.', style: Ty.caption.copyWith(color: const Color(0xFFB45309))),
                       ),
+                    ],
+                    // DEV-000265: Sarvi's open items from chat, like Claude's task list.
+                    if (_todos.isNotEmpty) ...[
+                      const SizedBox(height: 24),
+                      Align(alignment: Alignment.centerLeft, child: Text('Open items', style: Ty.caption.copyWith(color: Wa.muted(context), fontWeight: FontWeight.w600))),
+                      const SizedBox(height: 6),
+                      for (final x in _todos.take(8))
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(x.state == 'blocked' ? Icons.block : Icons.radio_button_unchecked, size: 18, color: x.state == 'waitingYou' ? Wa.accent : Wa.muted(context)),
+                          title: Text(x.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          subtitle: Text([x.stateText, if (x.note.isNotEmpty) x.note].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: Ty.caption.copyWith(color: Wa.muted(context))),
+                          trailing: IconButton(
+                            tooltip: 'Mark done',
+                            icon: const Icon(Icons.check, size: 20),
+                            onPressed: () async {
+                              setState(() => _todos = _todos.where((y) => y.id != x.id).toList());
+                              try {
+                                await widget.repo.setTodo(x.id, 'done');
+                              } catch (_) {
+                                if (mounted) setState(() => _todos = [x, ..._todos]);
+                              }
+                            },
+                          ),
+                        ),
                     ],
                     if (_saved?.isNotEmpty ?? false) ...[
                       const SizedBox(height: 24),
