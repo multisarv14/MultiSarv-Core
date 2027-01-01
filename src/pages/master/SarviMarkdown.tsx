@@ -6,6 +6,7 @@ import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 import { docIdOf, SarviDocLink } from "./SarviDoc";
+import { parseDraft, SarviDraftCard } from "./SarviDraft";
 
 /**
  * DEV-000263: Sarvi's replies as a chat app shows them — headings, lists, **bold**, *italic*, `code`, code blocks,
@@ -13,7 +14,7 @@ import { docIdOf, SarviDocLink } from "./SarviDoc";
  * same rules as the mobile app (`mobile/lib/features/ceo/sarvi_markdown.dart`). Display only: stored text never changes.
  */
 
-export type MdBlock = { kind: "h1" | "h2" | "h3" | "p" | "ul" | "ol" | "code" | "quote" | "hr"; text: string; indent?: number; number?: string };
+export type MdBlock = { kind: "h1" | "h2" | "h3" | "p" | "ul" | "ol" | "code" | "quote" | "hr" | "draft"; text: string; indent?: number; number?: string };
 /** `link` = a web address (opens in a new tab); `app` = a same-app path (DEV-000265: a Sarvi task chat or a Dev ticket). */
 export type MdSpan = { text: string; bold?: boolean; italic?: boolean; code?: boolean; link?: string; app?: string };
 
@@ -46,7 +47,8 @@ export function parseMarkdown(source: string): MdBlock[] {
       }
       const code: string[] = [];
       for (i++; i < lines.length && !FENCE.test(lines[i]); i++) code.push(lines[i]);
-      out.push({ kind: "code", text: code.join("\n").trimEnd() });
+      // DEV-000265 (gap 9): a draft Sarvi wrote is drawn as a card.
+      out.push({ kind: rest.trim() === "sarvi-draft" ? "draft" : "code", text: code.join("\n").trimEnd() });
       continue;
     }
     if (!line.trim()) {
@@ -135,7 +137,7 @@ export function markdownPlain(source: string): string {
     if (last) out += list && (last.kind === "ul" || last.kind === "ol") ? "\n" : "\n\n";
     const pad = "  ".repeat(b.indent ?? 0);
     out +=
-      b.kind === "hr" ? "—" : b.kind === "ul" ? `${pad}• ${plainInline(b.text)}` : b.kind === "ol" ? `${pad}${b.number}. ${plainInline(b.text)}` : b.kind === "code" ? b.text : plainInline(b.text);
+      b.kind === "hr" ? "—" : b.kind === "ul" ? `${pad}• ${plainInline(b.text)}` : b.kind === "ol" ? `${pad}${b.number}. ${plainInline(b.text)}` : b.kind === "code" ? b.text : b.kind === "draft" ? (parseDraft(b.text)?.body ?? "") : plainInline(b.text);
     last = b;
   }
   return out;
@@ -224,6 +226,10 @@ export function SarviMarkdown({ text, className, onApp }: { text: string; classN
             );
           case "hr":
             return <hr key={key} className="border-border" />;
+          case "draft": {
+            const d = parseDraft(b.text);
+            return d ? <SarviDraftCard key={key} draft={d} /> : null;
+          }
           case "code":
             return (
               <div key={key} className="group relative">

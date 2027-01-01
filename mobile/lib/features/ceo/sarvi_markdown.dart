@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
+import 'sarvi_draft_card.dart';
 
 /// DEV-000263: Sarvi's replies as a chat app shows them — headings, lists, **bold**, *italic*, `code`, code blocks,
 /// quotes and links. Small and dependency-free (same rules as the web `SarviMarkdown`). Display only: the stored text
@@ -103,7 +104,8 @@ List<MdBlock> parseMarkdown(String source) {
         code.add(lines[i]);
         i++;
       }
-      out.add(MdBlock('code', code.join('\n').trimRight()));
+      // DEV-000265 (gap 9): a draft Sarvi wrote is drawn as a card.
+      out.add(MdBlock(rest.trim() == 'sarvi-draft' ? 'draft' : 'code', code.join('\n').trimRight()));
       continue;
     }
     if (line.trim().isEmpty) {
@@ -214,6 +216,7 @@ String markdownPlain(String source) {
       'ul' => '${'  ' * b.indent}• ${_plainInline(b.text)}',
       'ol' => '${'  ' * b.indent}${b.number}. ${_plainInline(b.text)}',
       'code' => b.text,
+      'draft' => SarviDraftData.parse(b.text)?.body ?? '',
       _ => _plainInline(b.text),
     });
     last = b;
@@ -321,6 +324,10 @@ class _SarviMarkdownState extends State<SarviMarkdown> {
         ),
         'hr' => Divider(height: 8, color: Wa.border(context)),
         'code' => _CodeBlock(code: b.text),
+        'draft' => switch (SarviDraftData.parse(b.text)) {
+          final d? => SarviDraftCard(draft: d),
+          null => const SizedBox.shrink(),
+        },
         'quote' => Container(
           padding: const EdgeInsets.only(left: 10),
           decoration: BoxDecoration(

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:multisarv_core/core/app_version.dart';
 import 'package:multisarv_core/data/ceo_repository.dart';
 import 'package:multisarv_core/features/ceo/chat_bits.dart';
+import 'package:multisarv_core/features/ceo/sarvi_draft_card.dart';
 import 'package:multisarv_core/features/ceo/sarvi_markdown.dart';
 
 CeoSavedChat _talk(String id, int at, {String? task, String? ticket}) =>
@@ -48,6 +49,11 @@ void main() {
     expect(docTarget('/ceo?doc=abc123'), 'abc123');
     expect(docTarget('/ceo?task=abc'), isNull);
     expect(parseInline('[Plan](/ceo?doc=a1)').single.app, '/ceo?doc=a1');
+    // DEV-000265 (gap 9): a draft fence is its own block, and Copy gives the message.
+    const fence = '```sarvi-draft\n{"kind":"email","to":"a@b.com","subject":"Hi","body":"See you"}\n```';
+    expect(parseMarkdown(fence).single.kind, 'draft');
+    expect(markdownPlain(fence), 'See you');
+    expect(draftUri(SarviDraftData.parse('{"kind":"whatsapp","to":"98765 43210","body":"x"}')!, 'Hi there').toString(), 'https://wa.me/919876543210?text=Hi%20there');
   });
 
   testWidgets('a tap on an in-app link opens it in the app', (tester) async {
