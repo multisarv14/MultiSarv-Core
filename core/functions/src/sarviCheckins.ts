@@ -71,7 +71,7 @@ export function checkinText(fresh: Seen): string {
   return lines.join("\n");
 }
 
-async function postUpdate(uid: string, text: string) {
+export async function postUpdate(uid: string, text: string) {
   const ref = db.collection("ceoDiscuss").doc(`${uid}_${UPDATES_CHAT}`);
   const at = new Date();
   await db.runTransaction(async (tx) => {

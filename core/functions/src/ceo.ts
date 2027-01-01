@@ -16,6 +16,7 @@ import { isPlainQuestion } from "./discuss.js";
 import { githubHeaders } from "./githubToken.js";
 import { sendDueReminders } from "./discussSchedule.js";
 import { runCheckins } from "./sarviCheckins.js";
+import { startDailyTest } from "./sarviDailyTest.js";
 import { pushTo } from "./push.js";
 import { brandName, callable, db, fail, FieldValue, isMaster, now, projectAllowed, requireMaster, requireSarvi, str } from "./shared.js";
 import { questionOpen } from "./ticketHold.js";
@@ -767,6 +768,8 @@ export const ceoResumeWaiting = onSchedule({ schedule: "every 5 minutes", region
   await sendDueReminders();
   // DEV-000265: the morning brief and check-ins ride on it too. Never throws.
   await runCheckins();
+  // DEV-000265: Sarvi's daily self-test starts from here too (one question at a time, by trigger). Never throws.
+  await startDailyTest();
   const waiting = (await db.collection("ceoTasks").where("status", "==", "waitingLimit").limit(50).get()).docs
     .filter((d) => d.get("resumeAfterLimit") === true && d.get("needsRunner") !== true)
     .sort((a, b) => ((a.get("createdAt")?.toMillis?.() as number | undefined) ?? 0) - ((b.get("createdAt")?.toMillis?.() as number | undefined) ?? 0));

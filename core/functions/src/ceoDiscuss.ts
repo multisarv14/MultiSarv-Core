@@ -13,6 +13,7 @@
  */
 import { logger } from "firebase-functions";
 import { onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 import { ceoAction, ceoFiles, CHECK_LIMIT, prepareCommand, requireCeoTask, type CeoFile, type ChatLine } from "./ceo.js";
 import { answerIn } from "./chatActions.js";
@@ -25,7 +26,7 @@ import { dropStartAsk, isInstruction, splitProposal, startedLine, titleOfWork, t
 import { applyRules, rulesPrompt } from "./discussRules.js";
 import { applyReminders, remindersOf, remindersPrompt, type Reminder, type Where } from "./discussSchedule.js";
 import { dataFor, LANGUAGE, MODEL, rulesOf, type Turn } from "./sarviChat.js";
-import { brandName, db, fail, isMaster, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
+import { brandName, db, fail, FieldValue, isMaster, loadAdmin, now, projectAllowed, requireSarvi, str, type AdminDoc } from "./shared.js";
 import { attachedOf, filesOf, mergeFiles, namesOf, readAttached } from "./discussFiles.js";
 import { addQueued, BUSY_MS, joinTexts, MAX_QUEUED, type Queued, queuedOf, replying, taskBusy } from "./discussQueue.js";
 import { mayMessage, questionAnswer, questionOpen } from "./ticketHold.js";
@@ -33,7 +34,9 @@ import { isAck } from "./tickets.js";
 import { eyesFor, sarviWorkspace } from "./sarviEyes.js";
 import { BROWSER_NOTE, pagesForChat, webPagesLook } from "./webPages.js";
 import { EXPLAIN_SIMPLY, ownerPrompt, SAFETY, selfPrompt, SPEAK_UP } from "./sarviSelf.js";
-import { applyCheckinSwitch, CHECKINS_PROMPT } from "./sarviCheckins.js";
+import { applyCheckinSwitch, CHECKINS_PROMPT, postUpdate } from "./sarviCheckins.js";
+import { dailySummary, DAILY_NOTE, DAILY_QUESTIONS } from "./sarviDailyTest.js";
+import { pushTo } from "./push.js";
 import { applyTodos, todosOf, todosPrompt, type Todo } from "./sarviTodos.js";
 import { applyNotes, topicOf, topicPrompt } from "./sarviTopics.js";
 import { applyDocs, DOC_MARKS, docsOf, docsPrompt, type DocInfo } from "./sarviDocs.js";
@@ -762,3 +765,50 @@ function safeReal(p: string): string {
     return p;
   }
 }
+
+/**
+ * DEV-000265 (daily test): answers one question of Sarvi's daily self-test as the owner's own look would (workspace,
+ * browser, same rules), saves it, then starts the next question; after the last one the summary goes to the owner's
+ * "Sarvi updates" chat. The answer can never act: its action lines are dropped and nothing it proposes starts.
+ */
+export const onSarviDailyAsk = onDocumentCreated(
+  { document: "sarviDailyTest/{run}/asks/{n}", region: "asia-south1", timeoutSeconds: 300, memory: "2GiB", concurrency: 1 },
+  async (event) => {
+    const snap = event.data;
+    if (!snap || snap.get("a") !== undefined) return;
+    const runRef = snap.ref.parent.parent!;
+    const run = (await runRef.get()).data() as { uid?: string; day?: string; total?: number } | undefined;
+    const n = Number(event.params.n);
+    if (!run?.uid || !Number.isInteger(n)) return;
+    // A trigger can come twice: answer once.
+    try {
+      await db.collection("sarviDailyTest").doc(`${runRef.id}__${n}`).create({ at: now() });
+    } catch {
+      return;
+    }
+    const me = await loadAdmin(run.uid);
+    const q = String(snap.get("q") ?? DAILY_QUESTIONS[n] ?? "");
+    const started = Date.now();
+    let a: string | null = null;
+    if (me && isMaster(me) && q) {
+      try {
+        const found = await converse(run.uid, me, [{ role: "user", text: q }], await sarviProjects(me), null, [], DAILY_NOTE, eyesFor(me), null);
+        a = found.text.replace(CONTROL, "").replace(DOC_MARKS, "").trim() || null;
+      } catch (err) {
+        logger.warn("sarvi daily test: no answer", { n, error: redact(String((err as Error)?.message ?? err)) });
+      }
+    }
+    await snap.ref.set({ a, ms: Date.now() - started, answeredAt: now() }, { merge: true });
+    await runRef.set({ answered: FieldValue.increment(1), updatedAt: now() }, { merge: true });
+    const total = run.total ?? DAILY_QUESTIONS.length;
+    if (n + 1 < total) {
+      await runRef.collection("asks").doc(String(n + 1)).set({ n: n + 1, q: DAILY_QUESTIONS[n + 1], at: now() });
+      return;
+    }
+    const asks = (await runRef.collection("asks").get()).docs.sort((x, y) => Number(x.id) - Number(y.id));
+    const text = dailySummary(run.day ?? "", asks.map((d) => ({ q: String(d.get("q") ?? ""), a: (d.get("a") as string | null) ?? null, ms: (d.get("ms") as number | undefined) ?? null })));
+    const link = await postUpdate(run.uid, text);
+    await pushTo(run.uid, { kind: "chat", title: "Sarvi daily test", body: text.split("\n")[0], link, tag: "sarvi-daily-test" });
+    await runRef.set({ doneAt: now() }, { merge: true });
+  },
+);
