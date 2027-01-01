@@ -32,7 +32,7 @@ import { mayMessage, questionAnswer, questionOpen } from "./ticketHold.js";
 import { isAck } from "./tickets.js";
 import { eyesFor, sarviWorkspace } from "./sarviEyes.js";
 import { BROWSER_NOTE, pagesForChat, webPagesLook } from "./webPages.js";
-import { EXPLAIN_SIMPLY, selfPrompt, SPEAK_UP } from "./sarviSelf.js";
+import { EXPLAIN_SIMPLY, ownerPrompt, selfPrompt, SPEAK_UP } from "./sarviSelf.js";
 
 const TURNS = 20;
 
@@ -121,6 +121,7 @@ function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[], proje
     eyes ? EYES_PROMPT : "",
     // DEV-000265: Sarvi knows how it runs, raises costs and risks unasked, and explains simply, as Claude does.
     selfPrompt(eyes),
+    ownerPrompt(eyes),
     SPEAK_UP,
     EXPLAIN_SIMPLY,
     LANGUAGE,
