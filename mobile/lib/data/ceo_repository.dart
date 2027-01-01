@@ -408,10 +408,14 @@ class CeoUsageWindow {
   /// Whole percent (the colour and the warning use this same number).
   int? get pct => utilization == null ? null : (utilization! * 100).round();
 
-  /// Reset time already passed (finished window), or Claude did not report this window for 30 minutes.
+  /// Reset time already passed (finished window), or Claude did not report this window for 3.5 hours
+  /// (DEV-000265: a low reading is read again every 3 hours).
   bool get old =>
       (resetsAt != null && resetsAt!.isBefore(DateTime.now())) ||
-      (seenAt != null && DateTime.now().difference(seenAt!) > const Duration(minutes: 30));
+      (seenAt != null && DateTime.now().difference(seenAt!) > const Duration(minutes: 210));
+
+  /// Claude reported this window in the last 30 minutes (only such a number may hold back a task).
+  bool get seenRecently => seenAt == null || DateTime.now().difference(seenAt!) <= const Duration(minutes: 30);
 
   /// Normal under 70%, amber from 70%, red from 90%.
   static String tone(int pct) => pct >= 90 ? 'red' : (pct >= 70 ? 'amber' : 'ok');
@@ -442,15 +446,21 @@ class CeoUsage {
   /// Why the last probe got no reading (null = fine).
   final String? probeError;
 
-  /// The backend refreshes every 15 min: older than 30 minutes (or never saved) = stale.
-  bool get stale => updatedAt == null || DateTime.now().difference(updatedAt!) > const Duration(minutes: 30);
+  /// DEV-000265: the backend reads a low number again every 3 hours, one at 70% or more every 25 minutes. Older than
+  /// that by a margin (or never saved) = stale.
+  bool get stale {
+    if (updatedAt == null) return true;
+    final high = [fiveHour?.pct, sevenDay?.pct].any((p) => (p ?? 0) >= 70);
+    return DateTime.now().difference(updatedAt!) > (high ? const Duration(minutes: 30) : const Duration(minutes: 210));
+  }
 
   /// 5-hour window at 95% or more and not reset yet → its reset time (a new task must not start silently). Otherwise null.
   DateTime? get fiveHourBlock {
     final w = fiveHour;
     final p = w?.pct;
-    // A stale reading never blocks or delays a task: Sarvi must not wait on an old number.
-    return w != null && w.resetsAt != null && !w.old && !stale && p != null && p >= 95 ? w.resetsAt : null;
+    // A reading older than 30 minutes never blocks or delays a task: Sarvi must not wait on an old number.
+    final fresh = updatedAt != null && DateTime.now().difference(updatedAt!) <= const Duration(minutes: 30) && (w?.seenRecently ?? false);
+    return w != null && w.resetsAt != null && w.resetsAt!.isAfter(DateTime.now()) && fresh && p != null && p >= 95 ? w.resetsAt : null;
   }
 }
 

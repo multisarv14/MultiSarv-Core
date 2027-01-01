@@ -1,0 +1,43 @@
+# DEV-000235: checks and tests of the Cloud Functions. No repo secrets and no deploy — read-only.
+# DEV-000265 (GitHub minutes): runs only when its own files change, on pull requests and on main (not on every
+# branch push, which the pull request already checks).
+name: CI functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/functions/**"
+      - ".github/workflows/ci-functions.yml"
+  pull_request:
+    paths:
+      - "core/functions/**"
+      - ".github/workflows/ci-functions.yml"
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-functions-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: core/functions/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: core/functions
+      # Builds (tsc), then runs the tests.
+      - run: npm test
+        working-directory: core/functions
+

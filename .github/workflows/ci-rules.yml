@@ -1,0 +1,52 @@
+# DEV-000235: checks and tests of the Firestore and Storage rules. No repo secrets and no deploy — read-only.
+# DEV-000265 (GitHub minutes): runs only when its own files change, on pull requests and on main (not on every
+# branch push, which the pull request already checks).
+name: CI rules
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/rules-test/**"
+      - "core/firestore.rules"
+      - "core/storage.rules"
+      - "core/firebase.rulestest.json"
+      - ".github/workflows/ci-rules.yml"
+  pull_request:
+    paths:
+      - "core/rules-test/**"
+      - "core/firestore.rules"
+      - "core/storage.rules"
+      - "core/firebase.rulestest.json"
+      - ".github/workflows/ci-rules.yml"
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-rules-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # firestore.rules / storage.rules on the local emulators (demo project: nothing real is reached).
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: core/rules-test/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci --no-audit --no-fund
+        working-directory: core/rules-test
+      - run: npm test
+        working-directory: core/rules-test

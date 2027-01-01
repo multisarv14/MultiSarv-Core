@@ -12,10 +12,13 @@ void main() {
     expect(CeoUsageWindow.tone(90), 'red');
   });
 
-  test('stale after 30 minutes or when never saved', () {
+  test('stale after 3.5 hours (30 minutes at 70% or more) or when never saved (DEV-000265)', () {
+    DateTime ago(int m) => DateTime.now().subtract(Duration(minutes: m));
     expect(CeoUsage().stale, isTrue);
-    expect(CeoUsage(updatedAt: DateTime.now().subtract(const Duration(minutes: 29))).stale, isFalse);
-    expect(CeoUsage(updatedAt: DateTime.now().subtract(const Duration(minutes: 31))).stale, isTrue);
+    expect(CeoUsage(updatedAt: ago(200), fiveHour: w(.3, const Duration(hours: 1))).stale, isFalse);
+    expect(CeoUsage(updatedAt: ago(215), fiveHour: w(.3, const Duration(hours: 1))).stale, isTrue);
+    expect(CeoUsage(updatedAt: ago(29), fiveHour: w(.8, const Duration(hours: 1))).stale, isFalse);
+    expect(CeoUsage(updatedAt: ago(31), fiveHour: w(.8, const Duration(hours: 1))).stale, isTrue);
   });
 
   test('5-hour warning at 95% or more, only while the reset is in the future', () {
