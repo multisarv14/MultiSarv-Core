@@ -33,6 +33,7 @@ import { isAck } from "./tickets.js";
 import { eyesFor, sarviWorkspace } from "./sarviEyes.js";
 import { BROWSER_NOTE, pagesForChat, webPagesLook } from "./webPages.js";
 import { EXPLAIN_SIMPLY, ownerPrompt, SAFETY, selfPrompt, SPEAK_UP } from "./sarviSelf.js";
+import { applyCheckinSwitch, CHECKINS_PROMPT } from "./sarviCheckins.js";
 
 const TURNS = 20;
 
@@ -131,6 +132,7 @@ function systemPrompt(me: AdminDoc, rules: { id: string; text: string }[], proje
     rulesPrompt(me, rules),
     // DEV-000265: "remind me …" (discussSchedule.ts).
     reminders ? remindersPrompt(reminders) : "",
+    isMaster(me) ? CHECKINS_PROMPT : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -212,13 +214,15 @@ async function converse(uid: string, me: AdminDoc, turns: ChatTurn[], projects: 
   // DEV-000261: saves what the latest message asked to remember / forget, and drops those lines from the reply.
   const said = turns.at(-1)?.text ?? "";
   // DEV-000265: saves the reminders the latest message asked for, and drops those lines from the reply.
-  const found = splitProposal(await applyRules(uid, me, said, await applyReminders(uid, said, answer, where)));
+  // DEV-000265: the owner can stop or start the brief and check-ins from chat (Master only).
+  const switched = isMaster(me) ? await applyCheckinSwitch(uid, said, answer) : answer;
+  const found = splitProposal(await applyRules(uid, me, said, await applyReminders(uid, said, switched, where)));
   // DEV-000263: whatever the model wrote, the reply never asks whether to raise a ticket or start.
   return { ...found, text: dropStartAsk(found.text) };
 }
 
 /** Lines the app turns into actions; never shown while the reply is being written. */
-const CONTROL = /^\s*[*_`]*(START|REMEMBER|FORGET|REMIND|UNREMIND)[*_`]*\s*:.*$/gm;
+const CONTROL = /^\s*[*_`]*(START|REMEMBER|FORGET|REMIND|UNREMIND|CHECKINS)[*_`]*\s*:.*$/gm;
 
 /**
  * DEV-000265: writes the reply so far to `sarviDrafts/{id}` at most every 600 ms (the app shows it in place of the

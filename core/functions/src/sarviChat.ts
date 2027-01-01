@@ -470,6 +470,14 @@ export const onSarviChatMessage = onDocumentCreated(
  * DEV-000265 (morning brief): the short summary a "brief" reminder sends (discussSchedule.ts). Built from data only, no
  * Claude call: what waits for this person, what is open, and Sarvi's Claude usage.
  */
+/** DEV-000265: the Dev tickets waiting for this person's answer or approval (what the brief and check-ins list). */
+export async function waitingForOwner(uid: string): Promise<{ id: string; title: string }[]> {
+  const me = await loadAdmin(uid);
+  if (!me?.active || !hasModule(me, "devTickets", "view")) return [];
+  const rows = (await listDevTickets.run(asUser({ uid, me } as unknown as Ctx, { kind: "dev" }))) as Row[];
+  return rows.filter((t) => t.status !== "closed" && t.status !== "live" && needsOwner(t)).map((t) => ({ id: t.id, title: String(t.title ?? "") }));
+}
+
 export async function briefText(uid: string): Promise<string> {
   const me = await loadAdmin(uid);
   if (!me?.active) return "";
