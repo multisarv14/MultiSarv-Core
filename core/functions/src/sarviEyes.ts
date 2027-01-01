@@ -461,7 +461,7 @@ async function actionRuns(): Promise<{ ok: boolean; note: string; workflows: Rec
   };
   const workflows: Record<string, unknown> = {};
   let jobLookups = 0;
-  for (const [file, n] of [["deploy-core.yml", 15], ["ceo-task.yml", 25], ["ci.yml", 10]] as const) {
+  for (const [file, n] of [["deploy-core.yml", 15], ["ceo-task.yml", 25], ["ci-functions.yml", 5], ["ci-web.yml", 5], ["ci-mobile.yml", 5]] as const) {
     const list = await get<{ workflow_runs?: Run[] }>(`/actions/workflows/${file}/runs?per_page=${n}`);
     if (!list) {
       workflows[file] = "could not be read";
@@ -490,15 +490,92 @@ async function actionRuns(): Promise<{ ok: boolean; note: string; workflows: Rec
       }),
     );
   }
-  return { ok: true, note: `latest runs of Deploy Core (deploy-core.yml), CEO task (ceo-task.yml, Sarvi's cloud jobs) and CI (ci.yml) in ${WORKFLOW_REPO}; failed runs list the failed jobs and steps`, workflows };
+  return { ok: true, note: `latest runs of Deploy Core (deploy-core.yml), CEO task (ceo-task.yml, Sarvi's cloud jobs) and CI (ci-*.yml) in ${WORKFLOW_REPO}; failed runs list the failed jobs and steps`, workflows };
+}
+
+/** GitHub's free minutes for a private repo on the owner's plan (a public repo's Actions are free). */
+const PRIVATE_FREE_MINUTES = 2000;
+
+/** Which group a run's minutes count under. */
+export function minutesGroup(name: string): string {
+  if (/^CEO usage/i.test(name)) return "Claude usage check";
+  if (/^CEO ·/.test(name)) return "Sarvi ticket work";
+  if (/^Deploy Core/i.test(name)) return "Deploy";
+  if (/^CI\b/.test(name)) return "Checks (CI)";
+  return name || "Other";
+}
+
+/**
+ * DEV-000265: the repo's visibility and about how many GitHub Actions minutes the last 7 days used, by group, so Sarvi
+ * can answer "what are GitHub minutes / are we within the free minutes?" from real numbers. A run's minutes are its
+ * wall time rounded up (GitHub counts each job, so runs with parallel jobs count more: an estimate, said as one).
+ */
+async function actionsMinutes(): Promise<{ ok: boolean; note: string; summary: Record<string, unknown> }> {
+  let token: string;
+  try {
+    token = await readGithubToken();
+  } catch {
+    return { ok: false, note: "the GitHub token could not be read", summary: {} };
+  }
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "multisarv-core" };
+  const get = async <T>(url: string): Promise<T | null> => {
+    const r = await fetch(`https://api.github.com/repos/${WORKFLOW_REPO}${url}`, { headers, signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    return r?.ok ? ((await r.json()) as T) : null;
+  };
+  const repo = await get<{ visibility?: string; private?: boolean }>("");
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const groups: Record<string, { runs: number; minutes: number }> = {};
+  let pages = 0;
+  for (let page = 1; page <= 15; page++) {
+    const list = await get<{ workflow_runs?: (Run & { run_started_at?: string })[] }>(`/actions/runs?per_page=100&page=${page}&created=%3E%3D${since}`);
+    if (!list) break;
+    pages++;
+    for (const r of list.workflow_runs ?? []) {
+      const a = Date.parse(r.run_started_at ?? r.created_at ?? "");
+      const b = Date.parse(r.updated_at ?? "");
+      const mins = Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.ceil((b - a) / 60_000) : 0;
+      const g = (groups[minutesGroup(String(r.name ?? ""))] ??= { runs: 0, minutes: 0 });
+      g.runs++;
+      g.minutes += mins;
+    }
+    if ((list.workflow_runs ?? []).length < 100) break;
+  }
+  if (!pages) return { ok: false, note: "GitHub Actions runs could not be read", summary: {} };
+  const week = Object.values(groups).reduce((n, g) => n + g.minutes, 0);
+  return {
+    ok: true,
+    note: "repo visibility and about how many GitHub Actions minutes the last 7 days used, by group",
+    summary: {
+      repo: WORKFLOW_REPO,
+      visibility: repo?.visibility ?? (repo?.private === true ? "private" : repo ? "public" : "unknown"),
+      whatMinutesAre: "GitHub runs Sarvi's ticket work, deploys, checks and the Claude usage check on its own computers; every minute one of them runs counts. A public repo's minutes are free; a private repo gets about 2,000 free minutes a month, then either GitHub stops these jobs or (with a payment method) charges about USD 0.006 a minute.",
+      privateFreeMinutesPerMonth: PRIVATE_FREE_MINUTES,
+      last7Days: groups,
+      last7DaysMinutes: week,
+      monthEstimate: Math.round((week / 7) * 30),
+      estimateNote: "run wall time rounded up; runs with parallel jobs (CI) are counted once, so the real count is a little higher",
+    },
+  };
+}
+
+/** The minutes summary is read at most every 30 minutes (up to 15 GitHub calls). */
+let minutesMemo: { at: number; value: Awaited<ReturnType<typeof actionsMinutes>> } | null = null;
+async function minutesCached() {
+  if (minutesMemo && minutesMemo.value.ok && Date.now() - minutesMemo.at < 30 * 60_000) return minutesMemo.value;
+  const value = await actionsMinutes();
+  minutesMemo = { at: Date.now(), value };
+  return value;
 }
 
 async function buildLogs(dir: string) {
   const readAt = IST(new Date());
-  const [fn, gh] = await Promise.all([
+  const [fn, gh, mins] = await Promise.all([
     functionErrors().catch((err) => ({ ok: false, note: maskText(String((err as Error)?.message ?? err)).slice(0, 200), rows: [] })),
     actionRuns().catch((err) => ({ ok: false, note: maskText(String((err as Error)?.message ?? err)).slice(0, 200), workflows: {} })),
+    minutesCached().catch((err) => ({ ok: false, note: maskText(String((err as Error)?.message ?? err)).slice(0, 200), summary: {} })),
   ]);
+  if (mins.ok) await put(path.join(dir, "github-minutes.json"), json({ readAt, ...mins.summary }));
+  else await rm(path.join(dir, "github-minutes.json"), { force: true });
   if (fn.ok) await put(path.join(dir, "function-errors.json"), json({ readAt, project: gcpProject(), about: fn.note, entries: fn.rows }));
   else await rm(path.join(dir, "function-errors.json"), { force: true });
   if (gh.ok) await put(path.join(dir, "github-actions.json"), json({ readAt, repo: WORKFLOW_REPO, about: gh.note, workflows: gh.workflows }));
@@ -509,6 +586,7 @@ async function buildLogs(dir: string) {
       "",
       fn.ok ? `- function-errors.json — Core Cloud Functions errors (Cloud Logging, ${gcpProject()}): ${fn.note}.` : `- Cloud Functions errors: NOT AVAILABLE — ${fn.note.replace(/\.+$/, "")}. Say so if asked about function errors.`,
       gh.ok ? `- github-actions.json — ${gh.note}.` : `- GitHub Actions runs: NOT AVAILABLE — ${gh.note.replace(/\.+$/, "")}.`,
+      mins.ok ? `- github-minutes.json — ${mins.note}.` : `- GitHub minutes: NOT AVAILABLE — ${mins.note.replace(/\.+$/, "")}.`,
       "- Sarvi's own failed tasks and their reasons: core-data/sarvi-errors.json.",
     ].join("\n"),
   );
