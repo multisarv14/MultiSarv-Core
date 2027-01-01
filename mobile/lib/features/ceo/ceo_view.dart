@@ -1802,6 +1802,9 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
   List<TicketComment> _chat = const [];
   List<CeoChange> _changes = const [];
   String? _acting;
+
+  /// DEV-000265: Sarvi's reply in this task's chat while it is being written.
+  Stream<String>? _taskDraft;
   List<CeoDraft> _drafts = const [];
   final _pick = CeoPick();
 
@@ -1999,7 +2002,11 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
         : null;
     setState(() {
       _acting = action;
-      if (action == 'changes') _replyingSince = DateTime.now();
+      if (action == 'changes') {
+        _replyingSince = DateTime.now();
+        // DEV-000265: listen to the reply while Sarvi writes it.
+        _taskDraft = widget.repo.draft('task-${widget.task.id}');
+      }
       if (said != null) _outgoing.add(said);
     });
     if (said != null) _toEnd(force: true);
@@ -2055,6 +2062,7 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _acting = null;
+          _taskDraft = null;
           _replyingSince = null;
         });
         // The server has it by now; if the list has not shown it yet, the copy goes a little later.
@@ -2076,7 +2084,12 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
-      if (mounted) setState(() => _acting = null);
+      if (mounted) {
+        setState(() {
+          _acting = null;
+          _taskDraft = null;
+        });
+      }
     }
   }
 
@@ -2248,17 +2261,41 @@ class _TaskChatState extends State<_TaskChat> with WidgetsBindingObserver {
                       _Bubble(text: o.text, by: istClockOrDay(o.at), state: _Sent.sending),
                     ],
                     if (!task.busy && _acting == 'changes')
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          children: [
-                            const _Avatar(),
-                            const SizedBox(width: 12),
-                            const _Dots(),
-                            const SizedBox(width: 10),
-                            Expanded(child: TickingText(label: 'Sarvi is replying', since: _replyingSince)),
-                          ],
-                        ),
+                      // DEV-000265: the reply so far, as Sarvi writes it (as in a new chat).
+                      StreamBuilder<String>(
+                        stream: _taskDraft,
+                        builder: (context, snap) {
+                          final draft = _hidden ? '' : (snap.data ?? '').trim();
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: draft.isEmpty
+                                ? Row(
+                                    children: [
+                                      const _Avatar(),
+                                      const SizedBox(width: 12),
+                                      const _Dots(),
+                                      const SizedBox(width: 10),
+                                      Expanded(child: TickingText(label: 'Sarvi is replying', since: _replyingSince)),
+                                    ],
+                                  )
+                                : Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const _Avatar(),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            SarviMarkdown(text: draft),
+                                            TickingText(label: 'Sarvi is replying', since: _replyingSince),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          );
+                        },
                       ),
                     if (task.busy)
                       _Thinking(
