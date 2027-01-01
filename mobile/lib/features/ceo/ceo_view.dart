@@ -25,6 +25,7 @@ import 'changes_card.dart';
 import 'chat_bits.dart';
 import 'mic_button.dart';
 import 'pick_chips.dart';
+import 'sarvi_call.dart';
 import 'sarvi_doc_view.dart';
 import 'sarvi_markdown.dart';
 import '../tickets/make_live_bar.dart';
@@ -943,7 +944,11 @@ class _Composer extends StatefulWidget {
     this.queueMode = false,
     this.min = 3,
     this.onFocus,
+    this.onCall,
   });
+
+  /// DEV-000265 (gap 11): starts a voice call with Sarvi (null = no call button).
+  final VoidCallback? onCall;
 
   /// The box got focus (the keyboard opens): the chat keeps its last message in view.
   final VoidCallback? onFocus;
@@ -1081,6 +1086,14 @@ class _ComposerState extends State<_Composer> {
                   icon: const Icon(Icons.add_rounded, size: 22),
                 ),
                 MicButton(controller: widget.controller, enabled: widget.enabled && !widget.sending),
+                if (widget.onCall != null)
+                  IconButton(
+                    tooltip: 'Call Sarvi (voice)',
+                    constraints: tight,
+                    padding: EdgeInsets.zero,
+                    onPressed: widget.enabled && !widget.sending ? widget.onCall : null,
+                    icon: const Icon(Icons.graphic_eq_rounded, size: 21),
+                  ),
                 Expanded(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -1458,6 +1471,16 @@ class _NewChatState extends State<_NewChat> {
     );
   }
 
+  /// DEV-000265 (gap 11): the reply to the last message sent (or the "Raised DEV-…" line), for a voice call.
+  String? _lastReply;
+
+  /// DEV-000265 (gap 11): a voice call: each thing said is sent like a typed message, and its reply is read aloud.
+  Future<void> _startCall() => SarviCallScreen.open(context, (said) async {
+    _lastReply = null;
+    await _call(said);
+    return _lastReply;
+  });
+
   Future<void> _send([String? tapped]) async {
     final text = (tapped ?? _text.text).trim();
     if (text.isEmpty) return;
@@ -1524,6 +1547,7 @@ class _NewChatState extends State<_NewChat> {
         startAfterReset: after,
       );
       if (!mounted) return;
+      _lastReply = r.reply;
       if (r.taskId != null) {
         // DEV-000263: the one-line "Raised DEV-… and started: …" (it is also the last message of the task's chat).
         if (r.reply.isNotEmpty) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.reply)));
@@ -1800,6 +1824,7 @@ class _NewChatState extends State<_NewChat> {
           onDrafts: (v) => setState(() => _drafts = v),
           hint: 'Message Sarvi…',
           onFocus: _toLatest,
+          onCall: _startCall,
           tools: PickChips(pick: _pick, enabled: _replying == 0),
           leading: _ProjectChip(projects: widget.projects, value: _project, onChanged: (v) => setState(() => _project = v)),
         ),
