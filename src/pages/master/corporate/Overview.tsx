@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/firebase";
 import { date, dateTime, money, moneyCompact, num } from "@/lib/format";
 import { downloadCsv } from "@/lib/utils";
 
+import { PurgeTestEntries } from "./PurgeTest";
 import { actionLabel, DaysBadge, HISTORY_ACTIONS, HistoryList, useSchema, ymd } from "./shared";
 
 /** Kind + id → tya section cha page, drawer ughda. */
@@ -280,6 +281,7 @@ function AuditLog({ schema }: { schema: CorpSchema }) {
 
   return (
     <div className="space-y-3">
+      <PurgeTestEntries />
       <div className="flex flex-wrap items-center gap-2">
         <div className="w-full sm:w-56">
           <Input value={q} placeholder={t("corp.audit.search")} onChange={(e) => (setQ(e.target.value), setPage(0))} />
