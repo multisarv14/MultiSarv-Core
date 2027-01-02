@@ -79,7 +79,6 @@ const RegistryIntegrations = page(() => import("./pages/master/registry/Integrat
 const RegistryHistory = page(() => import("./pages/master/registry/History"), "RegistryHistory");
 const InvoicePrint = page(() => import("./pages/master/finance/Print"), "InvoicePrint");
 const ReceiptPrint = page(() => import("./pages/master/finance/Print"), "ReceiptPrint");
-const CompanyProfile = page(() => import("./pages/master/CompanyProfile"), "CompanyProfile");
 const AdminUsers = page(() => import("./pages/master/Users"), "Users");
 const Chat = page(() => import("./pages/master/Chat"), "Chat");
 const Roles = page(() => import("./pages/master/Roles"), "Roles");
@@ -175,7 +174,8 @@ const router = createBrowserRouter([
               { path: "/settings", element: <Navigate to="/settings/general" replace /> },
               { path: "/settings/general", element: <GeneralSettings /> },
               { path: "/settings/marketing", element: <MarketingSettings /> },
-              { path: "/settings/company", element: <CompanyProfile /> },
+              // DEV-000268: the company has one page, Founder Hub → Company Profile.
+              { path: "/settings/company", element: <Navigate to="/corporate/company" replace /> },
               { path: "/settings/users", element: <AdminUsers /> },
               { path: "/settings/access", element: <ModuleAccess /> },
               {

@@ -27,6 +27,7 @@ import { ConfirmDialog } from "@/components/ui/overlay";
 import { FilterMenu } from "@/components/ui/FilterMenu";
 import { Badge, Button, Card, CardHeader, EmptyState, Input, Segmented, Select, Skeleton, Toggle } from "@/components/ui/primitives";
 import { useCompany } from "@/context/company";
+import { BrandDetails } from "@/pages/master/CompanyProfile";
 import { t, tMaybe } from "@/i18n";
 import { errorMessage } from "@/lib/firebase";
 import { money, num } from "@/lib/format";
@@ -380,7 +381,6 @@ function CompanyView({ kind, schema }: { kind: CorpKind; schema: CorpSchema }) {
     () =>
       settings
         ? {
-            name: settings.name,
             pan: settings.pan,
             gstin: settings.gstin,
             email: settings.email,
@@ -397,12 +397,14 @@ function CompanyView({ kind, schema }: { kind: CorpKind; schema: CorpSchema }) {
 
   return (
     <>
-      <p className="mb-4 flex flex-wrap items-center gap-x-2 text-sm text-muted">
-        {t("corp.company.brandNote")}
-        <Link to="/settings/company" className="font-medium text-accent hover:underline">
-          {t("corp.company.brandLink")}
-        </Link>
-      </p>
+      {/* DEV-000268: one page for the company — Brand & contact (settings/company) first, then the legal record. */}
+      <div className="mb-8">
+        <BrandDetails />
+      </div>
+      <div className="mb-4 border-t border-border pt-6">
+        <h2 className="text-base font-semibold">{t("corp.company.legalTitle")}</h2>
+        <p className="text-sm text-muted">{t("corp.company.legalHint")}</p>
+      </div>
       {!row ? (
         <Card>
           <EmptyState

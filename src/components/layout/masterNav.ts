@@ -174,7 +174,7 @@ export const MASTER_NAV: MasterNavItem[] = [
     // One Settings area, module wise. Tickets and Finance have no settings in the app yet, so they have no tab.
     tabs: [
       { to: "/settings/general", label: "master.nav.general", icon: SlidersHorizontal },
-      { to: "/settings/company", label: "master.nav.companyGroup", icon: Building2 },
+      // DEV-000268: company details moved to Founder Hub → Company Profile (one page).
       {
         to: "/settings/users",
         label: "master.nav.usersAccess",

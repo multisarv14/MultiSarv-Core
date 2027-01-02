@@ -212,9 +212,10 @@ export function validate(f: CorpField, v: unknown, schema: CorpSchema): string |
 const EXAMPLES: Record<string, string> = { pan: "AAAAA0000A", tan: "AAAA00000A", gstin: "27AAAAA0000A1Z5", cin: "U72900MH2020PTC123456", din: "01234567" };
 export const patternExample = (p: string) => EXAMPLES[p] ?? "";
 
-/** Brand / contact / tax fields live only in Settings → Company; the legal Company Profile does not show or edit them
- *  (stored values are kept as they are — the form still sends them back unchanged). */
-const SETTINGS_OWNED = ["name", "email", "phone", "website", "pan", "gstin"];
+/** Contact / tax fields live only in the page's Brand & contact part (`settings/company`); the legal part does not show
+ *  or edit them (stored values are kept as they are — the form still sends them back unchanged). DEV-000268: the legal
+ *  name (`name`) is shown and edited here, next to the Marketing company name of the brand part. */
+const SETTINGS_OWNED = ["email", "phone", "website", "pan", "gstin"];
 export function isSettingsOwned(kind: string, field: CorpField): boolean {
   return kind === "company" && SETTINGS_OWNED.includes(field.key);
 }

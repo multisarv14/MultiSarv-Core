@@ -118,7 +118,8 @@ export const KINDS: KindDef[] = [
     sortField: "name",
     singleton: true,
     fields: [
-      { key: "name", label: "Company name", type: "text", required: true, max: 150 },
+      // DEV-000268: the legal name (as registered with MCA). The marketing name is the brand name in the same page's Brand & contact part.
+      { key: "name", label: "Legal company name", type: "text", required: true, max: 150, hint: "MultiSarv Technologies Private Limited" },
       { key: "cin", label: "CIN", type: "text", pattern: "cin", hint: "U72900MH2020PTC123456" },
       { key: "incorporationDate", label: "Date of incorporation", type: "date" },
       {

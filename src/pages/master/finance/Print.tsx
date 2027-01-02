@@ -2,7 +2,7 @@ import { Printer } from "lucide-react";
 import { useEffect } from "react";
 import { useParams } from "react-router-dom";
 
-import { docTitle, fmtDate, inr, KIND, MODE_LABEL, stateName, useInvoice, useReceipts } from "@/api/fin";
+import { docTitle, fmtDate, inr, KIND, MODE_LABEL, stateName, useInvoice, useReceipts, useSeller, type Seller } from "@/api/fin";
 import { ErrorState } from "@/components/ui/data";
 import { Button, Spinner } from "@/components/ui/primitives";
 import { useCompany } from "@/context/company";
@@ -53,9 +53,15 @@ function Sheet({ title, children, ready }: { title: string; children: React.Reac
   );
 }
 
-function SellerHead({ doc, number, date, projectId }: { doc: string; number: string; date: string; projectId?: string | null }) {
+/**
+ * DEV-000268: the legal company name, registered office and CIN from the server's `seller` (Founder Hub → Company
+ * Profile); logo, contact and office address from Brand & contact. Before it loads, the brand details are shown.
+ */
+function SellerHead({ doc, number, date, projectId, seller }: { doc: string; number: string; date: string; projectId?: string | null; seller?: Seller }) {
   const c = useCompany();
   const projects = useProjects();
+  const office = [c?.address, c?.city, c?.state, c?.pincode].filter(Boolean).join(", ");
+  const registered = seller?.registeredAddress?.trim() ?? "";
   // The document's own project logo (set in Projects); company logo when the project has none / no project.
   const logo = (projectId ? projects.find((p) => p.id === projectId)?.logo : null) || c?.logo;
   return (
@@ -63,10 +69,11 @@ function SellerHead({ doc, number, date, projectId }: { doc: string; number: str
       <div className="flex items-start gap-3">
         {logo && <img src={logo} alt="" className="size-14 object-contain" />}
         <div>
-          <p className="text-xl font-bold">{c?.name || "Company"}</p>
-          <p className="max-w-sm text-neutral-600">{[c?.address, c?.city, c?.state, c?.pincode].filter(Boolean).join(", ")}</p>
+          <p className="text-xl font-bold">{seller?.legalName || c?.name || "Company"}</p>
+          {registered && <p className="max-w-sm text-neutral-600">Registered office: {registered}</p>}
+          {office && office !== registered && <p className="max-w-sm text-neutral-600">{registered ? `Office: ${office}` : office}</p>}
           <p className="text-neutral-600">
-            {[c?.gstin && `GSTIN ${c.gstin}`, c?.pan && `PAN ${c.pan}`].filter(Boolean).join(" · ")}
+            {[seller?.cin && `CIN ${seller.cin}`, c?.gstin && `GSTIN ${c.gstin}`, c?.pan && `PAN ${c.pan}`].filter(Boolean).join(" · ")}
           </p>
           <p className="text-neutral-600">{[c?.email, c?.phone].filter(Boolean).join(" · ")}</p>
         </div>
@@ -101,7 +108,7 @@ export function InvoicePrint() {
   const noGstColumn = inv.lines.every((l) => !l.gstRate);
   return (
     <Sheet title={`${K.one} ${inv.number ?? "draft"}`} ready>
-      <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} projectId={inv.projectId} />
+      <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} projectId={inv.projectId} seller={q.data?.seller} />
       <div className="mt-5 grid grid-cols-2 gap-6">
         <div>
           <p className="text-[11px] font-semibold text-neutral-500 uppercase">Bill to</p>
@@ -222,6 +229,7 @@ export function InvoicePrint() {
 export function ReceiptPrint() {
   const { id } = useParams();
   const q = useReceipts();
+  const seller = useSeller();
   const r = q.data?.find((x) => x.id === id);
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!q.data)
@@ -232,8 +240,8 @@ export function ReceiptPrint() {
     );
   if (!r) return <p className="p-8">Receipt not found.</p>;
   return (
-    <Sheet title={`Receipt ${r.number}`} ready>
-      <SellerHead doc={r.status === "cancelled" ? "CANCELLED RECEIPT" : "Payment Receipt"} number={r.number} date={r.date} projectId={r.projectId} />
+    <Sheet title={`Receipt ${r.number}`} ready={!seller.isLoading}>
+      <SellerHead doc={r.status === "cancelled" ? "CANCELLED RECEIPT" : "Payment Receipt"} number={r.number} date={r.date} projectId={r.projectId} seller={seller.data} />
       <div className="mt-8 space-y-3 text-[14px] leading-relaxed">
         <p>
           Received with thanks from <b>{r.client.name}</b>
