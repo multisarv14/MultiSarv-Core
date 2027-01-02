@@ -70,6 +70,7 @@ const Billing = page(() => import("./pages/master/finance/Billing"), "Billing");
 const Invoicing = page(() => import("./pages/master/finance/Invoicing"), "Invoicing");
 const Receipts = page(() => import("./pages/master/finance/Receipts"), "Receipts");
 const Accounts = page(() => import("./pages/master/finance/Accounts"), "Accounts");
+const Services = page(() => import("./pages/master/finance/Services"), "Services");
 const RegistryDashboard = page(() => import("./pages/master/registry/Dashboard"), "RegistryDashboard");
 const RegistryProjects = page(() => import("./pages/master/registry/Projects"), "RegistryProjects");
 const RegistryProject = page(() => import("./pages/master/registry/Project360"), "RegistryProject");
@@ -171,6 +172,7 @@ const router = createBrowserRouter([
               { path: "/invoicing", element: <Invoicing /> },
               { path: "/receipts", element: <Receipts /> },
               { path: "/accounts", element: <Accounts /> },
+              { path: "/services", element: <Services /> },
               { path: "/settings", element: <Navigate to="/settings/general" replace /> },
               { path: "/settings/general", element: <GeneralSettings /> },
               { path: "/settings/marketing", element: <MarketingSettings /> },

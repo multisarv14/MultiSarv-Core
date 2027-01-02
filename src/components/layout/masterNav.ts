@@ -120,12 +120,13 @@ export const MASTER_NAV: MasterNavItem[] = [
     label: "master.nav.finance",
     icon: Wallet,
     superOnly: true,
-    match: ["/billing", "/invoicing", "/receipts", "/accounts"],
+    match: ["/billing", "/invoicing", "/receipts", "/accounts", "/services"],
     tabs: [
       { to: "/billing", label: "master.nav.billing", icon: CreditCard, superOnly: true },
       { to: "/invoicing", label: "master.nav.invoicing", icon: FileText, superOnly: true },
       { to: "/receipts", label: "master.nav.receipts", icon: ReceiptText, superOnly: true },
       { to: "/accounts", label: "master.nav.accounts", icon: Landmark, superOnly: true },
+      { to: "/services", label: "master.nav.services", icon: BriefcaseBusiness, superOnly: true },
     ],
   },
   // SarvDrive — company document drive. Visible with View on the Drive module (Module Access); super admin always.

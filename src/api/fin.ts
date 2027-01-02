@@ -130,6 +130,20 @@ export interface Plan {
   lastInvoiceId: string | null;
 }
 
+/** DEV-000269: own services list (Finance → Services), picked into invoice lines. */
+export type ServiceUnit = "one-time" | "month" | "year" | "hour" | "item";
+export const SERVICE_UNIT: Record<ServiceUnit, string> = { "one-time": "One-time", month: "Per month", year: "Per year", hour: "Per hour", item: "Per item" };
+export interface Service {
+  id: string;
+  name: string;
+  group: string;
+  description: string;
+  sac: string;
+  rate: number;
+  unit: ServiceUnit;
+  active: boolean;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -202,6 +216,7 @@ export const useReceipts = () => useQuery(q<Receipt[]>(["receipts"], "finReceipt
 /** DEV-000268: issuer block (legal name, CIN, registered office) for prints. */
 export const useSeller = () => useQuery(q<Seller>(["seller"], "finSeller"));
 export const usePlans = () => useQuery(q<Plan[]>(["plans"], "finPlans"));
+export const useServices = () => useQuery(q<Service[]>(["services"], "finServices"));
 export const useAccounts = () => useQuery(q<Account[]>(["accounts"], "finAccounts"));
 export const useEntries = () => useQuery(q<Entry[]>(["entries"], "finEntries"));
 export const useSummary = (from?: string, to?: string, enabled = true) =>
@@ -226,6 +241,7 @@ export const saveReceipt = (data: Record<string, unknown>) => write<{ id: string
 export const cancelReceipt = (id: string, reason: string) => write("finCancelReceipt", { id, reason });
 export const savePlan = (id: string | null, data: Record<string, unknown>) => write("finSavePlan", { id, data });
 export const generateInvoice = (planId: string) => write<{ invoiceId: string }>("finGenerateInvoice", { planId });
+export const saveService = (id: string | null, data: Partial<Service>) => write("finSaveService", { id, data });
 export const saveAccount = (id: string | null, data: Record<string, unknown>) => write("finSaveAccount", { id, data });
 export const saveEntry = (id: string | null, data: Record<string, unknown>) => write("finSaveEntry", { id, data });
 export const deleteEntry = (id: string) => write("finDeleteEntry", { id });

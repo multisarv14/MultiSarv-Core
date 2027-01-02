@@ -14,11 +14,13 @@
  *   fin_accounts  bank / cash (opening balance)
  *   fin_entries   income / expense (manual, kinva receipt madhun aapoaap)
  *   fin_counters  number series: `${series}-${fy}` (INV/2026-27/0001)
+ *   fin_services  DEV-000269: own services list (name, SAC, default rate, unit) picked into invoice lines
  */
 import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
 import { canTakePayment, docTitle, isRevenue, kindOf, partInvoice, SERIES, statusAfterPay, unbill, type DocKind } from "./finDocs.js";
+import { isSac, SERVICE_SEED, SERVICE_UNITS } from "./finServices.js";
 import { SMTP_URL } from "./mail.js";
 import { audit, callable, db, fail, now, requireSuper, TEST, testOutbox } from "./shared.js";
 
@@ -34,6 +36,7 @@ const C = {
   accounts: db.collection("fin_accounts"),
   entries: db.collection("fin_entries"),
   counters: db.collection("fin_counters"),
+  services: db.collection("fin_services"),
 };
 const LOAD = 5000;
 /** Invoice mail cha sender address (naav = Company Profile cha naav). */
@@ -701,6 +704,56 @@ export const finGenerateInvoice = callable<{ planId?: string }>(async (req) => {
   await batch.commit();
   await log(by, "finPlanInvoice", ref.id, { invoiceId: inv.id });
   return { invoiceId: inv.id };
+});
+
+// ── Services (DEV-000269) ────────────────────────────────────────────
+
+/** Writes the starter list once: the marker stays after, so deleted or edited services never come back. */
+async function seedServices(by: By) {
+  const marker = C.counters.doc("services-seed");
+  const done = await db.runTransaction(async (tx) => {
+    if ((await tx.get(marker)).exists) return false;
+    tx.create(marker, { at: now(), by: by.uid, count: SERVICE_SEED.length });
+    SERVICE_SEED.forEach((s, i) =>
+      tx.set(C.services.doc(s.id), { name: s.name, group: s.group, description: "", sac: s.sac, rate: 0, unit: s.unit, active: true, order: i, createdAt: now(), createdBy: by.uid, updatedAt: now() }),
+    );
+    return true;
+  });
+  if (done) await log(by, "finServicesSeed", marker.id, { count: SERVICE_SEED.length });
+}
+
+export const finServices = callable(async (req) => {
+  const by = await requireSuper(req);
+  await seedServices(by);
+  return (await all(C.services)).sort(
+    (a, b) => String(a.group).localeCompare(String(b.group)) || Number(a.order ?? 999) - Number(b.order ?? 999) || String(a.name).localeCompare(String(b.name)),
+  );
+});
+
+export const finSaveService = callable<{ id?: string | null; data?: Doc }>(async (req) => {
+  const by = await requireSuper(req);
+  const d = req.data.data ?? {};
+  const sac = text(d.sac, "sac", 8);
+  if (!isSac(sac)) bad("sac");
+  const row = {
+    name: text(d.name, "name", 120, true),
+    group: text(d.group, "group", 40) || "Other",
+    description: text(d.description, "description", 400),
+    sac,
+    rate: amount(d.rate ?? 0, "rate"),
+    unit: oneOf(d.unit ?? "one-time", SERVICE_UNITS, "unit"),
+    active: d.active !== false,
+  };
+  if (req.data.id) {
+    const ref = C.services.doc(idOf(req.data.id));
+    if (!(await ref.get()).exists) fail("not-found", "finNotFound");
+    await ref.update({ ...row, updatedAt: now(), updatedBy: by.uid });
+    await log(by, "finServiceEdit", ref.id, { name: row.name });
+    return { id: ref.id };
+  }
+  const ref = await C.services.add({ ...row, order: 999, createdAt: now(), createdBy: by.uid, updatedAt: now() });
+  await log(by, "finServiceAdd", ref.id, { name: row.name });
+  return { id: ref.id };
 });
 
 // ── Accounts ─────────────────────────────────────────────────────────
