@@ -79,7 +79,8 @@ export type SectionKey =
   | "meetings"
   | "compliance"
   | "assets"
-  | "relatedParties";
+  | "relatedParties"
+  | "techAssociates";
 
 export type Kind =
   | "company"
@@ -96,7 +97,8 @@ export type Kind =
   | "compliance"
   | "assets"
   | "relatedParties"
-  | "rpTransactions";
+  | "rpTransactions"
+  | "techAssociates";
 
 const opts = (pairs: [string, string][]): Option[] => pairs.map(([value, label]) => ({ value, label }));
 
@@ -886,6 +888,38 @@ export const KINDS: KindDef[] = [
       notes,
     ],
   },
+  // ── DEV-000270: Tech Associates — a share of the company's monthly profit (not shares / equity) ──
+  {
+    kind: "techAssociates",
+    section: "techAssociates",
+    label: "Tech Associates",
+    singular: "Tech Associate",
+    titleField: "name",
+    sortField: "startDate",
+    dateField: "startDate",
+    fields: [
+      { key: "name", label: "Full name", type: "text", required: true, list: true, max: 120 },
+      { key: "role", label: "Role", type: "text", list: true, max: 120, hint: "Tech Associate" },
+      { key: "sharePercent", label: "Share of profit (%)", type: "percent", required: true, list: true, hint: "Of the company's monthly profit: basic amount received minus expenses" },
+      { key: "startDate", label: "Start date", type: "date", required: true, list: true },
+      { key: "endDate", label: "End date", type: "date" },
+      {
+        key: "status",
+        label: "Status",
+        type: "select",
+        required: true,
+        list: true,
+        filter: true,
+        options: opts([
+          ["active", "Active"],
+          ["ended", "Ended"],
+        ]),
+      },
+      { key: "email", label: "Email", type: "email" },
+      { key: "phone", label: "Phone", type: "phone" },
+      notes,
+    ],
+  },
 ];
 
 export const SECTIONS: { key: SectionKey; label: string; kinds: Kind[] }[] = [
@@ -899,6 +933,7 @@ export const SECTIONS: { key: SectionKey; label: string; kinds: Kind[] }[] = [
   { key: "compliance", label: "Legal & Compliance", kinds: ["compliance"] },
   { key: "assets", label: "Company Assets & IP", kinds: ["assets"] },
   { key: "relatedParties", label: "Related Parties", kinds: ["relatedParties", "rpTransactions"] },
+  { key: "techAssociates", label: "Tech Associates", kinds: ["techAssociates"] },
 ];
 
 export const KIND_MAP = Object.fromEntries(KINDS.map((k) => [k.kind, k])) as Record<Kind, KindDef>;

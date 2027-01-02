@@ -130,3 +130,16 @@ test("DEV-000269: services list is seeded once, editable, and never re-added", {
   await assert.rejects(call(fin.finSaveService, { data: { name: "Bad", unit: "week" } }));
 });
 
+
+test("DEV-000270: tech associate share = % of monthly profit (basic received minus expenses)", { timeout: 60_000 }, async () => {
+  await db.collection("corp_techAssociates").doc("ta1").set({ name: "Test Associate", sharePercent: 15, startDate: "2026-01-01", status: "active", archived: false });
+  await db.collection("corp_techAssociates").doc("ta2").set({ name: "Archived", sharePercent: 50, startDate: "2026-01-01", status: "ended", archived: true });
+  const r = await call<{ months: Array<{ month: string; revenue: number; expenses: number; profit: number }>; associates: Array<{ name: string; total: number; months: Array<{ month: string; share: number }> }> }>(fin.finTechShares, {});
+  assert.equal(r.associates.length, 1, "archived associates are left out");
+  assert.equal(r.associates[0].name, "Test Associate");
+  for (const m of r.associates[0].months) {
+    const month = r.months.find((x) => x.month === m.month)!;
+    assert.equal(m.share, month.profit > 0 ? Math.round(month.profit * 15) / 100 : 0);
+  }
+  assert.ok(r.months.some((m) => m.revenue > 0), "earlier receipts against invoices count as revenue");
+});

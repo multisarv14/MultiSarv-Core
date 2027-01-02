@@ -21,6 +21,7 @@ import nodemailer from "nodemailer";
 
 import { canTakePayment, docTitle, isRevenue, kindOf, partInvoice, SERIES, statusAfterPay, unbill, type DocKind } from "./finDocs.js";
 import { isSac, SERVICE_SEED, SERVICE_UNITS } from "./finServices.js";
+import { computeShares } from "./techShare.js";
 import { SMTP_URL } from "./mail.js";
 import { audit, callable, db, fail, now, requireSuper, TEST, testOutbox } from "./shared.js";
 
@@ -754,6 +755,45 @@ export const finSaveService = callable<{ id?: string | null; data?: Doc }>(async
   const ref = await C.services.add({ ...row, order: 999, createdAt: now(), createdBy: by.uid, updatedAt: now() });
   await log(by, "finServiceAdd", ref.id, { name: row.name });
   return { id: ref.id };
+});
+
+// ── Tech Associates share (DEV-000270) ───────────────────────────────
+
+/** Founder Hub → Tech Associates: each associate's share of monthly profit, with the receipts it came from. */
+export const finTechShares = callable(async (req) => {
+  await requireSuper(req);
+  const [receipts, invoices, entries, people] = await Promise.all([
+    all(C.receipts),
+    all(C.invoices),
+    all(C.entries),
+    db.collection("corp_techAssociates").where("archived", "==", false).limit(LOAD).get(),
+  ]);
+  const inv = new Map(invoices.map((i) => [i.id, i]));
+  const rows = receipts
+    .filter((r) => r.status !== "cancelled")
+    .map((r) => {
+      const i = r.invoiceId ? inv.get(String(r.invoiceId)) : undefined;
+      const revenue = !!i && isRevenue({ kind: i.kind as DocKind | undefined }) && i.status !== "cancelled";
+      return {
+        id: r.id,
+        number: String(r.number ?? ""),
+        date: String(r.date ?? ""),
+        amount: Number(r.amount ?? 0),
+        invoiceNumber: i ? String(i.number ?? "") : undefined,
+        subtotal: revenue ? Number(i!.subtotal ?? 0) : undefined,
+        total: revenue ? Number(i!.total ?? 0) : undefined,
+      };
+    });
+  const expenses = entries.filter((e) => e.type === "expense").map((e) => ({ date: String(e.date ?? ""), amount: Number(e.amount ?? 0) }));
+  const associates = people.docs.map((d) => ({
+    id: d.id,
+    name: String(d.get("name") ?? ""),
+    sharePercent: Number(d.get("sharePercent") ?? 0),
+    startDate: String(d.get("startDate") ?? ""),
+    endDate: (d.get("endDate") as string | null) ?? null,
+  }));
+  const thisMonth = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 7);
+  return computeShares(rows, expenses, associates.filter((a) => a.startDate), thisMonth);
 });
 
 // ── Accounts ─────────────────────────────────────────────────────────

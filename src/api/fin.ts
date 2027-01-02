@@ -216,6 +216,19 @@ export const useReceipts = () => useQuery(q<Receipt[]>(["receipts"], "finReceipt
 /** DEV-000268: issuer block (legal name, CIN, registered office) for prints. */
 export const useSeller = () => useQuery(q<Seller>(["seller"], "finSeller"));
 export const usePlans = () => useQuery(q<Plan[]>(["plans"], "finPlans"));
+/** DEV-000270: Tech Associates' share of monthly profit (Founder Hub). */
+export interface TechShareMonth {
+  month: string;
+  revenue: number;
+  expenses: number;
+  profit: number;
+  receipts: { id: string; number: string; date: string; invoiceNumber: string; basic: number }[];
+}
+export interface TechShares {
+  months: TechShareMonth[];
+  associates: { id: string; name: string; sharePercent: number; total: number; months: { month: string; profit: number; share: number }[] }[];
+}
+export const useTechShares = () => useQuery(q<TechShares>(["techShares"], "finTechShares"));
 export const useServices = () => useQuery(q<Service[]>(["services"], "finServices"));
 export const useAccounts = () => useQuery(q<Account[]>(["accounts"], "finAccounts"));
 export const useEntries = () => useQuery(q<Entry[]>(["entries"], "finEntries"));
