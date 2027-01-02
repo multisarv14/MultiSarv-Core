@@ -36,6 +36,7 @@ import { downloadCsv } from "@/lib/utils";
 import { Details, Files, RecordDrawer, type Target } from "./RecordDrawer";
 import { RecordForm } from "./RecordForm";
 import { ComputedValue, FieldValue, HistoryList, plainValue, useSchema } from "./shared";
+import { TechShares } from "./TechShares";
 
 const PAGE = 25;
 
@@ -511,6 +512,7 @@ export function CorporateSection() {
           options={kinds.map((k) => ({ value: k.kind, label: kindLabel(k) }))}
         />
       )}
+      {section.key === "techAssociates" && <TechShares />}
       {tab.singleton ? <CompanyView kind={tab} schema={s.schema} /> : <KindList kind={tab} schema={s.schema} onOpen={setTarget} />}
       <RecordDrawer target={target} schema={s.schema} onClose={() => setTarget(null)} />
     </>

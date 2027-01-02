@@ -549,6 +549,8 @@ export const corpGet = callable<{ kind?: string; id?: string }>(async (req) => {
 export const corpSave = callable<{ kind?: string; id?: string | null; data?: unknown }>(async (req) => {
   const by = await requireCorp(req, req.data.kind, "edit");
   const def = kindOf(req.data.kind);
+  // DEV-000270: money paid out of profit — only Master adds or changes a Tech Associate.
+  if (def.kind === "techAssociates") await requireMaster(req);
   const data = parseData(def, req.data.data);
   const id = def.singleton ? SINGLETON_ID : req.data.id ? idOf(req.data.id) : null;
 
@@ -602,6 +604,7 @@ export const corpSave = callable<{ kind?: string; id?: string | null; data?: unk
 export const corpArchive = callable<{ kind?: string; id?: string; archived?: boolean; reason?: string }>(async (req) => {
   const by = await requireCorp(req, req.data.kind, "edit");
   const def = kindOf(req.data.kind);
+  if (def.kind === "techAssociates") await requireMaster(req);
   if (def.singleton) fail("failed-precondition", "corpNotPossible");
   const id = idOf(req.data.id);
   const archived = req.data.archived !== false;

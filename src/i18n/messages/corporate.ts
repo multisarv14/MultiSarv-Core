@@ -38,6 +38,7 @@ export const corporateMsgs = defineMessages({
   "corp.s.compliance": m("Legal & Compliance", "कानूनी और अनुपालन", "कायदेशीर आणि अनुपालन", "કાનૂની અને અનુપાલન"),
   "corp.s.assets": m("Company Assets & IP", "कंपनी संपत्ति और IP", "कंपनी मालमत्ता आणि IP", "કંપની સંપત્તિ અને IP"),
   "corp.s.relatedParties": m("Related Parties", "संबंधित पक्ष", "संबंधित पक्ष", "સંબંધિત પક્ષો"),
+  "corp.s.techAssociates": m("Tech Associates", "टेक एसोसिएट्स", "टेक असोसिएट्स", "ટેક એસોસિએટ્સ"),
 
   "corp.sd.company": m(
     "Legal identity — CIN, PAN, GST, registered office and capital",
@@ -92,6 +93,12 @@ export const corporateMsgs = defineMessages({
     "डोमेन, सॉफ़्टवेयर प्रोडक्ट, ट्रेडमार्क, कॉपीराइट और लाइसेंस",
     "डोमेन, सॉफ्टवेअर प्रॉडक्ट, ट्रेडमार्क, कॉपीराइट आणि लायसन्स",
     "ડોમેન, સૉફ્ટવેર પ્રોડક્ટ, ટ્રેડમાર્ક, કૉપિરાઇટ અને લાઇસન્સ",
+  ),
+  "corp.sd.techAssociates": m(
+    "People paid a share of the company's monthly profit (not shares). Only Master can add or change them.",
+    "जिन्हें कंपनी के मासिक मुनाफ़े का हिस्सा मिलता है (शेयर नहीं)। केवल Master जोड़ या बदल सकता है।",
+    "ज्यांना कंपनीच्या मासिक नफ्याचा हिस्सा मिळतो (शेअर्स नाही). फक्त Master जोडू किंवा बदलू शकतो.",
+    "જેમને કંપનીના માસિક નફાનો હિસ્સો મળે છે (શેર નહીં). ફક્ત Master ઉમેરી કે બદલી શકે.",
   ),
   "corp.sd.relatedParties": m(
     "Related party details, transactions and agreements",

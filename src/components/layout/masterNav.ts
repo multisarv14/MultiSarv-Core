@@ -4,6 +4,7 @@ import { SarviNavIcon } from "@/components/BrandLogos";
 import {
   BadgeIndianRupee,
   BriefcaseBusiness,
+  Handshake,
   Cloud,
   Headset,
   Radar,
@@ -160,6 +161,7 @@ export const MASTER_NAV: MasterNavItem[] = [
       { to: "/corporate/directors", label: "corp.s.directors", icon: UserRound, module: "directors" },
       { to: "/corporate/shareholders", label: "corp.s.shareholders", icon: PieChart, superOnly: true },
       { to: "/corporate/investors", label: "corp.s.investors", icon: BadgeIndianRupee, superOnly: true },
+      { to: "/corporate/techAssociates", label: "corp.s.techAssociates", icon: Handshake, superOnly: true },
       { to: "/corporate/compliance", label: "corp.s.compliance", icon: Scale, superOnly: true },
       { to: "/corporate/documents", label: "corp.s.documents", icon: FolderOpen, superOnly: true },
       { to: "/corporate/meetings", label: "corp.s.meetings", icon: CalendarClock, superOnly: true },
