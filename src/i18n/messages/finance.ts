@@ -107,9 +107,11 @@ export const finance = defineMessages({
   "core.err.finHasReceipts": { en: "This invoice has payments. Cancel its receipts first.", hi: "इस इनवॉइस पर भुगतान है। पहले उसकी रसीदें रद्द करें।", mr: "या इनव्हॉइसवर पेमेंट आहे. आधी त्याच्या पावत्या रद्द करा.", gu: "આ ઇન્વૉઇસ પર ચુકવણી છે. પહેલા તેની રસીદો રદ કરો." },
   "core.err.finCancelled": { en: "This invoice is cancelled", hi: "यह इनवॉइस रद्द है", mr: "हा इनव्हॉइस रद्द आहे", gu: "આ ઇન્વૉઇસ રદ છે" },
   "core.err.finNoEmail": { en: "No valid email for this client. Add one to the client or type it.", hi: "इस क्लाइंट का सही ईमेल नहीं है। क्लाइंट में जोड़ें या लिखें।", mr: "या क्लायंटचा योग्य ईमेल नाही. क्लायंटमध्ये जोडा किंवा लिहा.", gu: "આ ક્લાયન્ટનો સાચો ઇમેઇલ નથી. ક્લાયન્ટમાં ઉમેરો અથવા લખો." },
-  "core.err.finNotOpen": { en: "Payments can be recorded only on an issued, unpaid invoice", hi: "भुगतान सिर्फ़ जारी, बकाया इनवॉइस पर दर्ज हो सकता है", mr: "पेमेंट फक्त जारी केलेल्या, बाकी इनव्हॉइसवर नोंदवता येते", gu: "ચુકવણી ફક્ત જારી, બાકી ઇન્વૉઇસ પર નોંધી શકાય" },
+  "core.err.finNotOpen": { en: "Payments can be recorded only on an issued, unpaid invoice or proforma", hi: "भुगतान सिर्फ़ जारी, बकाया इनवॉइस पर दर्ज हो सकता है", mr: "पेमेंट फक्त जारी केलेल्या, बाकी इनव्हॉइसवर नोंदवता येते", gu: "ચુકવણી ફક્ત જારી, બાકી ઇન્વૉઇસ પર નોંધી શકાય" },
   "core.err.finOverpay": { en: "Amount is more than the invoice balance", hi: "रकम इनवॉइस की बकाया राशि से ज़्यादा है", mr: "रक्कम इनव्हॉइसच्या बाकीपेक्षा जास्त आहे", gu: "રકમ ઇન્વૉઇસની બાકી કરતાં વધુ છે" },
   "core.err.finPlanInactive": { en: "This plan is paused or cancelled", hi: "यह प्लान रुका या रद्द है", mr: "हा प्लॅन थांबवलेला किंवा रद्द आहे", gu: "આ પ્લાન અટકાવેલ અથવા રદ છે" },
+  "core.err.finNotQuote": { en: "Only a quotation can do this", hi: "यह सिर्फ़ कोटेशन पर हो सकता है", mr: "हे फक्त कोटेशनवर करता येते", gu: "આ ફક્ત ક્વોટેશન પર થઈ શકે" },
+  "core.err.finQuoteClosed": { en: "This quotation is already accepted, declined or cancelled", hi: "यह कोटेशन पहले ही स्वीकार, अस्वीकार या रद्द हो चुका है", mr: "हे कोटेशन आधीच स्वीकारलं, नाकारलं किंवा रद्द झालं आहे", gu: "આ ક્વોટેશન પહેલેથી સ્વીકાર્યું, નકાર્યું અથવા રદ થયું છે" },
   "core.err.finFromReceipt": { en: "This entry comes from a receipt. Cancel the receipt instead.", hi: "यह एंट्री रसीद से है। रसीद रद्द करें।", mr: "ही एंट्री पावतीतून आली आहे. पावती रद्द करा.", gu: "આ એન્ટ્રી રસીદમાંથી છે. રસીદ રદ કરો." },
 
   // ── Project Registry (core `reg*` errors) ──

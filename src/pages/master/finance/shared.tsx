@@ -18,7 +18,7 @@ export function Field({ label, hint, children, className }: { label: string; hin
   );
 }
 
-export function InvoiceBadge({ invoice }: { invoice: Pick<Invoice, "status" | "overdue"> }) {
+export function InvoiceBadge({ invoice }: { invoice: Pick<Invoice, "status" | "overdue" | "kind"> }) {
   const s = invoiceState(invoice);
   return (
     <Badge tone={s.tone} dot>

@@ -7,6 +7,8 @@
  *
  *   fin_clients   billing party (project shi jodleli): GSTIN, state (IGST ki CGST+SGST)
  *   fin_invoices  draft → issued (number milto) → paid / partial; cancelled. Overdue = derived.
+ *                 DEV-000267: `kind` = invoice (default, old docs) / proforma (PI) / quotation (QUO). Quotation →
+ *                 one button → proforma draft. Receipt on a proforma makes a paid invoice for exactly that amount.
  *   fin_receipts  payment; invoice cha `paid` vadhavto; account dila tar Accounts madhe income entry
  *   fin_plans     Billing: project / client cha recurring plan → "Generate invoice" draft banavto
  *   fin_accounts  bank / cash (opening balance)
@@ -16,6 +18,7 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import nodemailer from "nodemailer";
 
+import { canTakePayment, docTitle, isRevenue, kindOf, partInvoice, SERIES, statusAfterPay, unbill, type DocKind } from "./finDocs.js";
 import { SMTP_URL } from "./mail.js";
 import { audit, callable, db, fail, now, requireSuper, TEST, testOutbox } from "./shared.js";
 
@@ -95,7 +98,7 @@ async function all(col: FirebaseFirestore.CollectionReference) {
 }
 
 /** Series number transaction madhe: INV/2026-27/0001. */
-async function nextNumber(tx: FirebaseFirestore.Transaction, series: "INV" | "RCT", date: string) {
+async function nextNumber(tx: FirebaseFirestore.Transaction, series: "INV" | "PI" | "QUO" | "RCT", date: string) {
   const fy = fyOf(date);
   const ref = C.counters.doc(`${series}-${fy}`);
   const n = ((await tx.get(ref)).get("next") as number | undefined) ?? 1;
@@ -166,7 +169,8 @@ export const finSaveClient = callable<{ id?: string | null; data?: Doc }>(async 
 
 // ── Invoices ─────────────────────────────────────────────────────────
 
-export const INVOICE_STATUS = ["draft", "issued", "partial", "paid", "cancelled"] as const;
+/** accepted / declined are for quotations only. */
+export const INVOICE_STATUS = ["draft", "issued", "partial", "paid", "cancelled", "accepted", "declined"] as const;
 type InvoiceStatus = (typeof INVOICE_STATUS)[number];
 const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28, 40] as const;
 
@@ -216,7 +220,7 @@ function decorateInvoice(inv: Row, today = todayIst()): Row & { balance: number;
   const paid = Number(inv.paid ?? 0);
   const st = inv.status as InvoiceStatus;
   const open = st === "issued" || st === "partial";
-  return { ...inv, balance: round2(total - paid), overdue: open && !!inv.dueDate && String(inv.dueDate) < today };
+  return { ...inv, kind: kindOf(inv.kind), balance: round2(total - paid), overdue: open && !!inv.dueDate && String(inv.dueDate) < today };
 }
 
 async function loadClient(id: string) {
@@ -253,10 +257,16 @@ export const finInvoice = callable<{ id?: string }>(async (req) => {
   await requireSuper(req);
   const snap = await C.invoices.doc(idOf(req.data.id)).get();
   if (!snap.exists) fail("not-found", "finNotFound");
-  const receipts = await C.receipts.where("invoiceId", "==", snap.id).get();
+  const proforma = kindOf(snap.get("kind")) === "proforma";
+  // A proforma's receipts point at the invoice each one made, so they are found by proformaId.
+  const [receipts, made] = await Promise.all([
+    C.receipts.where(proforma ? "proformaId" : "invoiceId", "==", snap.id).get(),
+    proforma ? C.invoices.where("proformaId", "==", snap.id).get() : null,
+  ]);
   return {
     invoice: decorateInvoice(ser(snap.id, snap.data()!) as Row),
     receipts: receipts.docs.map((r) => ser(r.id, r.data())).sort((a, b) => String((b as Doc).date).localeCompare(String((a as Doc).date))),
+    made: (made?.docs ?? []).map((d) => decorateInvoice(ser(d.id, d.data()) as Row)).sort((a, b) => String(a.number ?? "").localeCompare(String(b.number ?? ""))),
     seller: await seller(),
   };
 });
@@ -276,6 +286,7 @@ export const finSaveInvoice = callable<{ id?: string | null; data?: Doc }>(async
   }
   const ref = await C.invoices.add({
     ...body,
+    kind: kindOf(req.data.data?.kind),
     number: null,
     status: "draft" satisfies InvoiceStatus,
     paid: 0,
@@ -295,13 +306,14 @@ async function issue(id: string, by: By) {
     const cur = await tx.get(ref);
     if (!cur.exists) fail("not-found", "finNotFound");
     if (cur.get("status") !== "draft") return cur.get("number") as string;
-    const { ref: cref, n, number } = await nextNumber(tx, "INV", cur.get("date"));
+    const { ref: cref, n, number } = await nextNumber(tx, SERIES[kindOf(cur.get("kind"))], cur.get("date"));
     tx.set(cref, { next: n + 1 }, { merge: true });
     tx.update(ref, { status: "issued", number, issuedAt: now(), issuedBy: by.uid, updatedAt: now() });
     return number;
   });
 }
 
+const DUE_LABEL: Record<DocKind, string> = { invoice: "Due", proforma: "Pay by", quotation: "Valid until" };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const inr = (n: unknown) => `₹${Number(n ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -310,26 +322,80 @@ function invoiceEmail(inv: Doc, s: Awaited<ReturnType<typeof seller>>) {
   const rows = (inv.lines as Line[])
     .map((l) => `<tr><td style="padding:6px;border-bottom:1px solid #eee">${esc(l.description)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">${l.qty}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">${inr(l.rate)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">${l.gstRate}%</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">${inr(l.taxable)}</td></tr>`)
     .join("");
-  const tax = inv.interState ? `<tr><td>IGST</td><td style="text-align:right">${inr(inv.igst)}</td></tr>` : `<tr><td>CGST</td><td style="text-align:right">${inr(inv.cgst)}</td></tr><tr><td>SGST</td><td style="text-align:right">${inr(inv.sgst)}</td></tr>`;
+  const kind = kindOf(inv.kind);
+  const tax = Number(inv.tax ?? 0) === 0 ? "" : inv.interState ? `<tr><td>IGST</td><td style="text-align:right">${inr(inv.igst)}</td></tr>` : `<tr><td>CGST</td><td style="text-align:right">${inr(inv.cgst)}</td></tr><tr><td>SGST</td><td style="text-align:right">${inr(inv.sgst)}</td></tr>`;
   return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;max-width:680px">
 <h2 style="margin:0">${esc(s.name)}</h2><p style="margin:2px 0;color:#666">${esc(s.address)}${s.gstin ? `<br>GSTIN ${esc(s.gstin)}` : ""}</p>
-<h3 style="margin:20px 0 4px">Tax Invoice ${esc(inv.number)}</h3>
-<p style="margin:0">Date ${esc(inv.date)} · Due ${esc(inv.dueDate)}</p>
+<h3 style="margin:20px 0 4px">${docTitle(kind, !!s.gstin)} ${esc(inv.number)}</h3>
+<p style="margin:0">Date ${esc(inv.date)} · ${DUE_LABEL[kind]} ${esc(inv.dueDate)}</p>
 <p style="margin:12px 0 0"><b>Bill to</b><br>${esc(c.name)}<br>${esc(c.address)}${c.gstin ? `<br>GSTIN ${esc(c.gstin)}` : ""}</p>
 <table style="width:100%;border-collapse:collapse;margin-top:16px"><tr style="background:#f5f5f5"><th style="padding:6px;text-align:left">Item</th><th style="padding:6px;text-align:right">Qty</th><th style="padding:6px;text-align:right">Rate</th><th style="padding:6px;text-align:right">GST</th><th style="padding:6px;text-align:right">Amount</th></tr>${rows}</table>
 <table style="margin:12px 0 0 auto;min-width:240px"><tr><td>Subtotal</td><td style="text-align:right">${inr(inv.subtotal)}</td></tr>${tax}<tr><td>Round off</td><td style="text-align:right">${inr(inv.roundOff)}</td></tr><tr><td><b>Total</b></td><td style="text-align:right"><b>${inr(inv.total)}</b></td></tr></table>
-${inv.notes ? `<p style="margin-top:16px">${esc(inv.notes)}</p>` : ""}${inv.terms ? `<p style="color:#666;font-size:12px">${esc(inv.terms)}</p>` : ""}
+${kind === "proforma" ? `<p style="margin-top:16px;color:#666">This is a proforma invoice, not a tax invoice. An invoice is issued for each payment received.</p>` : ""}${inv.notes ? `<p style="margin-top:16px">${esc(inv.notes)}</p>` : ""}${inv.terms ? `<p style="color:#666;font-size:12px">${esc(inv.terms)}</p>` : ""}
 </div>`;
 }
 
 export const finInvoiceAction = callable<{ id?: string; action?: string; to?: string; reason?: string }>(async (req) => {
   const by = await requireSuper(req);
   const id = idOf(req.data.id);
-  const action = oneOf(req.data.action, ["issue", "send", "cancel", "delete"] as const, "action");
+  const action = oneOf(req.data.action, ["issue", "send", "cancel", "delete", "convert", "decline"] as const, "action");
   const ref = C.invoices.doc(id);
   const cur = await ref.get();
   if (!cur.exists) fail("not-found", "finNotFound");
   const status = cur.get("status") as InvoiceStatus;
+  const kind = kindOf(cur.get("kind"));
+
+  // DEV-000267: quotation → proforma (draft, same client and items) once the client agrees.
+  if (action === "convert") {
+    if (kind !== "quotation") fail("failed-precondition", "finNotQuote");
+    if (status === "accepted") return { ok: true, proformaId: cur.get("convertedTo") as string };
+    if (status !== "draft" && status !== "issued") fail("failed-precondition", "finQuoteClosed");
+    const number = await issue(id, by);
+    const q = cur.data()!;
+    const date = todayIst();
+    const pf = C.invoices.doc();
+    const batch = db.batch();
+    batch.set(pf, {
+      kind: "proforma" satisfies DocKind,
+      clientId: q.clientId,
+      client: q.client,
+      projectId: q.projectId ?? "",
+      date,
+      dueDate: addDays(date, 15),
+      notes: q.notes ?? "",
+      terms: q.terms ?? "",
+      lines: q.lines,
+      interState: q.interState,
+      subtotal: q.subtotal,
+      cgst: q.cgst,
+      sgst: q.sgst,
+      igst: q.igst,
+      tax: q.tax,
+      roundOff: q.roundOff,
+      total: q.total,
+      number: null,
+      status: "draft" satisfies InvoiceStatus,
+      paid: 0,
+      billed: [],
+      planId: null,
+      quoteId: id,
+      quoteNumber: number,
+      createdAt: now(),
+      createdBy: by.uid,
+      updatedAt: now(),
+    });
+    batch.update(ref, { status: "accepted", convertedTo: pf.id, acceptedAt: now(), acceptedBy: by.uid, updatedAt: now() });
+    await batch.commit();
+    await log(by, "finQuoteConvert", id, { number, proformaId: pf.id });
+    return { ok: true, number, proformaId: pf.id };
+  }
+  if (action === "decline") {
+    if (kind !== "quotation") fail("failed-precondition", "finNotQuote");
+    if (status !== "issued") fail("failed-precondition", "finQuoteClosed");
+    await ref.update({ status: "declined", cancelReason: text(req.data.reason, "reason", 300), declinedAt: now(), declinedBy: by.uid, updatedAt: now() });
+    await log(by, "finQuoteDecline", id);
+    return { ok: true };
+  }
 
   if (action === "delete") {
     if (status !== "draft") fail("failed-precondition", "finNotDraft");
@@ -339,6 +405,7 @@ export const finInvoiceAction = callable<{ id?: string; action?: string; to?: st
   }
   if (action === "cancel") {
     if (status === "cancelled") return { ok: true };
+    if (status === "accepted") fail("failed-precondition", "finQuoteClosed");
     if (Number(cur.get("paid") ?? 0) > 0) fail("failed-precondition", "finHasReceipts");
     await ref.update({ status: "cancelled", cancelReason: text(req.data.reason, "reason", 300), cancelledAt: now(), cancelledBy: by.uid, updatedAt: now() });
     await log(by, "finInvoiceCancel", id);
@@ -355,13 +422,13 @@ export const finInvoiceAction = callable<{ id?: string; action?: string; to?: st
   if (!EMAIL.test(to)) fail("failed-precondition", "finNoEmail");
   const inv = (await ref.get()).data()!;
   const s = await seller();
-  if (TEST) await testOutbox("email", { to, subject: `Invoice ${number}`, invoiceId: id });
+  if (TEST) await testOutbox("email", { to, subject: `${docTitle(kindOf(cur.get("kind")), true)} ${number}`, invoiceId: id });
   else await nodemailer.createTransport(SMTP_URL.value()).sendMail({
     // DEV-000222: sender display name is just "MultiSarv" (was the seller's company name); the address is unchanged.
     from: `MultiSarv <${FROM_ADDR}>`,
     replyTo: s.email || undefined,
     to,
-    subject: `Invoice ${inv.number} from ${s.name || "Multisarv"} – ${inr(inv.total)}`,
+    subject: `${docTitle(kindOf(inv.kind), !!s.gstin).replace("Tax Invoice", "Invoice")} ${inv.number} from ${s.name || "Multisarv"} – ${inr(inv.total)}`,
     html: invoiceEmail(inv, s),
   });
   await ref.update({ sentAt: now(), sentTo: to, updatedAt: now() });
@@ -394,7 +461,7 @@ export const finSaveReceipt = callable<{ data?: Doc }>(async (req) => {
   const accountId = d.accountId ? idOf(d.accountId, "accountId") : null;
 
   const ref = C.receipts.doc();
-  const number = await db.runTransaction(async (tx) => {
+  const out = await db.runTransaction(async (tx) => {
     let clientId = "";
     let client: Doc = {};
     let projectId = text(d.projectId, "projectId", 64);
@@ -403,16 +470,17 @@ export const finSaveReceipt = callable<{ data?: Doc }>(async (req) => {
     const inv = invRef ? await tx.get(invRef) : null;
     const acc = accountId ? await tx.get(C.accounts.doc(accountId)) : null;
     if (acc && !acc.exists) bad("accountId");
+    let proforma: FirebaseFirestore.DocumentSnapshot | null = null;
     if (inv) {
       if (!inv.exists) bad("invoiceId");
-      const st = inv.get("status") as InvoiceStatus;
-      if (st !== "issued" && st !== "partial") fail("failed-precondition", "finNotOpen");
+      if (!canTakePayment({ kind: inv.get("kind"), status: inv.get("status") })) fail("failed-precondition", "finNotOpen");
       const balance = round2(Number(inv.get("total")) - Number(inv.get("paid") ?? 0));
       if (amt > balance) fail("invalid-argument", "finOverpay");
       clientId = inv.get("clientId");
       client = inv.get("client");
       projectId = inv.get("projectId") || projectId;
       invoiceNumber = inv.get("number");
+      if (kindOf(inv.get("kind")) === "proforma") proforma = inv;
     } else {
       const c = await tx.get(C.clients.doc(idOf(d.clientId, "clientId")));
       if (!c.exists) bad("clientId");
@@ -421,8 +489,54 @@ export const finSaveReceipt = callable<{ data?: Doc }>(async (req) => {
       projectId = projectId || c.get("projectId") || "";
     }
     const { ref: cref, n, number } = await nextNumber(tx, "RCT", date);
+    // DEV-000267: a payment on a proforma makes its own invoice for exactly this amount (read the INV counter now,
+    // before any write in this transaction).
+    const invNo = proforma ? await nextNumber(tx, "INV", date) : null;
     tx.set(cref, { next: n + 1 }, { merge: true });
-    if (inv && invRef) {
+    let proformaId: string | null = null;
+    let proformaNumber: string | null = null;
+    let linkedInvoiceId = invoiceId;
+    if (proforma && invRef && invNo) {
+      const pf = proforma.data()!;
+      const part = partInvoice(
+        { number: String(pf.number), lines: pf.lines as Line[], interState: !!pf.interState, total: Number(pf.total), paid: Number(pf.paid ?? 0) },
+        (pf.billed as number[] | undefined) ?? [],
+        amt,
+      );
+      const paid = round2(Number(pf.paid ?? 0) + amt);
+      tx.update(invRef, { paid, billed: part.billed, status: statusAfterPay(paid, Number(pf.total)), updatedAt: now() });
+      tx.set(invNo.ref, { next: invNo.n + 1 }, { merge: true });
+      const made = C.invoices.doc();
+      const { billed: _b, partTaxable, ...amounts } = part;
+      tx.set(made, {
+        kind: "invoice" satisfies DocKind,
+        clientId: pf.clientId,
+        client: pf.client,
+        projectId: pf.projectId ?? "",
+        date,
+        dueDate: date,
+        notes: `Against Proforma ${pf.number}: received ${inr(amt)} of ${inr(pf.total)} by receipt ${number}.`,
+        terms: pf.terms ?? "",
+        ...amounts,
+        number: invNo.number,
+        status: "paid" satisfies InvoiceStatus,
+        paid: amt,
+        planId: null,
+        proformaId: invRef.id,
+        proformaNumber: pf.number,
+        proformaLines: partTaxable,
+        receiptId: ref.id,
+        issuedAt: now(),
+        issuedBy: by.uid,
+        createdAt: now(),
+        createdBy: by.uid,
+        updatedAt: now(),
+      });
+      proformaId = invRef.id;
+      proformaNumber = String(pf.number);
+      linkedInvoiceId = made.id;
+      invoiceNumber = invNo.number;
+    } else if (inv && invRef) {
       const paid = round2(Number(inv.get("paid") ?? 0) + amt);
       tx.update(invRef, { paid, status: paid >= Number(inv.get("total")) ? "paid" : "partial", updatedAt: now() });
     }
@@ -434,8 +548,10 @@ export const finSaveReceipt = callable<{ data?: Doc }>(async (req) => {
       mode,
       reference,
       notes,
-      invoiceId,
+      invoiceId: linkedInvoiceId,
       invoiceNumber,
+      proformaId,
+      proformaNumber,
       clientId,
       client: { name: client.name ?? "", gstin: client.gstin ?? "" },
       projectId,
@@ -453,17 +569,17 @@ export const finSaveReceipt = callable<{ data?: Doc }>(async (req) => {
         accountId,
         projectId,
         category: "Sales / Invoice receipts",
-        description: `Receipt ${number}${invoiceNumber ? ` for ${invoiceNumber}` : ""} – ${client.name ?? ""}`,
+        description: `Receipt ${number}${invoiceNumber ? ` for ${invoiceNumber}` : ""}${proformaNumber ? ` (Proforma ${proformaNumber})` : ""} – ${client.name ?? ""}`,
         source: "receipt",
         receiptId: ref.id,
         createdAt: now(),
         createdBy: by.uid,
       });
     }
-    return number;
+    return { number, invoiceNumber: proformaId ? invoiceNumber : null };
   });
-  await log(by, "finReceiptAdd", ref.id, { number, amount: amt, invoiceId });
-  return { id: ref.id, number };
+  await log(by, "finReceiptAdd", ref.id, { number: out.number, amount: amt, invoiceId, madeInvoice: out.invoiceNumber });
+  return { id: ref.id, number: out.number, invoiceNumber: out.invoiceNumber };
 });
 
 /** Receipt radd: invoice cha paid kami, Accounts entry kadhto. Number tasach rahto (series madhe gap nahi). */
@@ -477,7 +593,19 @@ export const finCancelReceipt = callable<{ id?: string; reason?: string }>(async
     if (r.get("status") === "cancelled") return;
     const invRef = r.get("invoiceId") ? C.invoices.doc(r.get("invoiceId")) : null;
     const inv = invRef ? await tx.get(invRef) : null;
-    if (inv?.exists && invRef) {
+    // DEV-000267: a receipt on a proforma — cancel the invoice it made and put the amount back on the proforma.
+    const pfRef = r.get("proformaId") ? C.invoices.doc(r.get("proformaId")) : null;
+    const pf = pfRef ? await tx.get(pfRef) : null;
+    if (pfRef && pf?.exists) {
+      const paid = Math.max(0, round2(Number(pf.get("paid") ?? 0) - Number(r.get("amount"))));
+      tx.update(pfRef, {
+        paid,
+        billed: unbill((pf.get("billed") as number[] | undefined) ?? [], (inv?.get("proformaLines") as number[] | undefined) ?? []),
+        status: statusAfterPay(paid, Number(pf.get("total"))),
+        updatedAt: now(),
+      });
+      if (inv?.exists && invRef) tx.update(invRef, { status: "cancelled", cancelReason: `Receipt ${r.get("number")} cancelled: ${reason}`, cancelledAt: now(), cancelledBy: by.uid, updatedAt: now() });
+    } else if (inv?.exists && invRef) {
       const paid = Math.max(0, round2(Number(inv.get("paid") ?? 0) - Number(r.get("amount"))));
       tx.update(invRef, { paid, status: paid === 0 ? "issued" : "partial", updatedAt: now() });
     }
@@ -552,7 +680,7 @@ export const finGenerateInvoice = callable<{ planId?: string }>(async (req) => {
   });
   const inv = C.invoices.doc();
   const batch = db.batch();
-  batch.set(inv, { ...body, number: null, status: "draft", paid: 0, planId: ref.id, period, createdAt: now(), createdBy: by.uid, updatedAt: now() });
+  batch.set(inv, { ...body, kind: "invoice", number: null, status: "draft", paid: 0, planId: ref.id, period, createdAt: now(), createdBy: by.uid, updatedAt: now() });
   batch.update(ref, { nextBillDate: addCycle(p.nextBillDate, p.cycle), lastInvoiceId: inv.id, updatedAt: now() });
   await batch.commit();
   await log(by, "finPlanInvoice", ref.id, { invoiceId: inv.id });
@@ -656,7 +784,7 @@ export const finSummary = callable<{ from?: string; to?: string }>(async (req) =
 
   for (const raw of invoices) {
     const i = decorateInvoice(raw, today);
-    if (i.status === "draft" || i.status === "cancelled") continue;
+    if (!isRevenue({ kind: i.kind }) || i.status === "draft" || i.status === "cancelled") continue;
     const p = P(i.projectId);
     if (String(i.date) >= from && String(i.date) <= to) p.invoiced = round2(p.invoiced + Number(i.total));
     p.outstanding = round2(p.outstanding + i.balance);

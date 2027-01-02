@@ -37,7 +37,7 @@ export function Receipts() {
       (!mode || r.mode === mode) &&
       (!from || r.date >= from) &&
       (!to || r.date <= to) &&
-      (!term || [r.number, r.client.name, r.invoiceNumber, r.reference].some((v) => v?.toLowerCase().includes(term))),
+      (!term || [r.number, r.client.name, r.invoiceNumber, r.proformaNumber, r.reference].some((v) => v?.toLowerCase().includes(term))),
   );
 
   const stats = useMemo(() => {
@@ -84,7 +84,15 @@ export function Receipts() {
       key: "invoice",
       header: "Invoice",
       hideSm: true,
-      cell: (r) => (r.invoiceNumber ? <span className="font-mono text-xs">{r.invoiceNumber}</span> : <Badge tone="violet">Advance</Badge>),
+      cell: (r) =>
+        r.invoiceNumber ? (
+          <span className="font-mono text-xs whitespace-nowrap">
+            {r.invoiceNumber}
+            {r.proformaNumber && <span className="block text-[11px] text-muted">from {r.proformaNumber}</span>}
+          </span>
+        ) : (
+          <Badge tone="violet">Advance</Badge>
+        ),
     },
     {
       key: "mode",
@@ -136,6 +144,7 @@ export function Receipts() {
                     client: r.client.name,
                     project: projectName(r.projectId),
                     invoice: r.invoiceNumber ?? "",
+                    proforma: r.proformaNumber ?? "",
                     mode: MODE_LABEL[r.mode],
                     reference: r.reference,
                     amount: r.amount,

@@ -45,15 +45,17 @@ export function ReceiptModal({ open, onClose, invoice, onSaved }: { open: boolea
   }, [open, activeAccounts.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clientId = invoice?.clientId ?? client?.id ?? "";
-  const openInvoices = (invoices ?? []).filter((i) => i.clientId === clientId && (i.status === "issued" || i.status === "partial"));
+  // DEV-000267: an issued proforma takes payments too (quotations never).
+  const openInvoices = (invoices ?? []).filter((i) => i.clientId === clientId && i.kind !== "quotation" && (i.status === "issued" || i.status === "partial"));
   const target = invoice ?? openInvoices.find((i) => i.id === invoiceId);
   const over = !!target && Number(amount) > target.balance;
+  const onProforma = target?.kind === "proforma";
 
   const save = async () => {
     setBusy(true);
     try {
       const r = await saveReceipt({ invoiceId: target?.id ?? null, clientId, projectId, amount: Number(amount), date, mode, reference, accountId: accountId || null, notes });
-      toast.success(`Receipt ${r.number} recorded`);
+      toast.success(r.invoiceNumber ? `Receipt ${r.number} recorded and invoice ${r.invoiceNumber} made for ${inr(Number(amount))}` : `Receipt ${r.number} recorded`);
       await refresh();
       onSaved?.(r.number);
       onClose();
@@ -70,7 +72,11 @@ export function ReceiptModal({ open, onClose, invoice, onSaved }: { open: boolea
       onClose={onClose}
       size="lg"
       title={invoice ? `Record payment · ${invoice.number}` : "New receipt"}
-      description={invoice ? `Balance ${inr(invoice.balance)} of ${inr(invoice.total)}` : "Record a payment against an invoice, or an advance without one."}
+      description={
+        invoice
+          ? `Balance ${inr(invoice.balance)} of ${inr(invoice.total)}${onProforma ? ". An invoice is made for the amount you enter." : ""}`
+          : "Record a payment against an invoice or proforma, or an advance without one."
+      }
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -93,7 +99,7 @@ export function ReceiptModal({ open, onClose, invoice, onSaved }: { open: boolea
                 }}
               />
             </Field>
-            <Field label="Against invoice" hint={clientId && !openInvoices.length ? "no unpaid invoices" : undefined}>
+            <Field label="Against invoice / proforma" hint={clientId && !openInvoices.length ? "nothing unpaid" : onProforma ? "an invoice is made for this amount" : undefined}>
               <Select
                 className="w-full"
                 value={invoiceId}
@@ -110,6 +116,7 @@ export function ReceiptModal({ open, onClose, invoice, onSaved }: { open: boolea
                 <option value="">No invoice (advance / other)</option>
                 {openInvoices.map((i) => (
                   <option key={i.id} value={i.id}>
+                    {i.kind === "proforma" ? "Proforma " : ""}
                     {i.number} · balance {inr(i.balance)}
                   </option>
                 ))}
