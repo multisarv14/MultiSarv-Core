@@ -1,0 +1,99 @@
+/**
+ * DEV-000267: Quotation → Proforma → invoice per payment, with the real finance callables against the Firestore
+ * EMULATOR. Run: `npm run test:finance`.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.GCLOUD_PROJECT?.startsWith("demo-")) throw new Error("Emulator only (demo- project).");
+
+const { db } = await import("./shared.js");
+const fin = await import("./finance.js");
+
+const OWNER = "owner-uid";
+type Fn = { run: (req: unknown) => Promise<unknown> };
+const call = <T = Record<string, unknown>>(fn: unknown, data: object) =>
+  (fn as Fn).run({ auth: { uid: OWNER, token: { superAdmin: true } }, data }) as Promise<T>;
+const doc = async (id: string) => (await db.collection("fin_invoices").doc(id).get()).data()!;
+
+test("quotation → proforma → invoice for each payment", { timeout: 120_000 }, async (t) => {
+  await db.collection("admins").doc(OWNER).set({ name: "Owner", email: "owner@example.com", role: "superAdmin", active: true, projects: {} });
+  await db.collection("settings").doc("company").set({ name: "MultiSarv Technologies Pvt. Ltd.", gstin: "", state: "Maharashtra" });
+  const { id: clientId } = await call<{ id: string }>(fin.finSaveClient, { data: { name: "Acme", stateCode: "27" } });
+  const lines = [{ description: "Website build", sac: "998314", qty: 1, rate: 100000, gstRate: 0 }];
+
+  let quoteId = "";
+  let pfId = "";
+  await t.test("quotation gets a QUO number; Convert makes a proforma draft and marks it accepted", async () => {
+    ({ id: quoteId } = await call<{ id: string }>(fin.finSaveInvoice, { data: { kind: "quotation", clientId, date: "2027-01-02", lines } }));
+    const issued = await call<{ number: string }>(fin.finInvoiceAction, { id: quoteId, action: "issue" });
+    assert.equal(issued.number, "QUO/2026-27/0001");
+    const r = await call<{ proformaId: string }>(fin.finInvoiceAction, { id: quoteId, action: "convert" });
+    pfId = r.proformaId;
+    const q = await doc(quoteId);
+    assert.equal(q.status, "accepted");
+    assert.equal(q.convertedTo, pfId);
+    const pf = await doc(pfId);
+    assert.equal(pf.kind, "proforma");
+    assert.equal(pf.status, "draft");
+    assert.equal(pf.total, 100000);
+    assert.equal(pf.quoteNumber, "QUO/2026-27/0001");
+    await assert.rejects(call(fin.finInvoiceAction, { id: quoteId, action: "cancel" }), /finQuoteClosed/);
+  });
+
+  await t.test("proforma gets a PI number and is not revenue", async () => {
+    const r = await call<{ number: string }>(fin.finInvoiceAction, { id: pfId, action: "issue" });
+    assert.equal(r.number, "PI/2026-27/0001");
+    const s = await call<{ projects: Record<string, { invoiced: number; outstanding: number }> }>(fin.finSummary, { from: "2026-04-01", to: "2027-03-31" });
+    assert.equal(Object.values(s.projects).reduce((a, p) => a + p.invoiced + p.outstanding, 0), 0);
+  });
+
+  let firstReceipt = "";
+  await t.test("₹40,000 received → ₹40,000 invoice, ₹60,000 left on the proforma", async () => {
+    const r = await call<{ id: string; number: string; invoiceNumber: string }>(fin.finSaveReceipt, { data: { invoiceId: pfId, amount: 40000, date: "2027-01-03", mode: "upi" } });
+    firstReceipt = r.id;
+    assert.equal(r.number, "RCT/2026-27/0001");
+    assert.equal(r.invoiceNumber, "INV/2026-27/0001");
+    const one = await call<{ invoice: { paid: number; balance: number; status: string }; receipts: unknown[]; made: { number: string; total: number; status: string }[] }>(fin.finInvoice, { id: pfId });
+    assert.equal(one.invoice.paid, 40000);
+    assert.equal(one.invoice.balance, 60000);
+    assert.equal(one.invoice.status, "partial");
+    assert.equal(one.receipts.length, 1);
+    assert.deepEqual(one.made.map((m) => [m.number, m.total, m.status]), [["INV/2026-27/0001", 40000, "paid"]]);
+    const s = await call<{ projects: Record<string, { invoiced: number; outstanding: number }> }>(fin.finSummary, { from: "2026-04-01", to: "2027-03-31" });
+    assert.equal(Object.values(s.projects).reduce((a, p) => a + p.invoiced, 0), 40000);
+    assert.equal(Object.values(s.projects).reduce((a, p) => a + p.outstanding, 0), 0);
+  });
+
+  await t.test("more than the balance is refused; a quotation takes no payment", async () => {
+    await assert.rejects(call(fin.finSaveReceipt, { data: { invoiceId: pfId, amount: 60001, date: "2027-01-03", mode: "upi" } }), /finOverpay/);
+    await assert.rejects(call(fin.finSaveReceipt, { data: { invoiceId: quoteId, amount: 10, date: "2027-01-03", mode: "upi" } }), /finNotOpen/);
+  });
+
+  await t.test("the rest ₹60,000 → second invoice, proforma fully paid", async () => {
+    const r = await call<{ invoiceNumber: string }>(fin.finSaveReceipt, { data: { invoiceId: pfId, amount: 60000, date: "2027-01-04", mode: "bank" } });
+    assert.equal(r.invoiceNumber, "INV/2026-27/0002");
+    const pf = await doc(pfId);
+    assert.equal(pf.status, "paid");
+    assert.deepEqual(pf.billed, [100000]);
+  });
+
+  await t.test("cancelling a receipt cancels its invoice and puts the amount back on the proforma", async () => {
+    await call(fin.finCancelReceipt, { id: firstReceipt, reason: "wrong entry" });
+    const one = await call<{ invoice: { paid: number; status: string; billed: number[] }; made: { number: string; status: string }[] }>(fin.finInvoice, { id: pfId });
+    assert.equal(one.invoice.paid, 60000);
+    assert.equal(one.invoice.status, "partial");
+    assert.deepEqual(one.invoice.billed, [60000]);
+    assert.deepEqual(one.made.map((m) => [m.number, m.status]), [["INV/2026-27/0001", "cancelled"], ["INV/2026-27/0002", "paid"]]);
+  });
+
+  await t.test("an old-style invoice (no kind) still works as before", async () => {
+    const { id } = await call<{ id: string }>(fin.finSaveInvoice, { data: { clientId, date: "2027-01-05", lines: [{ description: "AMC", qty: 1, rate: 5000, gstRate: 0 }] } });
+    await db.collection("fin_invoices").doc(id).update({ kind: null });
+    const r = await call<{ number: string }>(fin.finInvoiceAction, { id, action: "issue" });
+    assert.equal(r.number, "INV/2026-27/0003");
+    const rc = await call<{ invoiceNumber: string | null }>(fin.finSaveReceipt, { data: { invoiceId: id, amount: 2000, date: "2027-01-05", mode: "cash" } });
+    assert.equal(rc.invoiceNumber, null);
+    assert.equal((await doc(id)).status, "partial");
+  });
+});

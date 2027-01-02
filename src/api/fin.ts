@@ -17,7 +17,10 @@ const q = <T>(key: unknown[], name: string, data: Record<string, unknown> = {}) 
   retry: 1,
 });
 
-export type InvoiceStatus = "draft" | "issued" | "partial" | "paid" | "cancelled";
+/** accepted / declined: quotations only. */
+export type InvoiceStatus = "draft" | "issued" | "partial" | "paid" | "cancelled" | "accepted" | "declined";
+/** DEV-000267: one list, three kinds. Old invoices have no kind on the server and come back as "invoice". */
+export type DocKind = "invoice" | "proforma" | "quotation";
 export type PayMode = "upi" | "bank" | "cash" | "cheque" | "card" | "other";
 export type Cycle = "monthly" | "quarterly" | "halfYearly" | "yearly";
 
@@ -47,6 +50,7 @@ export interface InvoiceLine {
 
 export interface Invoice {
   id: string;
+  kind: DocKind;
   number: string | null;
   status: InvoiceStatus;
   overdue: boolean;
@@ -75,6 +79,15 @@ export interface Invoice {
   issuedAt: string | null;
   cancelReason?: string;
   createdAt: string | null;
+  /** Proforma: taxable value of each line already invoiced. */
+  billed?: number[];
+  /** Quotation → its proforma; proforma → its quotation; invoice → the proforma it was paid against. */
+  convertedTo?: string;
+  quoteId?: string;
+  quoteNumber?: string;
+  proformaId?: string;
+  proformaNumber?: string;
+  receiptId?: string;
 }
 
 export interface Receipt {
@@ -87,6 +100,9 @@ export interface Receipt {
   notes: string;
   invoiceId: string | null;
   invoiceNumber: string | null;
+  /** DEV-000267: receipt taken on a proforma; invoiceNumber is then the invoice it made. */
+  proformaId?: string | null;
+  proformaNumber?: string | null;
   clientId: string;
   client: { name: string; gstin: string };
   projectId: string;
@@ -176,7 +192,7 @@ export interface Seller {
 export const useClients = () => useQuery(q<Client[]>(["clients"], "finClients"));
 export const useInvoices = () => useQuery(q<Invoice[]>(["invoices"], "finInvoices"));
 export const useInvoice = (id: string | null) =>
-  useQuery({ ...q<{ invoice: Invoice; receipts: Receipt[]; seller: Seller }>(["invoice", id], "finInvoice", { id }), enabled: !!id });
+  useQuery({ ...q<{ invoice: Invoice; receipts: Receipt[]; made?: Invoice[]; seller: Seller }>(["invoice", id], "finInvoice", { id }), enabled: !!id });
 export const useReceipts = () => useQuery(q<Receipt[]>(["receipts"], "finReceipts"));
 export const usePlans = () => useQuery(q<Plan[]>(["plans"], "finPlans"));
 export const useAccounts = () => useQuery(q<Account[]>(["accounts"], "finAccounts"));
@@ -196,9 +212,10 @@ const write = <T = { id: string }>(name: string, data: Record<string, unknown>) 
 
 export const saveClient = (id: string | null, data: Partial<Client>) => write("finSaveClient", { id, data });
 export const saveInvoice = (id: string | null, data: Record<string, unknown>) => write("finSaveInvoice", { id, data });
-export const invoiceAction = (id: string, action: "issue" | "send" | "cancel" | "delete", extra: { to?: string; reason?: string } = {}) =>
-  write<{ ok: boolean; number?: string; to?: string }>("finInvoiceAction", { id, action, ...extra });
-export const saveReceipt = (data: Record<string, unknown>) => write<{ id: string; number: string }>("finSaveReceipt", { data });
+export type InvoiceActionName = "issue" | "send" | "cancel" | "delete" | "convert" | "decline";
+export const invoiceAction = (id: string, action: InvoiceActionName, extra: { to?: string; reason?: string } = {}) =>
+  write<{ ok: boolean; number?: string; to?: string; proformaId?: string }>("finInvoiceAction", { id, action, ...extra });
+export const saveReceipt = (data: Record<string, unknown>) => write<{ id: string; number: string; invoiceNumber?: string | null }>("finSaveReceipt", { data });
 export const cancelReceipt = (id: string, reason: string) => write("finCancelReceipt", { id, reason });
 export const savePlan = (id: string | null, data: Record<string, unknown>) => write("finSavePlan", { id, data });
 export const generateInvoice = (planId: string) => write<{ invoiceId: string }>("finGenerateInvoice", { planId });
@@ -275,14 +292,30 @@ export function previewTotals(lines: InvoiceLine[], interState: boolean) {
   return { subtotal, tax, cgst, sgst: interState ? 0 : r2(tax - cgst), igst: interState ? tax : 0, roundOff: r2(total - exact), total };
 }
 
-/** Invoice cha dakhavnyacha status (overdue derived). */
-export function invoiceState(i: Pick<Invoice, "status" | "overdue">): { label: string; tone: "neutral" | "blue" | "amber" | "green" | "red" } {
+/** Invoice cha dakhavnyacha status (overdue derived). Quotation: Sent / Expired / Accepted / Declined. */
+export function invoiceState(i: Pick<Invoice, "status" | "overdue"> & { kind?: DocKind }): { label: string; tone: "neutral" | "blue" | "amber" | "green" | "red" } {
   if (i.status === "draft") return { label: "Draft", tone: "neutral" };
   if (i.status === "cancelled") return { label: "Cancelled", tone: "neutral" };
-  if (i.status === "paid") return { label: "Paid", tone: "green" };
+  if (i.kind === "quotation") {
+    if (i.status === "accepted") return { label: "Accepted", tone: "green" };
+    if (i.status === "declined") return { label: "Declined", tone: "neutral" };
+    return i.overdue ? { label: "Expired", tone: "red" } : { label: "Sent", tone: "blue" };
+  }
+  if (i.status === "paid") return { label: i.kind === "proforma" ? "Fully paid" : "Paid", tone: "green" };
   if (i.overdue) return { label: "Overdue", tone: "red" };
   return i.status === "partial" ? { label: "Partly paid", tone: "amber" } : { label: "Unpaid", tone: "blue" };
 }
+
+/** Names of each kind on screen. */
+export const KIND: Record<DocKind, { one: string; many: string; series: string; due: string }> = {
+  invoice: { one: "Invoice", many: "Invoices", series: "INV", due: "Due date" },
+  proforma: { one: "Proforma", many: "Proforma", series: "PI", due: "Pay by" },
+  quotation: { one: "Quotation", many: "Quotations", series: "QUO", due: "Valid until" },
+};
+
+/** Title on the print. A company without a GSTIN must not call it a Tax Invoice. */
+export const docTitle = (kind: DocKind, sellerHasGstin: boolean) =>
+  kind === "quotation" ? "Quotation" : kind === "proforma" ? "Proforma Invoice" : sellerHasGstin ? "Tax Invoice" : "Invoice";
 
 /** Aaplya company cha GST state code (Settings → Company Profile GSTIN) — IGST ki CGST+SGST. */
 export function useCompanyState() {

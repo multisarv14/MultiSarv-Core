@@ -2,7 +2,7 @@ import { Printer } from "lucide-react";
 import { useEffect } from "react";
 import { useParams } from "react-router-dom";
 
-import { fmtDate, inr, MODE_LABEL, stateName, useInvoice, useReceipts } from "@/api/fin";
+import { docTitle, fmtDate, inr, KIND, MODE_LABEL, stateName, useInvoice, useReceipts } from "@/api/fin";
 import { ErrorState } from "@/components/ui/data";
 import { Button, Spinner } from "@/components/ui/primitives";
 import { useCompany } from "@/context/company";
@@ -83,6 +83,7 @@ function SellerHead({ doc, number, date, projectId }: { doc: string; number: str
 export function InvoicePrint() {
   const { id } = useParams();
   const q = useInvoice(id ?? null);
+  const company = useCompany();
   const inv = q.data?.invoice;
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!inv)
@@ -91,9 +92,15 @@ export function InvoicePrint() {
         <Spinner />
       </div>
     );
-  const title = inv.status === "draft" ? "DRAFT INVOICE" : inv.status === "cancelled" ? "CANCELLED INVOICE" : "Tax Invoice";
+  // DEV-000267: Quotation / Proforma Invoice / Invoice (Tax Invoice only with a company GSTIN).
+  const kind = inv.kind ?? "invoice";
+  const K = KIND[kind];
+  const name = docTitle(kind, !!company?.gstin);
+  const title = inv.status === "draft" ? `DRAFT ${name}` : inv.status === "cancelled" ? `CANCELLED ${name}` : name;
+  const noTax = inv.tax === 0;
+  const noGstColumn = inv.lines.every((l) => !l.gstRate);
   return (
-    <Sheet title={`Invoice ${inv.number ?? "draft"}`} ready>
+    <Sheet title={`${K.one} ${inv.number ?? "draft"}`} ready>
       <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} projectId={inv.projectId} />
       <div className="mt-5 grid grid-cols-2 gap-6">
         <div>
@@ -104,9 +111,21 @@ export function InvoicePrint() {
         </div>
         <div className="text-right">
           <p>
-            <span className="text-neutral-500">Due date </span>
+            <span className="text-neutral-500">{K.due} </span>
             {fmtDate(inv.dueDate)}
           </p>
+          {inv.quoteNumber && (
+            <p>
+              <span className="text-neutral-500">Quotation </span>
+              {inv.quoteNumber}
+            </p>
+          )}
+          {inv.proformaNumber && (
+            <p>
+              <span className="text-neutral-500">Against proforma </span>
+              {inv.proformaNumber}
+            </p>
+          )}
           <p>
             <span className="text-neutral-500">Place of supply </span>
             {stateName(inv.client.stateCode) || inv.client.state || "—"}
@@ -127,8 +146,8 @@ export function InvoicePrint() {
             <th className="py-2 pr-2">SAC</th>
             <th className="py-2 pr-2 text-right">Qty</th>
             <th className="py-2 pr-2 text-right">Rate</th>
-            <th className="py-2 pr-2 text-right">GST</th>
-            <th className="py-2 text-right">Taxable</th>
+            {!noGstColumn && <th className="py-2 pr-2 text-right">GST</th>}
+            <th className="py-2 text-right">{noTax ? "Amount" : "Taxable"}</th>
           </tr>
         </thead>
         <tbody>
@@ -139,7 +158,7 @@ export function InvoicePrint() {
               <td className="py-2 pr-2">{l.sac}</td>
               <td className="py-2 pr-2 text-right">{l.qty}</td>
               <td className="py-2 pr-2 text-right">{inr(l.rate)}</td>
-              <td className="py-2 pr-2 text-right">{l.gstRate}%</td>
+              {!noGstColumn && <td className="py-2 pr-2 text-right">{l.gstRate}%</td>}
               <td className="py-2 text-right">{inr(l.taxable)}</td>
             </tr>
           ))}
@@ -150,10 +169,10 @@ export function InvoicePrint() {
         <table className="min-w-64">
           <tbody>
             <tr>
-              <td className="py-0.5 text-neutral-600">Taxable value</td>
+              <td className="py-0.5 text-neutral-600">{noTax ? "Amount" : "Taxable value"}</td>
               <td className="text-right">{inr(inv.subtotal)}</td>
             </tr>
-            {inv.interState ? (
+            {noTax ? null : inv.interState ? (
               <tr>
                 <td className="py-0.5 text-neutral-600">IGST</td>
                 <td className="text-right">{inr(inv.igst)}</td>
@@ -170,17 +189,19 @@ export function InvoicePrint() {
                 </tr>
               </>
             )}
-            <tr>
-              <td className="py-0.5 text-neutral-600">Round off</td>
-              <td className="text-right">{inr(inv.roundOff)}</td>
-            </tr>
+            {inv.roundOff !== 0 && (
+              <tr>
+                <td className="py-0.5 text-neutral-600">Round off</td>
+                <td className="text-right">{inr(inv.roundOff)}</td>
+              </tr>
+            )}
             <tr className="border-t border-neutral-800 text-base font-bold">
               <td className="py-1">Total</td>
               <td className="text-right">{inr(inv.total)}</td>
             </tr>
-            {inv.paid > 0 && (
+            {inv.paid > 0 && kind !== "quotation" && (
               <tr>
-                <td className="py-0.5 text-neutral-600">Paid / Balance</td>
+                <td className="py-0.5 text-neutral-600">{kind === "proforma" ? "Received / Balance" : "Paid / Balance"}</td>
                 <td className="text-right">
                   {inr(inv.paid)} / {inr(inv.balance)}
                 </td>
@@ -189,6 +210,8 @@ export function InvoicePrint() {
           </tbody>
         </table>
       </div>
+      {kind === "proforma" && <p className="mt-6 text-neutral-600">This is a proforma invoice, not a tax invoice. An invoice is issued for each payment received.</p>}
+      {kind === "quotation" && <p className="mt-6 text-neutral-600">This quotation is valid until {fmtDate(inv.dueDate)}.</p>}
       {inv.notes && <p className="mt-6 whitespace-pre-line">{inv.notes}</p>}
       {inv.terms && <p className="mt-3 whitespace-pre-line text-[11px] text-neutral-500">{inv.terms}</p>}
       <p className="mt-12 text-right text-neutral-600">Authorised signatory</p>
@@ -223,7 +246,14 @@ export function ReceiptPrint() {
           {r.invoiceNumber ? (
             <>
               {" "}
-              against invoice <b>{r.invoiceNumber}</b>.
+              against invoice <b>{r.invoiceNumber}</b>
+              {r.proformaNumber && (
+                <>
+                  {" "}
+                  (proforma <b>{r.proformaNumber}</b>)
+                </>
+              )}
+              .
             </>
           ) : (
             " as an advance."

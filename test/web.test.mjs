@@ -164,3 +164,18 @@ test("Set password: same rules as the server, and only Master gets the form", as
   // The form that calls `adminSetPassword` is drawn only when `canSet`.
   assert.match(users, /\{canSet && \(\s*<form/);
 });
+
+// DEV-000267: Quotation / Proforma / Invoice labels and print titles.
+test("finance: each document kind shows its own status and title", async () => {
+  const { invoiceState, docTitle, KIND } = await load("/src/api/fin.ts");
+  assert.equal(invoiceState({ kind: "quotation", status: "issued", overdue: false }).label, "Sent");
+  assert.equal(invoiceState({ kind: "quotation", status: "issued", overdue: true }).label, "Expired");
+  assert.equal(invoiceState({ kind: "quotation", status: "accepted", overdue: false }).label, "Accepted");
+  assert.equal(invoiceState({ kind: "proforma", status: "partial", overdue: false }).label, "Partly paid");
+  assert.equal(invoiceState({ kind: "proforma", status: "paid", overdue: false }).label, "Fully paid");
+  assert.equal(invoiceState({ status: "paid", overdue: false }).label, "Paid");
+  assert.equal(docTitle("invoice", false), "Invoice");
+  assert.equal(docTitle("invoice", true), "Tax Invoice");
+  assert.equal(docTitle("proforma", false), "Proforma Invoice");
+  assert.deepEqual(Object.values(KIND).map((k) => k.series), ["INV", "PI", "QUO"]);
+});
