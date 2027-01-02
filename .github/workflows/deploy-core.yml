@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "What to deploy (comma list of backend, web, apk; test = only Test mode functions)"
+        description: "What to deploy (comma list of backend, web, apk; test = only Test mode functions; preview = web on a preview channel). From a branch other than main only preview and test run."
         required: true
         default: "backend,web,apk"
         type: string
@@ -83,6 +83,7 @@ jobs:
           CEO_SANDBOX: "0"
           DEPLOY_PARTS: ${{ inputs.parts }}
           DEPLOY_FROM: ${{ inputs.from }}
+          DEPLOY_REF: ${{ github.ref_name }}
         run: |
           npm ci --no-audit --no-fund
           node src/deploy-main.ts
