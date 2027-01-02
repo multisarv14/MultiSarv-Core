@@ -42,6 +42,7 @@ function HomeUsage({ usage }: { usage: CeoUsage | null }) {
         <p>{t("ceo.usage.neverUpdated")}</p>
       )}
       {stale && <p>{t("ceo.usage.staleNote")}</p>}
+      {usage.probeError && !usage.refreshing && <p className="text-amber-600 dark:text-amber-400">{usage.probeError}</p>}
     </div>
   );
 }

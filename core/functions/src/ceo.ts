@@ -175,7 +175,12 @@ export const ceoUsageTick = onSchedule({ schedule: "every 15 minutes", region: "
   const d = await db.collection("ceoSettings").doc("usage").get();
   const updated = (d.get("updatedAt")?.toMillis?.() as number | undefined) ?? 0;
   // A probe ran a moment ago (even if it got nothing) — do not start another one every tick.
-  if (Date.now() - ((d.get("probeAt")?.toMillis?.() as number | undefined) ?? 0) < 14 * 60_000) return;
+  const probeAt = (d.get("probeAt")?.toMillis?.() as number | undefined) ?? 0;
+  if (Date.now() - probeAt < 14 * 60_000) return;
+  // Final run (2 Jan): the last probe got no number (the usage endpoint answers 403 for this key and the stream sends
+  // numbers only near the limit). Probing again every 15 minutes gets the same answer and burns ~96 GitHub Actions
+  // runs a day, so after such a probe wait the normal 3 hours (the Refresh button still reads at once).
+  if (d.get("probeError") && Date.now() - probeAt < USAGE_LOW_STALE_MS) return;
   const passed = ["fiveHour", "sevenDay"].some((k) => {
     const r = (d.get(`${k}.resetsAt`)?.toMillis?.() as number | undefined) ?? 0;
     return r > 0 && r < Date.now(); // a finished window is still shown — read again
