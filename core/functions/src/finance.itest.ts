@@ -87,6 +87,19 @@ test("quotation → proforma → invoice for each payment", { timeout: 120_000 }
     assert.deepEqual(one.made.map((m) => [m.number, m.status]), [["INV/2026-27/0001", "cancelled"], ["INV/2026-27/0002", "paid"]]);
   });
 
+  await t.test("DEV-000268: issuer = marketing name until the legal part is filled, then legal name, CIN, registered office", async () => {
+    await db.collection("settings").doc("company").set({ name: "MultiSarv", gstin: "", address: "Kasba Peth", city: "Pune" });
+    let s = await call<{ name: string; legalName: string; cin: string; registeredAddress: string }>(fin.finSeller, {});
+    assert.equal(s.name, "MultiSarv");
+    assert.equal(s.legalName, "MultiSarv");
+    await db.collection("corp_company").doc("profile").set({ name: "MultiSarv Technologies Private Limited", cin: "U62099PN2026PTC264131", registeredAddress: "Dehu, Pune 412109" });
+    s = await call<{ name: string; legalName: string; cin: string; registeredAddress: string }>(fin.finSeller, {});
+    assert.equal(s.name, "MultiSarv");
+    assert.equal(s.legalName, "MultiSarv Technologies Private Limited");
+    assert.equal(s.cin, "U62099PN2026PTC264131");
+    assert.equal(s.registeredAddress, "Dehu, Pune 412109");
+  });
+
   await t.test("an old-style invoice (no kind) still works as before", async () => {
     const { id } = await call<{ id: string }>(fin.finSaveInvoice, { data: { clientId, date: "2027-01-05", lines: [{ description: "AMC", qty: 1, rate: 5000, gstRate: 0 }] } });
     await db.collection("fin_invoices").doc(id).update({ kind: null });

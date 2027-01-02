@@ -177,7 +177,12 @@ export interface Summary {
 }
 
 export interface Seller {
+  /** Marketing (brand) name. */
   name: string;
+  /** DEV-000268: legal company name (Founder Hub legal part), falls back to `name` when not filled. */
+  legalName?: string;
+  cin?: string;
+  registeredAddress?: string;
   gstin: string;
   pan: string;
   address: string;
@@ -194,6 +199,8 @@ export const useInvoices = () => useQuery(q<Invoice[]>(["invoices"], "finInvoice
 export const useInvoice = (id: string | null) =>
   useQuery({ ...q<{ invoice: Invoice; receipts: Receipt[]; made?: Invoice[]; seller: Seller }>(["invoice", id], "finInvoice", { id }), enabled: !!id });
 export const useReceipts = () => useQuery(q<Receipt[]>(["receipts"], "finReceipts"));
+/** DEV-000268: issuer block (legal name, CIN, registered office) for prints. */
+export const useSeller = () => useQuery(q<Seller>(["seller"], "finSeller"));
 export const usePlans = () => useQuery(q<Plan[]>(["plans"], "finPlans"));
 export const useAccounts = () => useQuery(q<Account[]>(["accounts"], "finAccounts"));
 export const useEntries = () => useQuery(q<Entry[]>(["entries"], "finEntries"));

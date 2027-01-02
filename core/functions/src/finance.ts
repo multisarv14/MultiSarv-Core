@@ -109,11 +109,21 @@ const log = (by: By, action: string, id: string, extra: object = {}) => audit(by
 
 // ── Seller (Company Profile) ─────────────────────────────────────────
 
+/**
+ * Who issues the invoice. DEV-000268: brand / contact / GST / office address from `settings/company` (Founder Hub →
+ * Company Profile → Brand & contact), legal name / CIN / registered office from the legal record (`corp_company/profile`).
+ * `legalName` falls back to the marketing name while the legal part is not filled.
+ */
 async function seller() {
-  const s = (await db.collection("settings").doc("company").get()).data() ?? {};
+  const [snap, corp] = await Promise.all([db.collection("settings").doc("company").get(), db.collection("corp_company").doc("profile").get()]);
+  const s = snap.data() ?? {};
+  const l = corp.data() ?? {};
   const gstin = String(s.gstin ?? "").toUpperCase();
   return {
     name: String(s.name ?? ""),
+    legalName: String(l.name ?? "").trim() || String(s.name ?? ""),
+    cin: String(l.cin ?? ""),
+    registeredAddress: String(l.registeredAddress ?? ""),
     gstin,
     pan: String(s.pan ?? ""),
     address: [s.address, s.city, s.state, s.pincode].filter(Boolean).join(", "),
@@ -325,7 +335,7 @@ function invoiceEmail(inv: Doc, s: Awaited<ReturnType<typeof seller>>) {
   const kind = kindOf(inv.kind);
   const tax = Number(inv.tax ?? 0) === 0 ? "" : inv.interState ? `<tr><td>IGST</td><td style="text-align:right">${inr(inv.igst)}</td></tr>` : `<tr><td>CGST</td><td style="text-align:right">${inr(inv.cgst)}</td></tr><tr><td>SGST</td><td style="text-align:right">${inr(inv.sgst)}</td></tr>`;
   return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;max-width:680px">
-<h2 style="margin:0">${esc(s.name)}</h2><p style="margin:2px 0;color:#666">${esc(s.address)}${s.gstin ? `<br>GSTIN ${esc(s.gstin)}` : ""}</p>
+<h2 style="margin:0">${esc(s.legalName)}</h2><p style="margin:2px 0;color:#666">${s.registeredAddress ? `Registered office: ${esc(s.registeredAddress)}<br>` : ""}${esc(s.address)}${s.cin ? `<br>CIN ${esc(s.cin)}` : ""}${s.gstin ? `<br>GSTIN ${esc(s.gstin)}` : ""}</p>
 <h3 style="margin:20px 0 4px">${docTitle(kind, !!s.gstin)} ${esc(inv.number)}</h3>
 <p style="margin:0">Date ${esc(inv.date)} · ${DUE_LABEL[kind]} ${esc(inv.dueDate)}</p>
 <p style="margin:12px 0 0"><b>Bill to</b><br>${esc(c.name)}<br>${esc(c.address)}${c.gstin ? `<br>GSTIN ${esc(c.gstin)}` : ""}</p>
@@ -428,13 +438,19 @@ export const finInvoiceAction = callable<{ id?: string; action?: string; to?: st
     from: `MultiSarv <${FROM_ADDR}>`,
     replyTo: s.email || undefined,
     to,
-    subject: `${docTitle(kindOf(inv.kind), !!s.gstin).replace("Tax Invoice", "Invoice")} ${inv.number} from ${s.name || "Multisarv"} – ${inr(inv.total)}`,
+    subject: `${docTitle(kindOf(inv.kind), !!s.gstin).replace("Tax Invoice", "Invoice")} ${inv.number} from ${s.legalName || "MultiSarv"} – ${inr(inv.total)}`,
     html: invoiceEmail(inv, s),
   });
   await ref.update({ sentAt: now(), sentTo: to, updatedAt: now() });
   await log(by, "finInvoiceSend", id, { number, to });
   return { ok: true, number, to };
 }, [SMTP_URL]);
+
+/** DEV-000268: the issuer block for printing a receipt (the invoice print gets it with finInvoice). */
+export const finSeller = callable(async (req) => {
+  await requireSuper(req);
+  return seller();
+});
 
 // ── Receipts ─────────────────────────────────────────────────────────
 

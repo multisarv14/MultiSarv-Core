@@ -189,7 +189,7 @@ function linkFor(col: string, id: string, d: Doc | undefined): string {
     admins: "/settings/users",
     roles: "/settings/roles",
     projects: `/projects/${id}`,
-    settings: "/settings/company",
+    settings: "/corporate/company",
     coreNotices: "/notifications",
     ceoProjects: "/ceo",
     reg_integrations: "/registry/integrations",

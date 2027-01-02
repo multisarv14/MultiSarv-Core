@@ -16,8 +16,9 @@ import { logger } from "firebase-functions";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
+import { isTestHistory, isTestRecord, PURGE_KINDS } from "./corpPurge.js";
 import { KIND_MAP, KINDS, PATTERNS, SECTIONS, type Field, type Kind, type KindDef } from "./corporateSchema.js";
-import { callable, db, fail, hasModule, isSuperRole, loadAdmin, now, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
+import { callable, db, fail, hasModule, isSuperRole, loadAdmin, now, requireMaster, requireSuper, type AdminDoc, STORAGE_PREFIX, canDeleteFile } from "./shared.js";
 
 type By = { uid: string; me: AdminDoc };
 type Data = Record<string, unknown>;
@@ -638,6 +639,47 @@ export const corpArchive = callable<{ kind?: string; id?: string; archived?: boo
 });
 
 /** Audit log — sagle Corporate Affairs badal (filter: kind / record / action / kon / tarikh). */
+/**
+ * DEV-000268: Master only. `confirm: false` lists the test Directors / Shareholders entries and history lines;
+ * `confirm: true` copies each one to `corp_purged` (backup) and then deletes it. Real records are never deleted.
+ */
+export const corpPurgeTestEntries = callable<{ confirm?: boolean }>(async (req) => {
+  const by = await requireMaster(req);
+  const records: { kind: string; id: string; name: string; data: FirebaseFirestore.DocumentData }[] = [];
+  for (const kind of PURGE_KINDS) {
+    const snap = await col(kind).where("archived", "==", true).limit(LOAD_LIMIT).get();
+    for (const d of snap.docs) if (isTestRecord(kind, d.data())) records.push({ kind, id: d.id, name: String(d.get("name")), data: d.data() });
+  }
+  const ids = new Set(records.map((r) => r.id));
+  const lines: { id: string; kind: string; recordId: string; title: string; action: string; at: number | null; data: FirebaseFirestore.DocumentData }[] = [];
+  for (const kind of PURGE_KINDS) {
+    const snap = await history.where("kind", "==", kind).limit(3000).get();
+    for (const d of snap.docs) {
+      const h = d.data();
+      if (isTestHistory(h, ids, String(h.recordId)))
+        lines.push({ id: d.id, kind, recordId: String(h.recordId), title: String(h.recordTitle ?? ""), action: String(h.action ?? ""), at: millis(h.at), data: h });
+    }
+  }
+  const summary = {
+    records: records.map(({ kind, id, name }) => ({ kind, id, name })),
+    history: lines.map(({ id, kind, title, action, at }) => ({ id, kind, title, action, at })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
+  };
+  if (req.data.confirm !== true) return { ...summary, removed: false };
+
+  const backup = db.collection("corp_purged");
+  const all = [...records.map((r) => ({ ref: col(r.kind as Kind).doc(r.id), type: "record", kind: r.kind, data: r.data })), ...lines.map((l) => ({ ref: history.doc(l.id), type: "history", kind: l.kind, data: l.data }))];
+  for (let i = 0; i < all.length; i += 200) {
+    const batch = db.batch();
+    for (const x of all.slice(i, i + 200)) {
+      batch.set(backup.doc(`${x.type}-${x.ref.id}`), { type: x.type, kind: x.kind, originalId: x.ref.id, data: x.data, removedAt: now(), removedBy: by.uid, removedByName: by.me.name });
+      batch.delete(x.ref);
+    }
+    await batch.commit();
+  }
+  logger.info("corp test entries removed", { by: by.uid, records: records.length, history: lines.length });
+  return { ...summary, removed: true };
+});
+
 export const corpHistory = callable<{
   kind?: string;
   id?: string;

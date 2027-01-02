@@ -2,7 +2,6 @@ import { Check, ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/ui/data";
 import { Button, Card, CardHeader, Input, Label, Skeleton, Textarea } from "@/components/ui/primitives";
 import { EMPTY_COMPANY, saveCompany, useCompany, type CompanyProfile as Company } from "@/context/company";
 import { useAdmin } from "@/context/session";
@@ -22,9 +21,14 @@ function Field({ label, error, wide, children }: { label: string; error?: string
   );
 }
 
-/** Settings → Company: the one place for brand, contact, GST / PAN and address (legal details live in Company → Company Profile). */
-export function CompanyProfile() {
+/**
+ * Brand & contact (`settings/company`): logo, Marketing company name, contact, GST / PAN, office address.
+ * DEV-000268: shown only inside Founder Hub → Company Profile, above the legal details (one page for the company).
+ * Only a super admin may save (Firestore rules); others see it read-only.
+ */
+export function BrandDetails() {
   const me = useAdmin();
+  const canEdit = me.role === "master" || me.role === "superAdmin";
   const saved = useCompany();
   const [form, setForm] = useState<Company>(EMPTY_COMPANY);
   const [saving, setSaving] = useState(false);
@@ -42,7 +46,7 @@ export function CompanyProfile() {
     pan: form.pan && !PAN.test(form.pan) ? t("master.company.badPan") : null,
     email: form.email && !/^\S+@\S+\.\S+$/.test(form.email) ? t("core.err.badEmail") : null,
   };
-  const valid = form.name.trim().length >= 2 && !errors.gstin && !errors.pan && !errors.email;
+  const valid = canEdit && form.name.trim().length >= 2 && !errors.gstin && !errors.pan && !errors.email;
 
   const pickLogo = async (f: File | undefined) => {
     if (!f) return;
@@ -79,20 +83,19 @@ export function CompanyProfile() {
     </div>
   );
 
-  if (!saved) {
-    return (
-      <>
-        <PageHeader title={t("master.nav.companyGroup")} description={t("master.company.subtitle")} />
-        <Skeleton className="h-96 rounded-2xl" />
-      </>
-    );
-  }
+  if (!saved) return <Skeleton className="h-96 rounded-2xl" />;
 
   return (
-    <>
-      <PageHeader title={t("master.nav.companyGroup")} description={t("master.company.subtitle")} actions={saveButton} />
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold">{t("master.company.brandTitle")}</h2>
+          <p className="text-sm text-muted">{t("master.company.brandHint")}</p>
+        </div>
+        {canEdit && saveButton}
+      </div>
 
-      <div className="mx-auto max-w-3xl space-y-4 pb-8">
+      <fieldset disabled={!canEdit} className="space-y-4">
         <Card>
           <CardHeader title={t("master.company.basic")} />
           <div className="grid gap-4 px-5 pb-5 sm:grid-cols-2">
@@ -122,6 +125,7 @@ export function CompanyProfile() {
             </div>
             <Field label={t("master.company.name")} wide>
               <Input value={form.name} maxLength={120} placeholder={t("master.company.namePlaceholder")} onChange={(e) => set("name", e.target.value)} />
+              <p className="mt-1 text-xs text-muted">{t("master.company.nameHint")}</p>
             </Field>
           </div>
         </Card>
@@ -174,9 +178,9 @@ export function CompanyProfile() {
           </div>
         </Card>
 
-        {/* Save is always in view at the bottom too (header button can scroll away on phones). */}
-        <div className="flex justify-end">{saveButton}</div>
-      </div>
-    </>
+      </fieldset>
+      {/* Save is always in view at the bottom too (header button can scroll away on phones). */}
+      {canEdit && <div className="flex justify-end">{saveButton}</div>}
+    </section>
   );
 }

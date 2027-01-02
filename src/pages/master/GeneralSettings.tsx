@@ -102,7 +102,7 @@ export function GeneralSettings() {
           {[
             { to: "/registry/projects", label: t("reg.nav.projects") },
             { to: "/registry/integrations", label: t("reg.nav.integrations") },
-            { to: "/settings/company", label: t("master.nav.companyGroup") },
+            { to: "/corporate/company", label: t("corp.s.company") },
             { to: "/settings/marketing", label: t("master.nav.marketing") },
           ].map((l) => (
             <Link key={l.to} to={l.to} className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-accent hover:bg-surface-2">

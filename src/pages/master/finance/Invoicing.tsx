@@ -439,7 +439,7 @@ export function InvoiceEditor({
         </div>
         {!sellerState && (
           <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-            Your company has no GSTIN in Settings → Company, so new items start at 0% GST and the print says “Invoice”, not “Tax Invoice”. Once you register for GST, add the GSTIN there.
+            Your company has no GSTIN in Founder Hub → Company Profile, so new items start at 0% GST and the print says “Invoice”, not “Tax Invoice”. Once you register for GST, add the GSTIN there.
           </p>
         )}
 
