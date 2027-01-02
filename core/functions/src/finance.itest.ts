@@ -110,3 +110,23 @@ test("quotation → proforma → invoice for each payment", { timeout: 120_000 }
     assert.equal((await doc(id)).status, "partial");
   });
 });
+
+test("DEV-000269: services list is seeded once, editable, and never re-added", { timeout: 60_000 }, async () => {
+  await db.collection("admins").doc(OWNER).set({ name: "Owner", email: "owner@example.com", role: "superAdmin", active: true, projects: {} }, { merge: true });
+  const first = await call<Array<{ id: string; name: string; rate: number; active: boolean }>>(fin.finServices, {});
+  assert.ok(first.length >= 15);
+  assert.ok(first.every((s) => s.rate === 0 && s.active));
+  const play = first.find((s) => s.id === "svc-play-publish")!;
+  await call(fin.finSaveService, { id: play.id, data: { ...play, rate: 5000, active: false } });
+  await db.collection("fin_services").doc("svc-consulting").delete();
+  const again = await call<Array<{ id: string; rate: number; active: boolean }>>(fin.finServices, {});
+  assert.equal(again.length, first.length - 1, "a deleted service is not seeded back");
+  const p2 = again.find((s) => s.id === "svc-play-publish")!;
+  assert.equal(p2.rate, 5000);
+  assert.equal(p2.active, false);
+  const { id } = await call<{ id: string }>(fin.finSaveService, { data: { name: "Logo design", group: "Design", sac: "998391", rate: 2500, unit: "item" } });
+  assert.ok(id);
+  await assert.rejects(call(fin.finSaveService, { data: { name: "Bad", sac: "12ab" } }));
+  await assert.rejects(call(fin.finSaveService, { data: { name: "Bad", unit: "week" } }));
+});
+

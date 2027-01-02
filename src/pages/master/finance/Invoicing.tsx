@@ -22,6 +22,8 @@ import {
   useFinRefresh,
   useInvoice,
   useInvoices,
+  useServices,
+  SERVICE_UNIT,
   type Client,
   type DocKind,
   type Invoice,
@@ -383,6 +385,18 @@ export function InvoiceEditor({
   const interState = !!sellerState && !!client?.stateCode && client.stateCode !== sellerState;
   const totals = previewTotals(lines, interState);
   const setLine = (i: number, patch: Partial<InvoiceLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  // DEV-000269: pick a service from Finance → Services; fills a blank last row, otherwise adds a row. All stays editable.
+  const services = useServices();
+  const activeServices = (services.data ?? []).filter((s) => s.active);
+  const addService = (id: string) => {
+    const s = activeServices.find((x) => x.id === id);
+    if (!s) return;
+    const line: InvoiceLine = { ...blankLine(!!sellerState), description: s.name, sac: s.sac, rate: s.rate };
+    setLines((ls) => {
+      const last = ls[ls.length - 1];
+      return last && !last.description.trim() && !last.rate ? [...ls.slice(0, -1), line] : [...ls, line];
+    });
+  };
   const pickClient = (c: Client | null) => {
     setClientId(c?.id ?? "");
     if (c?.projectId && !projectId) setProjectId(c.projectId);
@@ -482,9 +496,28 @@ export function InvoiceEditor({
               </div>
             ))}
           </div>
-          <Button size="sm" variant="ghost" className="mt-2" icon={<Plus className="size-3.5" />} onClick={() => setLines((ls) => [...ls, blankLine(!!sellerState)])}>
-            Add item
-          </Button>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setLines((ls) => [...ls, blankLine(!!sellerState)])}>
+              Add item
+            </Button>
+            {activeServices.length > 0 && (
+              <Select className="h-8 w-auto max-w-full text-xs" value="" aria-label="Add from services" onChange={(e) => addService(e.target.value)}>
+                <option value="">Add from services…</option>
+                {[...new Set(activeServices.map((s) => s.group))].map((g) => (
+                  <optgroup key={g} label={g}>
+                    {activeServices
+                      .filter((s) => s.group === g)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} · {SERVICE_UNIT[s.unit]}
+                          {s.rate ? ` · ${inr(s.rate)}` : ""}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </Select>
+            )}
+          </div>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
