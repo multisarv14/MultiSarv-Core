@@ -107,7 +107,8 @@ export function InvoicePrint() {
   const noTax = inv.tax === 0;
   const noGstColumn = inv.lines.every((l) => !l.gstRate);
   return (
-    <Sheet title={`${K.one} ${inv.number ?? "draft"}`} ready>
+    // DEV-000268: wait for Brand & contact (office, GSTIN, phone) so the print dialog never opens without them.
+    <Sheet title={`${K.one} ${inv.number ?? "draft"}`} ready={company !== null}>
       <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} projectId={inv.projectId} seller={q.data?.seller} />
       <div className="mt-5 grid grid-cols-2 gap-6">
         <div>
@@ -230,6 +231,7 @@ export function ReceiptPrint() {
   const { id } = useParams();
   const q = useReceipts();
   const seller = useSeller();
+  const company = useCompany();
   const r = q.data?.find((x) => x.id === id);
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!q.data)
@@ -240,7 +242,7 @@ export function ReceiptPrint() {
     );
   if (!r) return <p className="p-8">Receipt not found.</p>;
   return (
-    <Sheet title={`Receipt ${r.number}`} ready={!seller.isLoading}>
+    <Sheet title={`Receipt ${r.number}`} ready={!seller.isLoading && company !== null}>
       <SellerHead doc={r.status === "cancelled" ? "CANCELLED RECEIPT" : "Payment Receipt"} number={r.number} date={r.date} projectId={r.projectId} seller={seller.data} />
       <div className="mt-8 space-y-3 text-[14px] leading-relaxed">
         <p>
