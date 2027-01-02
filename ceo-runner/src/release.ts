@@ -12,6 +12,7 @@ import { channelOf, channelsToDelete, hostingSite, type Channel } from "./channe
 import { bucket, BUCKET, db } from "./firebase.ts";
 import { fetchCopyFiles, isAndroidFile, requireEnvFiles, type Project } from "./projects.ts";
 import { q, run, sh, tail } from "./sh.ts";
+import { testFunctionDeploys } from "./testBackend.ts";
 import { browser } from "./uat.ts";
 
 type Log = (line: string) => void;
@@ -253,7 +254,26 @@ export async function deployBackend(p: Project, dir: string, files: string[], lo
       ran.push(c);
     }
   }
+  await functionsToTest(dir, ran, log);
   return { ran, held };
+}
+
+/**
+ * Same server code to the Test mode codebase (`firebase.test.json`) after live functions were deployed, so Test mode
+ * never runs older code than live. A failure here only warns: live is already done and stays as it is.
+ */
+export async function functionsToTest(dir: string, ran: string[], log: Log): Promise<void> {
+  for (const cmd of testFunctionDeploys(ran, (sub) => fs.existsSync(path.join(dir, sub, "firebase.test.json")))) {
+    try {
+      log(`⏳ ${GROUP_PAUSE_MS / 1000} s pause, then Test mode functions`);
+      await sleep(GROUP_PAUSE_MS);
+      log(`🧪 ${cmd}`);
+      await runDeploy(cmd, dir, log);
+      log("✔ Test mode functions updated");
+    } catch (e) {
+      log(`⚠ live is deployed, but Test mode functions were not updated: ${(e as Error).message.slice(0, 600)}`);
+    }
+  }
 }
 
 // ── Deploy quota (Cloud Run "WritePerMinutePerProjectRegion") ─────────

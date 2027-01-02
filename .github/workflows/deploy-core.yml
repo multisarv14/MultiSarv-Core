@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "What to deploy (comma list of backend, web, apk)"
+        description: "What to deploy (comma list of backend, web, apk; test = only Test mode functions)"
         required: true
         default: "backend,web,apk"
         type: string

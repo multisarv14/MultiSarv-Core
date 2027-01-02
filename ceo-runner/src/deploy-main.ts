@@ -5,12 +5,13 @@
  *   2. backend: functions that changed since DEPLOY_FROM (all when not given), Firestore rules + indexes, storage rules
  *   3. web: hosting, then the live page is opened and checked
  *   4. APK: production build, uploaded; the download link is printed
+ *   "test" alone: only the Test mode functions (`firebase.test.json`) get main's code; backend does this by itself.
  * DEPLOY_PARTS picks the parts (default "backend,web,apk"). A failed step stops the rest.
  * No live check rollback: to go back, revert the commit on main and run this again (DEPLOY_FROM = the bad commit).
  */
 import { releaseWorktree } from "./git.ts";
 import { loadProjects, requireEnvFiles } from "./projects.ts";
-import { buildApk, deployBackend, liveCheck, runChecks, webLive } from "./release.ts";
+import { buildApk, deployBackend, functionsToTest, liveCheck, runChecks, webLive } from "./release.ts";
 import { run } from "./sh.ts";
 
 const log = (l: string) => console.log(l);
@@ -34,6 +35,9 @@ if (parts.has("backend")) {
   const files = from ? (await run(`git diff --name-only ${from}..HEAD`, dir)).split("\n").filter(Boolean) : (p.deploy ?? []).map((d) => `${d.when}x`);
   const { ran } = await deployBackend(p, dir, files, log, false, from);
   log(ran.length ? `✔ backend: ${ran.length} command(s)` : "– backend: nothing to deploy");
+} else if (parts.has("test")) {
+  // Test mode functions only (live untouched): same code as main, e.g. after a release made before this step existed.
+  await functionsToTest(dir, (p.deploy ?? []).map((d) => d.run), log);
 }
 
 if (parts.has("web") && p.web) {
