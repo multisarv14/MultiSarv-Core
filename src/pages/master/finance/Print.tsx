@@ -6,7 +6,13 @@ import { docTitle, fmtDate, inr, KIND, MODE_LABEL, stateName, useInvoice, useRec
 import { ErrorState } from "@/components/ui/data";
 import { Button, Spinner } from "@/components/ui/primitives";
 import { useCompany } from "@/context/company";
-import { useProjects } from "@/context/projects";
+import { useProjects, useProjectsLoaded } from "@/context/projects";
+
+/** DEV-000268: the project's name for the bill; nothing for "General (no project)". */
+function useProjectTitle(id: string | null | undefined) {
+  const projects = useProjects();
+  return id ? (projects.find((p) => p.id === id)?.name ?? "") : "";
+}
 
 /** 1,23,456 → "One Lakh Twenty Three Thousand Four Hundred Fifty Six" (Indian system). */
 function words(n: number): string {
@@ -91,7 +97,9 @@ export function InvoicePrint() {
   const { id } = useParams();
   const q = useInvoice(id ?? null);
   const company = useCompany();
+  const projectsLoaded = useProjectsLoaded();
   const inv = q.data?.invoice;
+  const project = useProjectTitle(inv?.projectId);
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!inv)
     return (
@@ -108,7 +116,7 @@ export function InvoicePrint() {
   const noGstColumn = inv.lines.every((l) => !l.gstRate);
   return (
     // DEV-000268: wait for Brand & contact (office, GSTIN, phone) so the print dialog never opens without them.
-    <Sheet title={`${K.one} ${inv.number ?? "draft"}`} ready={company !== null}>
+    <Sheet title={`${K.one} ${inv.number ?? "draft"}`} ready={company !== null && projectsLoaded}>
       <SellerHead doc={title} number={inv.number ?? "—"} date={inv.date} projectId={inv.projectId} seller={q.data?.seller} />
       <div className="mt-5 grid grid-cols-2 gap-6">
         <div>
@@ -122,6 +130,12 @@ export function InvoicePrint() {
             <span className="text-neutral-500">{K.due} </span>
             {fmtDate(inv.dueDate)}
           </p>
+          {project && (
+            <p>
+              <span className="text-neutral-500">Project </span>
+              {project}
+            </p>
+          )}
           {inv.quoteNumber && (
             <p>
               <span className="text-neutral-500">Quotation </span>
@@ -232,7 +246,9 @@ export function ReceiptPrint() {
   const q = useReceipts();
   const seller = useSeller();
   const company = useCompany();
+  const projectsLoaded = useProjectsLoaded();
   const r = q.data?.find((x) => x.id === id);
+  const project = useProjectTitle(r?.projectId);
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!q.data)
     return (
@@ -242,7 +258,7 @@ export function ReceiptPrint() {
     );
   if (!r) return <p className="p-8">Receipt not found.</p>;
   return (
-    <Sheet title={`Receipt ${r.number}`} ready={!seller.isLoading && company !== null}>
+    <Sheet title={`Receipt ${r.number}`} ready={!seller.isLoading && company !== null && projectsLoaded}>
       <SellerHead doc={r.status === "cancelled" ? "CANCELLED RECEIPT" : "Payment Receipt"} number={r.number} date={r.date} projectId={r.projectId} seller={seller.data} />
       <div className="mt-8 space-y-3 text-[14px] leading-relaxed">
         <p>
@@ -269,6 +285,11 @@ export function ReceiptPrint() {
             " as an advance."
           )}
         </p>
+        {project && (
+          <p>
+            Project: <b>{project}</b>
+          </p>
+        )}
         {r.notes && <p className="text-neutral-700">{r.notes}</p>}
         {r.status === "cancelled" && <p className="font-semibold text-rose-700">Cancelled: {r.cancelReason}</p>}
       </div>
